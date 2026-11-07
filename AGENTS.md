@@ -56,6 +56,16 @@ Lumina Studio is a Python + React/TypeScript multi-material FDM color workflow b
 - Before changing bug-report assembly, attachments, cleanup, or captured conversion parameters, read [bug-report-reproducibility.md](docs/bug-report-reproducibility.md) and preserve ticket-based reproduction.
 - Before editing announcements or their history semantics, read [announcement-maintenance.md](docs/announcement-maintenance.md); announcement text keeps the product's supported languages.
 
+### Material-archive color matching
+
+- Preserve the black/white gradient-card workflow, the archive schema and the meanings of existing `E`, `k`, and `C0` parameters. The color-matching optimization does not authorize calibration/model migrations or a guessed TD-to-`k` conversion.
+- Predict every accepted recipe with the unchanged canonical forward model, actual layer height, white/black optical substrate and Bottom-to-Top layer order. Dynamic matching scores the full padded print stack; lock its backing prefix during refinement.
+- Perceptual refinement uses CIEDE2000 and may only accept a strict improvement over the original match. Explicit hue protection must also remain no worse. Fixed solver diagnostics retain their existing CIE76 field meaning.
+- Dynamic layer-cap results remain cumulative and non-increasing in error. Choose the shortest option within the configured tolerance, with the original selected error as an additional ceiling. Do not label bounded local search as a global optimum over all recipes.
+- Result-preserving candidate optimizations must retain canonical material mapping, pinned rows, first-appearance RGB order, shortest-depth tie breaking and maximum-depth reachability. Keep existing optical candidate caches compatible when their contents have not changed.
+- Refinement reuse must be bounded and keyed by actual ordered `E/k`, targets, starting recipes, layer height, substrate, locked padding and hue settings. Return independent arrays; names/display colors alone cannot identify optical inputs.
+- Run the material, P03 raster, native vector, dynamic catalog and Stage A tests. Use `scripts/benchmark_material_matching.py` against the original and changed checkouts with identical parameters; record target/candidate fingerprints, per-target error, cold and warm latency. Model-generated targets measure search error, not physical print accuracy. See the scoped implementation record in section 25 of [plan.md](plan.md).
+
 ## Logging
 
 - Use `from api.structured_logging import get_logger` with specific `extra={"event": "<snake_case>", ...}` fields on API/worker paths, rather than business `print(...)` or tagged message prefixes.

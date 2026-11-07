@@ -763,6 +763,15 @@ def _run_material_archive_branch(ctx: dict) -> dict:
                 layer_count,
             )
 
+    if not dynamic_layer_count_enabled and unique_colors.shape[0] > 0:
+        from core.material_recipe_refinement import REFINEMENT_VERSION, refine_fixed_material_matches
+
+        matched_rgb_unique, recipes_unique, delta_e = refine_fixed_material_matches(
+            unique_colors, matched_rgb_unique, recipes_unique, delta_e,
+            materials, layer_height_mm, substrate,
+        )
+        solver_meta["matching_refinement"] = REFINEMENT_VERSION
+
     # ---- Convert layer order: solver "Bottom2Top" -> pipeline "Top2Bottom" ----
     # 层序转换：求解器/缓存输出的 ``recipes_unique[:, 0]`` 是底层（贴基底、
     # 即靠背板侧），``recipes_unique[:, -1]`` 是顶层（观赏面）。而 S06

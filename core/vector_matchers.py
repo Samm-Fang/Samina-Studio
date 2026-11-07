@@ -536,6 +536,13 @@ class MaterialVectorMatcher:
                         "layer_count": int(self.layer_count),
                     },
                 )
+            from core.material_recipe_refinement import refine_fixed_material_matches
+
+            matched_rgb_unique, recipes_b2t, delta_e = refine_fixed_material_matches(
+                new_arr, matched_rgb_unique, recipes_b2t, delta_e,
+                self.materials, self.layer_height_mm, self.substrate,
+                hue_weight=self.hue_weight,
+            )
             recipes_t2b = self._normalise_recipes(recipes_b2t)
             for i in range(new_arr.shape[0]):
                 key = tuple(int(c) for c in new_arr[i])

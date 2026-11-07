@@ -710,8 +710,14 @@ def _streaming_candidate_selection(
             selected_srgb[dest] = batch.achieved_srgb[:take]
             selected_lab[dest] = batch.achieved_lab[:take]
             pinned_mask[dest] = bool(pinned)
-            for local_index, key in enumerate(keys[:take]):
-                _record_cell(selected_count + local_index, int(key))
+            # Initial fill never replaces rows. Count whole batches instead
+            # of visiting every candidate in Python; insertion order of the
+            # occupancy dictionary is not used by replacement selection.
+            cell_keys[dest] = keys[:take]
+            occupied, occupancy = np.unique(keys[:take], return_counts=True)
+            for key, added_count in zip(occupied.tolist(), occupancy.tolist()):
+                cell_counts[key] = cell_counts.get(key, 0) + added_count
+            seen_cells.update(occupied.tolist())
             selected_count += take
             offset = take
 

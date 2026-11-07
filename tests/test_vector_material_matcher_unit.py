@@ -514,6 +514,12 @@ class TestMaterialVectorMatcherSolveForFills:
             "core.material_lut_synthesis.ensure_not_worse_than_smaller_N",
             fake_fallback,
         )
+        # This test isolates cross-N handoff with non-physical object stubs;
+        # optical refinement is covered with real MaterialParams separately.
+        monkeypatch.setattr(
+            "core.material_recipe_refinement.refine_fixed_material_matches",
+            lambda targets, rgb, recipes, errors, *args, **kwargs: (rgb, recipes, errors),
+        )
 
         m.solve_for_fills([(10, 20, 30)])
 

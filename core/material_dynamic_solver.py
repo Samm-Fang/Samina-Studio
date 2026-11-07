@@ -735,14 +735,14 @@ def _coerce_integral_array(
         or np.issubdtype(array.dtype, np.floating)
     ):
         raise TypeError(f"{name} must contain numeric integer-compatible values")
-    numeric = array.astype(np.float64, copy=False)
-    if not np.all(np.isfinite(numeric)):
-        raise ValueError(f"{name} must contain finite values")
-    if np.any(numeric != np.floor(numeric)):
-        raise ValueError(f"{name} must contain integer-compatible values")
-    if np.any(numeric < minimum) or np.any(numeric > maximum):
+    if np.issubdtype(array.dtype, np.floating):
+        if not np.all(np.isfinite(array)):
+            raise ValueError(f"{name} must contain finite values")
+        if np.any(array != np.floor(array)):
+            raise ValueError(f"{name} must contain integer-compatible values")
+    if np.any(array < minimum) or np.any(array > maximum):
         raise ValueError(f"{name} values must be between {minimum} and {maximum}")
-    return np.asarray(numeric, dtype=dtype)
+    return np.asarray(array, dtype=dtype)
 
 
 def build_dynamic_candidate_catalog(
@@ -824,35 +824,29 @@ def build_dynamic_candidate_catalog(
         | (rgb[:, 1].astype(np.uint32) << 8)
         | rgb[:, 2].astype(np.uint32)
     )
-    catalog_positions: dict[int, int] = {}
-    retained_sources: list[int] = []
-    minimum_counts: list[int] = []
-    max_reachable: list[bool] = []
-    for source_index, packed_rgb in enumerate(packed):
-        key = int(packed_rgb)
-        catalog_index = catalog_positions.get(key)
-        actual_count = int(counts[source_index])
-        if catalog_index is None:
-            catalog_positions[key] = len(retained_sources)
-            retained_sources.append(source_index)
-            minimum_counts.append(actual_count)
-            max_reachable.append(actual_count == normalized_max)
-            continue
-
-        if actual_count == normalized_max:
-            max_reachable[catalog_index] = True
-        if actual_count < minimum_counts[catalog_index]:
-            retained_sources[catalog_index] = source_index
-            minimum_counts[catalog_index] = actual_count
-
-    source_indices = np.asarray(retained_sources, dtype=np.int64)
+    # Group exact RGB keys in NumPy, then restore first-appearance order.
+    # The retained recipe is the earliest source at the shortest depth;
+    # max-layer reachability belongs to the entire group, not that recipe.
+    _, first_sources, groups = np.unique(
+        packed, return_index=True, return_inverse=True,
+    )
+    group_count = first_sources.size
+    minimum_counts = np.full(group_count, normalized_max, dtype=np.int16)
+    np.minimum.at(minimum_counts, groups, counts)
+    shortest_sources = np.flatnonzero(counts == minimum_counts[groups])
+    retained_sources = np.full(group_count, rgb.shape[0], dtype=np.int64)
+    np.minimum.at(retained_sources, groups[shortest_sources], shortest_sources)
+    max_reachable = np.zeros(group_count, dtype=np.bool_)
+    np.logical_or.at(max_reachable, groups, counts == normalized_max)
+    order = np.argsort(first_sources)
+    source_indices = retained_sources[order]
     retained_rgb = np.asarray(rgb[source_indices], dtype=np.uint8)
     return DynamicCandidateCatalog(
         score_srgb=retained_rgb,
         score_lab=np.asarray(rgb_to_lab(retained_rgb), dtype=np.float64),
         print_recipes=np.asarray(recipes[source_indices], dtype=np.int32),
-        minimum_actual_layer_counts=np.asarray(minimum_counts, dtype=np.int16),
-        max_layer_reachable=np.asarray(max_reachable, dtype=np.bool_),
+        minimum_actual_layer_counts=minimum_counts[order],
+        max_layer_reachable=max_reachable[order],
         source_indices=source_indices,
     )
 
@@ -1326,9 +1320,11 @@ def solve_dynamic_material_colors(
     material_candidate_budget: int = PREVIEW_SAFE_CANDIDATE_BUDGET,
     catalog_cache_root: str | Path | None = None,
 ) -> DynamicMaterialSolveResult:
-    """Build padded candidates and solve every target with exact CIEDE2000.
+    """Search padded candidates exactly, then improve recipes locally.
 
-    构建补位后的候选，并以精确 CIEDE2000 求解每个目标颜色。
+    对补位候选精确计算 CIEDE2000，再进行有界配方精修。
+    Exactness applies to the cached candidate search; local refinement does
+    not claim to enumerate the complete material recipe space.
 
     Args:
         target_srgb: Target sRGB rows shaped ``(T, 3)``. 形状为 ``(T, 3)`` 的
@@ -1514,6 +1510,13 @@ def solve_dynamic_material_colors(
         catalog,
         search,
         layer_counts,
+        config.delta_e00_tolerance,
+    )
+    from core.material_recipe_refinement import refine_dynamic_material_matches
+
+    matches = refine_dynamic_material_matches(
+        matches, materials, layer_height_mm, normalized_substrate,
+        config.min_layer_count, config.max_layer_count, backing_index,
         config.delta_e00_tolerance,
     )
 

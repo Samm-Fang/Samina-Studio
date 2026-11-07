@@ -199,6 +199,31 @@ def test_catalog_owns_read_only_array_storage() -> None:
         assert not value.flags.writeable
 
 
+def test_catalog_preserves_unsorted_first_appearance_and_shortest_ties() -> None:
+    rgb = np.asarray(
+        [[240, 0, 0], [0, 5, 0], [240, 0, 0], [0, 5, 0],
+         [240, 0, 0], [0, 0, 1]], dtype=np.uint8,
+    )
+    recipes = np.repeat(np.arange(6, dtype=np.int32)[:, None], 10, axis=1)
+    catalog = build_dynamic_candidate_catalog(
+        rgb, recipes, [10, 8, 5, 8, 5, 9], 10,
+    )
+    np.testing.assert_array_equal(catalog.source_indices, [2, 1, 5])
+    np.testing.assert_array_equal(catalog.score_srgb, rgb[[0, 1, 5]])
+    np.testing.assert_array_equal(catalog.print_recipes, recipes[[2, 1, 5]])
+    np.testing.assert_array_equal(catalog.minimum_actual_layer_counts, [5, 8, 9])
+    np.testing.assert_array_equal(catalog.max_layer_reachable, [True, False, False])
+
+
+def test_catalog_rejects_large_unsigned_recipe_indices_without_float_rounding() -> None:
+    with pytest.raises(ValueError, match="values must be between"):
+        build_dynamic_candidate_catalog(
+            np.asarray([[1, 2, 3]], dtype=np.uint8),
+            np.full((1, 5), np.iinfo(np.uint64).max, dtype=np.uint64),
+            [5], 5,
+        )
+
+
 @pytest.mark.parametrize(
     ("score_srgb", "recipes", "counts", "max_layers"),
     (

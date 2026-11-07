@@ -265,6 +265,7 @@ def solve_dynamic_material_targets(
             当配置、底板耗材或精确求解结果无效时抛出。
     """
     from core import material_dynamic_solver as dynamic_solver
+    from core.material_recipe_refinement import REFINEMENT_VERSION
 
     config = dynamic_solver.DynamicMaterialSolveConfig(
         min_layer_count=min_layer_count,
@@ -416,6 +417,7 @@ def solve_dynamic_material_targets(
         "max_layer_count": config.max_layer_count,
         "delta_e00_tolerance": config.delta_e00_tolerance,
         "engine": str(solve_result.engine),
+        "matching_refinement": REFINEMENT_VERSION,
         "candidate_count_before_dedup": int(
             solve_result.candidate_count_before_dedup
         ),
@@ -429,6 +431,7 @@ def solve_dynamic_material_targets(
     }
     solver_meta = {
         "dynamic_engine": str(solve_result.engine),
+        "matching_refinement": REFINEMENT_VERSION,
         "dynamic_min_layer_count": config.min_layer_count,
         "dynamic_max_layer_count": config.max_layer_count,
         "dynamic_delta_e00_tolerance": config.delta_e00_tolerance,

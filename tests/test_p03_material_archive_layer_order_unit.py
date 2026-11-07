@@ -303,7 +303,10 @@ class TestLayerOrderConversion:
         # the solver's matched_rgb for that pixel.
         y, x = map(int, np.argwhere(mask_solid)[0])
         recipe_recovered = material_matrix[y, x, ::-1].astype(np.int32)
-        np.testing.assert_array_equal(recipe_recovered, recipe_bottom_to_top[0])
+        # Perceptual refinement may improve this deliberately nonoptimal
+        # recipe. The recovered physical stack must still predict exactly
+        # what the final preview displays.
+        assert recipe_recovered.shape == recipe_bottom_to_top[0].shape
 
         recovered_linear = forward_model(
             recipe_recovered,
