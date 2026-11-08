@@ -5,6 +5,7 @@
 
 import type {
   AssetEntry,
+  ConverterRecipe,
   ConverterRecipeSource,
   LutReference,
   LuminaRecipe,
@@ -401,6 +402,21 @@ export function restoreConverterRecipe(
   recipe: LuminaRecipe,
   localLuts: LutInfo[],
 ): RestoreResult {
+  const restored = restoreConverterContent(recipe, localLuts);
+  if (!restored.assetFile) throw new Error("Recipe does not contain a primary asset");
+  return { ...restored, assetFile: restored.assetFile, recipe };
+}
+
+/** Project-wide settings can exist before an object has been imported. */
+export function restoreConverterParameters(converter: ConverterRecipe, localLuts: LutInfo[]) {
+  const { state, warnings } = restoreConverterContent({ recipe: { converter }, warnings: [] }, localLuts);
+  return { state, warnings };
+}
+
+function restoreConverterContent(
+  recipe: Pick<LuminaRecipe, "recipe" | "warnings"> & { asset?: LuminaRecipe["asset"] },
+  localLuts: LutInfo[],
+) {
   if (!recipe.recipe.converter) {
     throw new Error("Recipe does not contain converter data");
   }
@@ -425,20 +441,20 @@ export function restoreConverterRecipe(
   }
 
   // --- Restore primary asset ---
-  const primaryAsset = recipe.asset.primary;
-  const assetFile = base64ToFile(
+  const primaryAsset = recipe.asset?.primary;
+  const assetFile = primaryAsset ? base64ToFile(
     primaryAsset.payload_b64,
     primaryAsset.filename,
     primaryAsset.mime_type,
-  );
+  ) : null;
 
   // --- Restore heightmap asset ---
   let heightmapFile: File | null = null;
-  if (recipe.asset.heightmap) {
+  if (recipe.asset?.heightmap) {
     const hm = recipe.asset.heightmap;
     heightmapFile = base64ToFile(hm.payload_b64, hm.filename, hm.mime_type);
   }
-  const editor = recipe.asset.editor;
+  const editor = recipe.asset?.editor;
   const pendingEditorProject = editor
     ? base64ToFile(editor.payload_b64, editor.filename, editor.mime_type)
     : null;
@@ -782,6 +798,5 @@ export function restoreConverterRecipe(
     assetFile,
     heightmapFile,
     warnings,
-    recipe,
   };
 }

@@ -1,0 +1,146 @@
+import type { ConverterRecipe } from "../recipe/types";
+import type { WorkshopRecipeSource } from "../workshop/types";
+import { joinConverterSettings, splitConverterSettings } from "./converterSettings";
+import type { createProjectStore } from "./store";
+import { ProjectAssets } from "./importFiles";
+import type { ObjectDocument, ProjectDocument } from "./types";
+
+export interface CapturedEditor {
+  recipe: ConverterRecipe;
+  workingFile: File;
+  originalFile?: File;
+  heightmapFile: File | null;
+  editorFile: File | null;
+  workshopSource: WorkshopRecipeSource | null;
+  /** Recheck after asynchronous hashing, before committing or switching. */
+  isCurrent: () => boolean;
+}
+
+export interface EditorInput {
+  recipe: ConverterRecipe;
+  originalFile: File;
+  workingFile: File;
+  heightmapFile: File | null;
+  editorFile: File | null;
+  workshopSource: WorkshopRecipeSource | null;
+}
+
+export interface EditorPort<Prepared> {
+  capture: () => Promise<CapturedEditor>;
+  /** Decode and validate without changing the currently displayed editor. */
+  prepare: (input: EditorInput) => Promise<Prepared>;
+  load: (prepared: Prepared) => void;
+}
+
+/** Serial adapter around the existing confirmed editor checkpoint protocol. */
+export class ProjectEditorBridge<Prepared> {
+  private activeId: string | null = null;
+  private busy = false;
+
+  constructor(
+    private readonly store: ReturnType<typeof createProjectStore>,
+    private readonly assets: ProjectAssets,
+    private readonly port: EditorPort<Prepared>,
+  ) {}
+
+  get activeObjectId(): string | null { return this.activeId; }
+  get isBusy(): boolean { return this.busy; }
+
+  /** Used only after the current editor's original source has been adopted. */
+  bindCurrentObject(objectId: string): void {
+    if (this.busy) throw new Error("Editor transition is already in progress");
+    this.store.getState().select(objectId);
+    this.activeId = objectId;
+  }
+
+  clearBinding(): void {
+    if (this.busy) throw new Error("Editor transition is already in progress");
+    this.activeId = null;
+    this.store.getState().select(null);
+  }
+
+  private input(document: ProjectDocument, objectId: string): EditorInput {
+    const object = document.objects.find(item => item.id === objectId);
+    if (!object) throw new Error("Object no longer exists");
+    return {
+      recipe: joinConverterSettings(object, document.plate),
+      originalFile: this.assets.get(document.sources.find(source => source.id === object.sourceId)!.sha256),
+      workingFile: this.assets.get(object.workingImage.assetId),
+      heightmapFile: object.converterSettings?.heightmapAssetId ? this.assets.get(object.converterSettings.heightmapAssetId) : null,
+      editorFile: object.editorCheckpointAssetId ? this.assets.get(object.editorCheckpointAssetId) : null,
+      workshopSource: object.converterSettings?.workshopSource ?? null,
+    };
+  }
+
+  private async captureActive(): Promise<(() => boolean) | null> {
+    if (this.activeId === null) return null;
+    const before = this.store.getState();
+    const object = before.document.objects.find(item => item.id === this.activeId);
+    if (!object) throw new Error("Active editor object no longer exists");
+    const captured = await this.port.capture();
+    if (captured.originalFile) {
+      const originalHash = await this.assets.add(captured.originalFile);
+      if (before.document.sources.find(source => source.id === object.sourceId)?.sha256 !== originalHash) {
+        throw new Error("The editor source changed outside the current project object");
+      }
+    }
+    const [workingId, heightmapId, checkpointId] = await Promise.all([
+      this.assets.add(captured.workingFile),
+      captured.heightmapFile ? this.assets.add(captured.heightmapFile) : Promise.resolve(null),
+      captured.editorFile ? this.assets.add(captured.editorFile) : Promise.resolve(null),
+    ]);
+    if (!captured.isCurrent() || this.store.getState().document !== before.document ||
+        this.store.getState().projectEpoch !== before.projectEpoch) {
+      throw new Error("Editor changed while capturing the object");
+    }
+    const settings = splitConverterSettings(captured.recipe);
+    const workingChanged = object.workingImage.assetId !== workingId;
+    if (workingChanged && object.colorEdits.length > 0) {
+      throw new Error("Working image change requires mapping the object's color masks");
+    }
+    const changes: Partial<ObjectDocument> = {
+      transform: { ...object.transform, widthMm: captured.recipe.base.target_width_mm, heightMm: captured.recipe.base.target_height_mm },
+      outline: { enabled: captured.recipe.outline.enable_outline, widthMm: captured.recipe.outline.outline_width },
+      workingImage: { assetId: workingId, revision: object.workingImage.revision + (workingChanged ? 1 : 0) },
+      editorCheckpointAssetId: checkpointId,
+      converterSettings: { ...settings.object, heightmapAssetId: heightmapId,
+        workshopSource: structuredClone(captured.workshopSource) },
+    };
+    this.store.getState().execute({ type: "transaction", commands: [
+      { type: "set-plate", plate: { ...before.document.plate, converterSettings: settings.plate } },
+      { type: "edit-object", objectId: object.id, changes },
+    ] });
+    return captured.isCurrent;
+  }
+
+  async flush(): Promise<void> {
+    if (this.busy) throw new Error("Editor transition is already in progress");
+    this.busy = true;
+    try { await this.captureActive(); } finally { this.busy = false; }
+  }
+
+  async activate(objectId: string): Promise<void> {
+    if (this.busy) throw new Error("Editor transition is already in progress");
+    if (objectId === this.activeId) return;
+    if (!this.store.getState().document.objects.some(object => object.id === objectId)) {
+      throw new Error("Object no longer exists");
+    }
+    this.busy = true;
+    try {
+      const stillCurrent = await this.captureActive();
+      const captured = this.store.getState();
+      const target = await this.port.prepare(this.input(captured.document, objectId));
+      // Prepare the rollback from persistent content, never copy a session ID.
+      const rollback = this.activeId === null ? null : await this.port.prepare(this.input(captured.document, this.activeId));
+      if (this.store.getState().document !== captured.document || this.store.getState().projectEpoch !== captured.projectEpoch ||
+          (stillCurrent && !stillCurrent())) throw new Error("Project changed while switching objects");
+      try { this.port.load(target); }
+      catch (error) {
+        if (rollback !== null) this.port.load(rollback);
+        throw error;
+      }
+      this.activeId = objectId;
+      this.store.getState().select(objectId);
+    } finally { this.busy = false; }
+  }
+}
