@@ -1,5 +1,16 @@
 # SVG Regression Fixtures
 
+## Samina refactor baseline (2026-11-07)
+
+`case_001_detail_contract.svg` is original synthetic artwork under the repository's
+AGPL-3.0-only license. It contains a real hole, a thin filled strip, a small color
+island and adjacent colors. Run `python -m pytest tests/test_svg_refactor_baseline.py -q`
+to check native parsing and print partition ownership at three physical sizes.
+This is a passing baseline, not a reproduced user defect or a slicer validation.
+See `docs/samina-refactor-progress.md` for execution evidence and limitations.
+
+The Phase 0 notes below describe the earlier repro harness, before this test was added.
+
 ## 中文
 
 这个目录用于保存会触发 SVG 转 3D 流程边缘精度、相邻颜色白缝、裁剪顺序或配色异常的最小复现 SVG。当前 Phase 0 只提供复现工具和目录说明，不在这里新增回归测试。

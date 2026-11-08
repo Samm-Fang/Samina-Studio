@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+  <!-- Synthetic geometry; repository AGPL-3.0-only license. No external artwork. -->
+  <path fill="#ff0000" fill-rule="evenodd" d="M2 2H18V18H2Z M6 6H14V14H6Z"/>
+  <path fill="#00ff00" d="M22 2H22.02V18H22Z"/>
+  <path fill="#0000ff" d="M26 2H26.1V2.1H26Z"/>
+  <path fill="#ffff00" d="M2 24H10V32H2Z"/>
+  <path fill="#00ffff" d="M10 24H18V32H10Z"/>
+</svg>
