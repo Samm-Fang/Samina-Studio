@@ -4,7 +4,7 @@ import type { ConverterState, NativeFilamentProfileScope } from "./types";
 
 /** The exact hardware target that owns the user's native filament choices. */
 export function nativeFilamentProfileScope(
-  settings: SettingsState,
+  settings: Pick<SettingsState, "slicerSoftware" | "printerModel" | "deviceProfileId" | "nozzleSize">,
 ): NativeFilamentProfileScope {
   return {
     slicer: settings.slicerSoftware,
@@ -17,7 +17,7 @@ export function nativeFilamentProfileScope(
 /** Omit choices made for a different slicer, machine, or nozzle. */
 export function scopedNativeFilamentProfiles(
   state: Pick<ConverterState, "native_filament_profiles" | "nativeFilamentProfileScope">,
-  settings: SettingsState,
+  settings: Pick<SettingsState, "slicerSoftware" | "printerModel" | "deviceProfileId" | "nozzleSize">,
 ): Record<string, string> | undefined {
   const scope = state.nativeFilamentProfileScope;
   if (!scope) return undefined;

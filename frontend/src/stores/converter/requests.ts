@@ -15,11 +15,39 @@ import {
 } from "./sources";
 import type { ConverterState } from "./types";
 
+/** Explicit request data: no store actions, UI flags, URLs or unrelated project state. */
+export type ConversionRequestState = Pick<ConverterState,
+  | "add_loop" | "autoHeightMode" | "auto_dynamic_range" | "backingOutput"
+  | "backing_infill_density_percent" | "coating_height_mm" | "color_height_map" | "color_layers"
+  | "color_mode" | "enable_cleanup" | "enable_cloisonne" | "enable_coating"
+  | "enable_fridge_magnet" | "enable_outline" | "enable_relief" | "free_color_set"
+  | "fridge_magnets" | "heightmap_max_height" | "high_precision_3d_preview" | "largeFormatEnabled"
+  | "layer_height_mm" | "loop_angle" | "loop_hole" | "loop_length"
+  | "loop_offset_x" | "loop_offset_y" | "loop_position_preset" | "loop_width"
+  | "materialLayerHeightMm" | "modelSurfaceEnabled" | "modelSurfaceFootprint" | "modelSurfaceModelFileId"
+  | "modelSurfaceModelRotation" | "modelSurfacePlacement" | "modelSurfaceSelection" | "modeling_mode"
+  | "outline_width" | "quantize_colors" | "recipe_overrides" | "regionReplacementCount"
+  | "selectionDocument" | "separate_backing" | "source_version" | "spacer_thick"
+  | "structure_mode" | "target_width_mm" | "use_lut_constrained" | "wire_height_mm"
+  | "wire_width_mm"
+> & Parameters<typeof resolveColorMatchingWeights>[0]
+  & Parameters<typeof resolveMaterialPrintLayerCount>[0]
+  & Parameters<typeof resolveRecipeAwareLayerCount>[0]
+  & Parameters<typeof getMaterialArchiveReliefMinimumTotalHeight>[0]
+  & Parameters<typeof scopedNativeFilamentProfiles>[0]
+  & Parameters<typeof svgHoleCompensationOptions>[0];
+
+export type ConversionRequestSettings = Pick<SettingsState,
+  | "buildPlateId" | "custom3mfTemplateId" | "deviceProfileId" | "enableBaseLayerHeightModifier"
+  | "enableSmoothVectorPreview" | "enableWipeTowerAutoPlacement" | "nozzleSize" | "printerModel"
+  | "slicerSoftware" | "svgPixelsPerMm" | "theme"
+> & Parameters<typeof scopedNativeFilamentProfiles>[1];
+
 type SourceParams = NonNullable<ReturnType<typeof buildConversionSourceParams>>;
 
 function buildConversionInputParams(
-  state: ConverterState,
-  settings: SettingsState,
+  state: ConversionRequestState,
+  settings: ConversionRequestSettings,
   sourceParams: SourceParams,
 ) {
 
@@ -53,8 +81,8 @@ function buildConversionInputParams(
   };
 }
 function buildOutputParams(
-  state: ConverterState,
-  settings: SettingsState,
+  state: ConversionRequestState,
+  settings: ConversionRequestSettings,
 ) {
 
   return {
@@ -102,7 +130,7 @@ function buildSurfaceParams(state: ConverterState) {
 }
 
 function buildReliefParams(
-  state: ConverterState,
+  state: ConversionRequestState,
 ) {
   const reliefMinimumTotalHeight =
     getMaterialArchiveReliefMinimumTotalHeight(state);
@@ -134,8 +162,8 @@ function buildReliefParams(
   } as const;
 }
 export function buildPreviewParams(
-  state: ConverterState,
-  settings: SettingsState,
+  state: ConversionRequestState,
+  settings: ConversionRequestSettings,
   sourceParams: SourceParams,
   previewReplacementRegions: ColorReplacementItem[],
 ) {
@@ -153,8 +181,8 @@ export function buildPreviewParams(
   };
 }
 export function buildGenerateParams(
-  state: ConverterState,
-  settings: SettingsState,
+  state: ConversionRequestState,
+  settings: ConversionRequestSettings,
   sourceParams: SourceParams,
   mergedReplacements: ColorReplacementItem[] | undefined,
   confirmedEditorContentRevision: number | undefined,
@@ -208,8 +236,8 @@ export function buildGenerateParams(
   } as const;
 }
 export function buildBatchParams(
-  state: ConverterState,
-  settings: SettingsState,
+  state: ConversionRequestState,
+  settings: ConversionRequestSettings,
   sourceParams: SourceParams,
 ) {
   const relief = buildReliefParams(state);

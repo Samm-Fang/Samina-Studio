@@ -288,7 +288,7 @@ export function createGenerationActions(
         state.contentCommitStatus === "unknown") return;
       const settings = useSettingsStore.getState();
       const identity = captureGeneratedArtifactIdentity(settings.deviceProfileId, settings.buildPlateId);
-      const sourceIdentity = JSON.stringify(buildConversionSourceParams(state));
+      const sourceIdentity = JSON.stringify(buildConversionSourceParams(state, settings));
       const sequence = ++_generateRequestSequence;
       pendingMaterialSelection = null;
       set({
@@ -302,7 +302,7 @@ export function createGenerationActions(
         const currentSettings = useSettingsStore.getState();
         return _isCurrentGenerateRequest(sequence, sessionId, () => _get().sessionId) &&
           !_get().batchMode &&
-          JSON.stringify(buildConversionSourceParams(_get())) === sourceIdentity &&
+          JSON.stringify(buildConversionSourceParams(_get(), currentSettings)) === sourceIdentity &&
           isGeneratedArtifactIdentityCurrent(identity, currentSettings.deviceProfileId, currentSettings.buildPlateId);
       };
       let isCurrent = isCurrentInput;
@@ -314,7 +314,7 @@ export function createGenerationActions(
         if (pendingContentCommit && !await pendingContentCommit) return;
         if (!isCurrentInput()) return;
         state = _get();
-        const sourceParams = buildConversionSourceParams(state);
+        const sourceParams = buildConversionSourceParams(state, settings);
         if (!sourceParams || !resolveConverterSourceSelection(state).isReady) return;
         const replacementEpoch = editor.getReplacementEpoch();
         const selectionRevision = state.selectionDocument?.selection_revision;
@@ -523,7 +523,7 @@ export function createGenerationActions(
         generateSettings.buildPlateId,
       );
       const generateReplacementEpoch = editor.getReplacementEpoch();
-      const sourceIdentity = JSON.stringify(buildConversionSourceParams(state));
+      const sourceIdentity = JSON.stringify(buildConversionSourceParams(state, generateSettings));
       const generateSelectionRevision = state.selectionDocument?.selection_revision;
       pendingMaterialSelection = null;
       set({
@@ -555,7 +555,7 @@ export function createGenerationActions(
           ) &&
           editor.getReplacementEpoch() === generateReplacementEpoch &&
           _get().selectionDocument?.selection_revision === generateSelectionRevision &&
-          JSON.stringify(buildConversionSourceParams(_get())) === sourceIdentity &&
+          JSON.stringify(buildConversionSourceParams(_get(), latestSettings)) === sourceIdentity &&
           isGeneratedArtifactIdentityCurrent(
             generateIdentity,
             latestSettings.deviceProfileId,
@@ -601,7 +601,7 @@ export function createGenerationActions(
         const mergedReplacements = generationReplacements(state);
         const colorMode = normalizePublicColorMode(state.color_mode);
         const sourceParams =
-          buildConversionSourceParams(state);
+          buildConversionSourceParams(state, generateSettings);
         if (!sourceParams) {
           set({
             isGenerating: false,
@@ -890,13 +890,13 @@ export function createGenerationActions(
         settings.buildPlateId,
       );
       const batchSequence = ++_batchRequestSequence;
-      const batchSourceIdentity = JSON.stringify(buildConversionSourceParams(state));
+      const batchSourceIdentity = JSON.stringify(buildConversionSourceParams(state, settings));
       const isCurrentBatchRequest = (): boolean => {
         const latestSettings = useSettingsStore.getState();
         const isCurrent = (
           batchSequence === _batchRequestSequence &&
           _get().batchFiles === state.batchFiles &&
-          JSON.stringify(buildConversionSourceParams(_get())) === batchSourceIdentity &&
+          JSON.stringify(buildConversionSourceParams(_get(), latestSettings)) === batchSourceIdentity &&
           isGeneratedArtifactIdentityCurrent(
             batchIdentity,
             latestSettings.deviceProfileId,
@@ -927,7 +927,7 @@ export function createGenerationActions(
       let preparedParams: BatchConvertParams | null = null;
       try {
         const sourceParams =
-          buildConversionSourceParams(state);
+          buildConversionSourceParams(state, settings);
         if (!sourceParams) {
           set({
             batchLoading: false,

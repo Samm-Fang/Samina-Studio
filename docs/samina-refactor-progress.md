@@ -211,3 +211,31 @@ node node_modules/eslint/bin/eslint.js src/__tests__/project-layout.test.ts src/
 - 1032×650 下文档尺寸仍为 1032×650；左右栏分别独立 `overflow:auto`。截图和独立 Edge 操作由 GPT-6.1 Sol high 完成。后续补充位图混排、旋转柄、背景取消选择、无输入焦点检查时 agent 触及额度限制，这些补充浏览器项目仍未验收；核心测试不替代该浏览器证据。
 - 当前阶段提交前实际合并回归：11 个文件、238/238，报告 `.scratch/project-milestone-commit.json` 为 `success=true`；TypeScript、project/studio 及受影响入口 ESLint、`git diff --check` 退出 0。没有整盘 3MF/切片器/实物打印证据。
 - 按 Samm 的要求改为可验证阶段节点定期本地提交。本次分为 SVG 基线、项目核心、桌面工作台及 Layout 接入；后续模型贴图独立状态与请求快照重构继续单独提交，不把上述阶段提交等同于 plan 全部完成。
+
+## 2026-11-08：独立模型贴图前置——显式请求参数与快照隔离
+
+本阶段为独立模型贴图 document/runtime 及 adapter 解除现有转换参数构造器对全局状态的依赖，尚未实现独立模型贴图页面。
+
+- `stores/converter/sources.ts` 不再运行时读取 `useSettingsStore`；`buildMaterialSourceParams(state, settings)` 与 `buildConversionSourceParams(state, settings)` 强制接收显式设置，包含缓存网格开关、网格分辨率和材料色差容差。`selected_materials` 复制输入数组，构造完成后的请求不随原文档材料数组变化。
+- `requests.ts` 的 preview/generate 参数构造输入收窄为 `ConversionRequestState` 和 `ConversionRequestSettings`，由已有纯函数需要的字段组成；`nativeMaterialSelection.ts` 的设备作用域设置同样收窄为明确的四字段。构造器无需读取完整 converter store，保留旧参数语义。
+- `generationActions.ts` 的生成参数、source 参数及请求身份使用同一份捕获的设置；迟到响应检查使用当前设置重新计算 source。`store.ts` 的预览 source 与 preview 参数也使用同一 `previewSettings`，避免一次请求混入两份设置。现有涂层调用按新签名传入显式设置。
+
+### 实际验证
+
+新增独立 `frontend/src/stores/__tests__/converter-source-snapshots.test.ts` 11 项：显式 A 设置在全局 B 设置下仍生成 A 请求；preview/generate 构造后修改全局设置、原设置对象及材料数组不污染已建请求；两份独立请求的材料数组不共享；网格开关、64/2048 分辨率和 0/5 容差边界；动态层数上限、底色索引和材料顺序；legacy 单/多 LUT 及 native 有/无预测模型的原始参数语义。
+
+```powershell
+.venv/Scripts/python.exe scripts/run_vitest.py run src/stores/__tests__/converter-source-snapshots.test.ts src/stores/__tests__/converter-native-source.test.ts src/__tests__/converter-store-dynamic-material-transport.test.ts src/__tests__/converter-store-dynamic-material-layer-count.test.ts src/__tests__/converter-store-generate-revision-sync.test.ts src/__tests__/coating-settings.test.tsx --reporter=json --outputFile=../.scratch/converter-source-snapshots-tests.json
+# 以下在 frontend/ 下执行
+node node_modules/typescript/bin/tsc -b --pretty false
+node node_modules/eslint/bin/eslint.js src/stores/__tests__/converter-source-snapshots.test.ts src/stores/converter/sources.ts src/stores/converter/generationActions.ts src/stores/converter/store.ts
+node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stores/converter/nativeMaterialSelection.ts
+```
+
+包装器退出 0，已实际核对独立 JSON 为 `success=true`、132 passed、0 failed；六文件分别为新快照 11、native source 90、动态层数 10、动态结果传输 10、生成版本同步 8、涂层 3 项。TypeScript 与上述两次定向 ESLint 均退出 0；新增测试文件 diff 检查无错误。此处未运行全量 smoke 或后端测试，不将这些结果计为独立模型贴图端到端验收。
+
+### 后续 adapter 的必要契约与未完成边界
+
+只读盘点确认已有覆面生成必须经过“原模型 upload → select 写入 canonical 选面缓存 → 原始图案及 surface 配置 preview → canonical session → generate”。保存的 `model_file_id`、`selection_id`、预览 session 和 URL 不能替代原始模型/图案资产；重开需重新上传及选择，不直接信任旧 footprint JSON 作为后端几何权威。U/V、原图与已烘焙表面预览、图案摆放与模型姿态的含义继续遵循 `docs/context/model-surface/CONTEXT.md`。
+
+本次没有修改覆面 API、后端生成或文件生命周期，没有交付独立 document/runtime、独立 Canvas、模型贴图保存恢复或其浏览器验证。既有最终下载独立于源 session 的 TTL 契约须在后续 adapter 中保留；这轮未新增该路径的下载实测。P03/P11/P12 及 plan 全范围继续保持未完成，阶段提交由主 agent 统一执行。

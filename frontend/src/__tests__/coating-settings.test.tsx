@@ -43,7 +43,7 @@ describe("coating toggle and thickness", () => {
 
   it("sends only the coating switch and thickness for single and batch generation", () => {
     const state = { ...useConverterStore.getState(), lut_name: "colors", enable_coating: true, coating_height_mm: 0.12 };
-    const source = buildConversionSourceParams(state)!;
+    const source = buildConversionSourceParams(state, DEFAULT_SETTINGS)!;
     for (const params of [
       buildGenerateParams(state, DEFAULT_SETTINGS, source, undefined, undefined),
       buildBatchParams(state, DEFAULT_SETTINGS, source),

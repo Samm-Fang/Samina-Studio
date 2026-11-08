@@ -1,6 +1,6 @@
 import type { ColorMode, LutSupportedMode, NativeBrandGroup } from "../../api/types";
 import { ColorMode as ColorModeEnum, ModelingMode as ModelingModeEnum } from "../../api/types";
-import { useSettingsStore } from "../settingsStore";
+import type { SettingsState } from "../settingsStore";
 import type { ConverterState, SourceVersion } from "./types";
 
 function looksLikeWhiteMaterialLabel(label: string | null | undefined): boolean {
@@ -557,6 +557,9 @@ export function buildLegacySourceParams(
   };
 }
 
+export type MaterialSourceSettings = Pick<SettingsState,
+  "enableSolverCacheGridSelection" | "solverCacheGridResolution" | "materialDeltaE00Tolerance">;
+
 export function buildMaterialSourceParams(
   state: Pick<
     ConverterState,
@@ -569,8 +572,8 @@ export function buildMaterialSourceParams(
     | "materialMinLayerCount"
     | "materialMaxLayerCount"
   >,
+  settingsState: MaterialSourceSettings,
 ) {
-  const settingsState = useSettingsStore.getState();
   const materialGridResolution = settingsState.enableSolverCacheGridSelection
     ? settingsState.solverCacheGridResolution
     : undefined;
@@ -587,7 +590,7 @@ export function buildMaterialSourceParams(
     source_kind: "legacy_single" as const,
     lut_name: "__material_archive__",
     material_source: "material_archive" as const,
-    selected_materials: state.selectedMaterialDirNames,
+    selected_materials: [...state.selectedMaterialDirNames],
     material_layer_count: printLayerCount,
     material_layer_height_mm: state.materialLayerHeightMm,
     material_grid_resolution: materialGridResolution,
@@ -649,9 +652,13 @@ export function normalizeLegacyLutNames(
   });
 }
 
-export function buildConversionSourceParams(state: ConverterState) {
+export type ConversionSourceState = Parameters<typeof resolveConverterSourceSelection>[0] &
+  Parameters<typeof buildMaterialSourceParams>[0] & Parameters<typeof buildLegacySourceParams>[0] &
+  Pick<ConverterState, "model_enable" | "model_only" | "model_threshold" | "model_margin">;
+
+export function buildConversionSourceParams(state: ConversionSourceState, settings: MaterialSourceSettings) {
   return state.source_version === "material"
-    ? buildMaterialSourceParams(state)
+    ? buildMaterialSourceParams(state, settings)
     : state.source_version === "native"
       ? buildNativeSourceParams(resolveConverterSourceSelection(state), state)
       : buildLegacySourceParams(state);

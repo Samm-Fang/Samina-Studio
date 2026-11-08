@@ -7014,8 +7014,9 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         ];
         const shouldReplayGlobalReplacements = previewReplacementRegions.length > 0;
         const colorMode = normalizePublicColorMode(state.color_mode);
+        const previewSettings = useSettingsStore.getState();
         const sourceParams =
-          buildConversionSourceParams(state);
+          buildConversionSourceParams(state, previewSettings);
         if (!sourceParams) {
           _previewClientLog(
             "preview: invalid source",
@@ -7030,7 +7031,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           });
           return;
         }
-        const previewParams = buildPreviewParams(state, useSettingsStore.getState(), sourceParams, previewReplacementRegions);
+        const previewParams = buildPreviewParams(state, previewSettings, sourceParams, previewReplacementRegions);
         _logPreviewTimer("request sent");
         _previewClientLog("preview: request sent", {
           source_kind: sourceParams.source_kind,
