@@ -10,10 +10,12 @@
 
 import React from 'react';
 import BasicSettings from '../sections/BasicSettings';
+import ProjectObjectsPanel from '../../project/ProjectObjectsPanel';
 
 export default React.memo(function BasicSettingsWidgetContent() {
   return (
     <div className="p-3">
+      <ProjectObjectsPanel />
       <BasicSettings />
     </div>
   );

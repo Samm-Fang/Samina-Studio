@@ -7,6 +7,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import BasicSettings from "../components/sections/BasicSettings";
 import BedSizeSelector from "../components/sections/BedSizeSelector";
 import { useConverterStore } from "../stores/converter";
+import { importProjectImages } from "../project/workspace";
+vi.mock("../project/workspace", () => ({ importProjectImages: vi.fn(async () => true) }));
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
 import * as converterApi from "../api/converter";
 import * as lutApi from "../api/lut";
@@ -811,13 +813,13 @@ describe("BasicSettings", () => {
     fireEvent.change(input!, { target: { files: [newFile] } });
 
     await waitFor(() => {
-      const state = useConverterStore.getState();
-      expect(state.imageFile).toBeNull();
-      expect(state.batchMode).toBe(true);
-      expect(state.batchFiles).toEqual([existingFile, newFile]);
+      expect(importProjectImages).toHaveBeenCalledWith([newFile]);
     });
-    expect(screen.getByText("existing.jpg")).toBeInTheDocument();
-    expect(screen.getByText("new.jpg")).toBeInTheDocument();
+    // The uploader delegates preservation/activation to the project service.
+    // It no longer destroys the old editor to enter batch mode itself.
+    expect(useConverterStore.getState().imageFile).toBe(existingFile);
+    expect(useConverterStore.getState().batchMode).toBe(false);
+    expect(useConverterStore.getState().previewImageUrl).toBe("/api/files/preview.png");
   });
 
   it("localizes large-format fallback warnings and shows the reason", () => {

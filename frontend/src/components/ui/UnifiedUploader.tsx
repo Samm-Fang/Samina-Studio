@@ -17,6 +17,7 @@ interface UnifiedUploaderProps {
   onFilesSelect: (files: File[]) => void;
   /** 替换当前单图 */
   onFileReplace?: (file: File) => void;
+  replaceLabel?: string;
   /** 删除批量文件 */
   onBatchFileRemove: (index: number) => void;
   /** 接受的文件格式 */
@@ -31,6 +32,7 @@ export default function UnifiedUploader({
   isBatchMode,
   onFilesSelect,
   onFileReplace,
+  replaceLabel,
   onBatchFileRemove,
   accept,
   onShareCardDetected,
@@ -247,7 +249,7 @@ export default function UnifiedUploader({
           data-unified-uploader-drop-zone="true"
           role="button"
           tabIndex={0}
-          aria-label={t("upload_replace_current")}
+          aria-label={replaceLabel ?? t("upload_replace_current")}
           onClick={handleClick}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") handleClick();
@@ -277,7 +279,7 @@ export default function UnifiedUploader({
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <Button
-            label={t("upload_replace_current")}
+            label={replaceLabel ?? t("upload_replace_current")}
             variant="secondary"
             size="sm"
             leadingIcon={<ArrowPathIcon className="size-4" />}

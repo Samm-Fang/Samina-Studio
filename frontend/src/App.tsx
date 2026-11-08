@@ -34,6 +34,7 @@ import { LanguageToggle } from "./components/LanguageToggle";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { TutorialHost } from "./components/tutorial/TutorialHost";
 import { WidgetWorkspace } from "./components/widget/WidgetWorkspace";
+import StudioWorkspacePage from "./studio/StudioWorkspacePage";
 import { useWidgetStore, WIDGET_REGISTRY, TAB_WIDGET_MAP, CONVERTER_SUB_TAB_WIDGET_MAP } from "./stores/widgetStore";
 import TabNavBar, { hasSubTabs } from "./components/widget/TabNavBar";
 import SubTabBar from "./components/widget/SubTabBar";
@@ -335,6 +336,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
   const activeTab = useWidgetStore((s) => s.activeTab);
   const activeConverterSubTab = useWidgetStore((s) => s.activeConverterSubTab);
   const setActiveTab = useWidgetStore((s) => s.setActiveTab);
+  const ConverterWorkspace = activeConverterSubTab === "advanced" ? WidgetWorkspace : StudioWorkspacePage;
   const converterEntrySequence = useRef(0);
   const [deferredConverterEntry, setDeferredConverterEntry] = useState<number | null>(null);
 
@@ -482,7 +484,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           ref={headerToolsRef}
           className="desktop-titlebar-controls col-start-3 row-start-1 flex w-max items-center gap-2 justify-self-end"
         >
-          <WidgetToggles />
+          {(activeTab !== "converter" || activeConverterSubTab === "advanced") && <WidgetToggles />}
           <HeaderMenu
             backendStatus={connected === null ? "checking" : connected ? "ok" : "fail"}
             reproTicketId={reproMode.enabled ? reproMode.ticketId : null}
@@ -538,7 +540,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
         {/* Converter: WidgetWorkspace + Scene3D */}
         {activeTab === 'converter' && (
           <div className="h-full min-h-0">
-            <WidgetWorkspace>
+            <ConverterWorkspace>
               <SceneErrorBoundary
                 fallback={
                   <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
@@ -550,7 +552,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
                   <Scene3D deferInitialization={deferredConverterEntry !== null} suspended={infoOpen} />
                 </Suspense>
               </SceneErrorBoundary>
-            </WidgetWorkspace>
+            </ConverterWorkspace>
           </div>
         )}
 

@@ -6,6 +6,7 @@ or unsupported.
 
 | Topic | Read first | Covers |
 | --- | --- | --- |
+| Samina project refactor | [`docs/samina-refactor-progress.md`](docs/samina-refactor-progress.md) | current baseline, requirement mapping, executable detail fixture, migration boundaries and unverified acceptance items |
 | Converter edits, commit receipts, preview and generation | [`docs/context/editor/CONTEXT.md`](docs/context/editor/CONTEXT.md) | operation ordering, unknown receipts, publication/rollback, recipe masks, generation snapshots and download lifetime |
 | Native SVG coordinate handoff and print geometry | [`docs/context/vector-geometry/CONTEXT.md`](docs/context/vector-geometry/CONTEXT.md) | exact working coordinates, print-grid partition, caches/spawn, structural geometry and native tiling |
 | Model-surface selection, preview and generation | [`docs/context/model-surface/CONTEXT.md`](docs/context/model-surface/CONTEXT.md) | local U/V coordinates, model pose ownership, selection/restoration camera transitions, native pocket cutting and regression coverage |

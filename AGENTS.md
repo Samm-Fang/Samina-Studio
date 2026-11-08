@@ -11,6 +11,8 @@ Lumina Studio is a Python + React/TypeScript multi-material FDM color workflow b
 
 ## Working on Changes
 
+- Samina project refactor requirements and acceptance IDs live in `plan.md`; current execution evidence lives in `docs/samina-refactor-progress.md`. Preserve the editor receipt and SVG coordinate contracts during migration. A passing geometry baseline does not establish slicer correctness or completion of the multi-object workflow.
+
 - Follow the current user's language and requested format. Comments, documentation, commit bodies, and PR descriptions do not require bilingual text.
 - Ordinary work does not require spreadsheet registration, a PRD, an issue, fixed triage labels, or a separate review round. Use `.scratch/` for useful local notes and GitHub Issues when requested.
 - Historical plans and reports describe past work; their team procedures, maintainer names, and old workspace paths are not requirements for a new task. Read relevant background through [CONTEXT-MAP.md](CONTEXT-MAP.md).

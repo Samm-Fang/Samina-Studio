@@ -1,0 +1,213 @@
+# Samina 重构实施记录
+
+## 2026-11-07：P00 基线与回归样例
+
+本次获得开始落实 plan.md 的授权。先建立独立分支和可重复基线，再迁移项目状态。
+本记录不替代 plan.md 的产品要求，也不将准备工作计作 P01–P13 功能交付。
+
+### 代码与环境
+
+- 起始 HEAD：`f7e21eb1c7a13e8fd27387692c8fa2f48b069ce2`，包含已完成的耗材匹配优化；不退回计划最初的 `1308c06`。
+- 分支：`Samm-Fang/feat/project-refactor-foundation`。开始时工作区干净。
+- 当前目录是 Git worktree，Git 元数据指向 `D:/CodePrograms/Samina/.git/worktrees/material-color-optimization`。
+- Python 实测为 3.12.13，使用已有 `.venv`；前端依赖已存在，没有安装或升级依赖。
+- packageManager 固定 pnpm 10.33.2；系统 `pnpm --version` 返回 11.25.0。安装依赖前应使用锁定版本，本次没有重写锁文件。
+- 前端锁文件 SHA-256：`C2F62A20892A5757F027B8C4B7D967422ABBE524CDF8CF9C6FBB2EF0DAC91D1D`。
+- Electron 锁文件 SHA-256：`1C8DEBDBB0C13226FBC8389323B9B7FB9A9A0261221189D8170AEFE48C29A31B`。
+- 启动以 `docs/runtime-support.md`、`docs/desktop-electron.md` 为准；本次未启动桌面应用。
+
+### 已核实的迁移边界
+
+| 要求 / 验收 | 当前事实与入口 | 后续工作 |
+| --- | --- | --- |
+| R02/R03/R04，A01/A02 | `converter/store.ts::handleFilesSelect` 加入第二张图时清空 imageFile、sessionId、预览和图层，进入 batchMode；已有 `converter-batch-store.test.ts` 检查共享批量参数 | P01 需要独立对象身份及旧单对象编辑适配，不能仅改列表 |
+| R11/R12，A03/A05/A13 | `docs/context/editor/CONTEXT.md`、`tests/test_editor_project_unit.py`、`converter-store-editor-project.test.ts`：v5 的 asset.editor 已保存可编辑矩阵、历史及应用蒙版 | 复用现有编辑快照；operation_id、内容和选区版本仍由原会话协议管理 |
+| R08，A09/A10 | 新增 `tests/test_svg_refactor_baseline.py` 直接调用真实原生 SVG 解析和打印分区 | 继续补网格、最终 3MF、切片与用户实际坏例；不以解析成功代替全链路 |
+| R05/R09，A06/A12/A18 | `tests/test_converter_vector_export_unit.py` 覆盖尺寸、材料槽、底板与导出调用；`docs/3mf-metadata-export.md` 为写包边界入口 | P04/P10 接入统一 Z 计划和实际切片验证 |
+| R07，A08 | plan.md 第 25 章和 `docs/material-matching-optimization-results.json` 已有颜色对比证据 | 保留原证据；两种产品匹配模式尚未实现，不重复声称该优化覆盖 P06 |
+
+### 新样例与来源
+
+`tests/fixtures/svg_regression/case_001_detail_contract.svg` 为本次原创合成几何，随仓库 AGPL-3.0-only 许可，无外部素材。
+40×40 源视口包含：有真实孔洞的红色环、宽 0.02 源单位的绿条、0.1×0.1 蓝色小块，以及共边的黄/青方块。
+测试目标宽度为 20、40、100 mm；分别检查原生工作域和 0.0001 mm 打印网格中的几何面积、颜色归属、孔洞空白及共享边界。
+用解析矩形作独立期望，未用被测函数生成期望值，也未模拟 native 返回。
+
+结果：三个尺寸均未复现细节丢失。这里的细节可被几何表示，不代表喷嘴可打印。
+没有用户原始失败文件和生成参数，因此尚不能定位所报告缺陷的首次丢失阶段。
+现有 WKT 坏例保持原状；新增 SVG 不冒充用户坏例。
+
+样本清单：旧项目恢复由 `test_editor_project_unit.py` 在临时目录构建源图和快照；LUT 保留 `lut-preset/` 原文件；材料样本与历史来源沿用 plan.md 第 25 章；3MF 使用现有测试生成，不提交新的外部模型或校准档案。未完成 Lumina 版本兼容矩阵和目标切片器实测。
+
+### 验证记录
+
+```powershell
+.venv/Scripts/python.exe -m pytest tests/test_svg_refactor_baseline.py tests/test_svg_coordinate_domain_unit.py tests/test_svg_short_arc_geometry_unit.py tests/test_vector_large_format_unit.py tests/test_converter_vector_export_unit.py -q --basetemp=.scratch/pytest-refactor-baseline-01
+.venv/Scripts/python.exe -m pytest tests/test_editor_project_unit.py -q --basetemp=.scratch/pytest-refactor-editor-02
+.venv/Scripts/python.exe scripts/run_vitest.py run src/__tests__/converter-batch-store.test.ts src/__tests__/converter-store-editor-project.test.ts --reporter=json --outputFile=../.scratch/refactor-frontend-baseline.json
+```
+
+- 几何/矢量导出相关：98 passed。
+- 后端编辑项目：19 passed，1 条 Starlette/httpx 弃用警告。
+- 前端批量/编辑恢复：JSON 报告确认 27 passed、0 failed，success=true。
+- 首次几何运行因系统临时目录不可写产生 27 个 setup errors；指定独立工作区临时目录后通过。
+- 受限环境中的前端测试退出 1 且无测试报告；正常子进程权限下重跑并核对 JSON 后通过。
+- 首轮 smoke 和编辑项目测试长时间没有完成，已中止，不能计为通过；编辑项目重跑结果如上。
+- 正常子进程权限下，以 `PYTHONUTF8=1` 和 `PYTEST_ADDOPTS=--basetemp=.scratch/pytest-refactor-smoke-02` 重跑 `scripts/run_smoke_tests.py`：后端 176 passed；脚本最终退出 1，原因是系统 pnpm 11 在 lint 前试图安装依赖，并因非交互目录替换检查中止。没有批准清理依赖目录，也没有修改锁文件。
+- 对 smoke 脚本的同一组前端测试补充 `--reporter=json --outputFile=../.scratch/refactor-smoke-frontend.json`：190 passed、0 failed，success=true。
+- 在 frontend 中直接运行已有 `node node_modules/eslint/bin/eslint.js .`：退出 0，0 errors、68 warnings，来自未修改的前端代码。分项检查通过不等于原 smoke 脚本退出成功。
+- `git diff --check` 退出 0。本轮没有提交、推送、发布；改动保留在独立分支工作区。
+
+### 当前交付边界与下一步
+
+P00 新增的是实际可执行的基线，不改变产品 UI、API 或项目 schema。用户坏例、桌面人工流程及完整资产兼容清单仍未齐全。后续实施见下节。
+
+## P01 / P02 基础：项目文档、对象命令和可携带资产
+
+对应 R02/R03/R04/R12，A01/A02/A03/A05 的状态层；尚未达到完整用户流程验收。
+
+### 已落地
+
+- `frontend/src/project/types.ts`：项目、单盘、源资产、工作图、局部颜色约束、工具草稿、编辑快照引用和临时任务身份。原图颜色/目标色/配方引用不会合并成同一个字段。
+- `document.ts`：原子导入、编辑、复制、移出盘、删除、单盘更新；独立稳定 ID，复制仅共享不可变资产引用。变换采用盘左下原点、对象中心锚点/旋转中心；复制偏移 5 mm，放不下进入待排。90° 旋转边界消除三角函数的浮点尾差。
+- `store.ts`：Zustand vanilla 项目 store；不可变文档、项目历史、无变化不记历史、100 步/32 MiB 历史预算、对象级派生状态。任务核对 projectId/objectId/generation/taskId；删除、撤销、重开和新任务使旧结果失效。切换选择不影响任务归属，不同对象编辑不互相取消任务。失败保留旧派生物作对照但标记 failed。
+- `importFiles.ts`：按 SHA-256 保存不可变 File 字节，解析完成后一次提交多对象；同名文件可共存，同内容仅去重资产。SVG 保留原文及非零 viewBox 原点。导入期间重开同一项目 ID 也拒绝旧导入结果。
+- `archive.ts`：初版 `samina-project-archive` v1 JSON 包，嵌入原图/工作图/持久蒙版/编辑快照资产并检查 SHA-256、尺寸和缺失引用。先完整校验候选再交给调用方替换 live project，不携带临时 session、预览或任务。未知版本拒绝，保留对象字段和包内额外资产。
+
+### 验证
+
+新增 `frontend/src/__tests__/project-document.test.ts` 的 20 项行为测试：副本编辑隔离、待排/删除/恢复、原子失败与 no-op 历史、工作图与蒙版版本绑定、保存期间后续编辑、异步旧响应、真实文件字节往返及损坏包拒绝。
+
+最终命令：
+
+```powershell
+.venv/Scripts/python.exe scripts/run_vitest.py run src/__tests__/project-document.test.ts src/__tests__/converter-store-editor-project.test.ts --reporter=json --outputFile=../.scratch/project-document-tests.json
+# 以下在 frontend/ 下执行
+node node_modules/typescript/bin/tsc -b --pretty false
+node node_modules/eslint/bin/eslint.js src/project src/__tests__/project-document.test.ts
+```
+
+JSON 报告确认 37 passed、0 failed（新增 20 项与既有编辑快照 17 项），TypeScript 和专项 lint 均退出 0。首次新增测试发现 90° 旋转贴边误判，修复后复跑通过。`git diff --check` 无错误。
+
+### 仍需落实，不应误报为已交付
+
+新模块已有导入/保存服务和行为测试调用，但尚未接入 App 或替换旧 converter 的实际用户入口；当前产品多图导入仍为旧批处理。没有改后端协议，没有改变既有编辑回执。
+
+下一步：通过 `prepareRecipeExport` 捕获已确认 editor checkpoint，拆分 converter recipe 的全盘/对象参数归属，接通对象切换适配及实际导入入口。切换失败必须保留原活动对象，unknown 回执阻止切换，不能仅复制 converter 全量临时状态或清空编辑。
+
+存档目前只有文档与资产；项目历史、自动恢复、原子磁盘写入、旧 Lumina 迁移、全量参数适配尚未交付。编辑快照在新增存档测试中按不透明字节验证，真实快照内容校验仍依赖原有后端（本轮既有 17 项前端测试通过，P00 已运行 19 项后端项目测试）。初版 schema 不能视为稳定发布格式。
+
+单盘边界以整数微米验证合法序列；未配置的空序列不能用于未来导出。尚未接通材料合法性、实际 Z 规划、几何导出或切片器，因此 P04/P10 未完成。
+
+工作区延续同一主题分支，保留 P00 与本节改动；未提交、未推送。下一阶段无需用户确认即可继续，首次真实工作台流程可用后再通知用户体验验收。
+
+## 2026-11-08：P01 / P02 用户入口、对象切换与恢复基础
+
+本节更新上一节的阶段状态，保留早期记录作为实施历史。上文“尚未接入 App”“多图导入仍为旧批处理”“存档没有项目历史或自动恢复”描述的是接线前状态，已不代表当前代码。对应 R02/R03/R04/R12、A01/A02/A03/A05/A13 的部分行为；P01/P02/P12 整阶段仍未验收完成。
+
+### 当前实际入口与行为
+
+- `frontend/src/components/widget/BasicSettingsWidgetContent.tsx` 已挂载 `project/ProjectObjectsPanel.tsx`，与 `BasicSettings` 一起提供项目对象列表、切换、复制、待排/上盘、删除、项目撤销/重做、保存、打开与本地恢复入口。这是旧界面上的过渡控件，不能作为 P03 最终桌面布局交付。
+- `BasicSettings.tsx` 的图片选择入口和 `hooks/useConverterDropRouting.tsx` 的图片拖入已调用 `project/workspace.ts::importProjectImages`。多张图片成为独立项目对象；追加导入保留已有对象，不再经旧批处理入口共享对象尺寸。模型拖入仍走原模型贴图流程。
+- `converterSettings.ts` 将已有 recipe 参数拆分为单盘共享参数和对象参数，再投影到原转换服务；对象尺寸、描边、工作图、编辑快照和对象参数各自保存。`converterPort.ts` 复用 `prepareRecipeExport` 的已确认编辑检查点与现有 recipe 恢复逻辑，没有复制临时 session 身份。
+- 本轮补齐 `converterPort.ts` 的设置恢复：`prepare` 根据项目 `build_plate_id`、设备 profile 和 registry 预检机器/打印板关系，加载前拒绝缺失或不匹配项；`load` 恢复打印机、切片器、喷嘴、设备 profile、打印板、自定义模板、SVG 像素密度、材料色差容差及底层修改器/擦料塔自动摆放两个开关。可能触发后端同步的模板设置放在其他设置之后，避免提前同步半份导入值。
+- `editorBridge.ts` 在切换前捕获当前对象，在异步资产处理后核对编辑及项目版本；先准备目标和回滚内容，加载成功后才变更活动对象。回执屏障拒绝、准备失败或加载失败时保留原编辑与选择；切换串行执行，旧项目响应不能写入新项目。
+- `workspace.ts` 串联导入、对象命令、切换、保存、打开和恢复。删除最后一个对象后可通过项目撤销恢复；保存前 flush 当前编辑，打开损坏包或取消替换不会丢掉当前编辑。
+- `importFiles.ts::readImageDimensions` 补回 RAW/HEIC/HEIF 的后端解码尺寸路径，复用现有 `RAW_EXTENSIONS_CONVERTER` 和 `uploadImagePreview`；仅取有限且为正的宽高，source/working 仍保存原始 File 字节，不以预览 PNG 替换素材。普通浏览器解码增加 30 秒超时，并在成功、失败、超时和同步抛错后释放 Blob URL；SVG 原文和非零 viewBox 契约不变。
+
+### 保存与本地恢复
+
+- `archive.ts` 的 v1 包现在同时保存当前文档、`past/future` 项目历史及这些历史引用的资产。删除对象的原图/工作图/编辑快照仍可被保存并在重开后撤销恢复。旧 v1 包缺少 `history` 时按空历史读取；这不代表已完成 Lumina 格式迁移。
+- 打开时在独立候选中校验当前与历史文档、所属项目、历史预算、资产引用、字节长度与 SHA-256，完成后再替换当前项目。临时预览、session 和异步任务不作为持久资产。
+- `store.ts` 的有界历史字节统计计入 JSON 数组括号与逗号，与存档历史校验采用的实际序列化字节预算保持一致。
+- `recovery.ts` 使用独立 IndexedDB `samina-project-recovery`，在同一事务内轮换 `latest` 与 `previous` 完整检查点；事务失败不会覆盖两个成功检查点。显式保存文件与 IndexedDB 恢复是不同机制，目前不能据此声称已实现原子磁盘写入。
+- 启动恢复先验证最新检查点，损坏时尝试上一份有效检查点；损坏记录保留，恢复失败或取消不清除候选。恢复候选待用户处理时暂停覆盖，只有显式放弃恢复才清空记录。恢复包同样包含历史及其资产。
+
+### 本轮验证证据
+
+以下为本轮实际执行的结果；文档更新读取下列 JSON 并核对测试文件及统计，前两项沿用前一轮回归 agent 的运行证据，没有把文档核对记为重新运行测试。
+
+- `.scratch/project-ui-tests-agent.json`：`success=true`，117 passed、0 failed，七个文件为 `project-document.test.ts`、`project-editor-bridge.test.ts`、`project-workspace.test.ts`、`project-recovery.test.ts`、`converter-drop-routing.test.tsx`、`UnifiedUploader.test.tsx`、`BasicSettings.test.tsx`。
+- `.scratch/project-recovery-checks-agent.json`：`success=true`，10 passed、0 failed，覆盖 `project-recovery.test.ts` 和 `project-workspace.test.ts`。这是上面专项覆盖的复核，不与 117 项相加计算独立覆盖数。
+- 同轮 TypeScript 构建检查和相关文件 ESLint 均退出 0。未将这些专项检查等同于全量 smoke、完整回归或产品验收。
+- 本轮设置恢复专项 `.scratch/settings-restore-regression.json`：`success=true`，`project-workspace.test.ts` 11 passed、0 failed，包括真实 workspace 的项目 A → 项目 B → 重开 A 设置往返与 registry 三种失败。主 agent 在 UI 接线前运行 TypeScript 检查及 `converterPort.ts`/`store.ts` ESLint，均退出 0；不将该时点的检查外推为后续 UI 检查结果。
+- RAW/HEIC 与浏览器尺寸专项实际执行 `.venv/Scripts/python.exe scripts/run_vitest.py run src/__tests__/project-import-dimensions.test.ts src/__tests__/project-document.test.ts --reporter=json --outputFile=../.scratch/project-import-dimensions-agent.json`：正常子进程权限下退出 0，JSON 为 `success=true`、43 passed、0 failed（新尺寸测试 23 项，既有项目文档 20 项）。首轮因受限临时目录文件替换 `EPERM` 未进入测试，不能计为通过；放开子进程权限后重跑并核对报告得到上述结果。尺寸测试覆盖后端返回宽高的校验、解码错误、原始 RAW 字节保留、浏览器超时/清理及 SVG viewBox；后端接口在该前端测试中被模拟，未据此声称可选 RAW/HEIC 解码器已做实文件端到端验收。
+- 尺寸修复最后一轮 `node node_modules/typescript/bin/tsc -b --pretty false` 与针对 `importFiles.ts`、`project-import-dimensions.test.ts` 的 ESLint 均退出 0；这两项在 `frontend/` 执行。各报告包含重叠测试，不相加作为独立覆盖总数。
+- 本轮核心汇总复跑 `.venv/Scripts/python.exe scripts/run_vitest.py run src/__tests__/project-document.test.ts src/__tests__/project-editor-bridge.test.ts src/__tests__/project-workspace.test.ts src/__tests__/project-recovery.test.ts src/__tests__/project-import-dimensions.test.ts --reporter=json --outputFile=../.scratch/project-core-current.json`，退出 0。已核对 JSON：`success=true`、65 passed、0 failed；五文件分别为项目文档 20、编辑桥 8、workspace 11、恢复 3、尺寸导入 23 项。此次覆盖当前设置恢复、历史预算统计及 RAW/HEIC 尺寸修复；UI 布局验证另行记录，未重复运行前轮旧 UI 专项。
+- 浏览器人工链路：导入 SVG → 复制对象 → 副本宽度改为 90 mm → 切回原对象仍为 60 mm → 再切副本仍为 90 mm → 移至待排 → 删除 → 项目撤销恢复，宽度仍为 90 mm；该轮未观察到 console errors。截图：`.scratch/object-ui-validation.png`。本次文档更新核实了截图文件存在，未重新执行此人工链路。
+
+### 原型、限制与下一步
+
+Samm 已认可的前端参考文件为 `C:/Users/Samm Fang/.codex/visualizations/2026/11/05/01a1ac28-ea27-7942-891e-61a4883e59fd/samina-studio-overview.html`。P03 已开始参照该文件接入外壳，继续逐项核查导航、三栏、独立图像编辑、堆叠/预览分离、内部滚动、深浅主题和底纹；2026-11-08 的创意中心下拉进入功能定制页、模型贴图独立板块要求继续优先，原型旧左下创作工具区已废止。外壳进展见下节。
+
+当前仍由旧转换服务生成活动单对象，尚无多对象统一 Z 计划、整盘布局生成或单盘 3MF 导出；没有进行目标切片器或实体打印验收。P03 外壳最终布局验收、独立图像编辑完整能力、模型贴图项目持久化、Lumina 兼容矩阵、全量资产/历史预算和真实中断/磁盘失败恢复仍需后续阶段落实。当前 100 步/32 MiB 为项目文档历史预算，不能当作计划中 256 MiB 历史资产预算已经交付。初版 schema 仍不是稳定发布承诺。
+
+工作区延续 `Samm-Fang/feat/project-refactor-foundation`，已有改动与未跟踪文件保留；本次文档更新没有提交、推送或发布。
+
+## 2026-11-08：P03 三栏外壳接入，浏览器核查进行中
+
+### 已接入的界面与复用边界
+
+- 新增 `frontend/src/studio/StudioWorkspacePage.tsx`、`ProjectToolbar.tsx`、`ProjectObjectList.tsx`、`ObjectInspector.tsx` 和 `studio.css`。`App.tsx` 的转换 core/color 入口使用新外壳，advanced 入口继续使用旧 `WidgetWorkspace` 作为兼容路径。新外壳提供项目工具栏、左侧对象/待排列表、中部现有预览、右侧属性检查与底部状态栏。
+- `BasicSettings` 仍只挂载一个实例，通过 slots/portal 将导入、材料来源和对象参数放到对应栏位，复用其既有初始化、参数控件和业务逻辑。`ActionBar` 的生成输出通过 portal 放在右栏固定底部，保存调用真实项目服务；没有添加另一套转换状态。
+- 右侧目前为对象、描边、高级、预览四个页签，复用已有设置与预览能力；完整五页签以及独立堆叠语义尚未实现。三栏 CSS 已设置受限高度、区域内滚动与深浅配色，但浏览器中的尺寸、溢出与主题表现还在核查。
+- `frontend/public/samina-workspace-watermark.webp` 从已认可原型的 `sm-watermark` 内嵌 WebP 原样提取，作为画布装饰加载，不参与作品或生成输入。文档更新时实际比对两侧 SHA-256，一致为 `38BC69E6FA0161501D714CF65C4B1B325C09C903C2874E02D8628C4B2D0FF683`。
+
+### 已有静态与回归证据
+
+- `.scratch/studio-shell-existing-tests.json` 已读取核对：`success=true`、67 passed、0 failed；`BasicSettings.test.tsx` 55 项、`converter-drop-routing.test.tsx` 11 项、`action-bar-preview-output.test.tsx` 1 项。这覆盖既有控件与路由行为，不代替新外壳浏览器布局核查。
+- UI 实施 agent 报告已执行 TypeScript 检查与定向 ESLint，均退出 0。本次文档更新未将该报告记为自行重跑；浏览器结果待实际核对后追加，当前没有最终视觉验收结论。
+
+### 明确保留的未完成项
+
+多对象 Layout、自动排版、统一全盘生成/整盘导出、完整五页签，以及独立图像编辑页、创意中心下拉对应的功能定制页、独立模型贴图页仍未完成。当前主导航和路由不能视为 P03 全范围交付；P04/P05/P09/P10/P11/P12 的功能门槛也不因外壳接入而满足。
+
+核心层还需补两处兼容边界：空对象项目打开时目前只清理编辑器，尚未恢复该盘设置；非空项目若携带 `build_plate_id`，当前要求 registry 可解析其设备 profile、机器和打印板后才能打开。未来未解析预设的可编辑状态及导出诊断应依 P12 统一处理，不能把当前拒绝打开机制记作完整预设兼容能力。
+
+
+### 2026-11-08：空项目参数恢复补齐
+
+- 将配方的参数映射与图片资产解码分开；旧 `restoreConverterRecipe` 仍要求真实主资产，新增无资产参数恢复入口供空项目使用，不制造占位图片。
+- 打开空项目时先验证设备依赖，再恢复全盘设备、材料来源、底板参数并清空编辑器。异步准备期间检查当前编辑器及设置是否变化；失败不发布目标项目。
+- 新增真实工作区回归：空项目保存 A → 当前设置 B → 打开 A → 首次导入 SVG，验证参数不被 B 覆盖。此前记录的“空对象项目不恢复设置”缺口已修复；缺少设备 registry 仍会拒绝打开，未解析预设的诊断策略继续由后续持久化工作统一。
+- 实际验证：`.scratch/empty-project-restoration.json` 12/12；扩大至旧配方导入、编辑资产、高度图、往返属性测试、项目切换共八文件，`.scratch/project-parameter-restore-regression.json` 122/122，`success=true`。TypeScript、相关 ESLint、`git diff --check` 均退出 0。
+- 浏览器证据边界：Sol 已观察 1032×650 三栏无页面溢出、左右独立滚动、原对象 72 mm / 副本 48 mm 切换保持独立，前端 console 无 error。小窗口按钮修正及“高级设置”标签修正已落盘并通过静态检查，但浏览器 agent 随后触及额度限制，尚未完成修正后复查、删除撤销与刷新恢复全链路；不能据此标记最终视觉验收。
+- 后续新建 GPT-6.1 Sol 子 agent 使用 high 推理强度（按 Samm 最新要求），不再使用 ultra。主 agent 继续负责架构与核心代码。
+
+## 2026-11-08：P04 Layout 核心与真实 workspace 专项验证
+
+对应 R02/R04、A01/A02/A03 的对象变换及排版子范围；本节仅记录核心状态层与真实转换器适配器的验证，不代表 P04 或整个重构验收完成。
+
+### 当前核心行为
+
+- `project/layout.ts::transformCommand(object, patch)` 使用对象内部完整精度的宽高比解析尺寸编辑；锁定时单边改动同步另一边，拒绝同时提交不同比例的宽高，解除锁定后可独立修改。`workspace.transformObject(id, patch, expected?)` 先 flush 已确认编辑，再核对可选的原变换，拒绝陈旧手势覆盖新尺寸或新布局。活动对象尺寸变更经真实 `loadDocument` 同步转换器，后续 flush 与切换不会回写旧宽高；位置和旋转只修改项目文档。
+- `document.ts::objectBounds` 与 `fitsPlate` 共用旋转及描边包围盒；整圈角度归一化，避免正交旋转贴边的浮点尾差。`layout.ts::inspectLayout` 返回盘外对象 ID 与相交包围盒 ID 对，忽略待排对象，边缘恰好接触不计相交。这是保守边界警示，不能宣称已计算真实轮廓交集。
+- `layout.ts::arrangeCommand(document, gapMm)` 保守排列盘上对象的旋转描边包围盒，保留原尺寸和旋转，待排对象不参与；`workspace.arrange({ gapMm })` 将成功结果提交为一个项目历史步骤。无效间距或放不下时返回错误并保留原布局，不发布已尝试的部分摆放。
+- `workspace.deselect()` 先保存当前确认编辑，再清空活动编辑器及选择，项目对象仍保留；重新激活可恢复原始 SVG 字节和精确尺寸，无变化不增加历史。
+
+### 实际执行与结果
+
+新增 `project-layout.test.ts` 25 项，以及 `project-workspace.test.ts` 中 8 项真实 workspace 回归；后者复用生产转换器 adapter，不以模拟 workspace 方法代替尺寸加载、flush、undo/redo 或选择恢复。测试仍在 Vitest 环境运行，不能代替桌面手势和视觉核查。
+
+```powershell
+.venv/Scripts/python.exe scripts/run_vitest.py run src/__tests__/project-layout.test.ts src/__tests__/project-workspace.test.ts src/__tests__/project-document.test.ts src/__tests__/project-editor-bridge.test.ts src/__tests__/project-import-dimensions.test.ts src/__tests__/project-recovery.test.ts --reporter=json --outputFile=../.scratch/layout-core-tests.json
+# 以下在 frontend/ 下执行
+node node_modules/typescript/bin/tsc -b --pretty false
+node node_modules/eslint/bin/eslint.js src/__tests__/project-layout.test.ts src/__tests__/project-workspace.test.ts src/project/layout.ts src/project/workspace.ts src/project/document.ts
+```
+
+- 包装器退出 0，独立 JSON 已实际读取：`success=true`、99 passed、0 failed；六文件分别为项目文档 20、编辑桥 8、尺寸导入 23、Layout 25、恢复 3、workspace 20 项。这些包含既有重叠测试，不与前节统计相加。
+- 覆盖非整数宽高比往返、解除/重新锁定、错误值原子拒绝、精确尺寸同步及再次 flush、对象独立、位置/旋转撤销重做、陈旧手势在 flush 后拒绝、旋转描边间距、待排排除、空间不足整盘原状态、单步历史、取消选择恢复、正负角及多整圈贴边、保守相交警示。
+- TypeScript 构建检查退出 0；上述五个核心/测试文件 ESLint 退出 0；测试文件 `git diff --check` 无错误。最初 `pnpm exec` 两条检查因当前 pnpm 11 的自动依赖检查触发受限 store 软链接 `EPERM` 而未进入检查；随后直接调用项目已安装工具得到上述结果，没有安装或升级依赖。
+
+### 未完成边界
+
+本轮未执行最终 Layout 浏览器手势/视觉验收，相关 UI 仍由后续独立核查补证。没有验证真实 SVG 轮廓碰撞、生成几何或切片器坐标一致性；统一材料合法性、全盘 Z 计划、整盘生成及单盘 3MF 导出尚未实现，因此不勾选 P04 整阶段。没有提交、推送或发布。
+
+
+### 2026-11-08：Layout 浏览器记录与阶段提交
+
+- 已读取 `.scratch/layout-ui-interaction.json`：`success=true`，八组检查涵盖真实 SVG 导入/复制、数值尺寸坐标旋转、比例锁与 Escape、pointermove 仅草稿及 pointerup 一条历史、旋转对象中心缩放、待排删除/撤销、显式排版保留待排、越界不改坐标、视图往返、真实保存下载及刷新恢复。报告 `errors=[]`。
+- 1032×650 下文档尺寸仍为 1032×650；左右栏分别独立 `overflow:auto`。截图和独立 Edge 操作由 GPT-6.1 Sol high 完成。后续补充位图混排、旋转柄、背景取消选择、无输入焦点检查时 agent 触及额度限制，这些补充浏览器项目仍未验收；核心测试不替代该浏览器证据。
+- 当前阶段提交前实际合并回归：11 个文件、238/238，报告 `.scratch/project-milestone-commit.json` 为 `success=true`；TypeScript、project/studio 及受影响入口 ESLint、`git diff --check` 退出 0。没有整盘 3MF/切片器/实物打印证据。
+- 按 Samm 的要求改为可验证阶段节点定期本地提交。本次分为 SVG 基线、项目核心、桌面工作台及 Layout 接入；后续模型贴图独立状态与请求快照重构继续单独提交，不把上述阶段提交等同于 plan 全部完成。

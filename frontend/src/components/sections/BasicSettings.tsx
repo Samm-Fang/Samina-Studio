@@ -1,4 +1,7 @@
 import { useRef, useEffect, useMemo, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
+import type { ReactNode } from "react";
+import { importProjectImages } from "../../project/workspace";
 import { ScissorsIcon } from "@heroicons/react/24/outline";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -280,8 +283,20 @@ function ColorModeDots({ mode }: { mode: string }) {
   );
 }
 
-export default function BasicSettings() {
+export interface BasicSettingsStudioSlots {
+  input: HTMLElement | null;
+  source: HTMLElement | null;
+  object: HTMLElement | null;
+}
+
+/** Keep one settings owner while the desktop shell places its groups in separate columns. */
+export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSettingsStudioSlots } = {}) {
   const { t } = useI18n();
+  const renderGroup = (group: keyof BasicSettingsStudioSlots, content: ReactNode) => {
+    if (!studioSlots) return content;
+    const container = studioSlots[group];
+    return container ? createPortal(content, container, group) : null;
+  };
 
   const structureModeOptions = Object.values(StructureMode).map((v) => ({
     label: t(`structure_mode.${v}`),
@@ -501,8 +516,7 @@ export default function BasicSettings() {
   }, [imageFile]);
 
   // Action 函数单独提取（函数引用稳定，不需要 shallow）
-  const handleFilesSelect = useConverterStore((s) => s.handleFilesSelect);
-  const setImageFile = useConverterStore((s) => s.setImageFile);
+  const handleFilesSelect = importProjectImages;
   const setLutName = useConverterStore((s) => s.setLutName);
   useEffect(() => {
     if (source_version === "native" || (
@@ -539,9 +553,9 @@ export default function BasicSettings() {
   const handleFileReplace = useCallback(
     (file: File) => {
       if (!isValidImageType(file.type, file.name)) return;
-      setImageFile(file);
+      importProjectImages([file]);
     },
-    [setImageFile],
+    [],
   );
 
   const sourceVersionOptions = [
@@ -1109,8 +1123,8 @@ export default function BasicSettings() {
         : null;
 
   return (
-    <div className="flex flex-col gap-4">
-      <Block label={t("basic_group_input")} tutorial="image-upload">
+    <div className={studioSlots ? "contents" : "flex flex-col gap-4"}>
+      {renderGroup("input", <Block label={t("basic_group_input")} tutorial="image-upload">
         <div hidden={!uploaderExpanded}>
           <UnifiedUploader
             singlePreview={imageThumbnailUrl ?? undefined}
@@ -1118,6 +1132,7 @@ export default function BasicSettings() {
             isBatchMode={batchMode}
             onFilesSelect={handleFilesSelect}
             onFileReplace={handleFileReplace}
+            replaceLabel={t("project_import_object")}
             onBatchFileRemove={removeBatchFile}
             accept={ACCEPT_IMAGE_FORMATS}
             onShareCardDetected={(file) => void handleShareCardDetected(file)}
@@ -1187,8 +1202,9 @@ export default function BasicSettings() {
           onClose={() => setCropModalOpen(false)}
           isLoading={isCropping || isLoading}
         />
-      </Block>
+      </Block>)}
 
+      {renderGroup("source", <>
       <ConversionPresets />
 
       <Block label={t("basic_group_color_source")} tutorial="color-source" className="gap-5">
@@ -1448,7 +1464,9 @@ export default function BasicSettings() {
 
         <QuantizeColorsControl />
       </Block>
+      </>)}
 
+      {renderGroup("object", <>
       <Block label={t("basic_block_size_and_base_plate")} className="gap-y-4">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3">
@@ -1641,6 +1659,7 @@ export default function BasicSettings() {
         />
       </Block>
 
+      </>)}
       <ImportConfirmDialog
         open={importDialogOpen}
         preview={importPreview}

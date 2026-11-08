@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { isValidImageType, useConverterStore } from "../stores/converter";
 import { useI18n } from "../i18n/context";
+import { importProjectImages } from "../project/workspace";
 
 const MODEL_SURFACE_FILE_EXTENSIONS = [".stl", ".obj"] as const;
 
@@ -67,7 +68,7 @@ function isInsideLocalFileDropZone(target: EventTarget | null): boolean {
  */
 export function useConverterDropRouting(): { dropImportIntent: ConverterDropImportIntent | null } {
   const [dropImportIntent, setDropImportIntent] = useState<ConverterDropImportIntent | null>(null);
-  const handleFilesSelect = useConverterStore((s) => s.handleFilesSelect);
+  const handleFilesSelect = importProjectImages;
   const uploadModelSurfaceFile = useConverterStore((s) => s.uploadModelSurfaceFile);
 
   const importDroppedFiles = useCallback(
@@ -80,9 +81,10 @@ export function useConverterDropRouting(): { dropImportIntent: ConverterDropImpo
       }
 
       if (imageFiles.length > 0) {
-        handleFilesSelect(imageFiles);
-      }
-      if (modelFile) {
+        void handleFilesSelect(imageFiles).then(imported => {
+          if (imported && modelFile) void uploadModelSurfaceFile(modelFile);
+        });
+      } else if (modelFile) {
         void uploadModelSurfaceFile(modelFile);
       }
       return true;

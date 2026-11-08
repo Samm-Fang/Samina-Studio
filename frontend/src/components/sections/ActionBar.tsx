@@ -1,4 +1,5 @@
 import { useMemo, useState, useRef, useEffect } from "react"
+import { createPortal } from "react-dom"
 import { buildLayerImagesSourceKey, CONVERTER_ERROR_KEYS, resolveConverterSourceSelection, useConverterStore } from "../../stores/converter"
 import Button from "../ui/Button"
 import Checkbox from "../ui/Checkbox"
@@ -70,7 +71,7 @@ function resolveRecipeExportError(error: unknown, t: (key: string) => string): s
   return t("recipe_export_error_unknown")
 }
 
-export default function ActionBar() {
+export default function ActionBar({ outputContainer }: { outputContainer?: HTMLElement | null } = {}) {
   const { t } = useI18n()
   const workspace = useWorkspaceMode()
   const [zoomedLayerIdx, setZoomedLayerIdx] = useState<number | null>(null)
@@ -450,7 +451,8 @@ export default function ActionBar() {
           </StatusBanner>
         )}
 
-      <div data-tutorial="print-output">
+      {(() => {
+        const output = <div data-tutorial="print-output">
         <SlicerSelector
           threemfDiskPath={threemfDiskPath}
           downloadUrl={downloadUrl}
@@ -468,6 +470,8 @@ export default function ActionBar() {
           }}
         />
       </div>
+        return outputContainer ? createPortal(output, outputContainer) : output
+      })()}
     </div>
   )
 }

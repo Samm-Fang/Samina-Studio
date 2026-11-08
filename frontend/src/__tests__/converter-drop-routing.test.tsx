@@ -19,6 +19,8 @@ import {
   useConverterDropRouting,
 } from "../hooks/useConverterDropRouting";
 import { useConverterStore } from "../stores/converter";
+import { importProjectImages } from "../project/workspace";
+vi.mock("../project/workspace", () => ({ importProjectImages: vi.fn(async () => true) }));
 import { DEFAULT_LAYOUT, useWidgetStore } from "../stores/widgetStore";
 import * as converterApi from "../api/converter";
 import {
@@ -155,7 +157,7 @@ describe("useConverterDropRouting", () => {
     });
 
     await waitFor(() => {
-      expect(useConverterStore.getState().imageFile).toBe(file);
+      expect(importProjectImages).toHaveBeenCalledWith([file]);
     });
     expect(converterApi.uploadModelSurface).not.toHaveBeenCalled();
     expect(useConverterStore.getState().modelSurfaceFile).toBeNull();
@@ -178,7 +180,7 @@ describe("useConverterDropRouting", () => {
 
     await waitFor(() => {
       expect(converterApi.uploadModelSurface).toHaveBeenCalledWith(modelFile);
-      expect(useConverterStore.getState().imageFile).toBe(imageFile);
+      expect(importProjectImages).toHaveBeenCalledWith([imageFile]);
     });
     expect(useConverterStore.getState().modelSurfaceEnabled).toBe(true);
     expect(useConverterStore.getState().modelSurfaceFile).toBe(modelFile);
