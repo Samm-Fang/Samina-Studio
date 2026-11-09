@@ -1,6 +1,11 @@
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { selectModelSurface, uploadModelSurface } from "../api/converter";
+import type { convertPreview, convertGenerate, selectModelSurface, uploadModelSurface } from "../api/converter";
+import type { closeSession } from "../api/session";
+import type { GenerateResponse, PreviewResponse } from "../api/types";
+import { StructureMode } from "../api/types";
+import { exportConverterRecipe } from "../recipe/exportRecipe";
+import { useSettingsStore } from "../stores/settingsStore";
 import type { ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
 import { createModelTextureDocument } from "../modelTexture/document";
 import { createModelTextureWorkspace } from "../modelTexture/workspace";
@@ -49,6 +54,10 @@ function selected(id = "selection-current", faceIndices = [2, 3]): ModelSurfaceS
       outer: [[0, 0], [20, 0], [20, 30], [0, 30]], holes: [], bounds_min: [0, 0], bounds_max: [20, 30],
       bounds_width_mm: 20, bounds_height_mm: 30, area_mm2: 600, hole_count: 0, face_indices: faceIndices }, warnings: [] };
 }
+function previewed(id = "model-preview"): PreviewResponse {
+  return { session_id: id, status: "ok", message: "", preview_url: "/preview.png", preview_glb_url: null,
+    palette: [], dimensions: { width: 20, height: 30 }, warnings: [] };
+}
 function setup() {
   const project = createProjectStore(createProject("model-project", "Independent editors", plate));
   const assets = new ProjectAssets();
@@ -56,10 +65,122 @@ function setup() {
     upload: vi.fn<typeof uploadModelSurface>().mockResolvedValue(uploaded()),
     select: vi.fn<typeof selectModelSurface>().mockResolvedValue(selected()),
   };
-  const workspace = createModelTextureWorkspace(project, assets, api);
+  const conversion = {
+    preview: vi.fn<typeof convertPreview>().mockResolvedValue(previewed()),
+    generate: vi.fn<typeof convertGenerate>().mockResolvedValue({ status: "ok", message: "", download_url: "/download/final.3mf" }),
+    close: vi.fn<typeof closeSession>().mockResolvedValue(undefined),
+  };
+  const workspace = createModelTextureWorkspace(project, assets, api, conversion);
   workspaces.push(workspace);
-  return { project, assets, api, workspace };
+  return { project, assets, api, workspace, conversion };
 }
+
+async function readyToPreview() {
+  const context = setup();
+  await context.workspace.uploadModel(model());
+  await context.workspace.selectFace(2);
+  await context.workspace.importArtwork(artwork());
+  const recipe = exportConverterRecipe({ ...DEFAULT_STATE, source_version: "material", selectedMaterialDirNames: ["cyan", "white"],
+    materialBackingMaterialDirName: "white", structure_mode: StructureMode.SINGLE_SIDED, backing_infill_density_percent: 100,
+    separate_backing: false, add_loop: false, enable_relief: false, enable_coating: false, enable_cloisonne: false,
+    enable_fridge_magnet: false, largeFormatEnabled: false, puzzleEnabled: false },
+  { ...useSettingsStore.getState(), enableBaseLayerHeightModifier: false });
+  context.workspace.setConversion(recipe);
+  return context;
+}
+
+describe("model-owned preview and generation", () => {
+  const catalog = { luts: [], nativeBrands: [] };
+  it("requires its own preview and uses captured surface, material and device settings", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    expect(await workspace.generate()).toBe(false);
+    expect(conversion.generate).not.toHaveBeenCalled();
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(conversion.preview.mock.calls[0][0].name).toBe("art.svg");
+    expect(conversion.preview.mock.calls[0][1]).toMatchObject({ surface_model_file_id: "model-current", selected_materials: ["cyan", "white"], material_backing_material_index: 1 });
+    useConverterStore.setState({ sessionId: "unrelated-2d", selectedMaterialDirNames: ["black"] });
+    expect(await workspace.generate()).toBe(true);
+    expect(conversion.generate).toHaveBeenCalledWith("model-preview", expect.objectContaining({ selected_materials: ["cyan", "white"], surface_model_file_id: "model-current" }));
+    expect(workspace.runtime.getState().generated?.download_url).toBe("/download/final.3mf");
+  });
+  it("rejects unsupported settings instead of silently discarding them", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const recipe = workspace.getDocument().conversion!;
+    workspace.setConversion({ ...recipe, relief: { ...recipe.relief, enable_relief: true } });
+    expect(await workspace.preview(catalog)).toBe(false);
+    expect(conversion.preview).not.toHaveBeenCalled();
+    expect(workspace.runtime.getState().error).toMatch(/single-sided/);
+  });
+  it("rejects a missing native brand instead of accepting a catalog fallback", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const recipe = workspace.getDocument().conversion!;
+    workspace.setConversion({ ...recipe, source: { ...recipe.source!, source_version: "native",
+      selected_native_brand_key: "missing-brand", selected_native_db_names: ["A1"], color_layers: 5, layer_height_mm: 0.08 } });
+    expect(await workspace.preview({ luts: [], nativeBrands: [{ brand_key: "other-brand", material_type: "PLA",
+      vendor: "Other", display_name: "Other", db_options: [{ name: "A1", path: "/a.json", color_mode: "8-Color Max" }],
+      default_db_names: ["A1"], supported_modes: [{ color_layers: 5, layer_height_mm: 0.08 }] }] })).toBe(false);
+    expect(conversion.preview).not.toHaveBeenCalled();
+    expect(workspace.runtime.getState().error).toMatch(/native material selection/);
+  });
+  it("closes late preview sessions after a model edit and refuses stale generation", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const pending = deferred<PreviewResponse>();
+    conversion.preview.mockReturnValueOnce(pending.promise);
+    const task = workspace.preview(catalog);
+    workspace.setPlacement({ offset_x_mm: 3 });
+    pending.resolve(previewed());
+    expect(await task).toBe(false);
+    expect(conversion.close).toHaveBeenCalledWith("model-preview");
+    expect(workspace.runtime.getState().preview).toBeNull();
+    expect(await workspace.generate()).toBe(false);
+  });
+  it("keeps camera navigation valid but retires edited sessions only after in-flight generation settles", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    expect(await workspace.preview(catalog)).toBe(true);
+    const pending = deferred<GenerateResponse>();
+    conversion.generate.mockReturnValueOnce(pending.promise);
+    const task = workspace.generate();
+    workspace.setCamera({ position: [0, -100, 200], target: [0, 0, 0], up: [0, 0, 1], fov: 45, near: 0.1, far: 2000 });
+    expect(workspace.runtime.getState().preview?.session_id).toBe("model-preview");
+    workspace.setRotation({ z_deg: 30 });
+    expect(conversion.close).not.toHaveBeenCalled();
+    pending.resolve({ status: "ok", message: "", download_url: "/download/stale.3mf" });
+    expect(await task).toBe(false);
+    expect(conversion.close).toHaveBeenCalledWith("model-preview");
+    expect(workspace.runtime.getState().generated).toBeNull();
+  });
+  it("closes its preview on disposal without closing the independent final download", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(await workspace.generate()).toBe(true);
+    workspace.dispose();
+    expect(conversion.close.mock.calls).toEqual([["model-preview"]]);
+  });
+  it("keeps the newest preview when requests resolve out of order", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const older = deferred<PreviewResponse>();
+    conversion.preview.mockReturnValueOnce(older.promise).mockResolvedValueOnce(previewed("newer"));
+    const first = workspace.preview(catalog);
+    expect(await workspace.preview(catalog)).toBe(true);
+    older.resolve(previewed("older"));
+    expect(await first).toBe(false);
+    expect(workspace.runtime.getState().preview?.session_id).toBe("newer");
+    expect(conversion.close.mock.calls).toEqual([["older"]]);
+    expect(await workspace.generate()).toBe(true);
+    expect(conversion.generate.mock.calls[0][0]).toBe("newer");
+  });
+  it("cleans up a preview arriving after disposal", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const pending = deferred<PreviewResponse>();
+    conversion.preview.mockReturnValueOnce(pending.promise);
+    const task = workspace.preview(catalog);
+    workspace.dispose();
+    pending.resolve(previewed());
+    expect(await task).toBe(false);
+    expect(workspace.runtime.getState().preview).toBeNull();
+    expect(conversion.close).toHaveBeenCalledWith("model-preview");
+  });
+});
 
 describe("independent model texture document and runtime", () => {
   it("rejects an incomplete archived model branch before replacing any live state", async () => {
@@ -168,7 +289,7 @@ describe("independent model texture document and runtime", () => {
     expect(await pending).toBe(false);
     expect(project.getState().document).toBe(afterReplace.document);
     expect(project.getState().past).toBe(afterReplace.past);
-    expect(workspace.runtime.getState()).toEqual({ busy: false, error: null, upload: null, surface: null });
+    expect(workspace.runtime.getState()).toEqual({ busy: false, error: null, upload: null, surface: null, preview: null, generated: null });
   });
 
   it("rebuilds upload and canonical selection from original bytes without changing saved placement, rotation or history", async () => {

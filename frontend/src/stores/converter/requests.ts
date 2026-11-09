@@ -108,7 +108,9 @@ function buildOutputParams(
       settings.enableWipeTowerAutoPlacement,
   };
 }
-function buildSurfaceParams(state: ConverterState) {
+function buildSurfaceParams(state: Pick<ConverterState,
+  "modelSurfaceEnabled" | "modelSurfaceModelFileId" | "modelSurfaceSelection" |
+  "modelSurfaceFootprint" | "modelSurfacePlacement" | "modelSurfaceModelRotation">) {
   return state.modelSurfaceEnabled &&
     state.modelSurfaceModelFileId &&
     state.modelSurfaceSelection &&

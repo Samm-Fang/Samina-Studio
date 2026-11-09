@@ -1,19 +1,25 @@
 import { createStore } from "zustand/vanilla";
-import { selectModelSurface, uploadModelSurface } from "../api/converter";
-import type { ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
+import { convertGenerate, convertPreview, selectModelSurface, uploadModelSurface } from "../api/converter";
+import { closeSession } from "../api/session";
+import type { GenerateResponse, PreviewResponse, ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
 import type { createProjectStore } from "../project/store";
 import { ProjectAssets, readImageDimensions } from "../project/importFiles";
 import { createModelTextureDocument } from "./document";
 import type { ModelTextureDocument } from "./document";
+import { buildModelTextureRequests } from "./requests";
+import type { ModelTextureCatalog } from "./requests";
 
 export interface ModelTextureRuntime {
   busy: boolean;
   error: string | null;
   upload: ModelSurfaceUploadResponse | null;
   surface: ModelSurfaceSelectResponse | null;
+  preview: PreviewResponse | null;
+  generated: GenerateResponse | null;
 }
 
 type SurfaceApi = { upload: typeof uploadModelSurface; select: typeof selectModelSurface };
+type ConversionApi = { preview: typeof convertPreview; generate: typeof convertGenerate; close: typeof closeSession };
 // Camera navigation is view state; it cannot change which canonical model/face a request owns.
 const keyOf = (document: ModelTextureDocument | undefined) => {
   if (!document) return "";
@@ -25,10 +31,27 @@ const keyOf = (document: ModelTextureDocument | undefined) => {
 export function createModelTextureWorkspace(
   project: ReturnType<typeof createProjectStore>, assets: ProjectAssets,
   api: SurfaceApi = { upload: file => uploadModelSurface(file), select: (id, hit) => selectModelSurface(id, hit) },
+  conversionApi: ConversionApi = {
+    preview: (file, params, signal) => convertPreview(file, params, signal),
+    generate: (id, params) => convertGenerate(id, params), close: id => closeSession(id),
+  },
 ) {
-  const runtime = createStore<ModelTextureRuntime>(() => ({ busy: false, error: null, upload: null, surface: null }));
+  const runtime = createStore<ModelTextureRuntime>(() => ({ busy: false, error: null, upload: null, surface: null, preview: null, generated: null }));
   let sequence = 0;
   let disposed = false;
+  let generationParams: ReturnType<typeof buildModelTextureRequests>["generate"] | null = null;
+  const generating = new Map<string, number>();
+  const pendingClose = new Set<string>();
+  const close = (id: string) => {
+    if (generating.has(id)) { pendingClose.add(id); return; }
+    void conversionApi.close(id).catch(() => { /* Cleanup is best effort; backend TTL remains authoritative. */ });
+  };
+  const invalidateConversion = () => {
+    const id = runtime.getState().preview?.session_id;
+    generationParams = null;
+    runtime.setState({ preview: null, generated: null });
+    if (id) close(id);
+  };
   const current = () => project.getState().document.modelTexture ?? createModelTextureDocument();
   const commit = (document: ModelTextureDocument) => {
     if (disposed) throw new Error("Model texture workspace is closed");
@@ -43,6 +66,7 @@ export function createModelTextureWorkspace(
     const b = previous.document.modelTexture;
     if (next.projectEpoch !== previous.projectEpoch || keyOf(a) !== keyOf(b)) {
       ++sequence;
+      invalidateConversion();
       const changedModel = next.projectEpoch !== previous.projectEpoch || a?.model?.assetId !== b?.model?.assetId;
       const changedSelection = changedModel || JSON.stringify(a?.selection) !== JSON.stringify(b?.selection);
       runtime.setState({ busy: false, error: null,
@@ -157,11 +181,47 @@ export function createModelTextureWorkspace(
     },
     setCamera(camera: ModelTextureDocument["camera"]) { return edit({ ...current(), camera }); },
     setConversion(conversion: ModelTextureDocument["conversion"]) { return edit({ ...current(), conversion }); },
+    async preview(catalog: ModelTextureCatalog): Promise<boolean> {
+      if (!runtime.getState().surface && !await workspace.restore()) return false;
+      return run(async isCurrent => {
+        const document = current();
+        const { upload, surface } = runtime.getState();
+        if (!upload || !surface || !document.artwork) throw new Error("Choose a model surface and artwork before previewing");
+        const requests = buildModelTextureRequests(document, upload.model_file_id, surface, catalog);
+        // An explicit re-preview also revokes generation from the previous result.
+        invalidateConversion();
+        const result = await conversionApi.preview(assets.get(document.artwork.assetId), requests.preview);
+        if (!isCurrent()) { close(result.session_id); return false; }
+        generationParams = requests.generate;
+        runtime.setState({ preview: result, generated: null });
+      });
+    },
+    generate(): Promise<boolean> {
+      return run(async isCurrent => {
+        const preview = runtime.getState().preview;
+        const params = generationParams;
+        if (!preview || !params) throw new Error("Preview the current model configuration before generating");
+        const id = preview.session_id;
+        generating.set(id, (generating.get(id) ?? 0) + 1);
+        runtime.setState({ generated: null });
+        try {
+          const generated = await conversionApi.generate(id, structuredClone(params));
+          if (isCurrent()) runtime.setState({ generated });
+        } finally {
+          const count = (generating.get(id) ?? 1) - 1;
+          if (count) generating.set(id, count);
+          else {
+            generating.delete(id);
+            if (pendingClose.delete(id)) close(id);
+          }
+        }
+      });
+    },
     clearModel() {
       const document = current();
       return edit({ ...createModelTextureDocument(), artwork: document.artwork, conversion: document.conversion });
     },
-    dispose() { disposed = true; ++sequence; unsubscribe(); runtime.setState({ busy: false }); },
+    dispose() { disposed = true; ++sequence; unsubscribe(); invalidateConversion(); runtime.setState({ busy: false }); },
   };
   return workspace;
 }

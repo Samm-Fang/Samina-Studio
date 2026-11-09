@@ -89,7 +89,7 @@ export function resolveMaterialPrintLayerCount(
 }
 
 export function resolveRecipeAwareLayerCount(
-  state: ConverterState,
+  state: Pick<ConverterState, "recipe_overrides">,
   baseLayerCount: number | undefined,
 ): number | undefined {
   const overrideLayerCount = state.recipe_overrides.reduce(

@@ -614,7 +614,7 @@ function restoreConverterContent(
   }
 
   // --- Build partial state ---
-  const state: Partial<ConverterState> = {
+  const state = {
     workshopSource,
     native_filament_profiles: { ...(conv.device.native_filament_profiles ?? {}) },
     nativeFilamentProfileScope: conv.device.native_filament_profiles ? {
@@ -791,7 +791,7 @@ function restoreConverterContent(
     puzzleResolvedPieceCount: null,
     puzzleDerivedPieceWidthMm: null,
     puzzleDerivedPieceHeightMm: null,
-  };
+  } satisfies Partial<ConverterState>;
 
   return {
     state,
