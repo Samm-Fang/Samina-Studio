@@ -24,7 +24,6 @@ import type {
 
 export const TAB_WIDGET_MAP: Record<TabId, WidgetId[]> = {
   converter: [
-    "model-surface-settings",
     "basic-settings",
     "advanced-settings",
     "relief-settings",
@@ -35,6 +34,7 @@ export const TAB_WIDGET_MAP: Record<TabId, WidgetId[]> = {
     "puzzle-settings",
     "action-bar",
   ],
+  "model-texture": [],
   calibration: [],
   extractor: [],
   "gradient-card-generate": [],
@@ -61,7 +61,6 @@ export const CONVERTER_SUB_TAB_WIDGET_MAP: Record<ConverterSubTabId, readonly Wi
   core: ["basic-settings", "action-bar", "advanced-settings"],
   color: [],
   advanced: [
-    "model-surface-settings",
     "basic-settings",
     "advanced-settings",
     "relief-settings",

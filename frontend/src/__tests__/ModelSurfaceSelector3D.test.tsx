@@ -524,6 +524,35 @@ describe("ModelSurfaceSelector3D", () => {
     expect(mockCamera.fov).toBe(45);
   });
 
+  it("restores the independent saved camera after the existing surface is focused", async () => {
+    const file = new File(["solid"], "saved-camera.stl");
+    vi.spyOn(file, "arrayBuffer").mockResolvedValue(new ArrayBuffer(16));
+    const reportCamera = vi.fn(() => true);
+    const pose = {
+      position: [7, -16, 42], target: [2, 3, 1], up: [0, 1, 0],
+      fov: 33, near: 0.2, far: 480,
+    } satisfies import("../components/ModelSurfaceSelector3D").ModelSurfaceCameraPose;
+    const props = {
+      file, selectionReady: true, selecting: false, selectionId: "restored-top",
+      modelRotation: { x_deg: 0, y_deg: 0, z_deg: 0 }, onSelectFace: vi.fn(),
+      restoredCamera: pose, onCameraPoseChange: reportCamera,
+      footprint: {
+        frame: { origin: [0, 0, 1], normal: [0, 0, 1], u_axis: [1, 0, 0], v_axis: [0, 1, 0] },
+        bounds_min: [-10, -5], bounds_max: [10, 5], bounds_width_mm: 20, bounds_height_mm: 10,
+        outer: [[-10, -5], [10, -5], [10, 5], [-10, 5], [-10, -5]], holes: [],
+      } as import("../components/ModelSurfaceSelector3D").SurfaceFootprintPayload,
+    };
+    const view = render(<ModelSurfaceSelector3D {...props} />);
+    await waitFor(() => expect(mockCamera.position.toArray()).toEqual(pose.position));
+    expect(mockCamera.up.toArray()).toEqual(pose.up);
+    expect(mockControls.target.toArray()).toEqual(pose.target);
+    expect([mockCamera.fov, mockCamera.near, mockCamera.far]).toEqual([pose.fov, pose.near, pose.far]);
+    mockCamera.position.set(20, 0, 40);
+    view.rerender(<ModelSurfaceSelector3D {...props} modelRotation={{ x_deg: 8, y_deg: 0, z_deg: 0 }} />);
+    expect(mockCamera.position.toArray()).toEqual([20, 0, 40]);
+    expect(reportCamera).not.toHaveBeenCalled();
+  });
+
   it("writes a new controlled selection once and preserves later user rotation", async () => {
     const file = new File(["solid"], "controlled.stl");
     vi.spyOn(file, "arrayBuffer").mockResolvedValue(new ArrayBuffer(16));

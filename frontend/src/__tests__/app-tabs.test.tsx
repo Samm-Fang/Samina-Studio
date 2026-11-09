@@ -56,6 +56,7 @@ beforeEach(() => {
   // Reset widget store to default layout before each test
   useWidgetStore.getState().resetLayout();
   useWidgetStore.getState().setActiveTab("converter");
+  useWidgetStore.getState().setActiveConverterSubTab("advanced");
 });
 
 describe("App Widget Toggles", () => {
@@ -105,7 +106,7 @@ describe("App Widget Toggles", () => {
     fireEvent.click(screen.getByTestId("panel-controls-toggle"));
   }
 
-  it("renders widget toggle buttons only for current tab (converter by default)", async () => {
+  it("renders widget toggle buttons only for the advanced converter tab", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
     openWidgetMenu();
@@ -121,24 +122,23 @@ describe("App Widget Toggles", () => {
     expect(screen.queryByTestId("widget-toggle-five-color")).not.toBeInTheDocument();
   });
 
-  it("shows the model texture panel toggle only under the Creative Center sub-tab", async () => {
+  it("opens model texturing as a primary page with its own controls", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
 
-    // Core sub-tab (核心设置) must not offer the model texture panel.
-    // 核心设置子页签不得提供模型贴图面板。
     openWidgetMenu();
-    expect(
-      screen.queryByTestId("widget-toggle-model-surface-settings"),
-    ).not.toBeInTheDocument();
-
-    // Switch to the Creative Center (创意中心) sub-tab and reopen the menu.
-    fireEvent.click(screen.getByTestId("subtab-converter-advanced"));
-    openWidgetMenu();
-
-    const modelSurfaceToggle = screen.getByTestId("widget-toggle-model-surface-settings");
-    expect(modelSurfaceToggle).toBeInTheDocument();
-    expect(modelSurfaceToggle.className).toContain("bg-blue-50");
+    expect(screen.queryByTestId("widget-toggle-model-surface-settings")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tab-model-texture"));
+    const page = await screen.findByTestId("model-texture-workspace");
+    expect(page).toBeVisible();
+    expect(screen.queryByTestId("sub-tab-row")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("scene3d-mock")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("panel-controls-toggle")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tab-converter"));
+    expect(page).not.toBeVisible();
+    fireEvent.click(screen.getByTestId("tab-model-texture"));
+    expect(screen.getByTestId("model-texture-workspace")).toBe(page);
+    expect(page).toBeVisible();
   });
 
   it("does not show widget toggles on LUT pages rendered as full panels", async () => {

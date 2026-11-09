@@ -80,6 +80,7 @@ import LutDetailsPanel from "./components/LutDetailsPanel";
 
 const HEALTH_RECHECK_MS = 5_000;
 const AboutDialog = lazy(() => import("./credits/AboutDialog"));
+const ModelTextureWorkspacePage = lazy(() => import("./studio/ModelTextureWorkspacePage"));
 
 /* ---------- Error Boundary ---------- */
 
@@ -337,6 +338,11 @@ function AppContent({ connected }: { connected: boolean | null }) {
   const activeConverterSubTab = useWidgetStore((s) => s.activeConverterSubTab);
   const setActiveTab = useWidgetStore((s) => s.setActiveTab);
   const ConverterWorkspace = activeConverterSubTab === "advanced" ? WidgetWorkspace : StudioWorkspacePage;
+  const modelTextureActive = activeTab === "model-texture";
+  const [modelTextureVisited, setModelTextureVisited] = useState(modelTextureActive);
+  useEffect(() => {
+    if (modelTextureActive) setModelTextureVisited(true);
+  }, [modelTextureActive]);
   const converterEntrySequence = useRef(0);
   const [deferredConverterEntry, setDeferredConverterEntry] = useState<number | null>(null);
 
@@ -484,7 +490,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           ref={headerToolsRef}
           className="desktop-titlebar-controls col-start-3 row-start-1 flex w-max items-center gap-2 justify-self-end"
         >
-          {(activeTab !== "converter" || activeConverterSubTab === "advanced") && <WidgetToggles />}
+          {!modelTextureActive && (activeTab !== "converter" || activeConverterSubTab === "advanced") && <WidgetToggles />}
           <HeaderMenu
             backendStatus={connected === null ? "checking" : connected ? "ok" : "fail"}
             reproTicketId={reproMode.enabled ? reproMode.ticketId : null}
@@ -553,6 +559,16 @@ function AppContent({ connected }: { connected: boolean | null }) {
                 </Suspense>
               </SceneErrorBoundary>
             </ConverterWorkspace>
+          </div>
+        )}
+
+        {(modelTextureActive || modelTextureVisited) && (
+          <div className="absolute inset-0" hidden={!modelTextureActive}>
+            <SceneErrorBoundary fallback={<div role="alert" className="p-4 text-sm">{t("app_3d_scene_error")}</div>}>
+              <Suspense fallback={<LoadingSpinner />}>
+                <ModelTextureWorkspacePage active={modelTextureActive && !infoOpen} />
+              </Suspense>
+            </SceneErrorBoundary>
           </div>
         )}
 

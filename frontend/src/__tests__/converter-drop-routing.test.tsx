@@ -2,14 +2,7 @@
  * Global converter drop routing tests.
  * 转换页全局拖放路由测试。
  *
- * Guards the extraction of window-level STL/OBJ vs image drop routing into
- * useConverterDropRouting: the hook is mounted once at the WidgetWorkspace
- * level (not inside any panel), so a model drop must still reach
- * uploadModelSurfaceFile even when every dock widget — including the model
- * texture panel itself — is hidden (WidgetPanel unmounts invisible widgets).
- * 守护窗口级 STL/OBJ 与图片拖放路由的抽取：钩子挂载在 WidgetWorkspace 层级
- * （不在任何面板内部），因此即使所有 dock 面板（包括模型贴图面板）被隐藏
- * （WidgetPanel 会卸载不可见面板），模型拖放仍必须到达 uploadModelSurfaceFile。
+ * Model drops enter the independent editor. Image-only drops import project objects.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -20,7 +13,19 @@ import {
 } from "../hooks/useConverterDropRouting";
 import { useConverterStore } from "../stores/converter";
 import { importProjectImages } from "../project/workspace";
-vi.mock("../project/workspace", () => ({ importProjectImages: vi.fn(async () => true) }));
+const modelEditor = vi.hoisted(() => ({
+  uploadModel: vi.fn(async () => true),
+  importArtwork: vi.fn(async () => true),
+  runtime: { getState: () => ({ busy: false }) },
+}));
+vi.mock("../project/workspace", () => ({
+  importProjectImages: vi.fn(async () => true),
+  getProjectWorkspace: () => ({
+    modelTexture: modelEditor,
+    ui: { getState: () => ({ busy: false }) },
+    project: { getState: () => ({ projectEpoch: 0 }) },
+  }),
+}));
 import { DEFAULT_LAYOUT, useWidgetStore } from "../stores/widgetStore";
 import * as converterApi from "../api/converter";
 import {
@@ -117,7 +122,7 @@ afterEach(() => {
 });
 
 describe("useConverterDropRouting", () => {
-  it("routes a model drop to uploadModelSurfaceFile while every widget is hidden", async () => {
+  it("opens the independent model editor when all converter widgets are hidden", async () => {
     const file = new File(["solid"], "pegboard.STL", {
       type: "application/octet-stream",
     });
@@ -132,11 +137,12 @@ describe("useConverterDropRouting", () => {
     });
 
     await waitFor(() => {
-      expect(converterApi.uploadModelSurface).toHaveBeenCalledWith(file);
+      expect(modelEditor.uploadModel).toHaveBeenCalledWith(file);
     });
     const state = useConverterStore.getState();
-    expect(state.modelSurfaceEnabled).toBe(true);
-    expect(state.modelSurfaceFile).toBe(file);
+    expect(useWidgetStore.getState().activeTab).toBe("model-texture");
+    expect(state.modelSurfaceEnabled).toBe(false);
+    expect(state.modelSurfaceFile).toBeNull();
     expect(state.imageFile).toBeNull();
   });
 
@@ -160,10 +166,11 @@ describe("useConverterDropRouting", () => {
       expect(importProjectImages).toHaveBeenCalledWith([file]);
     });
     expect(converterApi.uploadModelSurface).not.toHaveBeenCalled();
+    expect(modelEditor.uploadModel).not.toHaveBeenCalled();
     expect(useConverterStore.getState().modelSurfaceFile).toBeNull();
   });
 
-  it("routes mixed model + image drops into both flows", async () => {
+  it("routes a mixed drop to the independent model and artwork inputs", async () => {
     const modelFile = new File(["solid"], "pegboard.obj", {
       type: "application/octet-stream",
     });
@@ -179,11 +186,11 @@ describe("useConverterDropRouting", () => {
     });
 
     await waitFor(() => {
-      expect(converterApi.uploadModelSurface).toHaveBeenCalledWith(modelFile);
-      expect(importProjectImages).toHaveBeenCalledWith([imageFile]);
+      expect(modelEditor.uploadModel).toHaveBeenCalledWith(modelFile);
+      expect(modelEditor.importArtwork).toHaveBeenCalledWith(imageFile);
     });
-    expect(useConverterStore.getState().modelSurfaceEnabled).toBe(true);
-    expect(useConverterStore.getState().modelSurfaceFile).toBe(modelFile);
+    expect(importProjectImages).not.toHaveBeenCalled();
+    expect(useConverterStore.getState().modelSurfaceFile).toBeNull();
   });
 
   it("skips drops landing inside the unified uploader zone for image-only drags", () => {
@@ -233,6 +240,7 @@ describe("useConverterDropRouting", () => {
     // The zone-local handler owns this drop; global routing must not double-handle.
     // 该拖放由面板本地处理器负责；全局路由不得重复处理。
     expect(converterApi.uploadModelSurface).not.toHaveBeenCalled();
+    expect(modelEditor.uploadModel).not.toHaveBeenCalled();
   });
 
   it("keeps a pure image drop on a local file zone out of the main converter image flow (heightmap regression)", () => {
@@ -279,7 +287,7 @@ describe("useConverterDropRouting", () => {
     });
     fireEvent(window, dropEvent);
 
-    expect(converterApi.uploadModelSurface).toHaveBeenCalledWith(model);
+    expect(modelEditor.uploadModel).toHaveBeenCalledWith(model);
     expect(useConverterStore.getState().imageFile).toBeNull();
   });
 

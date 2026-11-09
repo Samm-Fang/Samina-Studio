@@ -113,7 +113,7 @@ describe('WidgetWorkspace stale same-version layout regression', () => {
     localStorage.clear();
   });
 
-  it('renders the advanced sub-tab and the backfilled model-surface panel', async () => {
+  it('renders the advanced sub-tab with a stale saved widget layout', async () => {
     seedStaleV8Layout();
 
     const [{ WidgetWorkspace }, { useWidgetStore }] = await Promise.all([
@@ -134,14 +134,7 @@ describe('WidgetWorkspace stale same-version layout regression', () => {
     expect(screen.getByTestId('left-dock')).toBeInTheDocument();
     expect(screen.getByTestId('right-dock')).toBeInTheDocument();
 
-    // The previously-missing panel is rendered with its default visible state.
-    expect(
-      screen.getByTestId('w-content-model-surface-settings'),
-    ).toBeInTheDocument();
-    // Header title comes from translations (zh label in tests).
-    expect(screen.getByText('模型贴图')).toBeInTheDocument();
-
-    // Sibling advanced panels still render alongside it.
+    expect(screen.queryByTestId('w-content-model-surface-settings')).not.toBeInTheDocument();
     expect(screen.getByTestId('w-content-basic-settings')).toBeInTheDocument();
     expect(screen.getByTestId('w-content-action-bar')).toBeInTheDocument();
 
@@ -149,15 +142,5 @@ describe('WidgetWorkspace stale same-version layout regression', () => {
     expect(screen.queryByTestId('w-content-cloisonne-settings')).not.toBeInTheDocument();
     expect(screen.queryByText('掐丝珐琅设置')).not.toBeInTheDocument();
 
-    // The backfilled panel takes the TOP of the left dock: DOM order inside
-    // the left dock mirrors WIDGET_REGISTRY order (model before basic).
-    // 补齐后的面板位于左坞顶部：左坞内 DOM 顺序镜像 WIDGET_REGISTRY 顺序
-    // （模型贴图在基础设置之前）。
-    const leftDockOrder = Array.from(
-      screen.getByTestId('left-dock').querySelectorAll('[data-widget-id]'),
-    ).map((el) => el.getAttribute('data-widget-id'));
-    expect(leftDockOrder.indexOf('model-surface-settings')).toBeLessThan(
-      leftDockOrder.indexOf('basic-settings'),
-    );
   });
 });

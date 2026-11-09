@@ -2,20 +2,15 @@
  * Global converter drop routing shared by the whole converter tab.
  * 整个图像转换页共享的全局拖放导入路由。
  *
- * Mounted once at the WidgetWorkspace level so STL/OBJ → model-texture
- * upload and image → image upload keep working even when every dock
- * widget (including the model texture panel itself) is hidden, because
- * WidgetPanel unmounts invisible widgets and would otherwise detach the
- * window listeners.
- * 在 WidgetWorkspace 层级挂载一次：即使所有 dock 面板（包括模型贴图面板）
- * 被隐藏（WidgetPanel 会卸载不可见面板），窗口级 STL/OBJ → 模型贴图上传、
- * 图片 → 图片导入依然可用。
+ * Mounted at the workspace level so model drops open the independent model
+ * editor and image-only drops import project objects.
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { isValidImageType, useConverterStore } from "../stores/converter";
+import { isValidImageType } from "../stores/converter";
 import { useI18n } from "../i18n/context";
 import { importProjectImages } from "../project/workspace";
+import { openModelTextureFromDrop } from "../studio/importModelTextureDrop";
 
 const MODEL_SURFACE_FILE_EXTENSIONS = [".stl", ".obj"] as const;
 
@@ -68,8 +63,6 @@ function isInsideLocalFileDropZone(target: EventTarget | null): boolean {
  */
 export function useConverterDropRouting(): { dropImportIntent: ConverterDropImportIntent | null } {
   const [dropImportIntent, setDropImportIntent] = useState<ConverterDropImportIntent | null>(null);
-  const handleFilesSelect = importProjectImages;
-  const uploadModelSurfaceFile = useConverterStore((s) => s.uploadModelSurfaceFile);
 
   const importDroppedFiles = useCallback(
     (files: File[]): boolean => {
@@ -80,16 +73,11 @@ export function useConverterDropRouting(): { dropImportIntent: ConverterDropImpo
         return false;
       }
 
-      if (imageFiles.length > 0) {
-        void handleFilesSelect(imageFiles).then(imported => {
-          if (imported && modelFile) void uploadModelSurfaceFile(modelFile);
-        });
-      } else if (modelFile) {
-        void uploadModelSurfaceFile(modelFile);
-      }
+      if (modelFile) void openModelTextureFromDrop(modelFile, imageFiles[0]);
+      else void importProjectImages(imageFiles);
       return true;
     },
-    [handleFilesSelect, uploadModelSurfaceFile],
+    [],
   );
 
   const handleDroppedFiles = useCallback(

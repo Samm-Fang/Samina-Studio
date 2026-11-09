@@ -130,6 +130,17 @@ interface ModelSurfaceSelector3DProps {
   onFitArtwork?: () => void;
   onBedGridVisibleChange?: (visible: boolean) => void;
   onReadyChange?: (ready: boolean) => void;
+  restoredCamera?: ModelSurfaceCameraPose | null;
+  onCameraPoseChange?: (pose: ModelSurfaceCameraPose) => boolean;
+}
+
+export interface ModelSurfaceCameraPose {
+  position: [number, number, number];
+  target: [number, number, number];
+  up: [number, number, number];
+  fov: number;
+  near: number;
+  far: number;
 }
 
 type LoadedSurfaceModel =
@@ -3059,6 +3070,8 @@ export default function ModelSurfaceSelector3D({
   onFitArtwork,
   onBedGridVisibleChange,
   onReadyChange,
+  restoredCamera,
+  onCameraPoseChange,
 }: ModelSurfaceSelector3DProps) {
   const resolvedArtworkAsset = artworkAsset ?? (
     artworkUrl
@@ -3137,6 +3150,30 @@ export default function ModelSurfaceSelector3D({
   const controls = useThree((state) => state.controls);
   const invalidate = useThree((state) => state.invalidate);
   const gl = useThree((state) => state.gl as { domElement?: HTMLCanvasElement } | undefined);
+  const restoredPoseKey = useRef<string | null>(null);
+  const reportedPoseKey = useRef<string | null>(null);
+  const reportCameraPose = useCallback(() => {
+    const orbit = controls as { target?: THREE.Vector3 } | null;
+    const perspective = camera as THREE.PerspectiveCamera;
+    if (!onCameraPoseChange || !orbit?.target || !perspective.isPerspectiveCamera) return;
+    const pose: ModelSurfaceCameraPose = {
+      position: perspective.position.toArray(),
+      target: orbit.target.toArray(),
+      up: perspective.up.toArray(),
+      fov: perspective.fov,
+      near: perspective.near,
+      far: perspective.far,
+    };
+    const key = JSON.stringify(pose);
+    if (reportedPoseKey.current !== key && onCameraPoseChange(pose)) reportedPoseKey.current = key;
+  }, [camera, controls, onCameraPoseChange]);
+  useEffect(() => {
+    if (!onCameraPoseChange || !model) return;
+    const orbit = controls as { addEventListener?: (event: "end", listener: () => void) => void;
+      removeEventListener?: (event: "end", listener: () => void) => void } | null;
+    orbit?.addEventListener?.("end", reportCameraPose);
+    return () => orbit?.removeEventListener?.("end", reportCameraPose);
+  }, [controls, model, onCameraPoseChange, reportCameraPose]);
   const themeColors = useThemeConfig();
   const modelBodyColor = themeColors.modelSurfaceBody;
   const initialModelBodyColorRef = useRef(modelBodyColor);
@@ -3343,8 +3380,9 @@ export default function ModelSurfaceSelector3D({
         orbit.update();
       }
       invalidate();
+      reportCameraPose();
     },
-    [camera, controls, invalidate, model, restoreDefaultCameraFov],
+    [camera, controls, invalidate, model, reportCameraPose, restoreDefaultCameraFov],
   );
 
   useEffect(() => {
@@ -3359,17 +3397,9 @@ export default function ModelSurfaceSelector3D({
   }, [bedGridVisible]);
 
   const handleToggleDisplay = useCallback((key: keyof ViewDisplayOptions) => {
-    setViewDisplay((current) => {
-      const nextValue = !current[key];
-      if (key === "gridLines") {
-        onBedGridVisibleChange?.(nextValue);
-      }
-      return {
-        ...current,
-        [key]: nextValue,
-      };
-    });
-  }, [onBedGridVisibleChange]);
+    if (key === "gridLines") onBedGridVisibleChange?.(!viewDisplay.gridLines);
+    setViewDisplay((current) => ({ ...current, [key]: !current[key] }));
+  }, [onBedGridVisibleChange, viewDisplay.gridLines]);
 
   const handleViewCommand = useCallback(
     (view: ViewDirection) => {
@@ -4281,7 +4311,38 @@ export default function ModelSurfaceSelector3D({
     }
     pendingSurfaceFocusRef.current = null;
     focusSelectedSurface();
-  }, [activeTool, focusSelectedSurface, model, modelRotation, resolvedSurface, reverseView, surfaceSelectionKey]);
+    if (reverseChanged) reportCameraPose();
+  }, [activeTool, focusSelectedSurface, model, modelRotation, reportCameraPose, resolvedSurface, reverseView, surfaceSelectionKey]);
+
+  // Model fit and the initial readable surface focus run above. A restored view
+  // takes precedence once, while new selections still use the regular focus.
+  useEffect(() => {
+    if (!restoredCamera) {
+      restoredPoseKey.current = null;
+      reportedPoseKey.current = null;
+      return;
+    }
+    if (!model) return;
+    const orbit = controls as { target?: THREE.Vector3; minDistance: number; maxDistance: number; update: () => void } | null;
+    const perspective = camera as THREE.PerspectiveCamera;
+    if (!orbit?.target || !perspective.isPerspectiveCamera) return;
+    const key = JSON.stringify(restoredCamera);
+    if (restoredPoseKey.current === key) return;
+    restoredPoseKey.current = key;
+    if (reportedPoseKey.current === key) return;
+    perspective.position.fromArray(restoredCamera.position);
+    perspective.up.fromArray(restoredCamera.up);
+    perspective.fov = restoredCamera.fov;
+    perspective.near = restoredCamera.near;
+    perspective.far = restoredCamera.far;
+    orbit.target.fromArray(restoredCamera.target);
+    const distance = perspective.position.distanceTo(orbit.target);
+    orbit.minDistance = Math.min(orbit.minDistance, distance);
+    orbit.maxDistance = Math.max(orbit.maxDistance, distance);
+    orbit.update();
+    perspective.updateProjectionMatrix();
+    invalidate();
+  }, [camera, controls, invalidate, model, restoredCamera]);
 
   if (!model) {
     if (loadState === "error") {

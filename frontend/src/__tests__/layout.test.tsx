@@ -35,6 +35,8 @@ describe("Widget Workspace Layout", () => {
       data: { status: "ok", version: "2.0", uptime_seconds: 100 },
     });
     useWidgetStore.getState().resetLayout();
+    useWidgetStore.getState().setActiveTab("converter");
+    useWidgetStore.getState().setActiveConverterSubTab("core");
     useSettingsStore.setState({ headerNavAlignment: "center" });
   });
 
@@ -51,6 +53,7 @@ describe("Widget Workspace Layout", () => {
   });
 
   it("renders panel controls toggle button in header", async () => {
+    useWidgetStore.getState().setActiveConverterSubTab("advanced");
     render(<App />);
     await screen.findByTestId("tab-converter");
     // Widget toggles are now inside a dropdown menu
@@ -61,6 +64,7 @@ describe("Widget Workspace Layout", () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
     expect(screen.getByTestId("tab-converter")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-model-texture")).toBeInTheDocument();
     expect(screen.getByTestId("tab-lut-management")).toBeInTheDocument();
     expect(screen.getByTestId("tab-material-management")).toBeInTheDocument();
     expect(screen.getByTestId("tab-vectorizer")).toBeInTheDocument();
@@ -79,6 +83,7 @@ describe("Widget Workspace Layout", () => {
 
     expect(primaryTabs).toEqual([
       "tab-converter",
+      "tab-model-texture",
       "tab-lut-management",
       "tab-material-management",
       "tab-vectorizer",

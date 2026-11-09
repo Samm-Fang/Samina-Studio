@@ -9,6 +9,7 @@
  * 使顶栏高度恒定，不会引起布局位移。
  */
 import type { Ref } from 'react';
+import { CubeTransparentIcon } from '@heroicons/react/24/outline';
 import { useI18n } from '../../i18n/context';
 import type { TabId } from '../../types/widget';
 import { motion } from 'framer-motion';
@@ -19,7 +20,7 @@ import {
   primaryNavTabClass,
 } from './navTabStyles';
 
-type PrimaryTabId = 'converter' | 'lut-management' | 'material-management' | 'vectorizer' | 'workshop' | 'settings';
+type PrimaryTabId = 'converter' | 'model-texture' | 'lut-management' | 'material-management' | 'vectorizer' | 'workshop' | 'settings';
 type LutSubTabId = 'lut-library' | 'calibration' | 'extractor' | 'lut-manager' | 'lut-cloud-sync' | 'lut-details' | 'lut-compare' | 'five-color';
 type MaterialSubTabId =
   | 'gradient-card-generate'
@@ -32,6 +33,7 @@ const LUT_SUB_TAB_IDS: LutSubTabId[] = ['lut-library', 'calibration', 'extractor
 const MATERIAL_SUB_TAB_IDS: MaterialSubTabId[] = ['material-library', 'material-cloud-sync', 'gradient-card-generate', 'gradient-card-extract', 'material-recipe'];
 
 const PRIMARY_TAB_ICONS: Record<PrimaryTabId, React.ReactNode> = {
+  'model-texture': <CubeTransparentIcon className="size-4" />,
   'converter': (
     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
       <path strokeLinecap="round" strokeLinejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
@@ -73,6 +75,7 @@ const PRIMARY_TAB_ICONS: Record<PrimaryTabId, React.ReactNode> = {
 
 const PRIMARY_TAB_LIST: { id: PrimaryTabId; titleKey: string }[] = [
   { id: 'converter', titleKey: 'tab.converter' },
+  { id: 'model-texture', titleKey: 'tab.modelTexture' },
   { id: 'lut-management', titleKey: 'tab.lutManagement' },
   { id: 'material-management', titleKey: 'tab.materialManagement' },
   { id: 'vectorizer', titleKey: 'tab.vectorizer' },

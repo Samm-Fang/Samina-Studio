@@ -24,7 +24,7 @@ const keyOf = (document: ModelTextureDocument | undefined) => {
 /** Independent model editor. Only its durable branch is shared with the project history/archive. */
 export function createModelTextureWorkspace(
   project: ReturnType<typeof createProjectStore>, assets: ProjectAssets,
-  api: SurfaceApi = { upload: uploadModelSurface, select: selectModelSurface },
+  api: SurfaceApi = { upload: file => uploadModelSurface(file), select: (id, hit) => selectModelSurface(id, hit) },
 ) {
   const runtime = createStore<ModelTextureRuntime>(() => ({ busy: false, error: null, upload: null, surface: null }));
   let sequence = 0;

@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStore } from "zustand";
+import { CubeTransparentIcon, PhotoIcon } from "@heroicons/react/24/outline";
+import type { ModelSurfaceCameraPose, SurfaceFootprintPayload } from "../components/ModelSurfaceSelector3D";
+import ModelTextureCanvas from "../components/modelSurface/ModelTextureCanvas";
+import Button from "../components/ui/Button";
+import { workstationInputClass } from "../components/ui/panelPrimitives";
+import { useThemeConfig } from "../hooks/useThemeConfig";
+import { isSupportedModelSurfaceFile } from "../hooks/useConverterDropRouting";
+import { useI18n } from "../i18n/context";
+import { createModelTextureDocument } from "../modelTexture/document";
+import type { ModelTextureDocument } from "../modelTexture/document";
+import { getProjectWorkspace } from "../project/workspace";
+import ProjectToolbar from "./ProjectToolbar";
+import StudioNumberField from "./StudioNumberField";
+import { openModelTextureFromDrop } from "./importModelTextureDrop";
+import "./studio.css";
+import "./modelTexture.css";
+
+const EMPTY_DOCUMENT = createModelTextureDocument();
+const ARTWORK_ACCEPT = "image/png,image/jpeg,image/webp,image/svg+xml,.jfif,.svg";
+
+function useAssetUrl(file: File | null) {
+  const [resource, setResource] = useState<{ file: File; url: string } | null>(null);
+  useEffect(() => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    setResource({ file, url });
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return resource?.file === file ? resource.url : null;
+}
+
+export default function ModelTextureWorkspacePage({ active }: { active: boolean }) {
+  const { t } = useI18n();
+  const workspace = getProjectWorkspace();
+  const editor = workspace.modelTexture;
+  const document = useStore(workspace.project, state => state.document.modelTexture) ?? EMPTY_DOCUMENT;
+  const plate = useStore(workspace.project, state => state.document.plate);
+  const projectEpoch = useStore(workspace.project, state => state.projectEpoch);
+  const projectUi = useStore(workspace.ui, state => state);
+  const { busy: modelBusy, error, upload, surface } = useStore(editor.runtime, state => state);
+  const busy = modelBusy || projectUi.busy;
+  const modelFile = document.model ? workspace.assets.get(document.model.assetId) : null;
+  const artworkFile = document.artwork ? workspace.assets.get(document.artwork.assetId) : null;
+  const artworkUrl = useAssetUrl(artworkFile);
+  const artworkAspectRatio = document.artwork ? document.artwork.width / document.artwork.height : null;
+  const artworkAsset = useMemo(() => artworkUrl ? {
+    kind: "source-image" as const, url: artworkUrl, sourceAspectRatio: artworkAspectRatio,
+  } : null, [artworkUrl, artworkAspectRatio]);
+  const missingRuntime = Boolean(modelFile && (!upload || (document.selection && !surface)));
+  const ready = Boolean(modelFile && !missingRuntime);
+  const theme = useThemeConfig();
+  const [showGrid, setShowGrid] = useState(true);
+  const modelInput = useRef<HTMLInputElement>(null);
+  const artworkInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (active && missingRuntime && !busy && !error) void editor.restore();
+  }, [active, busy, editor, error, missingRuntime, projectEpoch]);
+
+  const canEdit = useCallback(() => !editor.runtime.getState().busy && !workspace.ui.getState().busy, [editor, workspace]);
+  const updatePlacement = useCallback((patch: Partial<ModelTextureDocument["placement"]>) => {
+    if (canEdit()) editor.setPlacement(patch);
+  }, [canEdit, editor]);
+  const updateRotation = useCallback((patch: Partial<ModelTextureDocument["rotation"]>) => {
+    if (canEdit()) editor.setRotation(patch);
+  }, [canEdit, editor]);
+  const updateCamera = useCallback((camera: ModelSurfaceCameraPose) =>
+    active && canEdit() && editor.setCamera(camera), [active, canEdit, editor]);
+  const selectFace = useCallback((faceIndex: number, candidateId?: string) => {
+    if (canEdit()) void editor.selectFace(faceIndex, candidateId);
+  }, [canEdit, editor]);
+  const fitArtwork = useCallback(() => updatePlacement(EMPTY_DOCUMENT.placement), [updatePlacement]);
+
+  const footprint = surface?.footprint as SurfaceFootprintPayload | undefined;
+  const placement = document.placement;
+  const rotation = document.rotation;
+  const warnings = Array.from(new Set([...(upload?.warnings ?? []), ...(surface?.warnings ?? [])]));
+  const canPlaceArtwork = Boolean(ready && surface && artworkFile) && !busy;
+  const modelName = document.model?.filename;
+  const artworkName = document.artwork?.filename;
+
+  return <div className="studio-workspace model-texture-workspace" data-testid="model-texture-workspace"
+    onDragOver={event => {
+      if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+    }}
+    onDrop={event => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      if (!canEdit()) return;
+      const files = Array.from(event.dataTransfer.files);
+      const model = files.find(isSupportedModelSurfaceFile);
+      const artwork = files.find(file => /\.(png|jpe?g|jfif|webp|svg)$/i.test(file.name));
+      if (model) void openModelTextureFromDrop(model, artwork);
+      else if (artwork) void editor.importArtwork(artwork);
+    }}>
+    <ProjectToolbar importLabel={t("model_surface_upload_model")} onImport={() => modelInput.current?.click()} disabled={modelBusy} />
+    <input ref={modelInput} type="file" accept=".stl,.obj" hidden aria-label={t("model_surface_upload_model")}
+      onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file && canEdit()) void editor.uploadModel(file);
+      }} />
+    <input ref={artworkInput} type="file" accept={ARTWORK_ACCEPT} hidden aria-label={t("model_texture_import_artwork")}
+      onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file && canEdit()) void editor.importArtwork(file);
+      }} />
+    <div className="studio-workbench model-texture-workbench">
+      <aside className="studio-sidebar" aria-label={t("model_texture_assets")}>
+        <div className="studio-sidebar-content model-texture-sidebar">
+          {projectUi.recovery && <div className="studio-recovery" role="status">
+            <p>{t("project_recovery_available")} {projectUi.recovery.name}</p>
+            <Button size="sm" label={t("project_recover")} disabled={busy} onClick={() => void workspace.restoreRecovery(() => window.confirm(t("project_discard_on_open")))} />
+            <Button size="sm" label={t("project_recovery_discard")} disabled={busy} onClick={() => void workspace.dismissRecovery()} />
+          </div>}
+          <section className="model-texture-section">
+            <h2 className="studio-group-heading">{t("model_texture_assets")}</h2>
+            <div className="model-texture-asset">
+              <CubeTransparentIcon className="size-5" aria-hidden="true" />
+              <span title={modelName}>{modelName ?? t("model_texture_no_model")}</span>
+            </div>
+            {upload?.summary.extents_mm && <p className="studio-muted">{upload.summary.extents_mm.map(value => Number(value.toFixed(2))).join(" × ")} {t("layout_mm")}</p>}
+            {modelName && <Button size="sm" label={t("model_texture_remove_model")} disabled={busy} onClick={() => editor.clearModel()} />}
+            <div className="model-texture-asset">
+              <PhotoIcon className="size-5" aria-hidden="true" />
+              <span title={artworkName}>{artworkName ?? t("model_texture_no_artwork")}</span>
+            </div>
+            {artworkAsset && <img src={artworkAsset.url} alt={artworkName ?? ""} className="model-texture-thumbnail" draggable={false} />}
+            <Button size="sm" label={t("model_texture_import_artwork")} disabled={busy} onClick={() => artworkInput.current?.click()} />
+          </section>
+          {modelName && <section className="model-texture-section">
+            <h2 className="studio-group-heading">{t("model_texture_surface")}</h2>
+            <p className="studio-muted">{document.selection ? t("model_surface_status_selected") : t("model_texture_pick_surface")}</p>
+            {footprint?.bounds_width_mm !== undefined && footprint.bounds_height_mm !== undefined && <p className="studio-muted">
+              {footprint.bounds_width_mm.toFixed(2)} × {footprint.bounds_height_mm.toFixed(2)} {t("layout_mm")}
+            </p>}
+            {missingRuntime && error && <Button size="sm" label={t("model_texture_retry_analysis")} disabled={busy} onClick={() => void editor.restore()} />}
+            {upload && upload.surface_candidates.length > 0 && <details>
+              <summary>{t("model_texture_candidate_list")} ({upload.surface_candidates.length})</summary>
+              <div className="model-texture-candidates">
+                {upload.surface_candidates.map((candidate, index) => <button key={candidate.id} type="button" className="action-control"
+                  disabled={busy} aria-pressed={document.selection?.candidateId === candidate.id}
+                  onClick={() => selectFace(candidate.face_index, candidate.id)}>
+                  {t("model_texture_surface")} {index + 1} · {Number(candidate.area_mm2.toFixed(1))} {t("model_texture_square_mm")}
+                </button>)}
+              </div>
+            </details>}
+            {warnings.map(warning => <p className="studio-layout-warning" key={warning}>{warning}</p>)}
+          </section>}
+        </div>
+      </aside>
+      <section className="studio-viewport" aria-label={t("model_texture_view")}>
+        <div className="studio-viewport-heading">
+          <strong>{t("tab.modelTexture")}</strong>
+          <span>{plate.widthMm} × {plate.heightMm} {t("layout_mm")}</span>
+        </div>
+        <div className="studio-canvas-boundary">
+          {ready && modelFile ? <ModelTextureCanvas
+            key={`${projectEpoch}:${document.model?.assetId}`} active={active} colors={theme}
+            bed={{ widthMm: plate.widthMm, heightMm: plate.heightMm, gridVisible: showGrid }}
+            selector={{
+              file: modelFile, artworkAsset, footprint, surfaceCandidates: upload?.surface_candidates,
+              placement, modelRotation: rotation, selectionId: surface?.selection_id,
+              selectionReady: Boolean(surface), selecting: busy, bedGridVisible: showGrid,
+              onSelectFace: selectFace, onUpdatePlacement: updatePlacement,
+              onUpdateModelRotation: updateRotation, onFitArtwork: fitArtwork,
+              onBedGridVisibleChange: setShowGrid, restoredCamera: document.camera, onCameraPoseChange: updateCamera,
+            }} /> : <div className="model-texture-empty">
+              <CubeTransparentIcon className="size-12" aria-hidden="true" />
+              <p>{modelName ? t("model_texture_analysis_pending") : t("model_texture_empty_hint")}</p>
+            </div>}
+          {busy && <div className="model-texture-busy-overlay" aria-hidden="true" />}
+        </div>
+      </section>
+      <aside className="studio-inspector" aria-label={t("model_texture_parameters")}>
+        <div className="studio-inspector-heading"><strong>{t("model_texture_parameters")}</strong></div>
+        <div className="studio-inspector-content">
+          <section className="model-texture-section">
+            <h2 className="studio-group-heading">{t("model_texture_placement")}</h2>
+            <label className="studio-transform-field">{t("model_texture_placement_mode")}
+              <select className={workstationInputClass} value={placement.mode} disabled={!canPlaceArtwork}
+                onChange={event => updatePlacement({ mode: event.target.value === "inset" ? "inset" : "edge_to_edge" })}>
+                <option value="edge_to_edge">{t("model_surface_mode_edge")}</option>
+                <option value="inset">{t("model_surface_mode_inset")}</option>
+              </select>
+            </label>
+            <div className="studio-transform-grid">
+              <StudioNumberField label={t("model_surface_offset_x")} value={placement.offset_x_mm} disabled={!canPlaceArtwork} onCommit={offset_x_mm => updatePlacement({ offset_x_mm })} />
+              <StudioNumberField label={t("model_surface_offset_y")} value={placement.offset_y_mm} disabled={!canPlaceArtwork} onCommit={offset_y_mm => updatePlacement({ offset_y_mm })} />
+              <StudioNumberField label={t("model_surface_scale")} value={placement.scale} disabled={!canPlaceArtwork} min={0.1} max={10} onCommit={scale => updatePlacement({ scale })} />
+              <StudioNumberField label={t("model_surface_rotation")} value={placement.rotation_deg} disabled={!canPlaceArtwork} onCommit={rotation_deg => updatePlacement({ rotation_deg })} />
+              {placement.mode === "inset" && <StudioNumberField label={t("model_surface_inset")} value={placement.inset_mm} disabled={!canPlaceArtwork} min={0} onCommit={inset_mm => updatePlacement({ inset_mm })} />}
+            </div>
+            <Button size="sm" label={t("model_surface_fit")} disabled={!canPlaceArtwork} onClick={fitArtwork} />
+          </section>
+          <section className="model-texture-section">
+            <h2 className="studio-group-heading">{t("model_texture_pose")}</h2>
+            <div className="studio-transform-grid">
+              <StudioNumberField label={t("model_surface_rotation_x")} value={rotation.x_deg} disabled={!ready || busy} onCommit={x_deg => updateRotation({ x_deg })} />
+              <StudioNumberField label={t("model_surface_rotation_y")} value={rotation.y_deg} disabled={!ready || busy} onCommit={y_deg => updateRotation({ y_deg })} />
+              <StudioNumberField label={t("model_surface_rotation_z")} value={rotation.z_deg} disabled={!ready || busy} onCommit={z_deg => updateRotation({ z_deg })} />
+            </div>
+          </section>
+        </div>
+        <div className="studio-inspector-footer">
+          <Button label={t("project_save")} disabled={busy || (!document.model && !document.artwork)} onClick={() => void workspace.save()} />
+        </div>
+      </aside>
+    </div>
+    <footer className="studio-statusbar">
+      <div className="studio-operation-status" aria-live="polite">
+        {busy ? <span>{t(modelBusy ? "model_texture_working" : "project_working")}</span>
+          : error || projectUi.error ? <span role="alert">{error ?? projectUi.error}</span>
+            : projectUi.saved ? <span>{t("project_saved")}</span> : <span>{t("model_texture_source_preview")}</span>}
+      </div>
+    </footer>
+  </div>;
+}

@@ -8,6 +8,7 @@
 // 主应用拥有 converter、耗材/LUT、vectorizer、workshop 和 settings 全部标签。
 export type TabId =
   | "converter"
+  | "model-texture"
   | "calibration"
   | "extractor"
   | "gradient-card-generate"

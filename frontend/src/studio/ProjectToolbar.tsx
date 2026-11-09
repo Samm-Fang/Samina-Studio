@@ -5,20 +5,25 @@ import Button from "../components/ui/Button";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
 
-export default function ProjectToolbar({ onImport }: { onImport: () => void }) {
+export default function ProjectToolbar({ onImport, importLabel, disabled = false }: {
+  onImport: () => void;
+  importLabel?: string;
+  disabled?: boolean;
+}) {
   const workspace = getProjectWorkspace();
   const { t } = useI18n();
   const name = useStore(workspace.project, state => state.document.name);
   const canUndo = useStore(workspace.project, state => state.past.length > 0);
   const canRedo = useStore(workspace.project, state => state.future.length > 0);
-  const busy = useStore(workspace.ui, state => state.busy);
+  const projectBusy = useStore(workspace.ui, state => state.busy);
+  const busy = disabled || projectBusy;
   const openInput = useRef<HTMLInputElement>(null);
 
   return (
     <div className="studio-project-toolbar" role="toolbar" aria-label={t("project_objects")}>
       <strong className="studio-project-name" title={name}>{name}</strong>
       <div className="studio-toolbar-actions">
-        <Button label={t("project_import_object")} leadingIcon={<PlusIcon className="size-4" />} onClick={onImport} disabled={busy} />
+        <Button label={importLabel ?? t("project_import_object")} leadingIcon={<PlusIcon className="size-4" />} onClick={onImport} disabled={busy} />
         <Button label={t("project_open")} leadingIcon={<FolderOpenIcon className="size-4" />} onClick={() => openInput.current?.click()} disabled={busy} />
       </div>
       <div className="studio-history-actions">
