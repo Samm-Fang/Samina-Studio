@@ -18,6 +18,7 @@ import { ProjectEditorBridge } from "./editorBridge";
 import { decodeProjectArchive, encodeProjectArchive } from "./archive";
 import { createRecoveryStorage } from "./recovery";
 import type { RecoveryCheckpoint } from "./recovery";
+import { createModelTextureWorkspace } from "../modelTexture/workspace";
 
 export function createProjectWorkspace() {
   const state = useConverterStore.getState();
@@ -29,6 +30,7 @@ export function createProjectWorkspace() {
     presets: { device: null, material: null, process: null }, converterSettings: parts.plate,
   }));
   const assets = new ProjectAssets();
+  const modelTexture = createModelTextureWorkspace(project, assets);
   const port = createConverterEditorPort();
   const bridge = new ProjectEditorBridge(project, assets, port);
   const ui = createStore<{ busy: boolean; error: string | null; saved: boolean; recovery: RecoveryCheckpoint | null }>(() => ({ busy: false, error: null, saved: false, recovery: null }));
@@ -140,7 +142,7 @@ export function createProjectWorkspace() {
   }
 
   const workspace = {
-    project, assets, bridge, ui,
+    project, assets, bridge, ui, modelTexture,
     startRecovery() {
       if (recoveryEnabled) return () => {};
       recoveryEnabled = true;
@@ -171,7 +173,15 @@ export function createProjectWorkspace() {
           }
         }, 1200);
       });
-      return () => { disposed = true; recoveryEnabled = false; if (timer) clearTimeout(timer); unsubscribe(); };
+      const unsubscribeModel = project.subscribe((next, previous) => {
+        if (JSON.stringify(next.document.modelTexture) === JSON.stringify(previous.document.modelTexture) ||
+          ui.getState().busy || !recoveryReady || ui.getState().recovery) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!disposed && !ui.getState().busy) void perform(async () => { await bridge.flush(); });
+        }, 1200);
+      });
+      return () => { disposed = true; recoveryEnabled = false; if (timer) clearTimeout(timer); unsubscribe(); unsubscribeModel(); };
     },
     async restoreRecovery(confirmReplace: () => boolean) {
       const checkpoint = ui.getState().recovery;
@@ -286,7 +296,8 @@ export function createProjectWorkspace() {
         const candidate = await decodeProjectArchive(file);
         await adoptCurrentEditor();
         await bridge.flush();
-        if (project.getState().document.objects.length > 0 && hasUnsavedChanges(project.getState()) && !confirmReplace()) return false;
+        if ((project.getState().document.objects.length > 0 || project.getState().document.modelTexture) &&
+          hasUnsavedChanges(project.getState()) && !confirmReplace()) return false;
         await loadDocument(candidate.document, candidate.assets, () => {
           assets.replaceFrom(candidate.assets);
           project.getState().replace(candidate.document, candidate.history);
@@ -302,7 +313,7 @@ export function getProjectWorkspace() {
   if (!workspace) {
     workspace = createProjectWorkspace();
     const cleanup = workspace.startRecovery();
-    import.meta.hot?.dispose(cleanup);
+    import.meta.hot?.dispose(() => { cleanup(); workspace?.modelTexture.dispose(); });
   }
   return workspace;
 }

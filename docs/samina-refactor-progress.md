@@ -239,3 +239,20 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 只读盘点确认已有覆面生成必须经过“原模型 upload → select 写入 canonical 选面缓存 → 原始图案及 surface 配置 preview → canonical session → generate”。保存的 `model_file_id`、`selection_id`、预览 session 和 URL 不能替代原始模型/图案资产；重开需重新上传及选择，不直接信任旧 footprint JSON 作为后端几何权威。U/V、原图与已烘焙表面预览、图案摆放与模型姿态的含义继续遵循 `docs/context/model-surface/CONTEXT.md`。
 
 本次没有修改覆面 API、后端生成或文件生命周期，没有交付独立 document/runtime、独立 Canvas、模型贴图保存恢复或其浏览器验证。既有最终下载独立于源 session 的 TTL 契约须在后续 adapter 中保留；这轮未新增该路径的下载实测。P03/P11/P12 及 plan 全范围继续保持未完成，阶段提交由主 agent 统一执行。
+
+
+## 2026-11-09：独立模型贴图文档与运行状态
+
+### 核心落地
+
+- 项目增加可选 `modelTexture` 文档分支与一次性 `set-model-texture` 命令。保存原模型/图案的内容寻址资产、真实图案尺寸、选面依据与面集合、摆放、模型姿态、相机镜头、转换快照及草稿；旧无该分支的项目仍可读。
+- 模型贴图使用自己的运行状态和可注入 upload/select API，不读写活动 converter。原模型、图案及历史引用进入现有项目 archive；缺资产、尺寸不符或不完整模型分支在替换当前项目之前失败。
+- 重开必须重新 upload/select 建立 canonical 选择，并核对面集合；保留原有摆放/姿态，不将旧后端 ID 当成保存内容。项目身份、epoch、模型编辑快照与请求序号共同阻止迟到返回（包括同一 File 重复上传）。
+- 普通相机导航不使 canonical 模型请求失效；显式新选面重置摆放并清除旧观察视角。相机目前在项目历史内按交互结束提交，独立 ViewState/完整视图恢复仍待最终界面验收。
+- 模型变更接入项目自动恢复；打开其他项目时，未保存且没有二维对象的纯模型项目同样受到取消保护。
+
+### 实际验证及边界
+
+`.scratch/model-texture-core.json` 已实读 `success=true`，四文件 63/63（模型文档/运行状态、项目文档、真实工作区、恢复）。包含二维状态隔离、同 File 迟到上传、选面竞争/项目替换、canonical 恢复与归属拒绝、历史资产归档、非法变换原子拒绝、相机不取消恢复、取消替换保留纯模型项目。相关 ESLint 在 frontend 工作目录退出 0；一次从仓库根目录误跑 ESLint 因找不到配置失败，未计为通过。初次测试的旧 throw 断言及旧相机字段已按最新明确返回错误状态接口同步，保留真实数据不变的断言。
+
+页面和 selector 相机桥接由 Sol high 子 agent 实施，独立模型页的实际浏览器链路尚未验收。独立 preview/generate adapter、配置面板及源 session 关闭后的下载实测仍未交付，不能据此宣称 R19 或整个 plan 完成。核心与页面按可验证边界分开提交。

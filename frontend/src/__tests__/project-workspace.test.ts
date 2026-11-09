@@ -8,6 +8,7 @@ import { createProjectWorkspace } from "../project/workspace";
 import { encodeProjectArchive } from "../project/archive";
 import { IDBFactory } from "fake-indexeddb";
 import { createRecoveryStorage } from "../project/recovery";
+import { createModelTextureDocument } from "../modelTexture/document";
 
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
@@ -57,6 +58,22 @@ function mockDeviceRegistry() {
 }
 
 describe("project workspace with the real converter adapter", () => {
+  it("does not discard an unsaved model-only project when replacing the project is cancelled", async () => {
+    const workspace = createProjectWorkspace();
+    const file = new File(["solid example\nendsolid example"], "example.stl");
+    const assetId = await workspace.assets.add(file);
+    workspace.project.getState().execute({ type: "set-model-texture", document: {
+      ...createModelTextureDocument(), model: { assetId, filename: file.name, byteLength: file.size },
+    } });
+    const original = workspace.project.getState().document;
+    const archive = await encodeProjectArchive({ ...original, id: "replacement", modelTexture: undefined }, workspace.assets);
+    const confirm = vi.fn(() => false);
+    expect(await workspace.open(new File([archive], "replacement.samina.json"), confirm)).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(workspace.project.getState().document).toBe(original);
+    expect(workspace.assets.get(assetId)).toBe(file);
+  });
+
   it("synchronizes precise layout dimensions to the converter and preserves them on flush and object switching", async () => {
     const workspace = createProjectWorkspace();
     const preciseSvg = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 137 53"/>'], "ratio.svg", { type: "image/svg+xml" });

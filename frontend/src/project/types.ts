@@ -1,4 +1,5 @@
 import type { ObjectConverterSettings, PlateConverterSettings } from "./converterSettings";
+import type { ModelTextureDocument } from "../modelTexture/document";
 
 /** Persistent project data. Session IDs, requests and preview URLs live elsewhere. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -71,6 +72,7 @@ export interface ProjectDocument {
   sources: SourceAsset[];
   objects: ObjectDocument[];
   plate: PlatePlan;
+  modelTexture?: ModelTextureDocument;
 }
 
 export interface ProjectHistory {
@@ -90,7 +92,8 @@ export type ProjectCommand =
   | { type: "duplicate"; objectId: string; newId: string }
   | { type: "delete"; objectId: string }
   | { type: "set-plate"; plate: PlatePlan }
-  | { type: "rename"; name: string };
+  | { type: "rename"; name: string }
+  | { type: "set-model-texture"; document: ModelTextureDocument };
 
 export interface TaskIdentity {
   projectId: string;

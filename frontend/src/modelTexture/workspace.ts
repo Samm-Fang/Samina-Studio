@@ -1,0 +1,167 @@
+import { createStore } from "zustand/vanilla";
+import { selectModelSurface, uploadModelSurface } from "../api/converter";
+import type { ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
+import type { createProjectStore } from "../project/store";
+import { ProjectAssets, readImageDimensions } from "../project/importFiles";
+import { createModelTextureDocument } from "./document";
+import type { ModelTextureDocument } from "./document";
+
+export interface ModelTextureRuntime {
+  busy: boolean;
+  error: string | null;
+  upload: ModelSurfaceUploadResponse | null;
+  surface: ModelSurfaceSelectResponse | null;
+}
+
+type SurfaceApi = { upload: typeof uploadModelSurface; select: typeof selectModelSurface };
+// Camera navigation is view state; it cannot change which canonical model/face a request owns.
+const keyOf = (document: ModelTextureDocument | undefined) => {
+  if (!document) return "";
+  const { camera: _camera, ...editing } = document;
+  return JSON.stringify(editing);
+};
+
+/** Independent model editor. Only its durable branch is shared with the project history/archive. */
+export function createModelTextureWorkspace(
+  project: ReturnType<typeof createProjectStore>, assets: ProjectAssets,
+  api: SurfaceApi = { upload: uploadModelSurface, select: selectModelSurface },
+) {
+  const runtime = createStore<ModelTextureRuntime>(() => ({ busy: false, error: null, upload: null, surface: null }));
+  let sequence = 0;
+  let disposed = false;
+  const current = () => project.getState().document.modelTexture ?? createModelTextureDocument();
+  const commit = (document: ModelTextureDocument) => {
+    if (disposed) throw new Error("Model texture workspace is closed");
+    project.getState().execute({ type: "set-model-texture", document });
+  };
+  function edit(document: ModelTextureDocument): boolean {
+    try { commit(document); runtime.setState({ error: null }); return true; }
+    catch (error) { runtime.setState({ error: error instanceof Error ? error.message : String(error) }); return false; }
+  }
+  const unsubscribe = project.subscribe((next, previous) => {
+    const a = next.document.modelTexture;
+    const b = previous.document.modelTexture;
+    if (next.projectEpoch !== previous.projectEpoch || keyOf(a) !== keyOf(b)) {
+      ++sequence;
+      const changedModel = next.projectEpoch !== previous.projectEpoch || a?.model?.assetId !== b?.model?.assetId;
+      const changedSelection = changedModel || JSON.stringify(a?.selection) !== JSON.stringify(b?.selection);
+      runtime.setState({ busy: false, error: null,
+        ...(changedModel ? { upload: null } : {}), ...(changedSelection ? { surface: null } : {}) });
+    }
+  });
+
+  function begin() {
+    if (disposed) throw new Error("Model texture workspace is closed");
+    const ticket = ++sequence;
+    const state = project.getState();
+    const key = keyOf(state.document.modelTexture);
+    runtime.setState({ busy: true, error: null });
+    return () => !disposed && ticket === sequence && state.projectEpoch === project.getState().projectEpoch &&
+      state.document.id === project.getState().document.id && keyOf(project.getState().document.modelTexture) === key;
+  }
+  async function run(action: (isCurrent: () => boolean) => Promise<void | boolean>): Promise<boolean> {
+    const isCurrent = begin();
+    try { const committed = await action(isCurrent); return committed === true || isCurrent(); }
+    catch (error) {
+      if (isCurrent()) runtime.setState({ error: error instanceof Error ? error.message : String(error) });
+      return false;
+    } finally { if (isCurrent()) runtime.setState({ busy: false }); }
+  }
+  function selectionIntent(faceIndex: number, candidateId: string | undefined, response: ModelSurfaceSelectResponse) {
+    const indices = response.selection.face_indices;
+    if (!Array.isArray(indices) || !indices.length || indices.some(index => !Number.isSafeInteger(index) || index < 0)) {
+      throw new Error("The server returned an invalid surface selection");
+    }
+    return { faceIndex, ...(candidateId ? { candidateId } : {}), faceIndices: [...new Set(indices as number[])].sort((a, b) => a - b) };
+  }
+  function hit(document: ModelTextureDocument, faceIndex: number, candidateId?: string) {
+    return { face_index: faceIndex, ...(candidateId ? { candidate_id: candidateId } : {}), model_transform: {
+      rotation_deg: { x: document.rotation.x_deg, y: document.rotation.y_deg, z: document.rotation.z_deg },
+    } };
+  }
+
+  const workspace = {
+    runtime,
+    getDocument: current,
+    async uploadModel(file: File): Promise<boolean> {
+      if (!/\.(stl|obj)$/i.test(file.name) || file.size > 256 * 1024 * 1024) {
+        runtime.setState({ error: "Choose an STL/OBJ model no larger than 256 MiB" }); return false;
+      }
+      const guard = begin();
+      try {
+        const assetId = await assets.add(file);
+        if (!guard()) return false;
+        const previous = current();
+        commit({ ...createModelTextureDocument(), artwork: previous.artwork, conversion: previous.conversion,
+          model: { assetId, filename: file.name, byteLength: file.size } });
+        return workspace.restore();
+      } catch (error) {
+        if (guard()) runtime.setState({ busy: false, error: String(error) });
+        return false;
+      }
+    },
+    importArtwork(file: File): Promise<boolean> {
+      return run(async isCurrent => {
+        const [assetId, dimensions] = await Promise.all([assets.add(file), readImageDimensions(file)]);
+        if (!isCurrent()) return;
+        commit({ ...current(), artwork: { assetId, filename: file.name, byteLength: file.size,
+          width: dimensions.width, height: dimensions.height } });
+        return true;
+      });
+    },
+    /** Rebuild canonical server state; saved semantic selection and placement stay unchanged. */
+    restore(): Promise<boolean> {
+      return run(async isCurrent => {
+        const document = current();
+        if (!document.model) return;
+        const upload = await api.upload(assets.get(document.model.assetId));
+        if (!isCurrent()) return;
+        let surface: ModelSurfaceSelectResponse | null = null;
+        if (document.selection) {
+          surface = await api.select(upload.model_file_id, hit(document, document.selection.faceIndex, document.selection.candidateId));
+          if (!isCurrent()) return;
+          const restored = selectionIntent(document.selection.faceIndex, document.selection.candidateId, surface);
+          if (JSON.stringify(restored.faceIndices) !== JSON.stringify([...document.selection.faceIndices].sort((a, b) => a - b))) {
+            throw new Error("The saved surface no longer matches the original model");
+          }
+        }
+        runtime.setState({ upload, surface });
+      });
+    },
+    async selectFace(faceIndex: number, candidateId?: string): Promise<boolean> {
+      if (!Number.isSafeInteger(faceIndex) || faceIndex < 0) {
+        runtime.setState({ error: "Invalid surface face index" }); return false;
+      }
+      if (!runtime.getState().upload && !await workspace.restore()) return false;
+      const upload = runtime.getState().upload;
+      if (!upload) return false;
+      const guard = begin();
+      try {
+        const document = current();
+        const surface = await api.select(upload.model_file_id, hit(document, faceIndex, candidateId));
+        if (!guard()) return false;
+        const selection = selectionIntent(faceIndex, candidateId, surface);
+        commit({ ...current(), selection, camera: null, placement: createModelTextureDocument().placement });
+        runtime.setState({ surface, busy: false, error: null });
+        return true;
+      } catch (error) {
+        if (guard()) runtime.setState({ busy: false, error: String(error) });
+        return false;
+      }
+    },
+    setPlacement(patch: Partial<ModelTextureDocument["placement"]>) {
+      const document = current(); return edit({ ...document, placement: { ...document.placement, ...patch } });
+    },
+    setRotation(patch: Partial<ModelTextureDocument["rotation"]>) {
+      const document = current(); return edit({ ...document, rotation: { ...document.rotation, ...patch } });
+    },
+    setCamera(camera: ModelTextureDocument["camera"]) { return edit({ ...current(), camera }); },
+    setConversion(conversion: ModelTextureDocument["conversion"]) { return edit({ ...current(), conversion }); },
+    clearModel() {
+      const document = current();
+      return edit({ ...createModelTextureDocument(), artwork: document.artwork, conversion: document.conversion });
+    },
+    dispose() { disposed = true; ++sequence; unsubscribe(); runtime.setState({ busy: false }); },
+  };
+  return workspace;
+}

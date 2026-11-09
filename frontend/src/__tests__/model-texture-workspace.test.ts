@@ -1,0 +1,304 @@
+import { webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { selectModelSurface, uploadModelSurface } from "../api/converter";
+import type { ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
+import { createModelTextureDocument } from "../modelTexture/document";
+import { createModelTextureWorkspace } from "../modelTexture/workspace";
+import { decodeProjectArchive, encodeProjectArchive } from "../project/archive";
+import { createProject } from "../project/document";
+import { importProjectFiles, ProjectAssets } from "../project/importFiles";
+import { createProjectStore } from "../project/store";
+import type { PlatePlan } from "../project/types";
+import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
+
+const plate: PlatePlan = {
+  widthMm: 200, heightMm: 200, materialSlots: [], recipeLibraryVersion: null, zBoundariesUm: [],
+  stackingDirection: "bottom-to-top", presets: { device: null, material: null, process: null },
+};
+const workspaces: ReturnType<typeof createModelTextureWorkspace>[] = [];
+let previousConverter: ReturnType<typeof useConverterStore.getState>;
+beforeEach(() => {
+  vi.stubGlobal("crypto", webcrypto);
+  previousConverter = useConverterStore.getState();
+});
+afterEach(() => {
+  workspaces.splice(0).forEach(workspace => workspace.dispose());
+  useConverterStore.setState(previousConverter, true);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+function model(name = "original.stl") { return new File(["solid original\nendsolid original\n"], name, { type: "model/stl" }); }
+function artwork(name = "art.svg") { return new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 7 137 53"/>'], name, { type: "image/svg+xml" }); }
+function uploaded(id = "model-current"): ModelSurfaceUploadResponse {
+  return { status: "ok", model_file_id: id, summary: {
+    vertex_count: 8, face_count: 12, bounds_min_mm: [0, 0, 0], bounds_max_mm: [20, 30, 10],
+    extents_mm: [20, 30, 10], is_watertight: true, is_winding_consistent: true, body_count: 1, unit_warning: null,
+  }, surface_candidates: [], warnings: [] };
+}
+function selected(id = "selection-current", faceIndices = [2, 3]): ModelSurfaceSelectResponse {
+  return { status: "ok", selection_id: id,
+    selection: { face_indices: faceIndices, normal: [0, 0, 1], plane_origin: [0, 0, 10], face_count: faceIndices.length, area_mm2: 600 },
+    footprint: { frame: { origin: [0, 0, 10], normal: [0, 0, 1], u_axis: [1, 0, 0], v_axis: [0, 1, 0] },
+      outer: [[0, 0], [20, 0], [20, 30], [0, 30]], holes: [], bounds_min: [0, 0], bounds_max: [20, 30],
+      bounds_width_mm: 20, bounds_height_mm: 30, area_mm2: 600, hole_count: 0, face_indices: faceIndices }, warnings: [] };
+}
+function setup() {
+  const project = createProjectStore(createProject("model-project", "Independent editors", plate));
+  const assets = new ProjectAssets();
+  const api = {
+    upload: vi.fn<typeof uploadModelSurface>().mockResolvedValue(uploaded()),
+    select: vi.fn<typeof selectModelSurface>().mockResolvedValue(selected()),
+  };
+  const workspace = createModelTextureWorkspace(project, assets, api);
+  workspaces.push(workspace);
+  return { project, assets, api, workspace };
+}
+
+describe("independent model texture document and runtime", () => {
+  it("rejects an incomplete archived model branch before replacing any live state", async () => {
+    const { workspace, project, assets } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    const document = project.getState().document;
+    const archive = JSON.parse(await (await encodeProjectArchive(document, assets)).text());
+    delete archive.document.modelTexture.model;
+    await expect(decodeProjectArchive(new Blob([JSON.stringify(archive)]))).rejects.toThrow(/incomplete model texture/i);
+    expect(project.getState().document).toBe(document);
+  });
+
+  it("keeps canonical restore valid when only the saved camera changes", async () => {
+    const { workspace, api, project } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    expect(await workspace.selectFace(2)).toBe(true);
+    const upload = deferred<ModelSurfaceUploadResponse>();
+    api.upload.mockReturnValueOnce(upload.promise);
+    const pending = workspace.restore();
+    const camera = { position: [50, 40, 30] as [number, number, number], target: [0, 0, 0] as [number, number, number],
+      up: [0, 0, 1] as [number, number, number], fov: 45, near: 0.1, far: 5000 };
+    expect(workspace.setCamera(camera)).toBe(true);
+    expect(workspace.runtime.getState().busy).toBe(true);
+    upload.resolve(uploaded("fresh-camera-independent"));
+    expect(await pending).toBe(true);
+    expect(project.getState().document.modelTexture?.camera).toEqual(camera);
+    expect(workspace.runtime.getState().upload?.model_file_id).toBe("fresh-camera-independent");
+  });
+
+  it("keeps model editing separate from 2D objects, selection, derived results and the active converter", async () => {
+    const { project, assets, workspace } = setup();
+    const [id] = await importProjectFiles(project, assets, [artwork("two-dimensional.svg")], { widthMm: 60 });
+    project.getState().select(id);
+    const task = project.getState().beginTask(id);
+    expect(project.getState().finishTask(task, { preview: "/api/files/2d-preview" })).toBe(true);
+    useConverterStore.setState({ ...DEFAULT_STATE, imageFile: artwork("active-2d.svg"), target_width_mm: 83.125, target_height_mm: 32.75 });
+    const converter = useConverterStore.getState();
+    const before = project.getState();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    expect(await workspace.importArtwork(artwork("model-art.svg"))).toBe(true);
+    expect(await workspace.selectFace(2, "surface-2")).toBe(true);
+    workspace.setPlacement({ offset_x_mm: 2.5, rotation_deg: 17.25, scale: 0.8 });
+    workspace.setRotation({ x_deg: 12, z_deg: 48 });
+    expect(project.getState().document.objects).toEqual(before.document.objects);
+    expect(project.getState().document.sources).toEqual(before.document.sources);
+    expect(project.getState().selectedObjectId).toBe(id);
+    expect(project.getState().derived[id]).toBe(before.derived[id]);
+    expect(project.getState().generations[id]).toBe(before.generations[id]);
+    expect(useConverterStore.getState()).toBe(converter);
+    const modelDocument = workspace.getDocument();
+    project.getState().execute({ type: "edit-object", objectId: id, changes: { transform: {
+      ...before.document.objects[0].transform, widthMm: 91.25,
+    } } });
+    expect(workspace.getDocument()).toEqual(modelDocument);
+    expect(workspace.runtime.getState().surface?.selection_id).toBe("selection-current");
+  });
+
+  it("rejects an older upload response even when the exact same File instance is uploaded twice", async () => {
+    const { api, workspace, project } = setup();
+    const first = deferred<ModelSurfaceUploadResponse>();
+    const second = deferred<ModelSurfaceUploadResponse>();
+    api.upload.mockReset().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const file = model();
+    const pendingFirst = workspace.uploadModel(file);
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1));
+    const pendingSecond = workspace.uploadModel(file);
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledTimes(2));
+    second.resolve(uploaded("newer-upload"));
+    expect(await pendingSecond).toBe(true);
+    const document = project.getState().document;
+    first.resolve(uploaded("older-upload"));
+    expect(await pendingFirst).toBe(false);
+    expect(workspace.runtime.getState()).toMatchObject({ busy: false, error: null, upload: { model_file_id: "newer-upload" } });
+    expect(project.getState().document).toBe(document);
+  });
+
+  it("publishes only the latest face selection and keeps its matching canonical runtime surface", async () => {
+    const { api, workspace } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    const first = deferred<ModelSurfaceSelectResponse>();
+    const second = deferred<ModelSurfaceSelectResponse>();
+    api.select.mockReset().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const oldSelection = workspace.selectFace(2, "surface-2");
+    const newSelection = workspace.selectFace(6, "surface-6");
+    second.resolve(selected("newer-selection", [7, 6]));
+    expect(await newSelection).toBe(true);
+    first.resolve(selected("older-selection", [2, 3]));
+    expect(await oldSelection).toBe(false);
+    expect(workspace.getDocument().selection).toEqual({ faceIndex: 6, candidateId: "surface-6", faceIndices: [6, 7] });
+    expect(workspace.runtime.getState().surface?.selection_id).toBe("newer-selection");
+    expect(workspace.runtime.getState().busy).toBe(false);
+  });
+
+  it.each(["upload", "select"] as const)("does not publish a late %s after replacing even the same project ID", async operation => {
+    const { api, workspace, project } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    const upload = deferred<ModelSurfaceUploadResponse>();
+    const selection = deferred<ModelSurfaceSelectResponse>();
+    api.upload.mockReturnValueOnce(upload.promise);
+    api.select.mockReturnValueOnce(selection.promise);
+    const pending = operation === "upload" ? workspace.restore() : workspace.selectFace(2);
+    project.getState().replace(project.getState().document);
+    const afterReplace = project.getState();
+    upload.resolve(uploaded("stale-model"));
+    selection.resolve(selected("stale-selection"));
+    expect(await pending).toBe(false);
+    expect(project.getState().document).toBe(afterReplace.document);
+    expect(project.getState().past).toBe(afterReplace.past);
+    expect(workspace.runtime.getState()).toEqual({ busy: false, error: null, upload: null, surface: null });
+  });
+
+  it("rebuilds upload and canonical selection from original bytes without changing saved placement, rotation or history", async () => {
+    const { api, workspace, project, assets } = setup();
+    const original = model();
+    expect(await workspace.uploadModel(original)).toBe(true);
+    expect(await workspace.importArtwork(artwork())).toBe(true);
+    expect(await workspace.selectFace(2, "surface-2")).toBe(true);
+    workspace.setPlacement({ mode: "inset", offset_x_mm: 3.125, offset_y_mm: -2.25, scale: 0.7, rotation_deg: 38, inset_mm: 1.2 });
+    workspace.setRotation({ x_deg: 180, y_deg: 12.5, z_deg: -43.25 });
+    workspace.setCamera({ position: [50, 80, 30], target: [0, 0, 10], up: [0, 1, 0], fov: 45, near: 0.1, far: 5000 });
+    const archive = await encodeProjectArchive(project.getState().document, assets);
+    const restored = await decodeProjectArchive(archive);
+    assets.replaceFrom(restored.assets);
+    project.getState().replace(restored.document);
+    const before = project.getState();
+    expect(workspace.runtime.getState().upload).toBeNull();
+    api.upload.mockClear().mockResolvedValue(uploaded("fresh-model-id"));
+    api.select.mockClear().mockResolvedValue(selected("fresh-selection-id", [3, 2]));
+    expect(await workspace.restore()).toBe(true);
+    expect(api.upload).toHaveBeenCalledOnce();
+    expect(await api.upload.mock.calls[0][0].text()).toBe(await original.text());
+    expect(api.select).toHaveBeenCalledExactlyOnceWith("fresh-model-id", { face_index: 2, candidate_id: "surface-2",
+      model_transform: { rotation_deg: { x: 180, y: 12.5, z: -43.25 } } });
+    expect(project.getState().document).toBe(before.document);
+    expect(project.getState().past).toBe(before.past);
+    expect(workspace.runtime.getState()).toMatchObject({ busy: false, error: null,
+      upload: { model_file_id: "fresh-model-id" }, surface: { selection_id: "fresh-selection-id" } });
+  });
+
+  it("rejects restored faces that differ from the saved selection without publishing partial new runtime", async () => {
+    const { api, workspace, project } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    expect(await workspace.selectFace(2, "surface-2")).toBe(true);
+    workspace.setPlacement({ offset_x_mm: 9.125 });
+    project.getState().replace(project.getState().document);
+    const before = project.getState();
+    api.upload.mockResolvedValueOnce(uploaded("replacement-upload"));
+    api.select.mockResolvedValueOnce(selected("wrong-selection", [2, 4]));
+    expect(await workspace.restore()).toBe(false);
+    expect(project.getState().document).toBe(before.document);
+    expect(project.getState().past).toBe(before.past);
+    expect(workspace.runtime.getState()).toMatchObject({ busy: false, upload: null, surface: null });
+    expect(workspace.runtime.getState().error).toMatch(/no longer matches/i);
+  });
+
+  it("archives model and artwork referenced only by history and restores their exact bytes through undo", async () => {
+    const { workspace, project, assets } = setup();
+    const original = model();
+    const picture = artwork();
+    expect(await workspace.uploadModel(original)).toBe(true);
+    expect(await workspace.importArtwork(picture)).toBe(true);
+    expect(await workspace.selectFace(2)).toBe(true);
+    const modelDocument = workspace.getDocument();
+    const projectWithModel = project.getState().document;
+    project.getState().execute({ type: "set-model-texture", document: createModelTextureDocument() });
+    const { document, past, future } = project.getState();
+    const archive = await encodeProjectArchive(document, assets, { past, future });
+    const restored = await decodeProjectArchive(archive);
+    expect(restored.document.modelTexture?.model).toBeNull();
+    expect(await restored.assets.get(modelDocument.model!.assetId).text()).toBe(await original.text());
+    expect(await restored.assets.get(modelDocument.artwork!.assetId).text()).toBe(await picture.text());
+    expect(await archive.text()).not.toContain("model-current");
+    expect(await archive.text()).not.toContain("selection-current");
+    project.getState().replace(restored.document, restored.history);
+    project.getState().undo();
+    expect(project.getState().document).toEqual(projectWithModel);
+    project.getState().redo();
+    expect(project.getState().document).toEqual(document);
+  });
+
+  it.each(["model", "artwork"] as const)("rejects a mismatched %s byte length in historical archive metadata", async kind => {
+    const { workspace, project, assets } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    expect(await workspace.importArtwork(artwork())).toBe(true);
+    const before = project.getState().document;
+    project.getState().execute({ type: "set-model-texture", document: createModelTextureDocument() });
+    const { document, past, future } = project.getState();
+    const archive = JSON.parse(await (await encodeProjectArchive(document, assets, { past, future })).text());
+    archive.history.past.at(-1).modelTexture[kind].byteLength++;
+    await expect(decodeProjectArchive(new Blob([JSON.stringify(archive)]))).rejects.toThrow(/size mismatch/i);
+    expect(project.getState().document).not.toBe(before);
+    expect(project.getState().document).toBe(document);
+  });
+
+  it.each([
+    { description: "NaN offset", edit: (workspace: ReturnType<typeof createModelTextureWorkspace>) => workspace.setPlacement({ offset_x_mm: Number.NaN, scale: 1.5 }) },
+    { description: "zero scale", edit: (workspace: ReturnType<typeof createModelTextureWorkspace>) => workspace.setPlacement({ scale: 0, inset_mm: 1 }) },
+    { description: "negative inset", edit: (workspace: ReturnType<typeof createModelTextureWorkspace>) => workspace.setPlacement({ inset_mm: -1, rotation_deg: 35 }) },
+    { description: "infinite rotation", edit: (workspace: ReturnType<typeof createModelTextureWorkspace>) => workspace.setRotation({ x_deg: Infinity, z_deg: 90 }) },
+    { description: "zero camera up", edit: (workspace: ReturnType<typeof createModelTextureWorkspace>) => workspace.setCamera({ position: [10, 20, 30], target: [0, 0, 0], up: [0, 0, 0], fov: 45, near: 0.1, far: 5000 }) },
+  ])("reports $description without partially updating the document or server state", async ({ edit }) => {
+    const { workspace, project } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    const before = project.getState();
+    const runtime = workspace.runtime.getState();
+    expect(edit(workspace)).toBe(false);
+    expect(project.getState().document).toBe(before.document);
+    expect(project.getState().past).toBe(before.past);
+    expect(workspace.runtime.getState().error).toMatch(/invalid/i);
+    expect(workspace.runtime.getState().upload).toBe(runtime.upload);
+    expect(workspace.runtime.getState().surface).toBe(runtime.surface);
+    expect(workspace.runtime.getState().busy).toBe(runtime.busy);
+  });
+
+  it("leaves the saved selection and history unchanged after an invalid server selection", async () => {
+    const { workspace, project, api } = setup();
+    expect(await workspace.uploadModel(model())).toBe(true);
+    expect(await workspace.selectFace(2)).toBe(true);
+    const before = project.getState();
+    const surface = workspace.runtime.getState().surface;
+    api.select.mockResolvedValueOnce(selected("invalid-selection", [-1]));
+    expect(await workspace.selectFace(4)).toBe(false);
+    expect(project.getState().document).toBe(before.document);
+    expect(project.getState().past).toBe(before.past);
+    expect(workspace.runtime.getState().surface).toBe(surface);
+    expect(workspace.runtime.getState().error).toMatch(/invalid surface selection/i);
+  });
+
+  it("does not publish a pending upload after disposal", async () => {
+    const { workspace, api, project } = setup();
+    const upload = deferred<ModelSurfaceUploadResponse>();
+    api.upload.mockReturnValueOnce(upload.promise);
+    const pending = workspace.uploadModel(model());
+    await vi.waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    workspace.dispose();
+    const document = project.getState().document;
+    upload.resolve(uploaded("closed-workspace"));
+    expect(await pending).toBe(false);
+    expect(project.getState().document).toBe(document);
+    expect(workspace.runtime.getState()).toMatchObject({ busy: false, upload: null });
+  });
+});

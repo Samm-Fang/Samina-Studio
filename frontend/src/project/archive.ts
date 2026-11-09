@@ -18,6 +18,7 @@ interface ProjectArchive {
 function referencedAssets(document: ProjectDocument): Set<string> {
   return new Set([
     ...document.sources.map(source => source.sha256),
+    ...[document.modelTexture?.model, document.modelTexture?.artwork].flatMap(asset => asset ? [asset.assetId] : []),
     ...document.objects.flatMap(object => [
       object.workingImage.assetId,
       ...(object.converterSettings?.heightmapAssetId ? [object.converterSettings.heightmapAssetId] : []),
@@ -80,6 +81,9 @@ export async function decodeProjectArchive(file: Blob): Promise<{ document: Proj
   if (required.size > 0) throw new Error("Project archive is missing referenced assets");
   for (const source of documents.flatMap(doc => doc.sources)) {
     if (assets.get(source.sha256).size !== source.byteLength) throw new Error("Source size does not match its asset");
+  }
+  for (const asset of documents.flatMap(doc => [doc.modelTexture?.model, doc.modelTexture?.artwork])) {
+    if (asset && assets.get(asset.assetId).size !== asset.byteLength) throw new Error("Model texture asset size mismatch");
   }
   return { document: archive.document, assets, history };
 }

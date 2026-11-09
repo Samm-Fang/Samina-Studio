@@ -1,4 +1,5 @@
 import type { ObjectDocument, PlatePlan, ProjectCommand, ProjectDocument } from "./types";
+import { validateModelTextureDocument } from "../modelTexture/document";
 
 function positive(value: number, field: string): void {
   if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid ${field}`);
@@ -47,6 +48,10 @@ export function validateDocument(document: ProjectDocument): void {
     throw new Error("Unsupported project document");
   }
   validatePlate(document.plate);
+  if (document.modelTexture !== undefined) {
+    if (!jsonValue(document.modelTexture)) throw new Error("Invalid model texture document");
+    validateModelTextureDocument(document.modelTexture);
+  }
   if (typeof document.name !== "string") throw new Error("Invalid project name");
   unique(document.sources.map(source => source.id), "source ID");
   unique(document.objects.map(object => object.id), "object ID");
@@ -171,6 +176,9 @@ export function applyProjectCommand(document: ProjectDocument, command: ProjectC
       break;
     case "rename":
       next.name = command.name;
+      break;
+    case "set-model-texture":
+      next.modelTexture = structuredClone(command.document);
       break;
   }
   validateDocument(next);
