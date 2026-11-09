@@ -65,6 +65,8 @@ export function useSessionLease(
   sessionId: string | null | undefined,
   workstream: Workstream = "converter",
   keepFileIds: readonly string[] = EMPTY_KEEP_FILE_IDS,
+  // Owners with in-flight generation must decide when it is safe to close the source session.
+  manageCleanup = true,
 ): void {
   const keepFileIdsRef = useRef<string[]>([]);
   keepFileIdsRef.current = normalizeKeepFileIds(keepFileIds);
@@ -111,7 +113,7 @@ export function useSessionLease(
     timerId = window.setTimeout(() => void renew(), HEARTBEAT_INTERVAL_MS);
 
     const handleBeforeUnload = () => {
-      if (isSessionCloseRequested(sessionId)) {
+      if (!manageCleanup || isSessionCloseRequested(sessionId)) {
         return;
       }
       beaconCloseSession(sessionId, keepFileIdsRef.current);
@@ -123,7 +125,7 @@ export function useSessionLease(
       controller.abort();
       window.clearTimeout(timerId);
       window.removeEventListener("beforeunload", handleBeforeUnload);
-      scheduleSessionClose(sessionId, keepFileIdsRef.current);
+      if (manageCleanup) scheduleSessionClose(sessionId, keepFileIdsRef.current);
     };
-  }, [sessionId, workstream]);
+  }, [sessionId, workstream, manageCleanup]);
 }

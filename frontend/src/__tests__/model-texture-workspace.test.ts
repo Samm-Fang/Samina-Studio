@@ -1,11 +1,13 @@
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { convertPreview, convertGenerate, selectModelSurface, uploadModelSurface } from "../api/converter";
+import type { convertPreview, convertGenerate, fetchExportMaterialSelection, selectModelSurface, uploadModelSurface } from "../api/converter";
 import type { closeSession } from "../api/session";
-import type { GenerateResponse, PreviewResponse } from "../api/types";
+import type { ExportMaterialSelection, GenerateResponse, PreviewResponse } from "../api/types";
 import { StructureMode } from "../api/types";
 import { exportConverterRecipe } from "../recipe/exportRecipe";
 import { useSettingsStore } from "../stores/settingsStore";
+import { createModelTextureConversion } from "../modelTexture/configuration";
+import { splitConverterSettings } from "../project/converterSettings";
 import type { ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
 import { createModelTextureDocument } from "../modelTexture/document";
 import { createModelTextureWorkspace } from "../modelTexture/workspace";
@@ -58,6 +60,10 @@ function previewed(id = "model-preview"): PreviewResponse {
   return { session_id: id, status: "ok", message: "", preview_url: "/preview.png", preview_glb_url: null,
     palette: [], dimensions: { width: 20, height: 30 }, warnings: [] };
 }
+function exportSelection(ready = true): ExportMaterialSelection {
+  return { ready, materials: [], build_plates: [], issues: [], slicer_id: "test", machine_uid: "machine",
+    nozzle_uid: "0.4", device_profile_id: "profile", machine_profile_id: "machine", build_plate_uid: "plate" };
+}
 function setup() {
   const project = createProjectStore(createProject("model-project", "Independent editors", plate));
   const assets = new ProjectAssets();
@@ -69,6 +75,7 @@ function setup() {
     preview: vi.fn<typeof convertPreview>().mockResolvedValue(previewed()),
     generate: vi.fn<typeof convertGenerate>().mockResolvedValue({ status: "ok", message: "", download_url: "/download/final.3mf" }),
     close: vi.fn<typeof closeSession>().mockResolvedValue(undefined),
+    checkMaterials: vi.fn<typeof fetchExportMaterialSelection>().mockResolvedValue(exportSelection()),
   };
   const workspace = createModelTextureWorkspace(project, assets, api, conversion);
   workspaces.push(workspace);
@@ -91,6 +98,79 @@ async function readyToPreview() {
 
 describe("model-owned preview and generation", () => {
   const catalog = { luts: [], nativeBrands: [] };
+  it("initializes an independent model configuration from explicitly chosen project settings", async () => {
+    const { workspace } = await readyToPreview();
+    const shared = splitConverterSettings(workspace.getDocument().conversion!).plate;
+    shared.geometry.structure_mode = "Double-sided";
+    shared.geometry.separate_backing = true;
+    shared.device.enable_base_layer_height_modifier = true;
+    shared.device.native_filament_profiles = { cyan: "Cyan PETG" };
+    const recipe = createModelTextureConversion(shared);
+    expect(recipe.geometry).toMatchObject({ structure_mode: "Single-sided", separate_backing: false, backing_infill_density_percent: 100 });
+    expect(recipe.device).toMatchObject({ enable_base_layer_height_modifier: false, native_filament_profiles: { cyan: "Cyan PETG" } });
+    shared.source!.selected_material_dir_names.push("black");
+    shared.device.native_filament_profiles.cyan = "Other";
+    expect(recipe.source!.selected_material_dir_names).toEqual(["cyan", "white"]);
+    expect(recipe.device.native_filament_profiles).toEqual({ cyan: "Cyan PETG" });
+    expect(workspace.setConversion(recipe)).toBe(true);
+    expect(await workspace.preview(catalog)).toBe(true);
+  });
+  it("requires explicit model-native export choices and re-previews them without changing 2D settings", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const required = exportSelection(false);
+    conversion.checkMaterials.mockResolvedValueOnce(required);
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(await workspace.generate()).toBe(false);
+    expect(conversion.generate).not.toHaveBeenCalled();
+    expect(workspace.runtime.getState().exportSelection).toEqual(required);
+    const old2d = useConverterStore.getState();
+    const oldSettings = useSettingsStore.getState();
+    expect(workspace.setExportSelection({ cyan: "Cyan PETG" }, "textured")).toBe(true);
+    expect(workspace.runtime.getState().preview).toBeNull();
+    expect(useConverterStore.getState()).toBe(old2d);
+    expect(useSettingsStore.getState()).toBe(oldSettings);
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(await workspace.generate()).toBe(true);
+    expect(conversion.generate.mock.calls[0][1]).toMatchObject({ native_filament_profiles: { cyan: "Cyan PETG" }, build_plate_id: "textured" });
+  });
+  it("does not generate when the model changes during material preflight", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const result = exportSelection();
+    const pending = deferred<typeof result>();
+    conversion.checkMaterials.mockReturnValueOnce(pending.promise);
+    expect(await workspace.preview(catalog)).toBe(true);
+    const task = workspace.generate();
+    workspace.setPlacement({ scale: 2 });
+    expect(conversion.close).not.toHaveBeenCalled();
+    pending.resolve(result);
+    expect(await task).toBe(false);
+    expect(conversion.generate).not.toHaveBeenCalled();
+    expect(conversion.close).toHaveBeenCalledWith("model-preview");
+  });
+  it("retains actionable native choices when generation rejects a changed material catalog", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    const selection = exportSelection(false);
+    conversion.generate.mockRejectedValueOnce({ response: { status: 422, data: {
+      detail: { error: "native_material_selection_required", material_selection: selection },
+    } } });
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(await workspace.generate()).toBe(false);
+    expect(workspace.runtime.getState().exportSelection).toEqual(selection);
+    expect(workspace.runtime.getState().generated).toBeNull();
+    expect(workspace.runtime.getState().busy).toBe(false);
+  });
+  it("revokes the old preview when explicit model analysis replaces canonical IDs", async () => {
+    const { workspace, api, conversion } = await readyToPreview();
+    expect(await workspace.preview(catalog)).toBe(true);
+    api.upload.mockResolvedValueOnce(uploaded("reanalyzed"));
+    expect(await workspace.restore()).toBe(true);
+    expect(workspace.runtime.getState().upload?.model_file_id).toBe("reanalyzed");
+    expect(workspace.runtime.getState().preview).toBeNull();
+    expect(conversion.close).toHaveBeenCalledWith("model-preview");
+    expect(await workspace.generate()).toBe(false);
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(conversion.preview.mock.calls[1][1].surface_model_file_id).toBe("reanalyzed");
+  });
   it("requires its own preview and uses captured surface, material and device settings", async () => {
     const { workspace, conversion } = await readyToPreview();
     expect(await workspace.generate()).toBe(false);
@@ -140,6 +220,7 @@ describe("model-owned preview and generation", () => {
     const pending = deferred<GenerateResponse>();
     conversion.generate.mockReturnValueOnce(pending.promise);
     const task = workspace.generate();
+    await vi.waitFor(() => expect(conversion.generate).toHaveBeenCalledOnce());
     workspace.setCamera({ position: [0, -100, 200], target: [0, 0, 0], up: [0, 0, 1], fov: 45, near: 0.1, far: 2000 });
     expect(workspace.runtime.getState().preview?.session_id).toBe("model-preview");
     workspace.setRotation({ z_deg: 30 });
@@ -289,7 +370,7 @@ describe("independent model texture document and runtime", () => {
     expect(await pending).toBe(false);
     expect(project.getState().document).toBe(afterReplace.document);
     expect(project.getState().past).toBe(afterReplace.past);
-    expect(workspace.runtime.getState()).toEqual({ busy: false, error: null, upload: null, surface: null, preview: null, generated: null });
+    expect(workspace.runtime.getState()).toEqual({ busy: false, error: null, upload: null, surface: null, preview: null, generated: null, exportSelection: null });
   });
 
   it("rebuilds upload and canonical selection from original bytes without changing saved placement, rotation or history", async () => {

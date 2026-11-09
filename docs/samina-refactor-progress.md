@@ -281,3 +281,14 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 后端 `tests/test_converter_generate_unit.py -k generated_download_survives_source_session_close`：1 passed、248 deselected，实际关闭源会话后 GET 下载并核对文件字节。首次受限进程卡在 asyncio socketpair 初始化；确认超时栈及本次进程后终止，用正常进程权限重跑通过。该测试使用受控生成 worker 输出，不能证明模型布尔生成或切片正确性。
 
 本阶段仅完成核心接口。模型页配置编辑、配色预览展示、生成按钮、独立会话续租及实际模型生成/下载浏览器链路仍待接线与验证；连续拖动一次历史、切片和实物验收也未完成。A19/P11 与完整计划保持未完成。
+
+## 2026-11-10：模型配置初始化、导出预检与续租归属
+
+- 增加纯函数 `createModelTextureConversion`，由用户显式复制项目材料/设备到独立模型配置，深拷贝材料数组和原生耗材映射，使用模型专用单面实心几何默认值。后续模型配置修改不反写二维对象或全局设备设置。
+- 模型生成前通过同一预览 session 和参数快照检查原生耗材/打印板。未满足条件时不启动生成，保留 `exportSelection`；模型专用 `setExportSelection` 写入自己的设备配置并使旧预览失效。实际生成再次返回原生耗材 422 时同样保留可操作选择数据。错误使用现有可读 API 错误处理。
+- 手动重新解析成功后撤销旧预览和生成参数，新的 canonical 模型标识只能建立新的预览。生成或预检途中编辑模型不发布旧结果，也不提前清理正在使用的源会话。
+- `useSessionLease` 增加第四参数 `manageCleanup`，默认保持原行为；模型页将传入 false，仅续租。源会话清理由模型核心负责；页面卸载不发送抢先清理 beacon，浏览器退出后的残余会话由后端 TTL 清理。
+
+实际验证：五文件 `.scratch/model-texture-config.json` 实读 `success=true`，115 passed、0 failed；覆盖独立配置、设备/材料隔离、预检拒绝/迟到结果、生成 422、重新解析撤销旧预览及 StrictMode 下续租、切换、卸载不关闭 owner-managed 会话。TypeScript 与核心修改文件 ESLint 退出 0，diff 检查无错误。首次租约参数补丁落在同名参数的内部函数，导致租约测试失败；已移到正确 hook 签名并重跑全部上述用例通过。期间 UI 在建文件的两处材料目录类型错误也已由 UI 子 agent 修复后通过全树类型检查。
+
+页面配置/输出接线由 Sol high 子 agent 继续实施，尚未把本节计为模型端到端生成或 A19 全部验收。上一节后端下载专项的证据仍适用；本阶段未改后端下载生命周期。

@@ -1,13 +1,15 @@
 import { createStore } from "zustand/vanilla";
-import { convertGenerate, convertPreview, selectModelSurface, uploadModelSurface } from "../api/converter";
+import { convertGenerate, convertPreview, fetchExportMaterialSelection, selectModelSurface, uploadModelSurface } from "../api/converter";
 import { closeSession } from "../api/session";
-import type { GenerateResponse, PreviewResponse, ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
+import { apiErrorToVisibleMessage } from "../api/client";
+import type { ExportMaterialSelection, GenerateResponse, PreviewResponse, ModelSurfaceSelectResponse, ModelSurfaceUploadResponse } from "../api/types";
 import type { createProjectStore } from "../project/store";
 import { ProjectAssets, readImageDimensions } from "../project/importFiles";
 import { createModelTextureDocument } from "./document";
 import type { ModelTextureDocument } from "./document";
 import { buildModelTextureRequests } from "./requests";
 import type { ModelTextureCatalog } from "./requests";
+import { materialSelectionFromExportError } from "../stores/converter/nativeMaterialSelection";
 
 export interface ModelTextureRuntime {
   busy: boolean;
@@ -16,10 +18,12 @@ export interface ModelTextureRuntime {
   surface: ModelSurfaceSelectResponse | null;
   preview: PreviewResponse | null;
   generated: GenerateResponse | null;
+  exportSelection: ExportMaterialSelection | null;
 }
 
 type SurfaceApi = { upload: typeof uploadModelSurface; select: typeof selectModelSurface };
-type ConversionApi = { preview: typeof convertPreview; generate: typeof convertGenerate; close: typeof closeSession };
+type ConversionApi = { preview: typeof convertPreview; generate: typeof convertGenerate; close: typeof closeSession;
+  checkMaterials: typeof fetchExportMaterialSelection };
 // Camera navigation is view state; it cannot change which canonical model/face a request owns.
 const keyOf = (document: ModelTextureDocument | undefined) => {
   if (!document) return "";
@@ -34,9 +38,11 @@ export function createModelTextureWorkspace(
   conversionApi: ConversionApi = {
     preview: (file, params, signal) => convertPreview(file, params, signal),
     generate: (id, params) => convertGenerate(id, params), close: id => closeSession(id),
+    checkMaterials: (id, params) => fetchExportMaterialSelection(id, params),
   },
 ) {
-  const runtime = createStore<ModelTextureRuntime>(() => ({ busy: false, error: null, upload: null, surface: null, preview: null, generated: null }));
+  const runtime = createStore<ModelTextureRuntime>(() => ({ busy: false, error: null, upload: null, surface: null,
+    preview: null, generated: null, exportSelection: null }));
   let sequence = 0;
   let disposed = false;
   let generationParams: ReturnType<typeof buildModelTextureRequests>["generate"] | null = null;
@@ -49,7 +55,7 @@ export function createModelTextureWorkspace(
   const invalidateConversion = () => {
     const id = runtime.getState().preview?.session_id;
     generationParams = null;
-    runtime.setState({ preview: null, generated: null });
+    runtime.setState({ preview: null, generated: null, exportSelection: null });
     if (id) close(id);
   };
   const current = () => project.getState().document.modelTexture ?? createModelTextureDocument();
@@ -59,7 +65,7 @@ export function createModelTextureWorkspace(
   };
   function edit(document: ModelTextureDocument): boolean {
     try { commit(document); runtime.setState({ error: null }); return true; }
-    catch (error) { runtime.setState({ error: error instanceof Error ? error.message : String(error) }); return false; }
+    catch (error) { runtime.setState({ error: apiErrorToVisibleMessage(error) }); return false; }
   }
   const unsubscribe = project.subscribe((next, previous) => {
     const a = next.document.modelTexture;
@@ -87,7 +93,10 @@ export function createModelTextureWorkspace(
     const isCurrent = begin();
     try { const committed = await action(isCurrent); return committed === true || isCurrent(); }
     catch (error) {
-      if (isCurrent()) runtime.setState({ error: error instanceof Error ? error.message : String(error) });
+      if (isCurrent()) {
+        const exportSelection = materialSelectionFromExportError(error);
+        runtime.setState({ error: apiErrorToVisibleMessage(error), ...(exportSelection ? { exportSelection } : {}) });
+      }
       return false;
     } finally { if (isCurrent()) runtime.setState({ busy: false }); }
   }
@@ -120,7 +129,7 @@ export function createModelTextureWorkspace(
           model: { assetId, filename: file.name, byteLength: file.size } });
         return workspace.restore();
       } catch (error) {
-        if (guard()) runtime.setState({ busy: false, error: String(error) });
+        if (guard()) runtime.setState({ busy: false, error: apiErrorToVisibleMessage(error) });
         return false;
       }
     },
@@ -149,6 +158,7 @@ export function createModelTextureWorkspace(
             throw new Error("The saved surface no longer matches the original model");
           }
         }
+        invalidateConversion();
         runtime.setState({ upload, surface });
       });
     },
@@ -169,7 +179,7 @@ export function createModelTextureWorkspace(
         runtime.setState({ surface, busy: false, error: null });
         return true;
       } catch (error) {
-        if (guard()) runtime.setState({ busy: false, error: String(error) });
+        if (guard()) runtime.setState({ busy: false, error: apiErrorToVisibleMessage(error) });
         return false;
       }
     },
@@ -181,6 +191,13 @@ export function createModelTextureWorkspace(
     },
     setCamera(camera: ModelTextureDocument["camera"]) { return edit({ ...current(), camera }); },
     setConversion(conversion: ModelTextureDocument["conversion"]) { return edit({ ...current(), conversion }); },
+    setExportSelection(profiles: Record<string, string>, buildPlateId: string): boolean {
+      const document = current();
+      if (!document.conversion) { runtime.setState({ error: "Choose a model conversion configuration first" }); return false; }
+      return edit({ ...document, conversion: { ...document.conversion, device: {
+        ...document.conversion.device, native_filament_profiles: { ...profiles }, build_plate_id: buildPlateId,
+      } } });
+    },
     async preview(catalog: ModelTextureCatalog): Promise<boolean> {
       if (!runtime.getState().surface && !await workspace.restore()) return false;
       return run(async isCurrent => {
@@ -205,6 +222,10 @@ export function createModelTextureWorkspace(
         generating.set(id, (generating.get(id) ?? 0) + 1);
         runtime.setState({ generated: null });
         try {
+          const selection = await conversionApi.checkMaterials(id, structuredClone(params));
+          if (!isCurrent()) return false;
+          runtime.setState({ exportSelection: selection.ready ? null : selection });
+          if (!selection.ready) throw new Error("Choose compatible native materials and a build plate before generating");
           const generated = await conversionApi.generate(id, structuredClone(params));
           if (isCurrent()) runtime.setState({ generated });
         } finally {

@@ -63,6 +63,25 @@ describe("useSessionLease", () => {
     expect(heartbeatSessionMock).toHaveBeenNthCalledWith(2, "session-a", expect.any(AbortSignal));
   });
 
+  it("renews owner-managed sessions without closing them on replacement or page unload", async () => {
+    heartbeatSessionMock.mockResolvedValue(undefined);
+    const { rerender, unmount } = renderHook(({ sessionId }) => useSessionLease(sessionId, "converter", [], false), {
+      initialProps: { sessionId: "model-a" }, wrapper: StrictModeWrapper,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(heartbeatSessionMock).toHaveBeenCalledWith("model-a", expect.any(AbortSignal));
+    act(() => { window.dispatchEvent(new Event("beforeunload")); });
+    rerender({ sessionId: "model-b" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(heartbeatSessionMock).toHaveBeenCalledWith("model-b", expect.any(AbortSignal));
+    const signal = heartbeatSessionMock.mock.calls.at(-1)![1] as AbortSignal;
+    unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(240_000); });
+    expect(signal.aborted).toBe(true);
+    expect(closeSessionMock).not.toHaveBeenCalled();
+    expect(beaconCloseSessionMock).not.toHaveBeenCalled();
+  });
+
   it("stops heartbeat after the backend reports a missing session", async () => {
     heartbeatSessionMock.mockRejectedValue({ response: { status: 404 } });
 
