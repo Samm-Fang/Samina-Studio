@@ -292,3 +292,33 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 实际验证：五文件 `.scratch/model-texture-config.json` 实读 `success=true`，115 passed、0 failed；覆盖独立配置、设备/材料隔离、预检拒绝/迟到结果、生成 422、重新解析撤销旧预览及 StrictMode 下续租、切换、卸载不关闭 owner-managed 会话。TypeScript 与核心修改文件 ESLint 退出 0，diff 检查无错误。首次租约参数补丁落在同名参数的内部函数，导致租约测试失败；已移到正确 hook 签名并重跑全部上述用例通过。期间 UI 在建文件的两处材料目录类型错误也已由 UI 子 agent 修复后通过全树类型检查。
 
 页面配置/输出接线由 Sol high 子 agent 继续实施，尚未把本节计为模型端到端生成或 A19 全部验收。上一节后端下载专项的证据仍适用；本阶段未改后端下载生命周期。
+
+## 2026-11-11：显式合包变换的擦料塔边界
+
+整盘导出入口调查发现，既有合包器在显式 `build_transforms` 路径中仅把源 bbox 加 XY 平移，未计旋转、缩放和 Z 变换。最终包的几何已应用完整变换，塔规划却可能使用旧的尺寸。现将源三维包围盒的八角点应用同一个 3MF 行向量变换，复用所得 XYZ 边界计算整组占地与高度跨度，并用于既有 XY 摘要。非 12 项、非有限变换及溢出的边界以 `MergedWriteError` 拒绝。
+
+专项旧代码实跑 8 failed、1 passed，修复后 9/9 passed。包含 90°旋转、倾斜/非等比缩放、多对象 Z 平移、非法变换和默认 bbox-min 放置回归；真实 `write_puzzle` 输出经重新读取 build transform 后，最终几何范围与 `lumina_wipe_tower_placement.json` 一致。Python 编译与 diff 检查通过。
+
+扩展四文件回归实跑 119 passed、1 failed（120 项）。其中合包 integration/properties 与拼图共 43 项全部通过；擦料塔 77 项中 76 通过。唯一失败为 FlashStudio/Guider 3 Ultra 的 PLA 与 Textured PEI Plate 兼容性检查，在进入合包变换前由原生元数据层拒绝。同一环境把 HEAD 旧合包模块装载到独立 Python 进程后，精确节点同样失败。该对照保留本机依赖与配置，只换回本次修改前的模块，不能当作历史完整环境复现。四文件整体仍记录失败。
+
+本批保留现有显式拼图路径的整体平移策略；全盘 Layout 后续需要专用的保位置入口。统一物理 Z、材料版本/配方映射和项目快照导出 API 尚未接通，P04/P10 继续未完成。
+
+## 2026-11-11：模型页配置、配色预览、导出选择与真实生成下载
+
+- 右栏增加「配色与导出」。用户显式复制项目耗材与设备快照后，模型自己的配置支持经典 LUT、耗材档案选择及背板材料、层高/层数、建模模式、量化和厚度。目录通过 API 读取，配置写入模型分支。当前设备型号通过复制项目快照选择，尚无完整独立型号选择器。
+- 预览将后端已铺好的 surface-uv 图交给现有 selector，左侧保留原始工作图缩略图。摆放或配置改变后，旧配色预览失效并返回工作图。生成使用当前模型预览。新增主动打开的原生耗材/打印板选择，以及预检失败时的选择入口。应用变更需重新预览，取消保留已有预览。
+- 保存、预览、生成、下载及导出选材入口固定在右栏底部。模型使用自己的 preview session 续租，第四参数为 false，清理归属模型核心。左栏常驻「重新解析模型」，支持后端 canonical 标识过期后的手动重建。
+
+### 实际验证
+
+四文件 UI 与既有导航/拖放/selector 回归通过项目包装器执行，独立报告 `.scratch/model-texture-output-ui.json` 已实读 `success=true`、171 passed、0 failed。其中新增 UI 六项覆盖显式配置初始化、独立 LUT 修改及旧预设映射清除、输出门控、模型下载 URL 与隐藏页面菜单状态、下载失败反馈、原生预设与打印板兼容选择。最终 TypeScript 构建检查、上述 UI 与测试文件 ESLint、`git diff --check` 均退出 0。
+
+独立 Edge 在 1032×650 下使用真实 STL 长方体及 SVG 图案，显式复制项目设备并为模型单独选择 `BIQU - 必趣&PLAGO&2色BW`。真实后端 upload/select、preview、export-materials 和 generate 返回成功。主动选择白/黑两项原生预设，均为 `Bambu PLA Basic @BBL H2D`，打印板为 `textured-pei-plate`；应用后重新预览，再次打开并取消仍保留同一预览 session。原二维对象及项目 LUT 保持原值。
+
+生成后使用可见下载按钮保存 `.scratch/model-texture-generated.3mf`，大小 307749 字节。修改贴图偏移使源 session 关闭，关闭 API 返回 200，随后 GET 同一产物返回 200 且全部字节一致。ZIP 自检无错误，18 个条目、两份模型 XML 均可解析。证据为 `.scratch/model-texture-output-browser.json` 的六组检查与 `.scratch/model-texture-output-1032.png`，页面和控制台错误列表为空。此前一次运行在前端服务未启动时失败，另一次因测试使用隐式 label 的精确定位超时，修正环境和定位后得到本节结果。
+
+### 颜色与验收边界
+
+样例 API 预览 PNG 实际呈蓝色。补录的 `.scratch/model-texture-palette-probe.json` 显示目标色到预测匹配色为 `#e58f40 → #87a7d2`、`#218a8f → #5676a2`、`#5235a2 → #506d9a`，与 PNG 像素吻合。生成文件的材料显示色则为 `#F5F5F5`、`#FFFFFF`、`#000000`，三项类型均为 PLA，厂商均为 Bambu Lab。两色 LUT 样例出现第三个材料槽，底模材料归属仍需核查。此处分别记录预测匹配色和材料显示色，未据此验证配色或实物打印正确。
+
+本轮浏览器使用经典 LUT，耗材档案的模型生成仍需独立实测。连续拖动的一次性历史、完整型号独立选择、目标切片器及实体打印继续作为后续工作，A19/P11 保持部分完成。实际生成与源会话关闭后下载验证已在本节补齐。

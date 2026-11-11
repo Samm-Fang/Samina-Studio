@@ -685,9 +685,16 @@ def _map_base_material_id(
     return mapped_id
 
 
-def _transformed_assembly_bbox(
+def _transformed_assembly_bounds(
     assembly: _SourceAssembly, transform: Sequence[float],
-) -> list[float]:
+) -> np.ndarray:
+    """Transform the source's complete XYZ envelope into build coordinates."""
+    try:
+        matrix = np.asarray(transform, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise MergedWriteError("Build transform must contain 12 finite numbers") from exc
+    if matrix.shape != (12,) or not np.all(np.isfinite(matrix)):
+        raise MergedWriteError("Build transform must contain 12 finite numbers")
     corners = np.asarray([
         (x, y, z)
         for x in (assembly.min_x, assembly.max_x)
@@ -695,11 +702,20 @@ def _transformed_assembly_bbox(
         for z in (assembly.min_z, assembly.max_z)
     ], dtype=np.float64)
     # 3MF stores the 3x3 linear transform followed by its translation row.
-    matrix = np.asarray(transform, dtype=np.float64)
-    corners = corners @ matrix[:9].reshape(3, 3) + matrix[9:12]
+    with np.errstate(over="ignore", invalid="ignore"):
+        corners = corners @ matrix[:9].reshape(3, 3) + matrix[9:12]
+    if not np.all(np.isfinite(corners)):
+        raise MergedWriteError("Build transform produces non-finite model bounds")
+    return np.asarray([corners.min(axis=0), corners.max(axis=0)])
+
+
+def _transformed_assembly_bbox(
+    assembly: _SourceAssembly, transform: Sequence[float],
+) -> list[float]:
+    bounds = _transformed_assembly_bounds(assembly, transform)
     return [
-        float(corners[:, 0].min()), float(corners[:, 1].min()),
-        float(corners[:, 0].max()), float(corners[:, 1].max()),
+        float(bounds[0, 0]), float(bounds[0, 1]),
+        float(bounds[1, 0]), float(bounds[1, 1]),
     ]
 
 
@@ -787,27 +803,17 @@ def _resolve_merged_wipe_tower_placement(
         )
         model_translation_locked = True
     else:
+        bounds = np.asarray([
+            _transformed_assembly_bounds(assembly, transform)
+            for assembly, transform in zip(assemblies, build_transforms)
+        ])
+        group_min = bounds[:, 0, :].min(axis=0)
+        group_max = bounds[:, 1, :].max(axis=0)
         model_bounds = Rect(
-            min(
-                assembly.min_x + float(transform[9])
-                for assembly, transform in zip(assemblies, build_transforms)
-            ),
-            min(
-                assembly.min_y + float(transform[10])
-                for assembly, transform in zip(assemblies, build_transforms)
-            ),
-            max(
-                assembly.max_x + float(transform[9])
-                for assembly, transform in zip(assemblies, build_transforms)
-            ),
-            max(
-                assembly.max_y + float(transform[10])
-                for assembly, transform in zip(assemblies, build_transforms)
-            ),
+            float(group_min[0]), float(group_min[1]),
+            float(group_max[0]), float(group_max[1]),
         )
-        model_height = max(assembly.max_z for assembly in assemblies) - min(
-            assembly.min_z for assembly in assemblies
-        )
+        model_height = float(group_max[2] - group_min[2])
         model_translation_locked = False
     request = build_wipe_tower_placement_request(
         layout,
