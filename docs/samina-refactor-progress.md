@@ -322,3 +322,5 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 样例 API 预览 PNG 实际呈蓝色。补录的 `.scratch/model-texture-palette-probe.json` 显示目标色到预测匹配色为 `#e58f40 → #87a7d2`、`#218a8f → #5676a2`、`#5235a2 → #506d9a`，与 PNG 像素吻合。生成文件的材料显示色则为 `#F5F5F5`、`#FFFFFF`、`#000000`，三项类型均为 PLA，厂商均为 Bambu Lab。两色 LUT 样例出现第三个材料槽，底模材料归属仍需核查。此处分别记录预测匹配色和材料显示色，未据此验证配色或实物打印正确。
 
 本轮浏览器使用经典 LUT，耗材档案的模型生成仍需独立实测。连续拖动的一次性历史、完整型号独立选择、目标切片器及实体打印继续作为后续工作，A19/P11 保持部分完成。实际生成与源会话关闭后下载验证已在本节补齐。
+
+主 agent 独立复核产物 SHA-256 为 `596c9aa9f3383acd9055d9441d191303f4890eb5d5452c2b6a6987ce91aba2e1`，根 build 含一个实例，几何模型含 10824 个三角形、5426 个顶点，ZIP 自检无错误。另实读模型工作区与租约的 `.scratch/model-texture-export-choices.json` 为 48/48，包含主动打开 ready 预检、取消/应用相同选择及编辑后不发布迟到选择。冻结后的全树 TypeScript 和本批定向 ESLint 退出 0。

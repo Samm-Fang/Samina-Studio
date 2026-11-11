@@ -194,9 +194,21 @@ export function createModelTextureWorkspace(
     setExportSelection(profiles: Record<string, string>, buildPlateId: string): boolean {
       const document = current();
       if (!document.conversion) { runtime.setState({ error: "Choose a model conversion configuration first" }); return false; }
-      return edit({ ...document, conversion: { ...document.conversion, device: {
+      const applied = edit({ ...document, conversion: { ...document.conversion, device: {
         ...document.conversion.device, native_filament_profiles: { ...profiles }, build_plate_id: buildPlateId,
       } } });
+      if (applied) runtime.setState({ exportSelection: null });
+      return applied;
+    },
+    dismissExportSelection() { runtime.setState({ exportSelection: null }); },
+    checkExportSelection(): Promise<boolean> {
+      return run(async isCurrent => {
+        const preview = runtime.getState().preview;
+        const params = generationParams;
+        if (!preview || !params) throw new Error("Preview the current model configuration before choosing export materials");
+        const selection = await conversionApi.checkMaterials(preview.session_id, structuredClone(params));
+        if (isCurrent()) runtime.setState({ exportSelection: selection });
+      });
     },
     async preview(catalog: ModelTextureCatalog): Promise<boolean> {
       if (!runtime.getState().surface && !await workspace.restore()) return false;

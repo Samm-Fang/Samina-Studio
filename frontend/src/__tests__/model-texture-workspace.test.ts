@@ -98,6 +98,40 @@ async function readyToPreview() {
 
 describe("model-owned preview and generation", () => {
   const catalog = { luts: [], nativeBrands: [] };
+  it("opens ready export choices without generating and can dismiss or apply unchanged choices", async () => {
+    const { workspace, conversion, project } = await readyToPreview();
+    expect(await workspace.checkExportSelection()).toBe(false);
+    expect(conversion.checkMaterials).not.toHaveBeenCalled();
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(await workspace.checkExportSelection()).toBe(true);
+    expect(workspace.runtime.getState().exportSelection?.ready).toBe(true);
+    expect(conversion.generate).not.toHaveBeenCalled();
+    workspace.dismissExportSelection();
+    expect(workspace.runtime.getState().exportSelection).toBeNull();
+    const recipe = workspace.getDocument().conversion!;
+    const profiles = recipe.device.native_filament_profiles ?? {};
+    const plateId = recipe.device.build_plate_id ?? "";
+    expect(workspace.setExportSelection(profiles, plateId)).toBe(true);
+    expect(await workspace.preview(catalog)).toBe(true);
+    expect(await workspace.checkExportSelection()).toBe(true);
+    const document = project.getState().document;
+    const preview = workspace.runtime.getState().preview;
+    expect(workspace.setExportSelection(profiles, plateId)).toBe(true);
+    expect(project.getState().document).toBe(document);
+    expect(workspace.runtime.getState().preview).toBe(preview);
+    expect(workspace.runtime.getState().exportSelection).toBeNull();
+  });
+  it("does not publish export choices for an edited model", async () => {
+    const { workspace, conversion } = await readyToPreview();
+    expect(await workspace.preview(catalog)).toBe(true);
+    const pending = deferred<ExportMaterialSelection>();
+    conversion.checkMaterials.mockReturnValueOnce(pending.promise);
+    const task = workspace.checkExportSelection();
+    workspace.setPlacement({ scale: 1.5 });
+    pending.resolve(exportSelection());
+    expect(await task).toBe(false);
+    expect(workspace.runtime.getState().exportSelection).toBeNull();
+  });
   it("initializes an independent model configuration from explicitly chosen project settings", async () => {
     const { workspace } = await readyToPreview();
     const shared = splitConverterSettings(workspace.getDocument().conversion!).plate;
