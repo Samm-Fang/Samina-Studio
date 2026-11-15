@@ -132,7 +132,12 @@ interface ModelSurfaceSelector3DProps {
   onReadyChange?: (ready: boolean) => void;
   restoredCamera?: ModelSurfaceCameraPose | null;
   onCameraPoseChange?: (pose: ModelSurfaceCameraPose) => boolean;
+  /** Optional local-draft boundary. Legacy callers keep continuous update callbacks. */
+  onTransformGestureStart?: (kind: ModelSurfaceTransformGesture) => boolean;
+  onTransformGestureEnd?: (kind: ModelSurfaceTransformGesture, cancel: boolean) => void;
 }
+
+export type ModelSurfaceTransformGesture = "placement" | "rotation";
 
 export interface ModelSurfaceCameraPose {
   position: [number, number, number];
@@ -202,21 +207,25 @@ interface ResolvedSurfaceCandidate {
 }
 
 interface SurfacePointerEvent {
+  type?: string;
   stopPropagation: () => void;
   point?: THREE.Vector3;
   pointerId?: number;
   clientX?: number;
   clientY?: number;
   nativeEvent?: {
+    type?: string;
     point?: THREE.Vector3;
   };
   target?: {
+    hasPointerCapture?: (pointerId: number) => boolean;
     setPointerCapture?: (pointerId: number) => void;
     releasePointerCapture?: (pointerId: number) => void;
   };
 }
 
 interface ModelRotatePointerEvent {
+  type?: string;
   stopPropagation: () => void;
   point?: THREE.Vector3;
   ray?: THREE.Ray;
@@ -225,11 +234,13 @@ interface ModelRotatePointerEvent {
   pointerId?: number;
   faceIndex?: number;
   nativeEvent?: {
+    type?: string;
     faceIndex?: number;
     point?: THREE.Vector3;
     ray?: THREE.Ray;
   };
   target?: {
+    hasPointerCapture?: (pointerId: number) => boolean;
     setPointerCapture?: (pointerId: number) => void;
     releasePointerCapture?: (pointerId: number) => void;
   };
@@ -239,10 +250,24 @@ interface DragState {
   tool: "move" | "rotate" | "scale";
   startPoint: Numeric2;
   startPlacement: ModelSurfacePlacement;
+  pointerId?: number;
+  target?: SurfacePointerEvent["target"];
+}
+
+function cancelledPointer(event: { type?: string; nativeEvent?: { type?: string } }): boolean {
+  return [event.type, event.nativeEvent?.type].some(type => type === "pointercancel" || type === "lostpointercapture");
+}
+
+function releaseTransformPointer(pointerId: number | null | undefined, target?: SurfacePointerEvent["target"]) {
+  if (typeof pointerId === "number" && target?.hasPointerCapture?.(pointerId) !== false) {
+    target?.releasePointerCapture?.(pointerId);
+  }
 }
 
 type ModelRotationDegrees = Record<RotationAxis, number>;
 interface ModelRotationDragState {
+  pointerId?: number;
+  target?: ModelRotatePointerEvent["target"];
   axis: RotationAxis;
   startClientX: number;
   startClientY: number;
@@ -2176,6 +2201,7 @@ function ModelRotationRings({
             onPointerMove={onMoveAxisDrag}
             onPointerUp={onFinishAxisDrag}
             onPointerCancel={onFinishAxisDrag}
+            onLostPointerCapture={onFinishAxisDrag}
             onPointerEnter={() => onHoverAxis(axis)}
             onPointerOut={() => onHoverAxis(null)}
           >
@@ -2196,6 +2222,7 @@ function ModelRotationRings({
             onPointerMove={onMoveAxisDrag}
             onPointerUp={onFinishAxisDrag}
             onPointerCancel={onFinishAxisDrag}
+            onLostPointerCapture={onFinishAxisDrag}
             onPointerEnter={() => onHoverAxis(axis)}
             onPointerOut={() => onHoverAxis(null)}
           >
@@ -2526,6 +2553,7 @@ function RotationAxisGrabber({
         onPointerMove={onMoveAxisDrag}
         onPointerUp={onFinishAxisDrag}
         onPointerCancel={onFinishAxisDrag}
+        onLostPointerCapture={onFinishAxisDrag}
         onPointerEnter={() => onHoverAxis(axis)}
         onPointerOut={() => onHoverAxis(null)}
       >
@@ -2547,6 +2575,7 @@ function RotationAxisGrabber({
         onPointerMove={onMoveAxisDrag}
         onPointerUp={onFinishAxisDrag}
         onPointerCancel={onFinishAxisDrag}
+        onLostPointerCapture={onFinishAxisDrag}
         onPointerEnter={() => onHoverAxis(axis)}
         onPointerOut={() => onHoverAxis(null)}
       >
@@ -2567,6 +2596,7 @@ function RotationAxisGrabber({
         onPointerMove={onMoveAxisDrag}
         onPointerUp={onFinishAxisDrag}
         onPointerCancel={onFinishAxisDrag}
+        onLostPointerCapture={onFinishAxisDrag}
         onPointerEnter={() => onHoverAxis(axis)}
         onPointerOut={() => onHoverAxis(null)}
       >
@@ -2593,6 +2623,9 @@ function SurfaceArtworkPlane({
   activeTool,
   onUpdatePlacement,
   onReadyChange,
+  selecting,
+  onTransformGestureStart,
+  onTransformGestureEnd,
 }: {
   surface: ResolvedSurfaceFootprint;
   modelOffset: THREE.Vector3;
@@ -2603,6 +2636,9 @@ function SurfaceArtworkPlane({
   activeTool: SurfaceTool;
   onUpdatePlacement?: (updates: Partial<ModelSurfacePlacement>) => void;
   onReadyChange?: (ready: boolean) => void;
+  selecting: boolean;
+  onTransformGestureStart?: ModelSurfaceSelector3DProps["onTransformGestureStart"];
+  onTransformGestureEnd?: ModelSurfaceSelector3DProps["onTransformGestureEnd"];
 }) {
   const invalidate = useThree((state) => state.invalidate);
   const controls = useThree((state) => state.controls);
@@ -2629,8 +2665,10 @@ function SurfaceArtworkPlane({
     startPointerDegrees: number;
     startRotationDegrees: number;
     ringRadius: number;
+    target?: ModelRotatePointerEvent["target"];
   } | null>(null);
   const onUpdatePlacementRef = useRef(onUpdatePlacement);
+  const onTransformGestureEndRef = useRef(onTransformGestureEnd);
   const pendingPlacementUpdateRef = useRef<Partial<ModelSurfacePlacement> | null>(null);
   const pendingPlacementFrameRef = useRef<number | null>(null);
   const position = useMemo(
@@ -2690,6 +2728,9 @@ function SurfaceArtworkPlane({
   useEffect(() => {
     onUpdatePlacementRef.current = onUpdatePlacement;
   }, [onUpdatePlacement]);
+  useEffect(() => {
+    onTransformGestureEndRef.current = onTransformGestureEnd;
+  }, [onTransformGestureEnd]);
 
   const flushPendingPlacementUpdate = useCallback(() => {
     pendingPlacementFrameRef.current = null;
@@ -2761,15 +2802,45 @@ function SurfaceArtworkPlane({
     [controls],
   );
 
+  const cancelPlacementGesture = useCallback(() => {
+    const drag = dragRef.current ?? artworkRotationRingDragRef.current;
+    if (!drag) return;
+    // Legacy callers still own every continuous update, including the last pending frame.
+    if (!onTransformGestureEndRef.current) flushPendingPlacementUpdateNow();
+    dragRef.current = null;
+    artworkRotationRingDragRef.current = null;
+    if (pendingPlacementFrameRef.current !== null) window.cancelAnimationFrame(pendingPlacementFrameRef.current);
+    pendingPlacementFrameRef.current = null;
+    pendingPlacementUpdateRef.current = null;
+    releaseTransformPointer(drag.pointerId, drag.target);
+    setArtworkRotationDragging(false);
+    setControlsEnabled(true);
+    onTransformGestureEndRef.current?.("placement", true);
+    invalidate();
+  }, [flushPendingPlacementUpdateNow, invalidate, setControlsEnabled]);
+
+  useEffect(() => {
+    if (selecting) cancelPlacementGesture();
+    return cancelPlacementGesture;
+  }, [activeTool, cancelPlacementGesture, selecting, surface]);
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && onTransformGestureEndRef.current) cancelPlacementGesture();
+    };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [cancelPlacementGesture]);
+
   const handlePointerDown = useCallback(
     (event: SurfacePointerEvent) => {
-      if (!onUpdatePlacement || activeTool === "select" || activeTool === "modelRotate") {
+      if (selecting || dragRef.current || !onUpdatePlacement || activeTool === "select" || activeTool === "modelRotate") {
         return;
       }
       const point = getSurfacePointerPoint(event);
       if (!point) {
         return;
       }
+      if (onTransformGestureStart?.("placement") === false) return;
       event.stopPropagation();
       const pointerId = event.pointerId;
       if (typeof pointerId === "number") {
@@ -2779,6 +2850,8 @@ function SurfaceArtworkPlane({
         tool: activeTool,
         startPoint: pointToSurfaceLocal(point, surface, modelOffset, modelEuler, modelPivot),
         startPlacement: { ...placement },
+        pointerId,
+        target: event.target,
       };
       setControlsEnabled(false);
     },
@@ -2788,7 +2861,9 @@ function SurfaceArtworkPlane({
       modelOffset,
       modelPivot,
       onUpdatePlacement,
+      onTransformGestureStart,
       placement,
+      selecting,
       setControlsEnabled,
       surface,
     ],
@@ -2843,25 +2918,25 @@ function SurfaceArtworkPlane({
 
   const finishDrag = useCallback(
     (event: SurfacePointerEvent) => {
-      if (!dragRef.current) {
+      const drag = dragRef.current;
+      if (!drag) {
         return;
       }
       event.stopPropagation();
-      const pointerId = event.pointerId;
-      if (typeof pointerId === "number") {
-        event.target?.releasePointerCapture?.(pointerId);
-      }
+      if (cancelledPointer(event)) { cancelPlacementGesture(); return; }
       flushPendingPlacementUpdateNow();
       dragRef.current = null;
+      releaseTransformPointer(drag.pointerId, drag.target);
+      onTransformGestureEndRef.current?.("placement", false);
       setControlsEnabled(true);
       invalidate();
     },
-    [flushPendingPlacementUpdateNow, invalidate, setControlsEnabled],
+    [cancelPlacementGesture, flushPendingPlacementUpdateNow, invalidate, setControlsEnabled],
   );
 
   const handleArtworkRotationPointerDown = useCallback(
     (axis: RotationAxis, event: ModelRotatePointerEvent) => {
-      if (axis !== "z") {
+      if (selecting || artworkRotationRingDragRef.current || axis !== "z") {
         return;
       }
       const localPoint = getArtworkRotationPointerLocal(
@@ -2874,6 +2949,7 @@ function SurfaceArtworkPlane({
       if (!localPoint) {
         return;
       }
+      if (onTransformGestureStart?.("placement") === false) return;
       event.stopPropagation();
       const pointerId = typeof event.pointerId === "number" ? event.pointerId : null;
       if (pointerId !== null) {
@@ -2889,6 +2965,7 @@ function SurfaceArtworkPlane({
         ),
         startRotationDegrees: placement.rotation_deg,
         ringRadius: getRotationGizmoRadius(artworkRotationRadius),
+        target: event.target,
       };
       setArtworkRotationDragging(true);
       setControlsEnabled(false);
@@ -2899,6 +2976,8 @@ function SurfaceArtworkPlane({
       modelOffset,
       modelPivot,
       placement.rotation_deg,
+      onTransformGestureStart,
+      selecting,
       setControlsEnabled,
       surface,
     ],
@@ -2949,16 +3028,16 @@ function SurfaceArtworkPlane({
         return;
       }
       event.stopPropagation();
-      if (drag.pointerId !== null) {
-        event.target?.releasePointerCapture?.(drag.pointerId);
-      }
+      if (cancelledPointer(event)) { cancelPlacementGesture(); return; }
       flushPendingPlacementUpdateNow();
       artworkRotationRingDragRef.current = null;
+      releaseTransformPointer(drag.pointerId, drag.target);
+      onTransformGestureEndRef.current?.("placement", false);
       setArtworkRotationDragging(false);
       setControlsEnabled(true);
       invalidate();
     },
-    [flushPendingPlacementUpdateNow, invalidate, setControlsEnabled],
+    [cancelPlacementGesture, flushPendingPlacementUpdateNow, invalidate, setControlsEnabled],
   );
 
   useEffect(() => {
@@ -3002,7 +3081,8 @@ function SurfaceArtworkPlane({
           {...SURFACE_MARKER_MATERIAL_DEPTH_FLAGS}
         />
       </lineSegments>
-      {texture && (
+      {/* Image swaps during a draft must keep the meshes that own pointer capture. */}
+      {(texture || dragRef.current || artworkRotationRingDragRef.current) && (
         <>
           <mesh
             name="model-surface-artwork-hit-target"
@@ -3014,7 +3094,8 @@ function SurfaceArtworkPlane({
             onPointerMove={handlePointerMove}
             onPointerUp={finishDrag}
             onPointerCancel={finishDrag}
-            onPointerLeave={finishDrag}
+            onLostPointerCapture={finishDrag}
+            onPointerLeave={onTransformGestureEnd ? undefined : finishDrag}
           >
             <meshBasicMaterial
               colorWrite={false}
@@ -3027,13 +3108,15 @@ function SurfaceArtworkPlane({
           </mesh>
           <mesh
             geometry={geometry}
+            visible={Boolean(texture)}
             renderOrder={SURFACE_SELECTED_RENDER_ORDER + 2}
             {...getArtworkTextureRaycastProps(activeTool)}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishDrag}
             onPointerCancel={finishDrag}
-            onPointerLeave={finishDrag}
+            onLostPointerCapture={finishDrag}
+            onPointerLeave={onTransformGestureEnd ? undefined : finishDrag}
           >
             <meshBasicMaterial
               map={texture}
@@ -3072,6 +3155,8 @@ export default function ModelSurfaceSelector3D({
   onReadyChange,
   restoredCamera,
   onCameraPoseChange,
+  onTransformGestureStart,
+  onTransformGestureEnd,
 }: ModelSurfaceSelector3DProps) {
   const resolvedArtworkAsset = artworkAsset ?? (
     artworkUrl
@@ -3110,6 +3195,8 @@ export default function ModelSurfaceSelector3D({
   const [focusedRotationAxis, setFocusedRotationAxis] = useState<RotationAxis | null>(null);
   const [rotationTooltipPoint, setRotationTooltipPoint] = useState<ScreenPoint | null>(null);
   const modelRotateDragRef = useRef<ModelRotationDragState | null>(null);
+  const onTransformGestureEndRef = useRef(onTransformGestureEnd);
+  useEffect(() => { onTransformGestureEndRef.current = onTransformGestureEnd; }, [onTransformGestureEnd]);
   const modelRotateReturnForceReselectRef = useRef(false);
   const surfaceSelectionKey = footprint ? selectionId ?? footprint : null;
   const faceUpOrientedSurfaceRef = useRef<typeof surfaceSelectionKey>(
@@ -3319,6 +3406,28 @@ export default function ModelSurfaceSelector3D({
     },
     [controls],
   );
+
+  const cancelModelRotationGesture = useCallback(() => {
+    const drag = modelRotateDragRef.current;
+    if (!drag) return;
+    modelRotateDragRef.current = null;
+    releaseTransformPointer(drag.pointerId, drag.target);
+    setActiveRotationAxis(null);
+    setOrbitControlsEnabled(true);
+    onTransformGestureEndRef.current?.("rotation", true);
+    invalidate();
+  }, [invalidate, setOrbitControlsEnabled]);
+  useEffect(() => {
+    if (selecting) cancelModelRotationGesture();
+    return cancelModelRotationGesture;
+  }, [activeTool, cancelModelRotationGesture, file, selecting, surfaceSelectionKey]);
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && onTransformGestureEndRef.current) cancelModelRotationGesture();
+    };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [cancelModelRotationGesture]);
 
   const fitModelView = useCallback(
     (view?: ViewDirection) => {
@@ -3691,7 +3800,7 @@ export default function ModelSurfaceSelector3D({
   );
 
   const finishModelRotateMode = useCallback(() => {
-    modelRotateDragRef.current = null;
+    cancelModelRotationGesture();
     setActiveRotationAxis(null);
     setHoveredRotationAxis(null);
     setFocusedRotationAxis(null);
@@ -3700,7 +3809,7 @@ export default function ModelSurfaceSelector3D({
     setActiveTool("select");
     setOrbitControlsEnabled(true);
     invalidate();
-  }, [invalidate, setOrbitControlsEnabled]);
+  }, [cancelModelRotationGesture, invalidate, setOrbitControlsEnabled]);
 
   const finishArtworkRotateMode = useCallback(() => {
     setArtworkRotationRelativeInput(0);
@@ -4042,9 +4151,10 @@ export default function ModelSurfaceSelector3D({
 
   const handleAxisRotatePointerDown = useCallback(
     (axis: RotationAxis, event: ModelRotatePointerEvent) => {
-      if (activeTool !== "modelRotate") {
+      if (selecting || modelRotateDragRef.current || activeTool !== "modelRotate") {
         return;
       }
+      if (onTransformGestureStart?.("rotation") === false) return;
       event.stopPropagation();
       const pointerId = event.pointerId;
       if (typeof pointerId === "number") {
@@ -4053,6 +4163,8 @@ export default function ModelSurfaceSelector3D({
       const ringRadius = getRotationGizmoRadius(modelBounds.radius);
       const frame = getRotationPlaneFrame(axis, rotationGizmoCenter);
       const drag: ModelRotationDragState = {
+        pointerId,
+        target: event.target,
         axis,
         startClientX: event.clientX ?? 0,
         startClientY: event.clientY ?? 0,
@@ -4068,25 +4180,25 @@ export default function ModelSurfaceSelector3D({
       setModelRotationRelativeInput({ ...DEFAULT_MODEL_RELATIVE_ROTATION_INPUT });
       setOrbitControlsEnabled(false);
     },
-    [activeTool, modelBounds.radius, modelRotation, rotationGizmoCenter, setOrbitControlsEnabled],
+    [activeTool, modelBounds.radius, modelRotation, onTransformGestureStart, rotationGizmoCenter, selecting, setOrbitControlsEnabled],
   );
 
   const finishModelRotateDrag = useCallback(
     (event: ModelRotatePointerEvent) => {
-      if (!modelRotateDragRef.current) {
+      const drag = modelRotateDragRef.current;
+      if (!drag) {
         return;
       }
       event.stopPropagation();
-      const pointerId = event.pointerId;
-      if (typeof pointerId === "number") {
-        event.target?.releasePointerCapture?.(pointerId);
-      }
+      if (cancelledPointer(event)) { cancelModelRotationGesture(); return; }
       modelRotateDragRef.current = null;
+      releaseTransformPointer(drag.pointerId, drag.target);
+      onTransformGestureEndRef.current?.("rotation", false);
       setActiveRotationAxis(null);
       setOrbitControlsEnabled(true);
       invalidate();
     },
-    [invalidate, setOrbitControlsEnabled],
+    [cancelModelRotationGesture, invalidate, setOrbitControlsEnabled],
   );
 
   useEffect(() => {
@@ -4113,6 +4225,7 @@ export default function ModelSurfaceSelector3D({
       };
     };
     const modelEventFromNative = (event: PointerEvent, viewport: ScreenRect): ModelRotatePointerEvent => ({
+      type: event.type,
       stopPropagation: () => stopNativeEvent(event),
       ray: getPointerRayFromScreenPoint({ x: event.clientX, y: event.clientY }, camera, viewport),
       clientX: event.clientX,
@@ -4186,12 +4299,14 @@ export default function ModelSurfaceSelector3D({
     canvas.addEventListener("pointermove", handleNativePointerMove, true);
     canvas.addEventListener("pointerup", handleNativePointerUp, true);
     canvas.addEventListener("pointercancel", handleNativePointerUp, true);
+    canvas.addEventListener("lostpointercapture", handleNativePointerUp, true);
     canvas.addEventListener("pointerleave", handleNativePointerLeave, true);
     return () => {
       canvas.removeEventListener("pointerdown", handleNativePointerDown, true);
       canvas.removeEventListener("pointermove", handleNativePointerMove, true);
       canvas.removeEventListener("pointerup", handleNativePointerUp, true);
       canvas.removeEventListener("pointercancel", handleNativePointerUp, true);
+      canvas.removeEventListener("lostpointercapture", handleNativePointerUp, true);
       canvas.removeEventListener("pointerleave", handleNativePointerLeave, true);
       canvas.style.cursor = "";
     };
@@ -4534,7 +4649,10 @@ export default function ModelSurfaceSelector3D({
             artworkAsset={resolvedArtworkAsset}
             placement={placement}
             activeTool={activeTool}
+            selecting={selecting}
             onUpdatePlacement={onUpdatePlacement}
+            onTransformGestureStart={onTransformGestureStart}
+            onTransformGestureEnd={onTransformGestureEnd}
             onReadyChange={setArtworkReady}
           />
         ) : null}

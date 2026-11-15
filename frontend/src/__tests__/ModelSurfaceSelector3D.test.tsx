@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import * as THREE from "three";
 import type { ModelSurfacePlacement } from "../stores/converter";
@@ -2799,6 +2799,7 @@ describe("ModelSurfaceSelector3D", () => {
     );
     const originalImage = window.Image;
     let imageConstructCount = 0;
+    let loadSourceImage: (() => void) | undefined;
     class TestImage {
       naturalWidth = 800;
       naturalHeight = 400;
@@ -2811,8 +2812,9 @@ describe("ModelSurfaceSelector3D", () => {
         imageConstructCount += 1;
       }
 
-      set src(_value: string) {
-        queueMicrotask(() => this.onload?.());
+      set src(value: string) {
+        if (value === "blob:source") loadSourceImage = () => this.onload?.();
+        else queueMicrotask(() => this.onload?.());
       }
     }
     Object.defineProperty(window, "Image", {
@@ -2858,7 +2860,10 @@ describe("ModelSurfaceSelector3D", () => {
       holes: [],
     };
     const onUpdatePlacement = vi.fn();
+    const onTransformGestureStart = vi.fn<(kind: "placement" | "rotation") => boolean>(() => true);
+    const onTransformGestureEnd = vi.fn();
     function Harness() {
+      const [source, setSource] = useState(false);
       const [placement, setPlacement] = useState<ModelSurfacePlacement>({
         mode: "edge_to_edge" as const,
         offset_x_mm: 0,
@@ -2871,12 +2876,16 @@ describe("ModelSurfaceSelector3D", () => {
       return (
         <ModelSurfaceSelector3D
           file={file}
-          artworkUrl="blob:artwork"
+          artworkAsset={resolveModelSurfaceArtworkAsset({ sourceImageUrl: "blob:source", sourceAspectRatio: 2,
+            processedPreviewUrl: source ? null : "blob:baked", modelSurfaceEnabled: true, modelFileId: "model",
+            selectionId: "surface", sessionId: "session", previewRequestRevision: 0, placement })}
           selectionReady
           selecting={false}
           footprint={footprint}
           placement={placement}
           onSelectFace={vi.fn()}
+          onTransformGestureStart={kind => { setSource(true); return onTransformGestureStart(kind); }}
+          onTransformGestureEnd={(...args) => onTransformGestureEnd(...args)}
           onUpdatePlacement={(updates) => {
             onUpdatePlacement(updates);
             setPlacement((current) => ({ ...current, ...updates }));
@@ -2886,7 +2895,7 @@ describe("ModelSurfaceSelector3D", () => {
     }
 
     try {
-      render(<Harness />);
+      const view = render(<Harness />);
 
       await waitFor(() => {
         expect(findArtworkTextureMaterial()).not.toBeNull();
@@ -2896,11 +2905,19 @@ describe("ModelSurfaceSelector3D", () => {
 
       const artworkMesh = findArtworkTextureMaterial()?.closest("mesh");
       expect(artworkMesh).not.toBeNull();
+      const hitTarget = document.querySelector('mesh[name="model-surface-artwork-hit-target"]');
 
       const pointerDown = createEvent.pointerDown(artworkMesh!, { pointerId: 7 });
       Object.defineProperty(pointerDown, "point", { value: new THREE.Vector3(0, 0, 1) });
       fireEvent(artworkMesh!, pointerDown);
       expect(mockControls.enabled).toBe(false);
+      // Switching from a baked preview to a loading source must retain capture targets.
+      expect(artworkMesh!.isConnected).toBe(true);
+      expect(findArtworkTextureMaterial()).not.toHaveAttribute("map");
+      expect(document.querySelector('mesh[name="model-surface-artwork-hit-target"]')).toBe(hitTarget);
+      expect(onTransformGestureEnd).not.toHaveBeenCalled();
+      await act(async () => loadSourceImage?.());
+      expect(findArtworkTextureMaterial()).toHaveAttribute("map");
 
       const firstMove = createEvent.pointerMove(artworkMesh!, { pointerId: 7 });
       Object.defineProperty(firstMove, "point", { value: new THREE.Vector3(2, 0.5, 1) });
@@ -2924,12 +2941,75 @@ describe("ModelSurfaceSelector3D", () => {
           "Y 1.0 mm",
         );
       });
-      expect(imageConstructCount).toBe(1);
+      expect(imageConstructCount).toBe(2);
+
+      const finalMove = createEvent.pointerMove(artworkMesh!, { pointerId: 7 });
+      Object.defineProperty(finalMove, "point", { value: new THREE.Vector3(7, 2, 1) });
+      fireEvent(artworkMesh!, finalMove);
+      expect(onUpdatePlacement).toHaveBeenCalledTimes(1);
 
       const pointerUp = createEvent.pointerUp(artworkMesh!, { pointerId: 7 });
       Object.defineProperty(pointerUp, "point", { value: new THREE.Vector3(4, 1, 1) });
       fireEvent(artworkMesh!, pointerUp);
       expect(mockControls.enabled).toBe(true);
+      expect(onTransformGestureStart).toHaveBeenCalledExactlyOnceWith("placement");
+      expect(onUpdatePlacement).toHaveBeenLastCalledWith({ offset_x_mm: 7, offset_y_mm: 2 });
+      expect(onTransformGestureEnd).toHaveBeenCalledExactlyOnceWith("placement", false);
+      expect(onUpdatePlacement.mock.invocationCallOrder.at(-1)).toBeLessThan(onTransformGestureEnd.mock.invocationCallOrder[0]);
+      expect(frameCallbacks.has(2)).toBe(false);
+
+      for (const cancel of ["Escape", "pointercancel", "lostpointercapture", "tool"] as const) {
+        fireEvent.click(screen.getByRole("button", { name: "移动贴图" }));
+        const down = createEvent.pointerDown(artworkMesh!, { pointerId: 7 });
+        Object.defineProperty(down, "point", { value: new THREE.Vector3(0, 0, 1) });
+        fireEvent(artworkMesh!, down);
+        const move = createEvent.pointerMove(artworkMesh!, { pointerId: 7 });
+        Object.defineProperty(move, "point", { value: new THREE.Vector3(9, 3, 1) });
+        fireEvent(artworkMesh!, move);
+        if (cancel === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+        else if (cancel === "pointercancel") fireEvent.pointerCancel(artworkMesh!, { pointerId: 7 });
+        else if (cancel === "lostpointercapture") fireEvent.lostPointerCapture(artworkMesh!, { pointerId: 7 });
+        else fireEvent.click(screen.getByRole("button", { name: "缩放贴图" }));
+        expect(onTransformGestureEnd).toHaveBeenLastCalledWith("placement", true);
+        expect(onUpdatePlacement).toHaveBeenCalledTimes(2);
+        expect(mockControls.enabled).toBe(true);
+        const ends = onTransformGestureEnd.mock.calls.length;
+        fireEvent.pointerUp(artworkMesh!, { pointerId: 7 });
+        expect(onTransformGestureEnd).toHaveBeenCalledTimes(ends);
+      }
+      fireEvent.click(screen.getByRole("button", { name: "移动贴图" }));
+      const down = createEvent.pointerDown(artworkMesh!, { pointerId: 7 });
+      Object.defineProperty(down, "point", { value: new THREE.Vector3(0, 0, 1) });
+      fireEvent(artworkMesh!, down);
+      const move = createEvent.pointerMove(artworkMesh!, { pointerId: 7 });
+      Object.defineProperty(move, "point", { value: new THREE.Vector3(12, 4, 1) });
+      fireEvent(artworkMesh!, move);
+      const pendingFrame = nextFrameId - 1;
+      const lateFrame = frameCallbacks.get(pendingFrame);
+      view.unmount();
+      expect(onTransformGestureEnd).toHaveBeenLastCalledWith("placement", true);
+      expect(frameCallbacks.has(pendingFrame)).toBe(false);
+      lateFrame?.(32);
+      expect(onUpdatePlacement).toHaveBeenCalledTimes(2);
+      expect(mockControls.enabled).toBe(true);
+
+      // Existing converter callers still receive the final frame on pointer cancellation.
+      render(<ModelSurfaceSelector3D file={file} artworkUrl="blob:baked" selectionReady selecting={false}
+        footprint={footprint} onSelectFace={vi.fn()} onUpdatePlacement={onUpdatePlacement} />);
+      await waitFor(() => expect(findArtworkTextureMaterial()).not.toBeNull());
+      fireEvent.click(screen.getByRole("tab", { name: "贴图编辑" }));
+      fireEvent.click(screen.getByRole("button", { name: "移动贴图" }));
+      const legacyMesh = findArtworkTextureMaterial()!.closest("mesh")!;
+      const legacyDown = createEvent.pointerDown(legacyMesh, { pointerId: 8 });
+      Object.defineProperty(legacyDown, "point", { value: new THREE.Vector3(0, 0, 1) });
+      fireEvent(legacyMesh, legacyDown);
+      const legacyMove = createEvent.pointerMove(legacyMesh, { pointerId: 8 });
+      Object.defineProperty(legacyMove, "point", { value: new THREE.Vector3(5, 3, 1) });
+      fireEvent(legacyMesh, legacyMove);
+      expect(onUpdatePlacement).toHaveBeenCalledTimes(2);
+      fireEvent.pointerCancel(legacyMesh, { pointerId: 8 });
+      expect(onUpdatePlacement).toHaveBeenLastCalledWith({ offset_x_mm: 5, offset_y_mm: 3 });
+      expect(onUpdatePlacement).toHaveBeenCalledTimes(3);
     } finally {
       Object.defineProperty(window, "Image", {
         configurable: true,
@@ -6419,6 +6499,47 @@ describe("ModelSurfaceSelector3D", () => {
     fireEvent.click(screen.getByRole("button", { name: "完成" }));
     expect(mockControls.enabled).toBe(true);
   });
+
+  it.each(["pointerup", "pointercancel", "lostpointercapture", "Escape", "tool", "selecting", "unmount"] as const)(
+    "reports the model rotation gesture boundary on %s and ignores later moves", async finish => {
+      const file = new File(["solid"], "gesture-model.stl");
+      vi.spyOn(file, "arrayBuffer").mockResolvedValue(new ArrayBuffer(16));
+      const onTransformGestureStart = vi.fn(() => true);
+      const onTransformGestureEnd = vi.fn();
+      const onUpdateModelRotation = vi.fn();
+      const props = { file, selectionReady: false, selecting: false, onSelectFace: vi.fn(),
+        modelRotation: { x_deg: 0, y_deg: 0, z_deg: 0 }, onUpdateModelRotation,
+        onTransformGestureStart, onTransformGestureEnd };
+      const view = render(<ModelSurfaceSelector3D {...props} />);
+      fireEvent.click(await screen.findByRole("button", { name: "旋转模型" }));
+      const ring = await waitFor(() => {
+        const element = document.querySelector('mesh[name="model-rotation-z-hit-target"]');
+        expect(element).not.toBeNull();
+        return element as HTMLElement;
+      });
+      fireEvent.pointerDown(ring, { pointerId: 7, clientX: 100, clientY: 100 });
+      fireEvent.pointerMove(ring, { pointerId: 7, clientX: 150, clientY: 100 });
+      expect(onTransformGestureStart).toHaveBeenCalledExactlyOnceWith("rotation");
+      expect(onUpdateModelRotation).toHaveBeenCalled();
+      expect(onTransformGestureEnd).not.toHaveBeenCalled();
+      view.rerender(<ModelSurfaceSelector3D {...props}
+        onTransformGestureEnd={(...args) => onTransformGestureEnd(...args)} />);
+      expect(onTransformGestureEnd).not.toHaveBeenCalled();
+      expect(mockControls.enabled).toBe(false);
+      if (finish === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+      else if (finish === "pointercancel") fireEvent.pointerCancel(ring, { pointerId: 7 });
+      else if (finish === "lostpointercapture") fireEvent.lostPointerCapture(ring, { pointerId: 7 });
+      else if (finish === "tool") fireEvent.click(screen.getByRole("button", { name: "完成" }));
+      else if (finish === "selecting") view.rerender(<ModelSurfaceSelector3D {...props} selecting />);
+      else if (finish === "unmount") view.unmount();
+      else fireEvent.pointerUp(ring, { pointerId: 7 });
+      expect(onTransformGestureEnd).toHaveBeenCalledExactlyOnceWith("rotation", finish !== "pointerup");
+      expect(mockControls.enabled).toBe(true);
+      const updates = onUpdateModelRotation.mock.calls.length;
+      fireEvent.pointerMove(ring, { pointerId: 7, clientX: 200, clientY: 100 });
+      expect(onUpdateModelRotation).toHaveBeenCalledTimes(updates);
+    },
+  );
 
   it("keeps model rotation drag active when the pointer leaves the ring before release", async () => {
     vi.spyOn(THREE.Box3.prototype, "setFromObject").mockImplementation(function (this: THREE.Box3) {

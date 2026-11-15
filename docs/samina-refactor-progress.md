@@ -333,7 +333,13 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 主 agent 最终实跑新增三文件：108 passed，报告 .scratch/plate-z-final.xml。覆盖真实栅格网格、三朝向 3MF 读回、带孔原生 SVG 各层剖面/体积、背板材料与错误拒绝。子 agent 原生既有回归报告 .scratch/plate-z-native-regression.xml 实读 17 passed。相关既有七组回归为 136 passed/1 failed；唯一失败是 S07 日志捕获数量 2 对期望 1，修改前及单独运行均复现，原因未确定，不标整体通过。日志/异常三文件实际 21 passed；完整 log_quality 工作流尚未执行。未验证切片器实际切片及打印。
 
-模型手势草稿 UI 已落盘，报告 .scratch/model-gesture-tests.json 实读 195 passed，但子 agent 额度中断，最终审查与浏览器交互尚未收尾，暂不计为交付完成。
+模型手势草稿 UI 首次报告为 195 passed，子 agent 额度中断后已继续收尾，见下节。
+
+## 2026-11-15：模型连续拖动事务
+
+独立模型页把贴图移动/缩放/旋转与模型旋转保存在本地草稿，松开时一次提交，取消不写历史。手势期间禁用保存/生成，切回原图展示草稿；取消后保留原配色预览。项目/选面变更、撤销重做使旧手势失去写入权，迟到更新不能污染新状态。普通数值编辑仍按次提交，旧 converter 保留连续更新行为。
+
+审查补修了切换纹理异步加载时交互 mesh 卸载导致 capture 丢失，以及 lifecycle 回调 identity 变化导致 cleanup 的问题。回归覆盖最后 RAF 帧提交、Esc/pointercancel/lostcapture/切工具/卸载取消、真实项目历史与撤销重做、纹理等待期间保持 capture mesh。最终 .scratch/model-gesture-tests.json 为 196 passed、0 failed（selector 150、workspace 34、UI 6、gesture 6）；TypeScript、四文件 ESLint --quiet 和 diff 检查均退出 0。本批没有运行真实浏览器手势验证，该项及 A19 整体验收仍未完成。
 
 ## 2026-11-15：模型底模复用来源材料槽
 

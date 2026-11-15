@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { CubeTransparentIcon, PhotoIcon } from "@heroicons/react/24/outline";
 import { fetchLutCatalog } from "../api/lut";
-import type { ModelSurfaceCameraPose, SurfaceFootprintPayload } from "../components/ModelSurfaceSelector3D";
+import type { ModelSurfaceCameraPose, ModelSurfaceTransformGesture, SurfaceFootprintPayload } from "../components/ModelSurfaceSelector3D";
 import ModelTextureCanvas from "../components/modelSurface/ModelTextureCanvas";
 import { resolveModelSurfaceArtworkAsset } from "../components/modelSurface/artworkAsset";
 import Button from "../components/ui/Button";
@@ -30,6 +30,14 @@ const EMPTY_DOCUMENT = createModelTextureDocument();
 const EMPTY_CATALOG: ModelTextureCatalog = { luts: [], nativeBrands: [] };
 const KEEP_FILES: readonly string[] = [];
 const ARTWORK_ACCEPT = "image/png,image/jpeg,image/webp,image/svg+xml,.jfif,.svg";
+type TransformDraft = {
+  kind: ModelSurfaceTransformGesture;
+  original: ModelTextureDocument;
+  epoch: number;
+  placement: ModelTextureDocument["placement"];
+  rotation: ModelTextureDocument["rotation"];
+  stale: boolean;
+};
 
 function useAssetUrl(file: File | null) {
   const [resource, setResource] = useState<{ file: File; url: string } | null>(null);
@@ -49,6 +57,12 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
   const document = useStore(workspace.project, state => state.document.modelTexture) ?? EMPTY_DOCUMENT;
   const plate = useStore(workspace.project, state => state.document.plate);
   const projectEpoch = useStore(workspace.project, state => state.projectEpoch);
+  const gesture = useRef<TransformDraft | null>(null);
+  const [draft, setDraft] = useState<TransformDraft | null>(null);
+  const ownsDraft = Boolean(draft && !draft.stale && draft.original === document && draft.epoch === projectEpoch);
+  const placement = ownsDraft ? draft!.placement : document.placement;
+  const rotation = ownsDraft ? draft!.rotation : document.rotation;
+  const transforming = Boolean(draft);
   const projectUi = useStore(workspace.ui, state => state);
   const { busy: modelBusy, error, upload, surface, preview, generated, exportSelection } = useStore(editor.runtime, state => state);
   const busy = modelBusy || projectUi.busy;
@@ -62,10 +76,10 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
   } : null, [artworkUrl, artworkAspectRatio]);
   const previewAsset = useMemo(() => resolveModelSurfaceArtworkAsset({
     sourceImageUrl: artworkUrl, sourceAspectRatio: artworkAspectRatio,
-    processedPreviewUrl: normalizeResourceUrl(preview?.preview_url), modelSurfaceEnabled: true,
+    processedPreviewUrl: transforming ? null : normalizeResourceUrl(preview?.preview_url), modelSurfaceEnabled: true,
     modelFileId: upload?.model_file_id, selectionId: surface?.selection_id,
-    sessionId: preview?.session_id, previewRequestRevision: 0, placement: document.placement,
-  }), [artworkUrl, artworkAspectRatio, document.placement, preview, surface, upload]);
+    sessionId: preview?.session_id, previewRequestRevision: 0, placement,
+  }), [artworkUrl, artworkAspectRatio, placement, preview, surface, transforming, upload]);
   const missingRuntime = Boolean(modelFile && (!upload || (document.selection && !surface)));
   const ready = Boolean(modelFile && !missingRuntime);
   const theme = useThemeConfig();
@@ -105,11 +119,61 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
     if (exportSelection) setPanel("conversion");
   }, [exportSelection]);
 
-  const canEdit = useCallback(() => !editor.runtime.getState().busy && !workspace.ui.getState().busy, [editor, workspace]);
+  // A draft never enters the durable project. Any external document write permanently
+  // revokes its ownership, including undo followed by redo back to the same snapshot.
+  useEffect(() => workspace.project.subscribe((next, previous) => {
+    const current = gesture.current;
+    if (current && (next.document !== previous.document || next.projectEpoch !== previous.projectEpoch)) {
+      current.stale = true;
+      setDraft({ ...current });
+    }
+  }), [workspace]);
+  const canEdit = useCallback(() => active && !gesture.current && !editor.runtime.getState().busy && !workspace.ui.getState().busy,
+    [active, editor, workspace]);
+  const beginTransform = useCallback((kind: ModelSurfaceTransformGesture) => {
+    if (!canEdit()) return false;
+    const state = workspace.project.getState();
+    const original = state.document.modelTexture;
+    if (!original) return false;
+    gesture.current = { kind, original, epoch: state.projectEpoch, placement: original.placement,
+      rotation: original.rotation, stale: false };
+    setDraft(gesture.current);
+    return true;
+  }, [canEdit, workspace]);
+  const finishTransform = useCallback((kind: ModelSurfaceTransformGesture, cancel: boolean) => {
+    const current = gesture.current;
+    if (!current || current.kind !== kind) return;
+    gesture.current = null;
+    setDraft(null);
+    const state = workspace.project.getState();
+    if (cancel || current.stale || current.epoch !== state.projectEpoch || state.document.modelTexture !== current.original ||
+      editor.runtime.getState().busy || workspace.ui.getState().busy) return;
+    if (kind === "placement") editor.setPlacement(current.placement);
+    else editor.setRotation(current.rotation);
+  }, [editor, workspace]);
+  useEffect(() => {
+    if (!active && gesture.current) finishTransform(gesture.current.kind, true);
+  }, [active, finishTransform]);
   const updatePlacement = useCallback((patch: Partial<ModelTextureDocument["placement"]>) => {
+    const current = gesture.current;
+    if (current) {
+      if (current.kind === "placement" && !current.stale) {
+        current.placement = { ...current.placement, ...patch };
+        setDraft({ ...current });
+      }
+      return;
+    }
     if (canEdit()) editor.setPlacement(patch);
   }, [canEdit, editor]);
   const updateRotation = useCallback((patch: Partial<ModelTextureDocument["rotation"]>) => {
+    const current = gesture.current;
+    if (current) {
+      if (current.kind === "rotation" && !current.stale) {
+        current.rotation = { ...current.rotation, ...patch };
+        setDraft({ ...current });
+      }
+      return;
+    }
     if (canEdit()) editor.setRotation(patch);
   }, [canEdit, editor]);
   const updateCamera = useCallback((camera: ModelSurfaceCameraPose) =>
@@ -120,11 +184,10 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
   const fitArtwork = useCallback(() => updatePlacement(EMPTY_DOCUMENT.placement), [updatePlacement]);
 
   const footprint = surface?.footprint as SurfaceFootprintPayload | undefined;
-  const placement = document.placement;
-  const rotation = document.rotation;
   const warnings = Array.from(new Set([...(upload?.warnings ?? []), ...(surface?.warnings ?? [])]));
   const outputWarnings = Array.from(new Set([...(preview?.warnings ?? []), ...(generated?.warnings ?? [])]));
-  const canPlaceArtwork = Boolean(ready && surface && artworkFile) && !busy;
+  const controlsBusy = busy || transforming;
+  const canPlaceArtwork = Boolean(ready && surface && artworkFile) && !controlsBusy;
   const modelName = document.model?.filename;
   const artworkName = document.artwork?.filename;
   const configuredLuts = conversion?.source?.selected_legacy_lut_names;
@@ -160,7 +223,7 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
       if (model) void openModelTextureFromDrop(model, artwork);
       else if (artwork) void editor.importArtwork(artwork);
     }}>
-    <ProjectToolbar importLabel={t("model_surface_upload_model")} onImport={() => modelInput.current?.click()} disabled={modelBusy} />
+    <ProjectToolbar importLabel={t("model_surface_upload_model")} onImport={() => modelInput.current?.click()} disabled={modelBusy || transforming} />
     <input ref={modelInput} type="file" accept=".stl,.obj" hidden aria-label={t("model_surface_upload_model")}
       onChange={event => {
         const file = event.currentTarget.files?.[0];
@@ -178,8 +241,8 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
         <div className="studio-sidebar-content model-texture-sidebar">
           {projectUi.recovery && <div className="studio-recovery" role="status">
             <p>{t("project_recovery_available")} {projectUi.recovery.name}</p>
-            <Button size="sm" label={t("project_recover")} disabled={busy} onClick={() => void workspace.restoreRecovery(() => window.confirm(t("project_discard_on_open")))} />
-            <Button size="sm" label={t("project_recovery_discard")} disabled={busy} onClick={() => void workspace.dismissRecovery()} />
+            <Button size="sm" label={t("project_recover")} disabled={controlsBusy} onClick={() => void workspace.restoreRecovery(() => window.confirm(t("project_discard_on_open")))} />
+            <Button size="sm" label={t("project_recovery_discard")} disabled={controlsBusy} onClick={() => void workspace.dismissRecovery()} />
           </div>}
           <section className="model-texture-section">
             <h2 className="studio-group-heading">{t("model_texture_assets")}</h2>
@@ -188,13 +251,13 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
               <span title={modelName}>{modelName ?? t("model_texture_no_model")}</span>
             </div>
             {upload?.summary.extents_mm && <p className="studio-muted">{upload.summary.extents_mm.map(value => Number(value.toFixed(2))).join(" × ")} {t("layout_mm")}</p>}
-            {modelName && <Button size="sm" label={t("model_texture_remove_model")} disabled={busy} onClick={() => editor.clearModel()} />}
+            {modelName && <Button size="sm" label={t("model_texture_remove_model")} disabled={controlsBusy} onClick={() => editor.clearModel()} />}
             <div className="model-texture-asset">
               <PhotoIcon className="size-5" aria-hidden="true" />
               <span title={artworkName}>{artworkName ?? t("model_texture_no_artwork")}</span>
             </div>
             {artworkAsset && <img src={artworkAsset.url} alt={artworkName ?? ""} className="model-texture-thumbnail" draggable={false} />}
-            <Button size="sm" label={t("model_texture_import_artwork")} disabled={busy} onClick={() => artworkInput.current?.click()} />
+            <Button size="sm" label={t("model_texture_import_artwork")} disabled={controlsBusy} onClick={() => artworkInput.current?.click()} />
           </section>
           {modelName && <section className="model-texture-section">
             <h2 className="studio-group-heading">{t("model_texture_surface")}</h2>
@@ -203,12 +266,12 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
               {footprint.bounds_width_mm.toFixed(2)} × {footprint.bounds_height_mm.toFixed(2)} {t("layout_mm")}
             </p>}
             <Button size="sm" label={t(missingRuntime && error ? "model_texture_retry_analysis" : "model_texture_reanalyze")}
-              disabled={busy} onClick={() => { if (canEdit()) void editor.restore(); }} />
+              disabled={controlsBusy} onClick={() => { if (canEdit()) void editor.restore(); }} />
             {upload && upload.surface_candidates.length > 0 && <details>
               <summary>{t("model_texture_candidate_list")} ({upload.surface_candidates.length})</summary>
               <div className="model-texture-candidates">
                 {upload.surface_candidates.map((candidate, index) => <button key={candidate.id} type="button" className="action-control"
-                  disabled={busy} aria-pressed={document.selection?.candidateId === candidate.id}
+                  disabled={controlsBusy} aria-pressed={document.selection?.candidateId === candidate.id}
                   onClick={() => selectFace(candidate.face_index, candidate.id)}>
                   {t("model_texture_surface")} {index + 1} · {Number(candidate.area_mm2.toFixed(1))} {t("model_texture_square_mm")}
                 </button>)}
@@ -231,9 +294,10 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
             selector={{
               file: modelFile, artworkAsset: previewAsset, footprint, surfaceCandidates: upload?.surface_candidates,
               placement, modelRotation: rotation, selectionId: surface?.selection_id,
-              selectionReady: Boolean(surface), selecting: busy, bedGridVisible: showGrid,
+              selectionReady: Boolean(surface), selecting: busy || !active, bedGridVisible: showGrid,
               onSelectFace: selectFace, onUpdatePlacement: updatePlacement,
               onUpdateModelRotation: updateRotation, onFitArtwork: fitArtwork,
+              onTransformGestureStart: beginTransform, onTransformGestureEnd: finishTransform,
               onBedGridVisibleChange: setShowGrid, restoredCamera: document.camera, onCameraPoseChange: updateCamera,
             }} /> : <div className="model-texture-empty">
               <CubeTransparentIcon className="size-12" aria-hidden="true" />
@@ -270,9 +334,9 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
           <section className="model-texture-section">
             <h2 className="studio-group-heading">{t("model_texture_pose")}</h2>
             <div className="studio-transform-grid">
-              <StudioNumberField label={t("model_surface_rotation_x")} value={rotation.x_deg} disabled={!ready || busy} onCommit={x_deg => updateRotation({ x_deg })} />
-              <StudioNumberField label={t("model_surface_rotation_y")} value={rotation.y_deg} disabled={!ready || busy} onCommit={y_deg => updateRotation({ y_deg })} />
-              <StudioNumberField label={t("model_surface_rotation_z")} value={rotation.z_deg} disabled={!ready || busy} onCommit={z_deg => updateRotation({ z_deg })} />
+              <StudioNumberField label={t("model_surface_rotation_x")} value={rotation.x_deg} disabled={!ready || controlsBusy} onCommit={x_deg => updateRotation({ x_deg })} />
+              <StudioNumberField label={t("model_surface_rotation_y")} value={rotation.y_deg} disabled={!ready || controlsBusy} onCommit={y_deg => updateRotation({ y_deg })} />
+              <StudioNumberField label={t("model_surface_rotation_z")} value={rotation.z_deg} disabled={!ready || controlsBusy} onCommit={z_deg => updateRotation({ z_deg })} />
             </div>
           </section>
           </div>
@@ -280,10 +344,10 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
             {panel === "conversion" && exportSelection && conversion && <ModelTextureExportSelection
               key={preview?.session_id}
               selection={exportSelection} savedProfiles={conversion.device.native_filament_profiles ?? {}}
-              busy={busy} onApply={(profiles, buildPlateId) => {
+              busy={controlsBusy} onApply={(profiles, buildPlateId) => {
                 if (canEdit()) editor.setExportSelection(profiles, buildPlateId);
               }} onCancel={() => { if (canEdit()) editor.dismissExportSelection(); }} />}
-            <ModelTextureConversionPanel active={active && panel === "conversion"} busy={busy} recipe={conversion}
+            <ModelTextureConversionPanel active={active && panel === "conversion"} busy={controlsBusy} recipe={conversion}
               canConfigure={Boolean(plate.converterSettings)} artworkIsSvg={/\.svg$/i.test(artworkName ?? "")}
               catalog={catalog} catalogLoading={catalogLoading} catalogFailed={catalogFailed} onRetryCatalog={() => setCatalogAttempt(value => value + 1)}
               onConfigure={() => {
@@ -297,10 +361,10 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
             </section>}
           </div>
         </div>
-        <ModelTextureOutput active={active} busy={busy} canSave={Boolean(document.model || document.artwork || conversion)}
+        <ModelTextureOutput active={active} busy={controlsBusy} canSave={Boolean(document.model || document.artwork || conversion)}
           previewBlocked={previewBlocked} hasPreview={Boolean(preview)} downloadUrl={downloadUrl}
           canGenerate={Boolean(preview && !exportSelection)}
-          onSave={() => void workspace.save()}
+          onSave={() => { if (canEdit()) void workspace.save(); }}
           onPreview={() => { if (canEdit() && !previewBlocked) void editor.preview(catalog ?? EMPTY_CATALOG); }}
           onGenerate={() => { if (canEdit() && !exportSelection) void editor.generate(); }}
           onCheckExport={() => { if (canEdit() && preview) void editor.checkExportSelection(); }} />
@@ -308,7 +372,7 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
     </div>
     <footer className="studio-statusbar">
       <div className="studio-operation-status" aria-live="polite">
-        {busy ? <span>{t(modelBusy ? "model_texture_working" : "project_working")}</span>
+        {controlsBusy ? <span>{t(modelBusy || transforming ? "model_texture_working" : "project_working")}</span>
           : exportSelection ? <span role={exportSelection.ready ? "status" : "alert"}>{t(exportSelection.ready
             ? "model_texture_export_edit_hint" : "model_texture_export_selection_hint")}</span>
             : error || projectUi.error ? <span role="alert">{error ?? projectUi.error}</span>
