@@ -2169,6 +2169,24 @@ def _run_vector_branch(ctx: dict) -> dict:
             "thickness_mm": spacer_thick,
             "structure_mode": structure_mode,
         }
+        if ctx.get("plate_z_boundaries_um") is not None:
+            from core.plate_z_plan import resolve_flat_plate_z_plan, resolve_plate_optical_height
+
+            if any(ctx.get(name) for name in ("enable_cloisonne", "add_loop", "separate_backing")):
+                raise ValueError("Explicit plate Z plan does not yet support SVG wire, loops or separate backing.")
+            if ctx.get("backing_output", "same_project") != "same_project":
+                raise ValueError("Explicit plate Z plan cannot split backing into another project.")
+            face = ("up" if "5-Color Extended" in vec_processor.color_mode else
+                    "double" if "双面" in structure_mode or "Double" in structure_mode else "down")
+            ctx["resolved_plate_z_plan"] = resolve_flat_plate_z_plan(
+                ctx["plate_z_boundaries_um"], optical_layers=analysis.num_layers,
+                optical_layer_height_mm=resolve_plate_optical_height(
+                    ctx.get("layer_height_mm"), getattr(ctx.get("lut_metadata"), "layer_height_mm", None),
+                ),
+                backing_thickness_mm=spacer_thick, face=face,
+            )
+            ctx["plate_z_boundaries_um"] = ctx["resolved_plate_z_plan"].boundaries_um
+            build_mesh_kwargs["plate_z_boundaries_um"] = ctx["plate_z_boundaries_um"]
         # S08 consumers (notably model-surface embedding) intentionally take
         # only the optical material meshes and discard ``Board``.  Keep the
         # backing distinct until those consumers have extracted their display
@@ -2261,6 +2279,12 @@ def _run_vector_branch(ctx: dict) -> dict:
             thickness_mm=spacer_thick,
             layer_height_mm=_resolve_vector_layer_height_mm(ctx),
         )
+        if ctx.get("plate_z_boundaries_um") is not None:
+            explicit_plan = ctx["resolved_plate_z_plan"]
+            ctx["bambu_base_height_mm"] = explicit_plan.backing_height_mm
+            ctx["bambu_color_height_mm"] = explicit_plan.color_height_mm
+            ctx["bambu_face_orientation"] = explicit_plan.face
+            ctx["enable_base_layer_height_modifier"] = False
 
         if len(scene.geometry) == 0:
             ctx["error"] = "[ERROR] Vector mesh generation failed: no valid geometry generated"
@@ -2516,6 +2540,12 @@ def _run_vector_branch(ctx: dict) -> dict:
             "line_width": _lw,
             "initial_layer_line_width": _lw,
         }
+        explicit_z_options = {}
+        if ctx.get("plate_z_boundaries_um") is not None:
+            from core.plate_z_plan import plate_z_process_settings
+
+            vec_print_settings.update(plate_z_process_settings(ctx["plate_z_boundaries_um"]))
+            explicit_z_options["plate_z_boundaries_um"] = ctx["plate_z_boundaries_um"]
 
         # ------------------------------------------------------------------
         # Vector cover thumbnail: rasterize the source SVG itself and
@@ -2613,6 +2643,7 @@ def _run_vector_branch(ctx: dict) -> dict:
                 ctx.get("backing_infill_density_percent", 100)
             ),
             cover_source=vector_cover_source,
+            **explicit_z_options,
             device_profile_id=ctx.get("device_profile_id") or None,
             custom_3mf_template_id=ctx.get("custom_3mf_template_id") or None,
             build_plate_id=ctx.get("build_plate_id") or None,

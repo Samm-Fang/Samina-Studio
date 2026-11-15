@@ -168,6 +168,12 @@ def run(ctx: dict) -> dict:
         "layer_height": "0.08",
         "initial_layer_height": "0.08",
     }
+    explicit_z_options = {}
+    if ctx.get("plate_z_boundaries_um") is not None:
+        from core.plate_z_plan import plate_z_process_settings
+
+        print_settings.update(plate_z_process_settings(ctx["plate_z_boundaries_um"]))
+        explicit_z_options["plate_z_boundaries_um"] = ctx["plate_z_boundaries_um"]
 
     try:
         _log.debug(f"Exporting with BambuStudio metadata...")
@@ -243,6 +249,7 @@ def run(ctx: dict) -> dict:
                 if str(ctx.get("material_source") or "lut") == "material_archive"
                 else None
             ),
+            **explicit_z_options,
         )
         if _bench_enabled and _export_t0 is not None:
             _export_elapsed = time.perf_counter() - _export_t0

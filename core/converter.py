@@ -364,6 +364,7 @@ def convert_image_to_3d(
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
     batch_preview: bool = False,
+    plate_z_boundaries_um: Optional[List[int]] = None,
 ):
     """Main conversion function: Convert image to 3D model.
     主要转换函数：将图像转换为 3D 模型。
@@ -517,6 +518,7 @@ def convert_image_to_3d(
         "device_profile_id": device_profile_id,
         "build_plate_id": build_plate_id,
         "native_filament_profiles": dict(native_filament_profiles or {}),
+        "plate_z_boundaries_um": (list(plate_z_boundaries_um) if plate_z_boundaries_um is not None else None),
         "custom_3mf_template_id": custom_3mf_template_id,
         "enable_base_layer_height_modifier": enable_base_layer_height_modifier,
         "center_on_bed": center_on_bed,

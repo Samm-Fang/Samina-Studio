@@ -5229,6 +5229,7 @@ class VectorProcessor:
         color_height_map: dict[str, float] | None = None,
         heightmap_path: str | None = None,
         heightmap_max_height: float | None = None,
+        plate_z_boundaries_um: list[int] | tuple[int, ...] | None = None,
     ) -> trimesh.Scene:
         """Extrude analyzed vector shapes into a trimesh Scene.
         将分析后的矢量形状挤出为 trimesh Scene。
@@ -5296,6 +5297,29 @@ class VectorProcessor:
             layer_h = float(PrinterConfig.LAYER_HEIGHT)
         if not math.isfinite(layer_h) or layer_h <= 0:
             layer_h = float(PrinterConfig.LAYER_HEIGHT)
+
+        explicit_plan = None
+        if plate_z_boundaries_um is not None:
+            from core.plate_z_plan import resolve_flat_plate_z_plan
+
+            if enable_relief or enable_fridge_magnet or enable_coating or enable_outline:
+                raise ValueError("Explicit plate Z plan currently supports flat SVG geometry without auxiliary features.")
+            explicit_plan = resolve_flat_plate_z_plan(
+                plate_z_boundaries_um, optical_layers=num_layers,
+                optical_layer_height_mm=layer_h, backing_thickness_mm=thickness_mm,
+                face="up" if is_5color else ("double" if is_double_sided else "down"),
+            )
+            if any(len(item["recipe"]) != num_layers for item in matched_shapes):
+                raise ValueError("SVG recipe length conflicts with the explicit plate Z plan.")
+            for item in matched_shapes:
+                recipe = np.asarray(item["recipe"])
+                if (recipe.ndim != 1 or recipe.dtype.kind not in "iu" or np.any(recipe < -1)
+                        or np.any(recipe >= min(num_channels, len(slot_names)))):
+                    raise ValueError("SVG recipe material indices are outside the plate palette.")
+            if (isinstance(backing_color_id, (bool, np.bool_))
+                    or not isinstance(backing_color_id, (int, np.integer))
+                    or not 0 <= backing_color_id < len(slot_names)):
+                raise ValueError("SVG backing material index is outside the plate palette.")
 
         display_layer_count = int(num_layers)
         if display_layer_count <= 0:
@@ -5427,8 +5451,10 @@ class VectorProcessor:
                     [0.0, 0.0, 0.0, 1.0],
                 ]
             )
-        backing_layer_count = max(1, int(round(thickness_mm / layer_h)))
-        backing_height = backing_layer_count * layer_h
+        backing_layer_count = (explicit_plan.backing_layer_count if explicit_plan is not None
+                               else max(1, int(round(thickness_mm / layer_h))))
+        backing_height = (explicit_plan.backing_height_mm if explicit_plan is not None
+                          else backing_layer_count * layer_h)
         deferred_vector_slabs = False
 
         t0 = time.perf_counter()
@@ -5510,8 +5536,7 @@ class VectorProcessor:
         ):
             _log.debug("Generating backing: %s layers (%smm)", backing_layer_count, thickness_mm)
             backing_sil = silhouette
-            backing_height = backing_layer_count * layer_h
-            gap_offset = BASE_COLOR_GAP_MM if not is_5color else 0.0
+            gap_offset = BASE_COLOR_GAP_MM if not is_5color and explicit_plan is None else 0.0
             outer_side = "low" if is_5color else "high"
             cavity_specs = []
             if enable_fridge_magnet:
@@ -5638,7 +5663,7 @@ class VectorProcessor:
         t0 = time.perf_counter()
         if is_double_sided:
             _log.debug("Adding mirrored color layers (double-sided mode)...")
-            top_z_start = backing_z_start + backing_layer_count * layer_h
+            top_z_start = backing_z_start + backing_height
             self._add_double_sided_layers(
                 matched_shapes,
                 num_layers,
@@ -5715,6 +5740,8 @@ class VectorProcessor:
         scene.metadata[LAYERED_COORDINATE_DOMAIN_KEY] = (
             coordinate_domain.to_metadata()
         )
+        if explicit_plan is not None:
+            scene.metadata["plate_z_boundaries_um"] = explicit_plan.boundaries_um
         stage_timings["vector_mesh_rss_after_assemble_bytes"] = int(
             get_process_rss_bytes() or 0
         )

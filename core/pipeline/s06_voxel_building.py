@@ -16,6 +16,7 @@ import time
 import numpy as np
 
 from config import PrinterConfig, get_source_kind
+from core.plate_z_plan import resolve_flat_plate_z_plan, resolve_plate_optical_height
 
 _log = get_logger(__name__)
 
@@ -44,6 +45,13 @@ def _update_bambu_base_layer_ctx_from_voxels(
         thickness_mm (float): Requested or quantized backing thickness in millimetres.
             （请求值或量化后的底板厚度，单位毫米）
     """
+    explicit_plan = ctx.get("resolved_plate_z_plan")
+    if explicit_plan is not None:
+        ctx["bambu_base_height_mm"] = explicit_plan.backing_height_mm
+        ctx["bambu_color_height_mm"] = explicit_plan.color_height_mm
+        ctx["bambu_face_orientation"] = explicit_plan.face
+        ctx["enable_base_layer_height_modifier"] = False
+        return
     layer_h = PrinterConfig.LAYER_HEIGHT
     backing_layer_count = max(1, int(round(float(thickness_mm) / layer_h)))
     base_height_mm = backing_layer_count * layer_h
@@ -354,6 +362,7 @@ def _build_voxel_matrix(
     backing_mask=None,
     *,
     compact_backing: bool = False,
+    backing_layer_count: int | None = None,
 ):
     """Build complete voxel matrix with backing layer marked using special material_id.
     构建带底板标记的完整体素矩阵。
@@ -386,7 +395,8 @@ def _build_voxel_matrix(
 
     bottom_voxels = np.transpose(material_matrix, (2, 0, 1))
 
-    spacer_layers = max(1, int(round(spacer_thick / PrinterConfig.LAYER_HEIGHT)))
+    spacer_layers = (max(1, int(round(spacer_thick / PrinterConfig.LAYER_HEIGHT)))
+                     if backing_layer_count is None else backing_layer_count)
     stored_spacer_layers = 1 if compact_backing else spacer_layers
     label_dtype = (
         np.result_type(material_matrix.dtype, np.min_scalar_type(backing_color_id), np.int8)
@@ -478,6 +488,7 @@ def _build_voxel_matrix_6layer(
 
 def _build_voxel_matrix_faceup(
     material_matrix, mask_solid, spacer_thick, backing_color_id=0, *, compact_backing: bool = False,
+    backing_layer_count: int | None = None,
 ):
     """Face-up voxel matrix for 5-Color Extended mode.
     面朝上体素矩阵（5-Color Extended 模式）。
@@ -511,7 +522,8 @@ def _build_voxel_matrix_faceup(
         tuple: (full_matrix, backing_metadata)
     """
     target_h, target_w, optical_layers = material_matrix.shape
-    spacer_layers = max(1, int(round(spacer_thick / PrinterConfig.LAYER_HEIGHT)))
+    spacer_layers = (max(1, int(round(spacer_thick / PrinterConfig.LAYER_HEIGHT)))
+                     if backing_layer_count is None else backing_layer_count)
     stored_spacer_layers = 1 if compact_backing else spacer_layers
     label_dtype = (
         np.result_type(material_matrix.dtype, np.min_scalar_type(backing_color_id), np.int8)
@@ -824,7 +836,49 @@ def run(ctx: dict) -> dict:
     enable_fridge_magnet = ctx.get("enable_fridge_magnet", False)
     fridge_magnets = ctx.get("fridge_magnets") or []
     lut_metadata = ctx.get("lut_metadata")
-    effective_backing_color_id = _resolve_generation_backing_color_id(backing_color_id, lut_metadata)
+    if ctx.get("plate_z_boundaries_um") is not None:
+        effective_backing_color_id = (
+            getattr(lut_metadata, "base_channel_idx", backing_color_id)
+            if lut_metadata is not None and get_source_kind(lut_metadata) != "legacy_lookup"
+            else backing_color_id
+        )
+    else:
+        effective_backing_color_id = _resolve_generation_backing_color_id(backing_color_id, lut_metadata)
+    explicit_plan = None
+    if ctx.get("plate_z_boundaries_um") is not None:
+        # These paths still create their own layer coordinates. Refuse an
+        # explicit plan until they can preserve it, rather than changing it.
+        unsupported = [name for name in (
+            "enable_relief", "enable_cloisonne", "enable_fridge_magnet",
+            "enable_coating", "enable_outline", "add_loop", "separate_backing",
+        ) if ctx.get(name)]
+        if unsupported:
+            raise ValueError("Explicit plate Z plan does not yet support: " + ", ".join(unsupported))
+        if ctx.get("backing_output", "same_project") != "same_project":
+            raise ValueError("Explicit plate Z plan cannot split backing into another project.")
+        if (material_matrix.dtype.kind not in "iu" or np.any(material_matrix < -1)
+                or np.any(material_matrix >= len(ctx["slot_names"]))):
+            raise ValueError("Recipe material indices are outside the plate material palette.")
+        if (isinstance(effective_backing_color_id, (bool, np.bool_))
+                or not isinstance(effective_backing_color_id, (int, np.integer))
+                or not 0 <= effective_backing_color_id < len(ctx["slot_names"])):
+            raise ValueError("Backing material index is outside the plate material palette.")
+        optical_height = resolve_plate_optical_height(
+            ctx.get("layer_height_mm"), getattr(lut_metadata, "layer_height_mm", None),
+        )
+        is_double = "双面" in structure_mode or "Double" in structure_mode
+        face = "up" if "5-Color Extended" in color_mode else ("double" if is_double else "down")
+        explicit_plan = resolve_flat_plate_z_plan(
+            ctx["plate_z_boundaries_um"], optical_layers=material_matrix.shape[2],
+            optical_layer_height_mm=optical_height,
+            backing_thickness_mm=spacer_thick, face=face,
+        )
+        ctx["resolved_plate_z_plan"] = explicit_plan
+        ctx["plate_z_boundaries_um"] = explicit_plan.boundaries_um
+    else:
+        ctx.pop("resolved_plate_z_plan", None)
+    backing_options = ({"backing_layer_count": explicit_plan.backing_layer_count}
+                       if explicit_plan is not None else {})
     if enable_fridge_magnet and fridge_magnets:
         min_fridge_spacer_thick = _resolve_min_fridge_spacer_thick(fridge_magnets)
         if spacer_thick + 1e-9 < min_fridge_spacer_thick:
@@ -848,6 +902,7 @@ def run(ctx: dict) -> dict:
             full_matrix, backing_metadata = _build_voxel_matrix_faceup(
                 material_matrix, mask_solid, spacer_thick, effective_backing_color_id,
                 compact_backing=not enable_fridge_magnet,
+                **backing_options,
             )
 
         # ========== Cloisonne Mode ==========
@@ -960,6 +1015,7 @@ def run(ctx: dict) -> dict:
                     effective_backing_color_id,
                     backing_mask=flat_backing_mask,
                     compact_backing=not enable_fridge_magnet,
+                    **backing_options,
                 )
 
         if enable_fridge_magnet:
@@ -973,6 +1029,10 @@ def run(ctx: dict) -> dict:
 
         z_edges = backing_metadata.get("voxel_z_edges")
         total_layers = int(z_edges[-1]) if z_edges is not None else full_matrix.shape[0]
+        if explicit_plan is not None:
+            # Representative backing planes still use real layer indices in
+            # metadata. Only the meshing edge values change units to micrometres.
+            z_edges = np.asarray(explicit_plan.boundaries_um, dtype=np.int64)[z_edges]
         _log.debug(f"Voxel matrix: {full_matrix.shape} (ZxHxW)")
         _log.debug(
             f"Backing layer: z={backing_metadata['backing_z_range']}, "
@@ -996,6 +1056,7 @@ def run(ctx: dict) -> dict:
 
     ctx["full_matrix"] = full_matrix
     ctx["voxel_z_edges"] = z_edges
+    ctx["voxel_z_unit_mm"] = 0.001 if explicit_plan is not None else PrinterConfig.LAYER_HEIGHT
     ctx["backing_metadata"] = backing_metadata
     ctx["total_layers"] = total_layers
     ctx["heightmap_stats"] = heightmap_stats

@@ -18,7 +18,7 @@ import zipfile
 import json
 import copy
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, List, Dict, Mapping, Optional, cast
+from typing import TYPE_CHECKING, Any, List, Dict, Mapping, Optional, Sequence, cast
 import numpy as np
 from PIL import Image
 from fatcat_metadata_neroued import (
@@ -767,6 +767,7 @@ class Slicer3MFWriter:
         custom_3mf_template_id: Optional[str] = None,
         material_types: Mapping[str, str | None] | None = None,
         native_filament_profiles: Mapping[str, str] | None = None,
+        plate_z_boundaries_um: Sequence[int] | None = None,
     ):
         """Initialize a writer for an exact native target or saved user project.
         初始化使用精确原生目标或已保存用户项目的 3MF 写入器。
@@ -835,6 +836,21 @@ class Slicer3MFWriter:
         defaults = dict(self.DEFAULT_SETTINGS)
         if self.slicer == "PrusaSlicer":
             defaults["brim_type"] = "outer_only"
+        from core.plate_z_plan import validate_plate_z_boundaries, plate_z_process_settings
+
+        self.plate_z_boundaries_um = (validate_plate_z_boundaries(plate_z_boundaries_um)
+                                      if plate_z_boundaries_um is not None else None)
+        if self.plate_z_boundaries_um is not None:
+            if enable_relief or backing_infill_density_percent != 100:
+                raise ValueError("Explicit plate Z export currently requires flat, solid backing.")
+            required_settings = plate_z_process_settings(self.plate_z_boundaries_um)
+            requested_settings = dict(settings or {})
+            for key, value in requested_settings.items():
+                canonical_key = "initial_layer_height" if key == "initial_layer_print_height" else key
+                if canonical_key in required_settings and value is not None:
+                    if not math.isclose(float(value), float(required_settings[canonical_key]), abs_tol=1e-9):
+                        raise ValueError(f"Process setting {key} conflicts with the explicit plate Z plan.")
+            settings = {**requested_settings, **required_settings}
         self.settings = merge_lumina_process_settings(
             defaults, settings, aliases=process_setting_aliases(self.slicer),
         )
@@ -1446,7 +1462,15 @@ class Slicer3MFWriter:
                 material_palette, build_translation,
                 sidecar_bed_type=metadata_defaults["sidecar_bed_value"],
             )
-        if (
+        if self.plate_z_boundaries_um is not None:
+            from core.plate_z_plan import plate_z_layer_ranges
+
+            component_inputs["layer_config_ranges"] = plate_z_layer_ranges(
+                self.plate_z_boundaries_um,
+                min_layer_height_mm=project_layout["min_layer_height"],
+                max_layer_height_mm=project_layout["max_layer_height"],
+            )
+        elif (
             not self.enable_relief
             and (
                 self.enable_base_layer_height_modifier
@@ -1954,6 +1978,7 @@ def export_scene_with_slicer_metadata(
     native_filament_profiles: Mapping[str, str] | None = None,
     backing_output: str = "same_project",
     source_slot_indices: Mapping[str, int] | None = None,
+    plate_z_boundaries_um: Sequence[int] | None = None,
 ):
     """Export a Trimesh scene as the selected slicer's native 3MF project.
     将 Trimesh 场景导出为所选切片软件的原生 3MF 工程。
@@ -2022,6 +2047,8 @@ def export_scene_with_slicer_metadata(
     if not slot_names:
         raise ValueError("[BAMBU_3MF] slot_names is empty - no exportable objects")
     if backing_output == "separate_project":
+        if plate_z_boundaries_um is not None:
+            raise ValueError("Explicit plate Z plan cannot be split into separate backing projects.")
         from functools import partial
         from core.export_plates import export_separate_backing_projects
 
@@ -2096,6 +2123,7 @@ def export_scene_with_slicer_metadata(
         custom_3mf_template_id=custom_3mf_template_id,
         material_types=material_types,
         native_filament_profiles=native_filament_profiles,
+        plate_z_boundaries_um=plate_z_boundaries_um,
         enable_relief=bool(enable_relief),
         enable_base_layer_height_modifier=bool(enable_base_layer_height_modifier),
         enable_wipe_tower_auto_placement=bool(enable_wipe_tower_auto_placement),

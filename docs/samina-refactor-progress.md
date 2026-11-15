@@ -325,6 +325,16 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 主 agent 独立复核产物 SHA-256 为 `596c9aa9f3383acd9055d9441d191303f4890eb5d5452c2b6a6987ce91aba2e1`，根 build 含一个实例，几何模型含 10824 个三角形、5426 个顶点，ZIP 自检无错误。另实读模型工作区与租约的 `.scratch/model-texture-export-choices.json` 为 48/48，包含主动打开 ready 预检、取消/应用相同选择及编辑后不发布迟到选择。冻结后的全树 TypeScript 和本批定向 ESLint 退出 0。
 
+## 2026-11-15：显式物理 Z 的平面转换核心（部分实现）
+
+新增整数微米计划解析，转换核心可显式接收 plate_z_boundaries_um。栅格紧凑背板保持逻辑层索引，同时以微米边界生成物理网格；原生 SVG 保留轮廓与独立闭壳片层，显式计划下去掉旧 0.005 mm 接触间隙。0.60 mm 背板不再取整为 0.64 mm。朝上、朝下、双面保持既有材料顺序和镜像契约。配方层高必须符合校准值，材料索引、厚度冲突、非法边界与最终毫米 float32 碰撞均拒绝；已解析计划冻结为 tuple。
+
+同一计划通过公开 FatCat component inputs 生成层高区间与首层设置，设备上下限和明确工艺冲突拒绝，不修改完成后的 ZIP。无显式计划的旧路径保持原行为。本批暂仅支持平面实心结构，浮雕、掐丝、磁铁、涂层、描边、挂环和分离背板仍明确拒绝；这些组合、全盘 API/界面、对象版本快照与切片验收仍需继续实现，P04/P10 未完成。
+
+主 agent 最终实跑新增三文件：108 passed，报告 .scratch/plate-z-final.xml。覆盖真实栅格网格、三朝向 3MF 读回、带孔原生 SVG 各层剖面/体积、背板材料与错误拒绝。子 agent 原生既有回归报告 .scratch/plate-z-native-regression.xml 实读 17 passed。相关既有七组回归为 136 passed/1 failed；唯一失败是 S07 日志捕获数量 2 对期望 1，修改前及单独运行均复现，原因未确定，不标整体通过。日志/异常三文件实际 21 passed；完整 log_quality 工作流尚未执行。未验证切片器实际切片及打印。
+
+模型手势草稿 UI 已落盘，报告 .scratch/model-gesture-tests.json 实读 195 passed，但子 agent 额度中断，最终审查与浏览器交互尚未收尾，暂不计为交付完成。
+
 ## 2026-11-15：模型底模复用来源材料槽
 
 已将材料档案的底模绑定扩展到经典及原生 LUT：优先使用来源 metadata 的 base channel，缺失时保留显式 backing_color_id；档案仍以显式底色选择优先。非法索引、无法解析的材料池明确拒绝。底模保留 surface_base 几何名称，以 bambu_material_name 绑定真实材料，不再新增默认 PLA。S01 保存已加载 LUT metadata，原生 SVG 跳过 S02 时仍保留非零底色索引。

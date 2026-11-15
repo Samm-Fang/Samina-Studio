@@ -99,16 +99,19 @@ def run(ctx: dict) -> dict:
     transform = np.eye(4)
     transform[0, 0] = pixel_scale
     transform[1, 1] = pixel_scale
-    transform[2, 2] = PrinterConfig.LAYER_HEIGHT
+    z_unit_mm = float(ctx.get("voxel_z_unit_mm", PrinterConfig.LAYER_HEIGHT))
+    if not np.isfinite(z_unit_mm) or z_unit_mm <= 0:
+        raise ValueError("Voxel Z coordinate unit must be positive and finite.")
+    transform[2, 2] = z_unit_mm
 
     _log.debug(
         "Transform: XY=%smm/px, Z=%smm/layer",
         pixel_scale,
-        PrinterConfig.LAYER_HEIGHT,
+        z_unit_mm,
         extra={
             "event": "s07_transform_resolved",
             "pixel_scale": float(pixel_scale),
-            "layer_height_mm": float(PrinterConfig.LAYER_HEIGHT),
+            "layer_height_mm": z_unit_mm,
         },
     )
 
