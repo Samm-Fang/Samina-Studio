@@ -335,6 +335,14 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 模型手势草稿 UI 首次报告为 195 passed，子 agent 额度中断后已继续收尾，见下节。
 
+## 2026-11-15：锁定整盘对象变换的合包入口
+
+新增 MergedSlicer3MFWriter.write_layout，显式复制并验证每个对象的 12 项有限变换，塔开关关闭时同样预检。擦料塔规划锁定对象位置；任何非零整组位移在创建最终写包器前拒绝。源项目仍通过 FatCat 合成元数据、neroued 单次写包。write_puzzle 保留原先允许规划整体位移的默认行为。
+
+新增 42 项与既有变换 9 项合计 51 passed（.scratch/plate-layout-lock.xml）；真实两个非零局部原点源模型、90 度旋转/非等比缩放，读回全部 12 项变换保持原值且调用者输入不变。近满盘无塔位样例保留 manual warning 并保持对象位置。既有合包 integration/properties 和 puzzle 三文件回归 43 passed（.scratch/plate-layout-existing-regression.xml），diff 审查未发现旧入口策略变化。
+
+该入口尚未接入 Samina 全盘项目快照 API/按钮，用户布局中心到源网格变换仍需由上游适配器计算。统一材料/层计划合包校验及目标切片器实际切片仍待完成，不能据此标记 P10 完成。
+
 ## 2026-11-15：模型连续拖动事务
 
 独立模型页把贴图移动/缩放/旋转与模型旋转保存在本地草稿，松开时一次提交，取消不写历史。手势期间禁用保存/生成，切回原图展示草稿；取消后保留原配色预览。项目/选面变更、撤销重做使旧手势失去写入权，迟到更新不能污染新状态。普通数值编辑仍按次提交，旧 converter 保留连续更新行为。

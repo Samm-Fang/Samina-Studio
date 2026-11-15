@@ -778,6 +778,7 @@ def _resolve_merged_wipe_tower_placement(
     slicer: str,
     nozzle_size: str,
     build_transforms: Sequence[Sequence[float]] | None = None,
+    lock_object_positions: bool = False,
 ) -> tuple[WipeTowerPlacementResult | None, tuple[float, float]]:
     """Solve one tower layout around the complete merged model group."""
 
@@ -814,7 +815,7 @@ def _resolve_merged_wipe_tower_placement(
             float(group_max[0]), float(group_max[1]),
         )
         model_height = float(group_max[2] - group_min[2])
-        model_translation_locked = False
+        model_translation_locked = lock_object_positions
     request = build_wipe_tower_placement_request(
         layout,
         model_bounds=model_bounds,
@@ -1077,6 +1078,43 @@ class MergedSlicer3MFWriter:
             } if overview_png_bytes is not None else None,
         )
 
+    def write_layout(
+        self, items: Sequence[MergedItem], output_path: Path, *,
+        build_transforms: Sequence[Sequence[float]],
+        overview_png_bytes: bytes | None, metadata_target: MetadataTarget,
+        printer_id: str, nozzle_size: str, device_profile_id: str | None,
+        build_plate_id: str | None, enable_wipe_tower_auto_placement: bool,
+        source_materials: Sequence[Mapping[str, object]] | None = None,
+    ) -> None:
+        """Export confirmed absolute object transforms without tower-driven relocation."""
+        if not items or len(items) != len(build_transforms):
+            raise MergedWriteError("Layout items and build transforms must be nonempty and have equal length")
+        transforms = []
+        for transform in build_transforms:
+            try:
+                values = np.asarray(transform, dtype=np.float64)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise MergedWriteError("Layout transform must contain 12 finite values") from exc
+            if values.shape != (12,) or not np.all(np.isfinite(values)):
+                raise MergedWriteError("Layout transform must contain 12 finite values")
+            transforms.append(tuple(float(value) for value in values))
+        assemblies = []
+        for index, item in enumerate(items):
+            _validate_slots(item.slots)
+            assembly = _parse_source_assembly(index, item, metadata_target=metadata_target)
+            _transformed_assembly_bounds(assembly, transforms[index])
+            assemblies.append(assembly)
+        self._write_fatcat_opc(
+            items, assemblies, output_path, enable_wipe_tower_auto_placement,
+            metadata_target=metadata_target, printer_id=printer_id, nozzle_size=nozzle_size,
+            device_profile_id=device_profile_id, build_plate_id=build_plate_id,
+            build_transforms=tuple(transforms), source_materials=source_materials,
+            lock_object_positions=True,
+            resource_overrides={role: overview_png_bytes for role in (
+                "plate_main", "plate_no_light", "top_preview", "pick_preview",
+            )} if overview_png_bytes is not None else None,
+        )
+
     def _write_fatcat_opc(
         self,
         items: Sequence[MergedItem],
@@ -1092,6 +1130,7 @@ class MergedSlicer3MFWriter:
         build_transforms: Sequence[Sequence[float]] | None = None,
         resource_overrides: Mapping[str, bytes] | None = None,
         source_materials: Sequence[Mapping[str, object]] | None = None,
+        lock_object_positions: bool = False,
     ) -> None:
         from fatcat_metadata_neroued import apply_metadata_components, apply_root_model_metadata
 
@@ -1101,6 +1140,7 @@ class MergedSlicer3MFWriter:
             device_profile_id=device_profile_id, build_plate_id=build_plate_id,
             enable_wipe_tower_auto_placement=enable_wipe_tower_auto_placement,
             build_transforms=build_transforms,
+            lock_object_positions=lock_object_positions,
         )
         builder = self._create_document_builder(core_layout=project.core_layout)
         geometry = self._queue_merged_geometry(builder, assemblies, project, source_materials)
@@ -1144,6 +1184,7 @@ class MergedSlicer3MFWriter:
         device_profile_id: str | None, build_plate_id: str | None,
         enable_wipe_tower_auto_placement: bool,
         build_transforms: Sequence[Sequence[float]] | None,
+        lock_object_positions: bool = False,
     ) -> _MergedExportProject:
         """Resolve hardware and apply one layout to the composed source project."""
         from config import normalize_slicer_software_id
@@ -1179,7 +1220,10 @@ class MergedSlicer3MFWriter:
             slicer=resolved_slicer,
             nozzle_size=resolved_nozzle_size,
             build_transforms=build_transforms,
+            lock_object_positions=lock_object_positions,
         )
+        if lock_object_positions and group_translation != (0.0, 0.0):
+            raise MergedWriteError("Tower placement cannot translate locked layout objects")
         items, build_transforms = self._translate_sources(items, build_transforms, group_translation)
         tower_changes = (
             build_wipe_tower_patch_settings(placement)
