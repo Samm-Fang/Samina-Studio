@@ -324,3 +324,13 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 本轮浏览器使用经典 LUT，耗材档案的模型生成仍需独立实测。连续拖动的一次性历史、完整型号独立选择、目标切片器及实体打印继续作为后续工作，A19/P11 保持部分完成。实际生成与源会话关闭后下载验证已在本节补齐。
 
 主 agent 独立复核产物 SHA-256 为 `596c9aa9f3383acd9055d9441d191303f4890eb5d5452c2b6a6987ce91aba2e1`，根 build 含一个实例，几何模型含 10824 个三角形、5426 个顶点，ZIP 自检无错误。另实读模型工作区与租约的 `.scratch/model-texture-export-choices.json` 为 48/48，包含主动打开 ready 预检、取消/应用相同选择及编辑后不发布迟到选择。冻结后的全树 TypeScript 和本批定向 ESLint 退出 0。
+
+## 2026-11-15：模型底模复用来源材料槽
+
+已将材料档案的底模绑定扩展到经典及原生 LUT：优先使用来源 metadata 的 base channel，缺失时保留显式 backing_color_id；档案仍以显式底色选择优先。非法索引、无法解析的材料池明确拒绝。底模保留 surface_base 几何名称，以 bambu_material_name 绑定真实材料，不再新增默认 PLA。S01 保存已加载 LUT metadata，原生 SVG 跳过 S02 时仍保留非零底色索引。
+
+11 月 11 日已完成的测试报告本次重新实读：模型表面全组 170 passed；输入/native 身份组 25 passed、9 skipped，跳过均缺外部参考资产。新材料专项旧核心 7 failed/6 passed，修复后覆盖真实 3MF 的两槽、非零/零底色、中文材料名、PETG、未使用槽保留及非法索引拒绝。
+
+11 月 15 日独立 Edge 实际重新执行上传、选面、配置、预览、耗材预检、生成与下载。新成品 `.scratch/model-texture-materials-fixed.3mf` 为 307587 字节，SHA-256 `723c28870635d556900594eee1c53d56cbe08b949d1b9ad1c7dc36e24c9555fa`。ZIP 实读仅 White/Black 两槽，surface_base 与 White 共用材料索引 0/extruder 1，Black 为索引 1/extruder 2。预检、保存配置和最终包两项 profile 均为 Bambu PLA Basic @BBL H2D，打印板为 Textured PEI。关闭源 session 后 GET 200，全部字节相同。证据为 `.scratch/model-texture-materials-fixed-{browser,preflight,generated,audit}.json`；旧三槽样例及报告保留未覆盖。
+
+偏蓝预测色逐项对应原 NPY 的第 4/11/9/22/8 行，原 LUT SHA-256 `81042d279a99fffaab86e740fe7d07b42e37035c18e6346c35cbe953eae739e1` 未变。此处证明颜色数据来源与材料槽归属，不证明实物配色。切片器导入、实际切片及打印尚未执行；A19/P11 继续部分完成。

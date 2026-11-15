@@ -729,18 +729,38 @@ def test_build_surface_overlay_scene_orients_selected_face_toward_build_plate(
     np.testing.assert_allclose(result.scene.bounds[:, 2], [0.0, 2.0], atol=1e-6)
 
 
-@pytest.mark.parametrize("backing_index, expected_index", [(0, 0), (3, 3), (None, 2)])
+@pytest.mark.parametrize("source_kind,backing_index,metadata_base,context_backing,expected_index", [
+    ("material_archive", 0, None, 0, 0),
+    ("material_archive", 3, None, 0, 3),
+    ("material_archive", None, None, 0, 2),
+    # The ordinary converter's default backing_color_id=0 is not an explicit
+    # model-body material choice and must not override a resolved source base.
+    ("legacy_lookup", None, 3, 0, 3),
+    ("legacy_lookup", None, 0, 3, 0),
+    ("predictive_package", None, 2, 0, 2),
+    ("predictive_package", None, 0, 2, 0),
+    ("legacy_lookup", None, None, 1, 1),
+])
+@pytest.mark.parametrize("localized_names", [False, True])
 def test_surface_base_reuses_selected_material_and_preserves_unused_palette(
-    monkeypatch, tmp_path, backing_index, expected_index,
+    monkeypatch, tmp_path, source_kind, backing_index, metadata_base, context_backing,
+    expected_index, localized_names,
 ):
     base = trimesh.creation.box(extents=(20, 10, 3))
-    names = ["PETG Red", "PETG Yellow", "PETG White", "PETG Blue"]
+    names = (["赤色耗材", "黄色耗材", "白色耗材", "青色耗材"] if localized_names
+             else ["PETG Red", "PETG Yellow", "PETG White", "PETG Blue"])
     colors = {0: (230, 10, 20), 1: (230, 220, 10), 2: (240, 240, 235), 3: (10, 20, 230)}
     ctx = {
-        "material_source": "material_archive", "material_backing_material_index": backing_index,
-        "material_base_channel_idx": 2, "slot_names": names, "preview_colors": colors,
+        "material_source": "material_archive" if source_kind == "material_archive" else "lut",
+        "material_backing_material_index": backing_index, "material_base_channel_idx": 2,
+        "backing_color_id": context_backing, "slot_names": names, "preview_colors": colors,
+        "material_types": dict.fromkeys(names, "PETG"),
         "bambu_face_orientation": "down",
     }
+    if metadata_base is not None:
+        ctx["lut_metadata"] = SimpleNamespace(
+            base_channel_idx=metadata_base, extensions={"source_kind": source_kind},
+        )
     pattern_mesh = trimesh.creation.box(extents=(2, 2, .08))
     pattern_mesh.apply_translation((1, 1, .04))
     pattern = PreparedSurfacePattern(trimesh.Scene({names[0]: pattern_mesh}), sg.box(0, 0, 2, 2))
@@ -757,22 +777,91 @@ def test_surface_base_reuses_selected_material_and_preserves_unused_palette(
     overlay = build_surface_overlay_scene(model_path="model.stl", artwork_image_path="art.png",
         lut_path="unused.npy", converter_params={}, footprint=footprint, pocket_depth_mm=.08)
 
-    assert overlay.scene.geometry["surface_base"].metadata["bambu_material_name"] == names[expected_index]
-    assert overlay.preview_colors["surface_base"] == colors[expected_index]
-    assert overlay.project_slot_names == names
     output = tmp_path / "surface-material.3mf"
     export_scene_with_bambu_metadata(scene=overlay.scene, output_path=str(output),
         slot_names=overlay.slot_names, preview_colors=overlay.preview_colors,
-        project_slot_names=overlay.project_slot_names, settings={}, printer_id="bambu-p2s",
+        project_slot_names=overlay.project_slot_names, material_types=overlay.scene.metadata["material_types"],
+        settings={}, printer_id="bambu-p2s",
         enable_wipe_tower_auto_placement=False)
     with zipfile.ZipFile(output) as archive:
         project = json.loads(archive.read("Metadata/project_settings.config"))
         model_settings = ET.fromstring(archive.read("Metadata/model_settings.config"))
     assert project["filament_type"] == ["PETG"] * 4
     assert len(project["filament_colour"]) == 4
+    assert project["filament_colour"] == ["#{:02X}{:02X}{:02X}".format(*colors[index]) for index in range(4)]
+    assert overlay.scene.geometry["surface_base"].metadata["bambu_material_name"] == names[expected_index]
+    assert overlay.preview_colors["surface_base"] == colors[expected_index]
+    assert overlay.project_slot_names == names
     parts = model_settings.findall("./object/part")
     base_part = next(p for p in parts if p.find("./metadata[@key='name']").get("value") == "surface_base")
     assert base_part.find("./metadata[@key='extruder']").get("value") == str(expected_index + 1)
+
+
+def test_legacy_bw_surface_body_shares_preflight_palette_in_real_export(monkeypatch, tmp_path):
+    base = trimesh.creation.box(extents=(20, 10, 3))
+    names = ["White", "Black"]
+    colors = {0: (255, 255, 255), 1: (0, 0, 0)}
+    ctx = {"material_source": "lut", "slot_names": names, "preview_colors": colors,
+        "material_types": dict.fromkeys(names, "PLA"), "backing_color_id": 0,
+        "lut_metadata": SimpleNamespace(base_channel_idx=0, extensions={"source_kind": "legacy_lookup"}),
+        "bambu_face_orientation": "down"}
+    pattern = trimesh.Scene()
+    for index, name in enumerate(names):
+        mesh = trimesh.creation.box(extents=(1, 2, .08))
+        mesh.apply_translation((index + .5, 1, .04))
+        pattern.add_geometry(mesh, geom_name=name)
+    prepared = PreparedSurfacePattern(pattern, sg.box(0, 0, 2, 2))
+    footprint = SurfaceFootprint(
+        frame=PlaneFrame((0, 0, 1.5), (0, 0, 1), (1, 0, 0), (0, 1, 0)),
+        outer=((-10, -5), (10, -5), (10, 5), (-10, 5)), holes=(),
+        bounds_min=(-10, -5), bounds_max=(10, 5), bounds_width_mm=20,
+        bounds_height_mm=10, area_mm2=200, hole_count=0,
+    )
+    monkeypatch.setattr("core.model_surface.pipeline.load_model_surface_mesh", lambda _: SimpleNamespace(mesh=base))
+    monkeypatch.setattr("core.model_surface.pipeline.build_image_model_context", lambda **_: ctx)
+    monkeypatch.setattr("core.model_surface.pipeline._build_pattern_scene", lambda *_, **__: prepared)
+    overlay = build_surface_overlay_scene(model_path="model.stl", artwork_image_path="art.png",
+        lut_path="bw.npy", converter_params={}, footprint=footprint, pocket_depth_mm=.08)
+    output = tmp_path / "bw-surface-material.3mf"
+    export_scene_with_bambu_metadata(scene=overlay.scene, output_path=str(output),
+        slot_names=overlay.slot_names, preview_colors=overlay.preview_colors,
+        project_slot_names=overlay.project_slot_names, material_types=overlay.scene.metadata["material_types"],
+        settings={}, printer_id="bambu-p2s", enable_wipe_tower_auto_placement=False)
+    with zipfile.ZipFile(output) as archive:
+        project = json.loads(archive.read("Metadata/project_settings.config"))
+        metadata = ET.fromstring(archive.read("Metadata/model_settings.config"))
+    assert project["filament_colour"] == ["#FFFFFF", "#000000"]
+    assert len(project["filament_settings_id"]) == 2
+    parts = metadata.findall("./object/part")
+    assert len(parts) == 3  # Base and both optical materials are independent geometry.
+    by_name = {part.find("./metadata[@key='name']").get("value"):
+        part.find("./metadata[@key='extruder']").get("value") for part in parts}
+    assert by_name == {"surface_base": "1", "White": "1", "Black": "2"}
+
+
+@pytest.mark.parametrize("source_kind", ["material_archive", "legacy_lookup", "predictive_package"])
+@pytest.mark.parametrize("invalid_index", [-1, 2, 1.25, True, "1", float("nan")])
+def test_surface_base_rejects_invalid_source_material_index_without_falling_back(
+    monkeypatch, source_kind, invalid_index,
+):
+    base = trimesh.creation.box(extents=(20, 10, 3))
+    ctx = {"material_source": "material_archive" if source_kind == "material_archive" else "lut",
+        "slot_names": ["White", "Black"], "preview_colors": {0: (255, 255, 255), 1: (0, 0, 0)},
+        "material_base_channel_idx": 0, "backing_color_id": 0,
+        "lut_metadata": SimpleNamespace(base_channel_idx=invalid_index, extensions={"source_kind": source_kind})}
+    if source_kind == "material_archive":
+        ctx["material_backing_material_index"] = invalid_index
+    footprint = SurfaceFootprint(
+        frame=PlaneFrame((0, 0, 1.5), (0, 0, 1), (1, 0, 0), (0, 1, 0)),
+        outer=((-10, -5), (10, -5), (10, 5), (-10, 5)), holes=(),
+        bounds_min=(-10, -5), bounds_max=(10, 5), bounds_width_mm=20,
+        bounds_height_mm=10, area_mm2=200, hole_count=0,
+    )
+    monkeypatch.setattr("core.model_surface.pipeline.load_model_surface_mesh", lambda _: SimpleNamespace(mesh=base))
+    monkeypatch.setattr("core.model_surface.pipeline.build_image_model_context", lambda **_: ctx)
+    with pytest.raises(ModelSurfaceError, match="[Mm]aterial|[Bb]ase"):
+        build_surface_overlay_scene(model_path="model.stl", artwork_image_path="art.png",
+            lut_path="bw.npy", converter_params={}, footprint=footprint, pocket_depth_mm=.08)
 
 
 def test_pattern_logical_xy_bounds_reject_geometry_outside_canvas():

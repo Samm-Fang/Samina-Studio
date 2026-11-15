@@ -73,35 +73,36 @@ def build_surface_overlay_scene(
     if ctx.get("error"):
         raise ModelSurfaceError(str(ctx["error"]))
     face_orientation = str(ctx.get("bambu_face_orientation", "down") or "down")
-    base_color = (245, 245, 245)
-    project_materials: dict[str, tuple[int, int, int]] = {}
-    project_slot_names: tuple[str, ...] = ()
+    project_slot_names = tuple(ctx.get("slot_names") or ())
     if ctx.get("material_source") == "material_archive":
-        project_slot_names = tuple(ctx["slot_names"])
         backing_index = ctx.get("material_backing_material_index")
         if backing_index is None:
             backing_index = ctx.get("material_base_channel_idx", 0)
-        styles = [resolve_material_preview(
-            material_id=index,
-            slot_names=ctx["slot_names"],
-            preview_colors=ctx.get("preview_colors"),
-            color_conf=ctx.get("color_conf"),
-        ) for index in range(len(ctx["slot_names"]))]
-        base_style = styles[int(backing_index)]
-        if not base_style.is_resolved:
-            raise ModelSurfaceError("Converter did not resolve the surface backing material.")
-        loaded.mesh.metadata["bambu_material_name"] = base_style.material_name
-        base_color = base_style.rgba[:3]
-        project_materials = {
-            style.material_name: style.rgba[:3]
-            for style in styles if style.is_resolved
-        }
+    else:
+        backing_index = getattr(ctx.get("lut_metadata"), "base_channel_idx", None)
+        if backing_index is None:
+            backing_index = ctx.get("backing_color_id", 0)
+    if (isinstance(backing_index, (bool, np.bool_))
+        or not isinstance(backing_index, (int, np.integer))
+        or not 0 <= backing_index < len(project_slot_names)):
+        raise ModelSurfaceError("Converter did not resolve a valid surface backing material index.")
+    styles = [resolve_material_preview(
+        material_id=index,
+        slot_names=project_slot_names,
+        preview_colors=ctx.get("preview_colors"),
+        color_conf=ctx.get("color_conf"),
+    ) for index in range(len(project_slot_names))]
+    if any(not style.is_resolved for style in styles):
+        raise ModelSurfaceError("Converter did not resolve the surface material palette.")
+    base_style = styles[backing_index]
+    loaded.mesh.metadata["bambu_material_name"] = base_style.material_name
+    base_color = base_style.rgba[:3]
+    project_materials = {style.material_name: style.rgba[:3] for style in styles}
     pattern_scene = _build_pattern_scene(
         ctx,
         _take_vector_scene_ownership=True,
     )
     material_types = dict(ctx.get("material_types") or {})
-    material_types["surface_base"] = "PLA Basic"
     # This context is private to the model-surface request. Pattern building
     # has either transferred the native mesh arrays or materialized the voxel
     # pattern, so retaining converter analysis/cache state only inflates peak

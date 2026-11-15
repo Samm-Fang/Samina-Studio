@@ -43,7 +43,10 @@ def test_surface_base_remains_closed_when_boolean_edges_collapse_in_writer(
     )
     monkeypatch.setattr(
         "core.model_surface.pipeline.build_image_model_context",
-        lambda **_: {"bambu_face_orientation": orientation},
+        lambda **_: {"bambu_face_orientation": orientation,
+            "slot_names": ["White", "Red"], "preview_colors": {0: (255, 255, 255), 1: (255, 0, 0)},
+            "material_types": {"White": "PLA", "Red": "PLA"},
+            "lut_metadata": SimpleNamespace(base_channel_idx=0)},
     )
     monkeypatch.setattr(
         "core.model_surface.pipeline._build_pattern_scene", lambda *_, **__: pattern,

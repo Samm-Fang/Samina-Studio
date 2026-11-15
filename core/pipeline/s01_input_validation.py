@@ -262,6 +262,8 @@ def run(ctx: dict) -> dict:
         ctx["slot_names"] = slot_names
         ctx["preview_colors"] = preview_colors
         ctx["material_types"] = build_lut_material_types(lut_metadata, slot_names)
+        # Native SVG can bypass S02; retain the same source base-channel identity.
+        ctx["lut_metadata"] = lut_metadata
 
     from core.export_materials import configure_coating_material
 

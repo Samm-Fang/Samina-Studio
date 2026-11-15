@@ -22,10 +22,32 @@ Coverage:
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+
+
+def test_s01_preserves_source_base_metadata_for_native_svg(tmp_path, monkeypatch) -> None:
+    from config import ModelingMode
+    from core.pipeline import s01_input_validation
+
+    svg_path = tmp_path / "art.svg"
+    svg_path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>', encoding="utf-8")
+    lut_path = tmp_path / "source.npy"
+    np.save(lut_path, np.zeros((2, 3), dtype=np.uint8))
+    metadata = SimpleNamespace(palette=[], extensions={}, base_channel_idx=1,
+        max_color_layers=5, layer_height_mm=0.08)
+    monkeypatch.setattr(s01_input_validation.LUTManager, "load_lut_with_metadata",
+        lambda _: (np.zeros((2, 3)), None, metadata))
+    context = {"image_path": str(svg_path), "lut_path": str(lut_path),
+        "color_mode": "BW (Black & White)", "modeling_mode": ModelingMode.VECTOR}
+    result = s01_input_validation.run(context)
+    assert not result.get("error")
+    assert result["is_svg_vector"] is True
+    assert result["lut_metadata"] is metadata
+    assert result["lut_metadata"].base_channel_idx == 1
 
 from core.material_color_solver import MaterialParams
 
