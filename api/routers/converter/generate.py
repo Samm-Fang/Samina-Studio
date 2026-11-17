@@ -73,7 +73,7 @@ from api.workers.converter_workers import (
     worker_generate_model_surface_overlay,
 )
 from core.batch_layout import LayoutResult, XYBBox, layout_shelf_by_row
-from core.errors import CachedPreviewAnalysisError, NativeMaterialSelectionError, WipeTowerLayoutError
+from core.errors import CachedPreviewAnalysisError, CoreValidationError, NativeMaterialSelectionError, WipeTowerLayoutError
 from .export_materials import require_material_selection
 from core.model_surface.types import ModelSurfaceError
 from core.naming import generate_preserved_upload_3mf_filename
@@ -2628,7 +2628,7 @@ async def convert_generate(
             lut_path,
             worker_params,
         )
-    except (WipeTowerLayoutError, NativeMaterialSelectionError) as exc:
+    except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
         raise to_http_exception(exc, "3MF layout") from exc
     except ModelSurfaceError as exc:
         detail = public_model_surface_error_detail(exc)
@@ -3146,7 +3146,7 @@ async def _generate_large_format_svg_native(
             )
         finally:
             _remove_temp_path(native_heightmap_path)
-    except (WipeTowerLayoutError, NativeMaterialSelectionError) as exc:
+    except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
         raise to_http_exception(exc, "large-format 3MF layout") from exc
     except LargeFormatCachedAnalysisError as e:
         _log_large_format_failure(
@@ -3846,7 +3846,7 @@ async def _generate_large_format_raster(
             except (DynamicMaterialCandidateError, DynamicMaterialSolverError) as e:
                 _discard_pending_awaitables(futures, future_index + 1)
                 _handle_core_error(e, "large-format tile generation")
-            except (WipeTowerLayoutError, NativeMaterialSelectionError) as exc:
+            except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
                 _discard_pending_awaitables(futures, future_index + 1)
                 raise to_http_exception(exc, "large-format tile layout") from exc
             except ROUTER_HANDLED_ERRORS as e:
@@ -5024,6 +5024,7 @@ async def convert_batch(
                 except (
                     BrokenProcessPool, DynamicMaterialCandidateError,
                     DynamicMaterialSolverError, WipeTowerLayoutError, NativeMaterialSelectionError,
+                    CoreValidationError,
                 ):
                     raise
                 except ROUTER_HANDLED_ERRORS as exc:
@@ -5042,7 +5043,7 @@ async def convert_batch(
         raise HTTPException(status_code=503, detail=BATCH_GENERATION_FAILED_DETAIL) from exc
     except (DynamicMaterialCandidateError, DynamicMaterialSolverError) as exc:
         _handle_core_error(exc, "batch material generation")
-    except (WipeTowerLayoutError, NativeMaterialSelectionError) as exc:
+    except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
         raise to_http_exception(exc, "batch 3MF layout") from exc
     finally:
         # Release returned artifacts on cancellation or any fatal failure.
@@ -5202,7 +5203,7 @@ async def convert_batch(
             except Exception:
                 pass
         _remove_temp_path(temp_native_bundle_path)
-        if isinstance(exc, (WipeTowerLayoutError, NativeMaterialSelectionError)):
+        if isinstance(exc, (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError)):
             raise to_http_exception(exc, "batch 3MF layout") from exc
         raise HTTPException(
             status_code=500,

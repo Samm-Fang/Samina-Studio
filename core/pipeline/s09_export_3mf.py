@@ -257,7 +257,13 @@ def run(ctx: dict) -> dict:
             ctx["_hifi_timings"] = _hifi_timings
             _log.debug(f"export_3mf done: {_export_elapsed:.3f}s")
         _log.debug(f"3MF exported with embedded settings: {out_path}")
-    except (ValueError, TypeError, RuntimeError, OSError) as e:
+    except Exception as e:
+        from core.errors import CoreValidationError
+
+        if isinstance(e, CoreValidationError):
+            raise
+        if not isinstance(e, (ValueError, TypeError, RuntimeError, OSError)):
+            raise
         _log.exception(
             "3MF export failed",
             extra={

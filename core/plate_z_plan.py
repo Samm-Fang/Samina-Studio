@@ -9,21 +9,32 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from core.errors import CoreValidationError
+
+
+class PlateZPlanError(CoreValidationError, ValueError):
+    """Raised when an explicit physical plate Z plan is invalid or conflicts with model parameters."""
+
+    def __init__(self, detail: str):
+        CoreValidationError.__init__(self, detail)
+        self.error_type = "plate_z_plan_error"
+
+
 
 def validate_plate_z_boundaries(boundaries_um: Sequence[int]) -> tuple[int, ...]:
     """Accept integer micrometres without truncation or implicit quantization."""
     try:
         values = tuple(boundaries_um)
     except TypeError as exc:
-        raise ValueError("Plate Z boundaries must be a sequence of integer micrometres.") from exc
+        raise PlateZPlanError("Plate Z boundaries must be a sequence of integer micrometres.") from exc
     if len(values) < 2 or any(
         isinstance(value, bool) or not isinstance(value, Integral)
         or value < 0 or value > 2**53 - 1 for value in values
     ):
-        raise ValueError("Plate Z boundaries must contain at least two safe integer micrometre values.")
+        raise PlateZPlanError("Plate Z boundaries must contain at least two safe integer micrometre values.")
     edges = tuple(int(value) for value in values)
     if edges[0] != 0 or any(right <= left for left, right in zip(edges, edges[1:])):
-        raise ValueError("Plate Z boundaries must start at zero and strictly increase.")
+        raise PlateZPlanError("Plate Z boundaries must start at zero and strictly increase.")
     # Contact normalization can produce half-layer vertices. Audit these in
     # the final millimetre float32 domain, not only in the integer um domain.
     doubled = np.empty(2 * len(edges) - 1, dtype=np.int64)
@@ -31,7 +42,7 @@ def validate_plate_z_boundaries(boundaries_um: Sequence[int]) -> tuple[int, ...]
     doubled[1::2] = np.asarray(edges[:-1], dtype=np.int64) + np.asarray(edges[1:], dtype=np.int64)
     physical = (doubled.astype(np.float64) / 2000).astype(np.float32)
     if np.any(physical[1:] <= physical[:-1]):
-        raise ValueError("Plate Z boundaries cause a float32 collision in physical millimetres.")
+        raise PlateZPlanError("Plate Z boundaries cause a float32 collision in physical millimetres.")
     return edges
 
 
@@ -42,7 +53,7 @@ def _positive_um(value: float, name: str) -> int:
             raise ValueError
         return int(micrometres)
     except (InvalidOperation, ValueError, TypeError) as exc:
-        raise ValueError(f"{name} must be positive and exactly representable in micrometres.") from exc
+        raise PlateZPlanError(f"{name} must be positive and exactly representable in micrometres.") from exc
 
 
 def resolve_plate_optical_height(requested_mm: float | None, calibrated_mm: float | None) -> float:
@@ -50,7 +61,7 @@ def resolve_plate_optical_height(requested_mm: float | None, calibrated_mm: floa
     value = requested_mm if requested_mm is not None else (calibrated_mm if calibrated_mm is not None else 0.08)
     requested_um = _positive_um(value, "Optical layer height")
     if calibrated_mm is not None and requested_um != _positive_um(calibrated_mm, "Calibrated layer height"):
-        raise ValueError("Optical layer height conflicts with the LUT calibration.")
+        raise PlateZPlanError("Optical layer height conflicts with the LUT calibration.")
     return requested_um / 1000
 
 
@@ -87,21 +98,21 @@ def resolve_flat_plate_z_plan(
     """
     edges = validate_plate_z_boundaries(boundaries_um)
     if isinstance(optical_layers, bool) or not isinstance(optical_layers, Integral) or optical_layers < 1:
-        raise ValueError("Optical layer count must be a positive integer.")
+        raise PlateZPlanError("Optical layer count must be a positive integer.")
     if face not in {"up", "down", "double"}:
-        raise ValueError("Plate face must be up, down or double.")
+        raise PlateZPlanError("Plate face must be up, down or double.")
     color_height = _positive_um(optical_layer_height_mm, "Optical layer height")
     backing_height = _positive_um(backing_thickness_mm, "Backing thickness")
     count = len(edges) - 1
     backing_start = 0 if face == "up" else int(optical_layers)
     backing_end = count if face == "down" else count - int(optical_layers)
     if backing_start >= backing_end:
-        raise ValueError("Plate Z plan has insufficient layers for the recipe and backing.")
+        raise PlateZPlanError("Plate Z plan has insufficient layers for the recipe and backing.")
     if edges[backing_end] - edges[backing_start] != backing_height:
-        raise ValueError("Backing thickness does not match the plate Z boundaries; adjust the plan or thickness.")
+        raise PlateZPlanError("Backing thickness does not match the plate Z boundaries; adjust the plan or thickness.")
     for index in (*range(backing_start), *range(backing_end, count)):
         if edges[index + 1] - edges[index] != color_height:
-            raise ValueError(f"Optical layer {index + 1} conflicts with the calibrated recipe layer height.")
+            raise PlateZPlanError(f"Optical layer {index + 1} conflicts with the calibrated recipe layer height.")
     return FlatPlateZPlan(edges, backing_start, backing_end, int(optical_layers), color_height, face)
 
 
@@ -121,9 +132,9 @@ def plate_z_layer_ranges(
     for left, right in zip(edges, edges[1:]):
         height_mm = (right - left) / 1000
         if min_layer_height_mm is not None and height_mm < min_layer_height_mm - 1e-9:
-            raise ValueError("Plate Z layer height is below the selected device minimum.")
+            raise PlateZPlanError("Plate Z layer height is below the selected device minimum.")
         if max_layer_height_mm is not None and height_mm > max_layer_height_mm + 1e-9:
-            raise ValueError("Plate Z layer height exceeds the selected device maximum.")
+            raise PlateZPlanError("Plate Z layer height exceeds the selected device maximum.")
         if ranges and ranges[-1]["layer_height_mm"] == height_mm:
             ranges[-1]["max_z"] = right / 1000
         else:

@@ -668,6 +668,21 @@ class ConvertGenerateRequest(LutSourceSelection, SvgHoleCompensationOptions):
         ge=0,
         description="前端提交的已确认共享选区版本",
     )
+    plate_z_boundaries_um: tuple[int, ...] | None = Field(
+        None,
+        description="显式物理打印盘 Z 边界（整数微米，从 0 开始严格递增）",
+    )
+
+    @field_validator("plate_z_boundaries_um", mode="before")
+    @classmethod
+    def validate_plate_z_boundaries_um(cls, value: object) -> tuple[int, ...] | None:
+        if value is None:
+            return None
+        from core.plate_z_plan import validate_plate_z_boundaries
+
+        if isinstance(value, (str, bytes, bytearray, dict)):
+            raise ValueError("Plate Z boundaries must be a sequence of integer micrometres.")
+        return validate_plate_z_boundaries(value)  # type: ignore[arg-type]
 
     @field_validator("color_mode", mode="before")
     @classmethod

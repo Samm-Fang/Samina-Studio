@@ -244,6 +244,144 @@ def test_real_s09_package_geometry_and_native_ranges_use_the_same_physical_plan(
         np.testing.assert_allclose(ranges, expected, rtol=0, atol=1e-8)
 
 
+def test_convert_generate_schema_and_worker_params_plumb_plate_z_boundaries() -> None:
+    from pydantic import ValidationError
+    from api.routers.converter.generation_params import build_generation_worker_params
+    from api.schemas.converter import ConvertGenerateRequest
+
+    req = ConvertGenerateRequest(
+        lut_name="test_lut",
+        plate_z_boundaries_um=[0, 80, 160, 360, 560, 760],
+    )
+    assert req.plate_z_boundaries_um == (0, 80, 160, 360, 560, 760)
+    worker_params = build_generation_worker_params(req)
+    assert worker_params["plate_z_boundaries_um"] == [0, 80, 160, 360, 560, 760]
+
+    omitted = ConvertGenerateRequest(lut_name="test_lut")
+    assert omitted.plate_z_boundaries_um is None
+    assert build_generation_worker_params(omitted)["plate_z_boundaries_um"] is None
+
+    for bad in ([0], [80, 160], [0, 80, 80], [0, 80.5], "0,80,160"):
+        with pytest.raises(ValidationError):
+            ConvertGenerateRequest(lut_name="test_lut", plate_z_boundaries_um=bad)
+
+
+def test_worker_generate_model_forwards_plate_z_boundaries_and_raises_domain_validation_error(
+    tmp_path, monkeypatch,
+) -> None:
+    from api.errors import to_http_exception
+    from api.workers.converter_workers import worker_generate_model
+    from core.plate_z_plan import PlateZPlanError
+    import core.converter as conv_mod
+
+    image_path = tmp_path / "source.png"
+    Image.new("RGB", (2, 2), (255, 0, 0)).save(image_path)
+
+    captured: dict = {}
+
+    def _fake_convert_image_to_3d(
+        image_path,
+        lut_path,
+        target_width_mm,
+        spacer_thick,
+        structure_mode,
+        color_mode,
+        add_loop,
+        loop_width,
+        loop_length,
+        loop_hole,
+        loop_pos,
+        modeling_mode=None,
+        color_layers=None,
+        layer_height_mm=None,
+        *args,
+        **kwargs,
+    ):
+        captured.update(kwargs)
+        captured["spacer_thick"] = spacer_thick
+        captured["color_layers"] = color_layers
+        captured["layer_height_mm"] = layer_height_mm
+        from core.plate_z_plan import resolve_flat_plate_z_plan
+
+        if kwargs.get("plate_z_boundaries_um") is not None:
+            resolve_flat_plate_z_plan(
+                kwargs["plate_z_boundaries_um"],
+                optical_layers=int(color_layers or 2),
+                optical_layer_height_mm=float(layer_height_mm or 0.08),
+                backing_thickness_mm=float(spacer_thick),
+                face="down",
+            )
+        out_3mf = tmp_path / "out.3mf"
+        out_3mf.write_bytes(b"3mf")
+        return str(out_3mf), None, None, "ok", None
+
+    monkeypatch.setattr(conv_mod, "convert_image_to_3d", _fake_convert_image_to_3d)
+
+    res = worker_generate_model(
+        str(image_path),
+        "dummy.npy",
+        {
+            "target_width_mm": 20.0,
+            "spacer_thick": 0.60,
+            "structure_mode": "Single-sided",
+            "color_mode": "4-Color",
+            "add_loop": False,
+            "loop_width": 4.0,
+            "loop_length": 8.0,
+            "loop_hole": 2.5,
+            "loop_pos": None,
+            "color_layers": 2,
+            "layer_height_mm": 0.08,
+            "plate_z_boundaries_um": [0, 80, 160, 360, 560, 760],
+        },
+    )
+    assert res["threemf_path"] == str(tmp_path / "out.3mf")
+    assert captured["plate_z_boundaries_um"] == [0, 80, 160, 360, 560, 760]
+
+    with pytest.raises(PlateZPlanError) as exc_info:
+        worker_generate_model(
+            str(image_path),
+            "dummy.npy",
+            {
+                "target_width_mm": 20.0,
+                "spacer_thick": 0.64,
+                "structure_mode": "Single-sided",
+                "color_mode": "4-Color",
+                "add_loop": False,
+                "loop_width": 4.0,
+                "loop_length": 8.0,
+                "loop_hole": 2.5,
+                "loop_pos": None,
+                "color_layers": 2,
+                "layer_height_mm": 0.08,
+                "plate_z_boundaries_um": [0, 80, 160, 360, 560, 760],
+            },
+        )
+    http_exc = to_http_exception(exc_info.value, "3MF layout")
+    assert http_exc.status_code == 422
+    assert "Backing thickness" in str(http_exc.detail)
+
+
+def test_worker_generate_model_surface_overlay_rejects_explicit_plate_z_plan(tmp_path) -> None:
+    from api.workers.converter_workers import worker_generate_model_surface_overlay
+    from core.plate_z_plan import PlateZPlanError
+
+    image_path = tmp_path / "source.png"
+    Image.new("RGB", (2, 2), (255, 0, 0)).save(image_path)
+
+    with pytest.raises(PlateZPlanError, match="model surface overlay"):
+        worker_generate_model_surface_overlay(
+            str(image_path),
+            "dummy.npy",
+            {
+                "plate_z_boundaries_um": [0, 80, 160, 360, 560, 760],
+                "converter_params": {
+                    "plate_z_boundaries_um": [0, 80, 160, 360, 560, 760],
+                },
+            },
+        )
+
+
 def test_native_writer_rejects_plate_layers_beyond_real_device_limits(tmp_path) -> None:
     context = s07.run(s06.run(_context([0, 80, 160, 360, 560, 760])))
     with pytest.raises(ValueError, match="(?i)(height|maximum|minimum|limit)"):

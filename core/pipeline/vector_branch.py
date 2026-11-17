@@ -38,6 +38,7 @@ from api.structured_logging import get_logger
 from config import BedManager, PrinterConfig, normalize_nozzle_size
 from core.errors import (
     CachedPreviewAnalysisError,
+    CoreValidationError,
 )
 from core.geometry_utils import (
     create_keychain_loop,
@@ -2170,12 +2171,16 @@ def _run_vector_branch(ctx: dict) -> dict:
             "structure_mode": structure_mode,
         }
         if ctx.get("plate_z_boundaries_um") is not None:
-            from core.plate_z_plan import resolve_flat_plate_z_plan, resolve_plate_optical_height
+            from core.plate_z_plan import (
+                PlateZPlanError,
+                resolve_flat_plate_z_plan,
+                resolve_plate_optical_height,
+            )
 
             if any(ctx.get(name) for name in ("enable_cloisonne", "add_loop", "separate_backing")):
-                raise ValueError("Explicit plate Z plan does not yet support SVG wire, loops or separate backing.")
+                raise PlateZPlanError("Explicit plate Z plan does not yet support SVG wire, loops or separate backing.")
             if ctx.get("backing_output", "same_project") != "same_project":
-                raise ValueError("Explicit plate Z plan cannot split backing into another project.")
+                raise PlateZPlanError("Explicit plate Z plan cannot split backing into another project.")
             face = ("up" if "5-Color Extended" in vec_processor.color_mode else
                     "double" if "双面" in structure_mode or "Double" in structure_mode else "down")
             ctx["resolved_plate_z_plan"] = resolve_flat_plate_z_plan(
@@ -2757,6 +2762,9 @@ def _run_vector_branch(ctx: dict) -> dict:
         return ctx
 
     except CachedPreviewAnalysisError:
+        raise
+
+    except CoreValidationError:
         raise
 
     except ModuleNotFoundError as e:

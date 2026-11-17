@@ -16,7 +16,7 @@ import time
 import numpy as np
 
 from config import PrinterConfig, get_source_kind
-from core.plate_z_plan import resolve_flat_plate_z_plan, resolve_plate_optical_height
+from core.plate_z_plan import PlateZPlanError, resolve_flat_plate_z_plan, resolve_plate_optical_height
 
 _log = get_logger(__name__)
 
@@ -853,16 +853,16 @@ def run(ctx: dict) -> dict:
             "enable_coating", "enable_outline", "add_loop", "separate_backing",
         ) if ctx.get(name)]
         if unsupported:
-            raise ValueError("Explicit plate Z plan does not yet support: " + ", ".join(unsupported))
+            raise PlateZPlanError("Explicit plate Z plan does not yet support: " + ", ".join(unsupported))
         if ctx.get("backing_output", "same_project") != "same_project":
-            raise ValueError("Explicit plate Z plan cannot split backing into another project.")
+            raise PlateZPlanError("Explicit plate Z plan cannot split backing into another project.")
         if (material_matrix.dtype.kind not in "iu" or np.any(material_matrix < -1)
                 or np.any(material_matrix >= len(ctx["slot_names"]))):
-            raise ValueError("Recipe material indices are outside the plate material palette.")
+            raise PlateZPlanError("Recipe material indices are outside the plate material palette.")
         if (isinstance(effective_backing_color_id, (bool, np.bool_))
                 or not isinstance(effective_backing_color_id, (int, np.integer))
                 or not 0 <= effective_backing_color_id < len(ctx["slot_names"])):
-            raise ValueError("Backing material index is outside the plate material palette.")
+            raise PlateZPlanError("Backing material index is outside the plate material palette.")
         optical_height = resolve_plate_optical_height(
             ctx.get("layer_height_mm"), getattr(lut_metadata, "layer_height_mm", None),
         )
@@ -1068,14 +1068,20 @@ def run(ctx: dict) -> dict:
         if backing_metadata.get("is_relief") or backing_metadata.get("is_cloisonne")
         else None
     )
-    _update_bambu_base_layer_ctx_from_voxels(
-        ctx,
-        color_mode=color_mode,
-        structure_mode=structure_mode,
-        num_layers=material_matrix.shape[2],
-        thickness_mm=spacer_thick,
-        face_orientation_override=face_orientation_override,
-    )
+    if explicit_plan is not None:
+        ctx["bambu_base_height_mm"] = explicit_plan.backing_height_mm
+        ctx["bambu_color_height_mm"] = explicit_plan.color_height_mm
+        ctx["bambu_face_orientation"] = explicit_plan.face
+        ctx["enable_base_layer_height_modifier"] = False
+    else:
+        _update_bambu_base_layer_ctx_from_voxels(
+            ctx,
+            color_mode=color_mode,
+            structure_mode=structure_mode,
+            num_layers=material_matrix.shape[2],
+            thickness_mm=spacer_thick,
+            face_orientation_override=face_orientation_override,
+        )
 
     _elapsed = time.perf_counter() - _t0
     _log.debug(f"voxel_build done: {_elapsed:.3f}s")

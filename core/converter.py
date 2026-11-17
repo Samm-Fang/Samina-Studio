@@ -810,6 +810,7 @@ def generate_final_model(
     svg_hole_compensation_enabled: bool = False,
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
+    plate_z_boundaries_um: Optional[List[int]] = None,
 ):
     """Wrapper function for generating final model.
     包装函数，用于生成最终模型。
@@ -1031,6 +1032,7 @@ def generate_final_model(
         material_delta_e00_tolerance=material_delta_e00_tolerance,
         cover_source_path=cover_source_path,
         export_transform_metadata=export_transform_metadata,
+        plate_z_boundaries_um=plate_z_boundaries_um,
     )
 
 

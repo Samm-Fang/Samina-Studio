@@ -836,20 +836,20 @@ class Slicer3MFWriter:
         defaults = dict(self.DEFAULT_SETTINGS)
         if self.slicer == "PrusaSlicer":
             defaults["brim_type"] = "outer_only"
-        from core.plate_z_plan import validate_plate_z_boundaries, plate_z_process_settings
+        from core.plate_z_plan import PlateZPlanError, validate_plate_z_boundaries, plate_z_process_settings
 
         self.plate_z_boundaries_um = (validate_plate_z_boundaries(plate_z_boundaries_um)
                                       if plate_z_boundaries_um is not None else None)
         if self.plate_z_boundaries_um is not None:
             if enable_relief or backing_infill_density_percent != 100:
-                raise ValueError("Explicit plate Z export currently requires flat, solid backing.")
+                raise PlateZPlanError("Explicit plate Z export currently requires flat, solid backing.")
             required_settings = plate_z_process_settings(self.plate_z_boundaries_um)
             requested_settings = dict(settings or {})
             for key, value in requested_settings.items():
                 canonical_key = "initial_layer_height" if key == "initial_layer_print_height" else key
                 if canonical_key in required_settings and value is not None:
                     if not math.isclose(float(value), float(required_settings[canonical_key]), abs_tol=1e-9):
-                        raise ValueError(f"Process setting {key} conflicts with the explicit plate Z plan.")
+                        raise PlateZPlanError(f"Process setting {key} conflicts with the explicit plate Z plan.")
             settings = {**requested_settings, **required_settings}
         self.settings = merge_lumina_process_settings(
             defaults, settings, aliases=process_setting_aliases(self.slicer),

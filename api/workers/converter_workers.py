@@ -924,6 +924,7 @@ def worker_batch_convert_item(
     coating_material: dict[str, str] | None = None,
     enable_outline: bool = False,
     outline_width: float = 2.0,
+    plate_z_boundaries_um: list[int] | None = None,
 ) -> dict:
     """Execute a single batch conversion item in a worker process.
     在工作进程中执行单个批量转换项。
@@ -1079,6 +1080,7 @@ def worker_batch_convert_item(
         coating_material=coating_material,
         enable_outline=enable_outline,
         outline_width=outline_width,
+        plate_z_boundaries_um=plate_z_boundaries_um,
         batch_preview=True,
     )
 
@@ -1423,6 +1425,15 @@ def worker_generate_model_surface_overlay(
     converter_params["enable_relief"] = False
     converter_params["enable_cloisonne"] = False
     converter_params["enable_coating"] = False
+    if (
+        normalized_params.get("plate_z_boundaries_um") is not None
+        or converter_params.get("plate_z_boundaries_um") is not None
+    ):
+        from core.plate_z_plan import PlateZPlanError
+
+        raise PlateZPlanError(
+            "Explicit plate Z plan is not supported for model surface overlay generation."
+        )
     if int(converter_params.get("backing_infill_density_percent", 100)) < 100:
         raise ValueError(
             "Sparse backing infill is not supported for model surface generation."
@@ -1939,6 +1950,47 @@ def worker_generate_large_format_svg_native(
         thickness_mm=float(params["spacer_thick"]),
         layer_height_mm=layer_height_mm,
     )
+    explicit_plate_z_boundaries_um = params.get("plate_z_boundaries_um")
+    explicit_tile_z_options: dict = {}
+    if explicit_plate_z_boundaries_um is not None:
+        from core.plate_z_plan import (
+            PlateZPlanError,
+            resolve_flat_plate_z_plan,
+            resolve_plate_optical_height,
+        )
+
+        if any(params.get(name) for name in ("enable_cloisonne", "add_loop", "separate_backing")):
+            raise PlateZPlanError("Explicit plate Z plan does not yet support SVG wire, loops or separate backing.")
+        if params.get("backing_output", "same_project") != "same_project":
+            raise PlateZPlanError("Explicit plate Z plan cannot split backing into another project.")
+        structure_mode_str = str(params["structure_mode"])
+        face = (
+            "up"
+            if "5-Color Extended" in vector_processor.color_mode
+            else "double"
+            if "双面" in structure_mode_str or "Double" in structure_mode_str
+            else "down"
+        )
+        calibrated_layer_height_mm = (
+            getattr(lut_metadata, "layer_height_mm", None)
+            if material_source != "material_archive"
+            else None
+        )
+        explicit_plan = resolve_flat_plate_z_plan(
+            explicit_plate_z_boundaries_um,
+            optical_layers=analysis_num_layers,
+            optical_layer_height_mm=resolve_plate_optical_height(
+                params.get("layer_height_mm"), calibrated_layer_height_mm
+            ),
+            backing_thickness_mm=float(params["spacer_thick"]),
+            face=face,
+        )
+        explicit_plate_z_boundaries_um = explicit_plan.boundaries_um
+        worker_ctx["bambu_base_height_mm"] = explicit_plan.backing_height_mm
+        worker_ctx["bambu_color_height_mm"] = explicit_plan.color_height_mm
+        worker_ctx["bambu_face_orientation"] = explicit_plan.face
+        worker_ctx["enable_base_layer_height_modifier"] = False
+        explicit_tile_z_options["plate_z_boundaries_um"] = explicit_plate_z_boundaries_um
 
     vector_processor.enable_outline = bool(params.get("enable_outline", False))
     vector_processor.outline_width_mm = float(params.get("outline_width", 2.0))
@@ -2035,6 +2087,7 @@ def worker_generate_large_format_svg_native(
                 color_height_map=params.get("color_height_map"),
                 heightmap_path=tile_heightmap_path,
                 heightmap_max_height=params.get("heightmap_max_height"),
+                plate_z_boundaries_um=explicit_plate_z_boundaries_um,
             )
             if len(scene.geometry) == 0:
                 # Empty downstream geometry: same semantics as a slicing-time
@@ -2179,15 +2232,22 @@ def worker_generate_large_format_svg_native(
                     },
                 )
 
+            tile_print_settings = {
+                "layer_height": layer_height_setting,
+                "initial_layer_height": layer_height_setting,
+            }
+            if explicit_plate_z_boundaries_um is not None:
+                from core.plate_z_plan import plate_z_process_settings
+
+                tile_print_settings.update(
+                    plate_z_process_settings(explicit_plate_z_boundaries_um)
+                )
             export_scene_with_bambu_metadata(
                 scene=scene,
                 output_path=tile_3mf_path,
                 slot_names=slot_export_names,
                 preview_colors=preview_colors,
-                settings={
-                    "layer_height": layer_height_setting,
-                    "initial_layer_height": layer_height_setting,
-                },
+                settings=tile_print_settings,
                 color_mode=tile_processor.color_mode,
                 printer_id=params.get("printer_id", "bambu-h2d"),
                 slicer=params.get("slicer", "BambuStudio"),
@@ -2215,6 +2275,7 @@ def worker_generate_large_format_svg_native(
                     params.get("backing_infill_density_percent", 100)
                 ),
                 cover_source=tile_cover,
+                **explicit_tile_z_options,
                 device_profile_id=params.get("device_profile_id") or None,
                 custom_3mf_template_id=params.get("custom_3mf_template_id") or None,
                 build_plate_id=params.get("build_plate_id") or None,

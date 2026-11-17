@@ -43,6 +43,11 @@ def build_common_generation_params(request: ConvertGenerateRequest) -> dict:
         "native_filament_profiles": dict(request.native_filament_profiles),
         "enable_base_layer_height_modifier": request.enable_base_layer_height_modifier,
         "enable_wipe_tower_auto_placement": request.enable_wipe_tower_auto_placement,
+        "plate_z_boundaries_um": (
+            list(request.plate_z_boundaries_um)
+            if request.plate_z_boundaries_um is not None
+            else None
+        ),
     }
 
 

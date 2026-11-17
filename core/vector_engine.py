@@ -5300,26 +5300,26 @@ class VectorProcessor:
 
         explicit_plan = None
         if plate_z_boundaries_um is not None:
-            from core.plate_z_plan import resolve_flat_plate_z_plan
+            from core.plate_z_plan import PlateZPlanError, resolve_flat_plate_z_plan
 
             if enable_relief or enable_fridge_magnet or enable_coating or enable_outline:
-                raise ValueError("Explicit plate Z plan currently supports flat SVG geometry without auxiliary features.")
+                raise PlateZPlanError("Explicit plate Z plan currently supports flat SVG geometry without auxiliary features.")
             explicit_plan = resolve_flat_plate_z_plan(
                 plate_z_boundaries_um, optical_layers=num_layers,
                 optical_layer_height_mm=layer_h, backing_thickness_mm=thickness_mm,
                 face="up" if is_5color else ("double" if is_double_sided else "down"),
             )
             if any(len(item["recipe"]) != num_layers for item in matched_shapes):
-                raise ValueError("SVG recipe length conflicts with the explicit plate Z plan.")
+                raise PlateZPlanError("SVG recipe length conflicts with the explicit plate Z plan.")
             for item in matched_shapes:
                 recipe = np.asarray(item["recipe"])
                 if (recipe.ndim != 1 or recipe.dtype.kind not in "iu" or np.any(recipe < -1)
                         or np.any(recipe >= min(num_channels, len(slot_names)))):
-                    raise ValueError("SVG recipe material indices are outside the plate palette.")
+                    raise PlateZPlanError("SVG recipe material indices are outside the plate palette.")
             if (isinstance(backing_color_id, (bool, np.bool_))
                     or not isinstance(backing_color_id, (int, np.integer))
                     or not 0 <= backing_color_id < len(slot_names)):
-                raise ValueError("SVG backing material index is outside the plate palette.")
+                raise PlateZPlanError("SVG backing material index is outside the plate palette.")
 
         display_layer_count = int(num_layers)
         if display_layer_count <= 0:
