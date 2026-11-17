@@ -14,7 +14,7 @@ import { createProjectStore, hasUnsavedChanges } from "./store";
 import { importProjectFiles, ProjectAssets } from "./importFiles";
 import { joinConverterSettings, splitConverterSettings } from "./converterSettings";
 import { applyConverterDevice, createConverterEditorPort, prepareConverterDevice } from "./converterPort";
-import { ProjectEditorBridge } from "./editorBridge";
+import { ProjectEditorBridge, type PlateEditorSnapshot } from "./editorBridge";
 import { decodeProjectArchive, encodeProjectArchive } from "./archive";
 import { createRecoveryStorage } from "./recovery";
 import type { RecoveryCheckpoint } from "./recovery";
@@ -279,6 +279,14 @@ export function createProjectWorkspace() {
           placement: object.placement === "plate" ? "pending" : "plate",
         } });
       });
+    },
+    async capturePlateInputs(): Promise<PlateEditorSnapshot | null> {
+      let snapshot: PlateEditorSnapshot | null = null;
+      const success = await perform(async () => {
+        await adoptCurrentEditor();
+        snapshot = await bridge.capturePlate();
+      });
+      return success ? snapshot : null;
     },
     save() {
       return perform(async () => {

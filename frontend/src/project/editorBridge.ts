@@ -2,6 +2,7 @@ import type { ConverterRecipe } from "../recipe/types";
 import type { WorkshopRecipeSource } from "../workshop/types";
 import { joinConverterSettings, splitConverterSettings } from "./converterSettings";
 import type { createProjectStore } from "./store";
+import { freezeTree } from "./store";
 import { ProjectAssets } from "./importFiles";
 import type { ObjectDocument, ProjectDocument } from "./types";
 
@@ -30,6 +31,13 @@ export interface EditorPort<Prepared> {
   /** Decode and validate without changing the currently displayed editor. */
   prepare: (input: EditorInput) => Promise<Prepared>;
   load: (prepared: Prepared) => void;
+}
+
+export interface PlateEditorSnapshot {
+  id: string;
+  projectEpoch: number;
+  document: ProjectDocument;
+  objects: { objectId: string; generation: number; input: EditorInput }[];
 }
 
 /** Serial adapter around the existing confirmed editor checkpoint protocol. */
@@ -117,6 +125,31 @@ export class ProjectEditorBridge<Prepared> {
     if (this.busy) throw new Error("Editor transition is already in progress");
     this.busy = true;
     try { await this.captureActive(); } finally { this.busy = false; }
+  }
+
+  /** Capture confirmed inputs without loading any other object into the editor. */
+  async capturePlate(): Promise<PlateEditorSnapshot> {
+    if (this.busy) throw new Error("Editor transition is already in progress");
+    this.busy = true;
+    const projectEpoch = this.store.getState().projectEpoch;
+    try {
+      const stillCurrent = await this.captureActive();
+      if (stillCurrent && !stillCurrent()) throw new Error("Editor changed before capturing the plate");
+      const state = this.store.getState();
+      if (state.projectEpoch !== projectEpoch) throw new Error("Project changed before capturing the plate");
+      const objects = state.document.objects.filter(object => object.placement === "plate");
+      if (objects.length === 0) throw new Error("The plate has no objects to generate");
+      // Resolve and retain File objects now: opening another project can replace
+      // the asset map while a generation is still reading this snapshot.
+      return freezeTree({
+        id: crypto.randomUUID(), projectEpoch: state.projectEpoch, document: state.document,
+        objects: objects.map(object => ({
+          objectId: object.id, generation: state.generations[object.id],
+          input: { ...this.input(state.document, object.id),
+            workshopSource: structuredClone(object.converterSettings?.workshopSource ?? null) },
+        })),
+      });
+    } finally { this.busy = false; }
   }
 
   async activate(objectId: string): Promise<void> {

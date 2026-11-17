@@ -132,3 +132,88 @@ describe("confirmed editor switching", () => {
     expect(env.load).not.toHaveBeenCalled();
   });
 });
+
+describe("whole-plate input snapshot", () => {
+  it("adopts the active editor, excludes pending objects and resolves every asset", async () => {
+    const env = await setup();
+    const third = await importProjectFiles(env.store, env.assets,
+      [new File(['<svg viewBox="0 0 10 10"/>'], "pending.svg", { type: "image/svg+xml" })], { widthMm: 20 });
+    env.store.getState().execute({ type: "edit-object", objectId: third[0], changes: { placement: "pending" } });
+    const edited = structuredClone(env.getActive().recipe);
+    edited.outline = { enable_outline: true, outline_width: 1.25 };
+    const checkpoint = new File(["checkpoint bytes"], "editor.gz");
+    env.capture.mockResolvedValueOnce({ ...env.getActive(), recipe: edited, editorFile: checkpoint, isCurrent: () => true });
+
+    const snapshot = await env.bridge.capturePlate();
+
+    expect(snapshot.objects.map(item => item.objectId)).toEqual(env.ids);
+    expect(snapshot.document).toBe(env.store.getState().document);
+    expect(snapshot.projectEpoch).toBe(env.store.getState().projectEpoch);
+    const first = snapshot.objects[0];
+    expect(first.generation).toBe(env.store.getState().generations[env.ids[0]]);
+    expect(first.input.recipe.outline).toEqual(edited.outline);
+    expect(await first.input.editorFile!.text()).toBe("checkpoint bytes");
+    expect(await first.input.originalFile.text()).toBe(await env.file.text());
+    expect(snapshot.objects[1].input.editorFile).toBeNull();
+    // Capturing never loads another object into the live editor.
+    expect(env.load).not.toHaveBeenCalled();
+    expect(env.bridge.activeObjectId).toBe(env.ids[0]);
+    expect(env.bridge.isBusy).toBe(false);
+  });
+
+  it("is frozen and keeps its confirmed inputs after later edits invalidate the generation", async () => {
+    const env = await setup();
+    const snapshot = await env.bridge.capturePlate();
+    const generation = snapshot.objects[1].generation;
+    const width = snapshot.objects[1].input.recipe.base.target_width_mm;
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(Object.isFrozen(snapshot.objects[1].input.recipe.base)).toBe(true);
+    expect(() => { (snapshot.objects[1].input.recipe.base as { target_width_mm: number }).target_width_mm = 1; }).toThrow();
+
+    const object = env.store.getState().document.objects[1];
+    env.store.getState().execute({ type: "edit-object", objectId: object.id,
+      changes: { transform: { ...object.transform, widthMm: width + 10 } } });
+
+    expect(snapshot.objects[1].input.recipe.base.target_width_mm).toBe(width);
+    expect(snapshot.document.objects[1].transform.widthMm).toBe(width);
+    // A result produced from the old snapshot no longer owns the object's current generation.
+    expect(env.store.getState().generations[object.id]).not.toBe(generation);
+  });
+
+  it("returns no snapshot and keeps the document when the receipt barrier rejects capture", async () => {
+    const env = await setup();
+    const before = env.store.getState().document;
+    env.capture.mockRejectedValueOnce(new Error("Unknown commit receipt"));
+    await expect(env.bridge.capturePlate()).rejects.toThrow(/Unknown/);
+    expect(env.store.getState().document).toBe(before);
+    expect(env.bridge.isBusy).toBe(false);
+  });
+
+  it("rejects when the editor changes during asynchronous capture", async () => {
+    const env = await setup();
+    env.capture.mockResolvedValueOnce({ ...env.getActive(), isCurrent: () => false });
+    await expect(env.bridge.capturePlate()).rejects.toThrow(/changed/);
+    expect(env.bridge.isBusy).toBe(false);
+  });
+
+  it("rejects a capture that finishes after the project was replaced", async () => {
+    const env = await setup();
+    let release!: (value: CapturedEditor) => void;
+    env.capture.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = env.bridge.capturePlate();
+    await vi.waitFor(() => expect(env.capture).toHaveBeenCalled());
+    await expect(env.bridge.capturePlate()).rejects.toThrow(/already/);
+    env.store.getState().replace(env.store.getState().document);
+    release({ ...env.getActive(), isCurrent: () => true });
+    await expect(pending).rejects.toThrow(/changed/);
+    expect(env.bridge.isBusy).toBe(false);
+  });
+
+  it("refuses an empty plate", async () => {
+    const env = await setup();
+    for (const id of env.ids) {
+      env.store.getState().execute({ type: "edit-object", objectId: id, changes: { placement: "pending" } });
+    }
+    await expect(env.bridge.capturePlate()).rejects.toThrow(/no objects/);
+  });
+});

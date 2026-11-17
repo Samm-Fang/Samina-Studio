@@ -18,7 +18,7 @@ export function validateProjectHistory(history: ProjectHistory, projectId: strin
   }
 }
 
-function freezeTree<T>(value: T): T {
+export function freezeTree<T>(value: T): T {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     Object.values(value).forEach(freezeTree);
     Object.freeze(value);
