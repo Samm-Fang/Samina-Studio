@@ -9,11 +9,13 @@ import AdvancedSettings from "../components/sections/AdvancedSettings";
 import OutlineSettings from "../components/sections/OutlineSettings";
 import Button from "../components/ui/Button";
 import ObjectTransformPanel from "./ObjectTransformPanel";
+import ObjectStackTab from "./ObjectStackTab";
 
 const INSPECTOR_TABS = [
   { id: "object", key: "tab.converterCore" },
   { id: "outline", key: "widget.outlineSettings" },
   { id: "advanced", key: "widget.advancedSettings" },
+  { id: "stack", key: "studio.tab.stack" },
   { id: "preview", key: "action_preview" },
 ] as const;
 type InspectorTab = typeof INSPECTOR_TABS[number]["id"];
@@ -57,6 +59,7 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
         </div>
         <div role="tabpanel" id={`${id}-outline-panel`} aria-labelledby={`${id}-outline-tab`} hidden={tab !== "outline"} tabIndex={0} className="studio-tab-panel"><OutlineSettings /></div>
         <div role="tabpanel" id={`${id}-advanced-panel`} aria-labelledby={`${id}-advanced-tab`} hidden={tab !== "advanced"} tabIndex={0} className="studio-tab-panel"><AdvancedSettings /></div>
+        <div role="tabpanel" id={`${id}-stack-panel`} aria-labelledby={`${id}-stack-tab`} hidden={tab !== "stack"} tabIndex={0} className="studio-tab-panel"><ObjectStackTab /></div>
         <div role="tabpanel" id={`${id}-preview-panel`} aria-labelledby={`${id}-preview-tab`} hidden={tab !== "preview"} tabIndex={0} className="studio-tab-panel">
           {previewImageUrl && <div className="studio-preview-image"><img src={previewImageUrl} alt={current?.name ?? imageFile?.name ?? t("action_preview")} /></div>}
           <ActionBar outputContainer={outputContainer} />

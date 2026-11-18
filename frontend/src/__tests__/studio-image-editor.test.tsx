@@ -1,0 +1,518 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
+import { IDBFactory } from "fake-indexeddb";
+import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
+import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
+import { createProjectWorkspace } from "../project/workspace";
+import * as workspaceModule from "../project/workspace";
+import { resolveSourceFile } from "../utils/sourceFileOrigins";
+import {
+  applyImageAdjustmentsToRgba,
+  createDefaultImageEditAdjustments,
+  imageEditorDraftStore,
+  makeImageEditorDraftKey,
+  type ImageEditAdjustments,
+} from "../studio/imageEditorProcessor";
+import ImageEditorWorkspacePage from "../studio/ImageEditorWorkspacePage";
+
+vi.mock("../i18n/context", () => ({
+  useI18n: () => ({ t: (key: string) => key, lang: "zh" as const }),
+}));
+
+function makePixelBuffer(pixels: Array<[number, number, number, number]>): Uint8ClampedArray {
+  const buf = new Uint8ClampedArray(pixels.length * 4);
+  pixels.forEach(([r, g, b, a], idx) => {
+    buf[idx * 4] = r;
+    buf[idx * 4 + 1] = g;
+    buf[idx * 4 + 2] = b;
+    buf[idx * 4 + 3] = a;
+  });
+  return buf;
+}
+
+function pixelAt(buf: Uint8ClampedArray, width: number, x: number, y: number): [number, number, number, number] {
+  const idx = (y * width + x) * 4;
+  return [buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]];
+}
+
+describe("applyImageAdjustmentsToRgba pure pixel engine", () => {
+  it("preserves exact RGBA for identity adjustments and keeps alpha=0 pixels transparent", () => {
+    const src = makePixelBuffer([
+      [10, 20, 30, 0],
+      [100, 150, 200, 128],
+      [255, 0, 127, 255],
+      [0, 0, 0, 0],
+    ]);
+    const result = applyImageAdjustmentsToRgba(src, 2, 2, createDefaultImageEditAdjustments());
+    expect(result.width).toBe(2);
+    expect(result.height).toBe(2);
+    expect(Array.from(result.data)).toEqual(Array.from(src));
+  });
+
+  it("computes brightness, contrast, highlights, shadows, temperature, tint, and gamma while 100% preserving alpha", () => {
+    // Pixels: [transparent, semi-transparent mid-gray, opaque dark, opaque bright]
+    const src = makePixelBuffer([
+      [0, 0, 0, 0],
+      [128, 128, 128, 128],
+      [30, 30, 30, 200],
+      [220, 220, 220, 255],
+    ]);
+
+    // Brightness +50
+    const bright = applyImageAdjustmentsToRgba(src, 2, 2, {
+      ...createDefaultImageEditAdjustments(),
+      brightness: 50,
+    });
+    expect(pixelAt(bright.data, 2, 0, 0)).toEqual([0, 0, 0, 0]);
+    const [, , , midAlpha] = pixelAt(bright.data, 2, 1, 0);
+    expect(midAlpha).toBe(128);
+    expect(pixelAt(bright.data, 2, 1, 0)[0]).toBeGreaterThan(180);
+    expect(pixelAt(bright.data, 2, 0, 1)[3]).toBe(200);
+    expect(pixelAt(bright.data, 2, 1, 1)[3]).toBe(255);
+
+    // Gamma 2.0 lifts midtones, Gamma 0.5 darkens midtones, alpha untouched
+    const gammaUp = applyImageAdjustmentsToRgba(src, 2, 2, {
+      ...createDefaultImageEditAdjustments(),
+      gamma: 2.0,
+    });
+    const gammaDown = applyImageAdjustmentsToRgba(src, 2, 2, {
+      ...createDefaultImageEditAdjustments(),
+      gamma: 0.5,
+    });
+    expect(pixelAt(gammaUp.data, 2, 1, 0)[0]).toBeGreaterThan(170);
+    expect(pixelAt(gammaUp.data, 2, 1, 0)[3]).toBe(128);
+    expect(pixelAt(gammaDown.data, 2, 1, 0)[0]).toBeLessThan(80);
+    expect(pixelAt(gammaDown.data, 2, 1, 0)[3]).toBe(128);
+    expect(pixelAt(gammaUp.data, 2, 0, 0)).toEqual([0, 0, 0, 0]);
+
+    // Shadows lift affects dark pixels much more than bright pixels
+    const shadowsUp = applyImageAdjustmentsToRgba(src, 2, 2, {
+      ...createDefaultImageEditAdjustments(),
+      shadows: 80,
+    });
+    const darkDelta = pixelAt(shadowsUp.data, 2, 0, 1)[0] - 30;
+    const brightDelta = pixelAt(shadowsUp.data, 2, 1, 1)[0] - 220;
+    expect(darkDelta).toBeGreaterThan(35);
+    expect(darkDelta).toBeGreaterThan(brightDelta * 3);
+    expect(pixelAt(shadowsUp.data, 2, 0, 1)[3]).toBe(200);
+
+    // Warm temperature boosts R over B while preserving alpha
+    const warm = applyImageAdjustmentsToRgba(src, 2, 2, {
+      ...createDefaultImageEditAdjustments(),
+      temperature: 60,
+    });
+    const [wr, , wb, wa] = pixelAt(warm.data, 2, 1, 0);
+    expect(wr).toBeGreaterThan(wb);
+    expect(wa).toBe(128);
+    expect(pixelAt(warm.data, 2, 0, 0)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("computes saturation and hue rotation accurately and preserves alpha", () => {
+    const src = makePixelBuffer([
+      [255, 0, 0, 200],
+      [0, 0, 0, 0],
+    ]);
+
+    // Saturation -100 produces grayscale Rec.709 luminance (0.2126 * 255 ≈ 54) with alpha=200
+    const gray = applyImageAdjustmentsToRgba(src, 2, 1, {
+      ...createDefaultImageEditAdjustments(),
+      saturation: -100,
+    });
+    const [gr, gg, gb, ga] = pixelAt(gray.data, 2, 0, 0);
+    expect(gr).toBe(gg);
+    expect(gg).toBe(gb);
+    expect(gr).toBeCloseTo(54, 0);
+    expect(ga).toBe(200);
+    expect(pixelAt(gray.data, 2, 1, 0)).toEqual([0, 0, 0, 0]);
+
+    // Hue +120° shifts pure Red -> pure Green, -120° -> pure Blue
+    const green = applyImageAdjustmentsToRgba(src, 2, 1, {
+      ...createDefaultImageEditAdjustments(),
+      hueDeg: 120,
+    });
+    expect(pixelAt(green.data, 2, 0, 0)).toEqual([0, 255, 0, 200]);
+    expect(pixelAt(green.data, 2, 1, 0)).toEqual([0, 0, 0, 0]);
+
+    const blue = applyImageAdjustmentsToRgba(src, 2, 1, {
+      ...createDefaultImageEditAdjustments(),
+      hueDeg: -120,
+    });
+    expect(pixelAt(blue.data, 2, 0, 0)).toEqual([0, 0, 255, 200]);
+  });
+
+  it("rotates 90°/180°/270°, flips horizontally/vertically, and crops with exact RGBA preservation", () => {
+    // 3x2 distinct pixels:
+    // (0,0)=A  (1,0)=B  (2,0)=C
+    // (0,1)=D  (1,1)=E  (2,1)=F
+    const src = makePixelBuffer([
+      [1, 0, 0, 0], [2, 0, 0, 50], [3, 0, 0, 100],
+      [4, 0, 0, 150], [5, 0, 0, 200], [6, 0, 0, 255],
+    ]);
+
+    // 90° CW -> 2x3:
+    // D A
+    // E B
+    // F C
+    const rot90 = applyImageAdjustmentsToRgba(src, 3, 2, {
+      ...createDefaultImageEditAdjustments(),
+      rotationDeg: 90,
+    });
+    expect(rot90.width).toBe(2);
+    expect(rot90.height).toBe(3);
+    expect(pixelAt(rot90.data, 2, 0, 0)).toEqual([4, 0, 0, 150]);
+    expect(pixelAt(rot90.data, 2, 1, 0)).toEqual([1, 0, 0, 0]);
+    expect(pixelAt(rot90.data, 2, 1, 2)).toEqual([3, 0, 0, 100]);
+
+    // Horizontal flip on 3x2:
+    // C B A
+    // F E D
+    const flipH = applyImageAdjustmentsToRgba(src, 3, 2, {
+      ...createDefaultImageEditAdjustments(),
+      flipHorizontal: true,
+    });
+    expect(pixelAt(flipH.data, 3, 0, 0)).toEqual([3, 0, 0, 100]);
+    expect(pixelAt(flipH.data, 3, 2, 0)).toEqual([1, 0, 0, 0]);
+    expect(pixelAt(flipH.data, 3, 0, 1)).toEqual([6, 0, 0, 255]);
+
+    // Vertical flip on 3x2:
+    // D E F
+    // A B C
+    const flipV = applyImageAdjustmentsToRgba(src, 3, 2, {
+      ...createDefaultImageEditAdjustments(),
+      flipVertical: true,
+    });
+    expect(pixelAt(flipV.data, 3, 0, 0)).toEqual([4, 0, 0, 150]);
+    expect(pixelAt(flipV.data, 3, 0, 1)).toEqual([1, 0, 0, 0]);
+
+    // Crop middle-right 2x1 of bottom row
+    const cropped = applyImageAdjustmentsToRgba(src, 3, 2, {
+      ...createDefaultImageEditAdjustments(),
+      crop: { x: 1 / 3, y: 0.5, width: 2 / 3, height: 0.5 },
+    });
+    expect(cropped.width).toBe(2);
+    expect(cropped.height).toBe(1);
+    expect(pixelAt(cropped.data, 2, 0, 0)).toEqual([5, 0, 0, 200]);
+    expect(pixelAt(cropped.data, 2, 1, 0)).toEqual([6, 0, 0, 255]);
+  });
+});
+
+function installCanvasAndImageShims() {
+  const imagePixelMap = new Map<string, { width: number; height: number; data: Uint8ClampedArray }>();
+  let urlCounter = 0;
+  const blobUrlToFile = new Map<string, File>();
+
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob: Blob | MediaSource) => {
+    const url = `blob:test-${++urlCounter}`;
+    if (blob instanceof File) blobUrlToFile.set(url, blob);
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url: string) => {
+    blobUrlToFile.delete(url);
+  });
+
+  vi.stubGlobal(
+    "Image",
+    class MockImage {
+      private _src = "";
+      naturalWidth = 4;
+      naturalHeight = 4;
+      width = 4;
+      height = 4;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(value: string) {
+        this._src = value;
+        const file = blobUrlToFile.get(value);
+        if (file && file.name.endsWith(".svg")) {
+          this.naturalWidth = 100;
+          this.naturalHeight = 50;
+          this.width = 100;
+          this.height = 50;
+        } else if (file && imagePixelMap.has(file.name)) {
+          const entry = imagePixelMap.get(file.name)!;
+          this.naturalWidth = entry.width;
+          this.naturalHeight = entry.height;
+          this.width = entry.width;
+          this.height = entry.height;
+        } else {
+          this.naturalWidth = 4;
+          this.naturalHeight = 4;
+          this.width = 4;
+          this.height = 4;
+        }
+        if (value) {
+          queueMicrotask(() => this.onload?.());
+        }
+      }
+      get src() {
+        return this._src;
+      }
+    },
+  );
+
+  const canvasBuffers = new WeakMap<HTMLCanvasElement, Uint8ClampedArray>();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((function (
+    this: HTMLCanvasElement,
+  ) {
+    return {
+      clearRect: () => {
+        canvasBuffers.set(this, new Uint8ClampedArray(this.width * this.height * 4));
+      },
+      drawImage: (img: { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number }) => {
+        const w = this.width || img.naturalWidth || 4;
+        const h = this.height || img.naturalHeight || 4;
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < w * h; i++) {
+          data[i * 4] = 120;
+          data[i * 4 + 1] = 80;
+          data[i * 4 + 2] = 60;
+          data[i * 4 + 3] = i === 0 ? 0 : 255;
+        }
+        canvasBuffers.set(this, data);
+      },
+      createImageData: (w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(w * h * 4),
+      }),
+      getImageData: (_x: number, _y: number, w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: canvasBuffers.get(this) ?? new Uint8ClampedArray(w * h * 4),
+      }),
+      putImageData: (imageData: { data: Uint8ClampedArray }) => {
+        canvasBuffers.set(this, new Uint8ClampedArray(imageData.data));
+      },
+    };
+  }) as unknown as typeof HTMLCanvasElement.prototype.getContext);
+
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (
+    this: HTMLCanvasElement,
+    callback: BlobCallback,
+    type = "image/png",
+  ) {
+    const buf = canvasBuffers.get(this) ?? new Uint8ClampedArray([1, 2, 3, 255]);
+    callback(new Blob([buf], { type }));
+  });
+
+  return { imagePixelMap };
+}
+
+function makeRasterFile(name = "photo.png", content = "raster-bytes"): File {
+  return new File([content], name, { type: "image/png" });
+}
+
+function makeSvgFile(name = "vector-logo.svg"): File {
+  return new File(
+    ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50" fill="#e6442c"/></svg>'],
+    name,
+    { type: "image/svg+xml" },
+  );
+}
+
+describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, and SVG boundary", () => {
+  let workspace: ReturnType<typeof createProjectWorkspace>;
+
+  beforeEach(() => {
+    vi.stubGlobal("crypto", webcrypto);
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    installCanvasAndImageShims();
+    useConverterStore.setState({ ...DEFAULT_STATE });
+    useSettingsStore.setState({ ...DEFAULT_SETTINGS });
+    imageEditorDraftStore.getState()._resetAllForTests();
+    workspace = createProjectWorkspace();
+    vi.spyOn(workspaceModule, "getProjectWorkspace").mockReturnValue(workspace);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("manages isolated local undo/redo with slider coalescing and preserves drafts across unmount/back", async () => {
+    const fileA = makeRasterFile("alpha.png", "alpha-bytes");
+    const fileB = makeRasterFile("beta.png", "beta-bytes");
+    expect(await workspace.importFiles([fileA, fileB])).toBe(true);
+
+    const [objA, objB] = workspace.project.getState().document.objects;
+    const projectHistoryBefore = workspace.project.getState().past.length;
+    await workspace.activate(objA.id);
+
+    const onBack = vi.fn();
+    const view = render(<ImageEditorWorkspacePage onBack={onBack} />);
+
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+
+    // Batch 2 tools must be explicitly disabled with "下一阶段开放"
+    expect(screen.getByTestId("tool-levels-curves-disabled")).toBeDisabled();
+    expect(screen.getByTestId("tool-levels-curves-disabled")).toHaveTextContent("下一阶段开放");
+    expect(screen.getByTestId("tool-selection-brush-disabled")).toBeDisabled();
+    expect(screen.getByTestId("tool-selection-brush-disabled")).toHaveTextContent("下一阶段开放");
+
+    const brightnessSlider = screen.getByTestId("slider-brightness") as HTMLInputElement;
+
+    // Continuous slider drag updates preview live, commits ONE history entry on pointerUp
+    fireEvent.change(brightnessSlider, { target: { value: "20" } });
+    fireEvent.change(brightnessSlider, { target: { value: "35" } });
+    fireEvent.change(brightnessSlider, { target: { value: "45" } });
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 0 步");
+
+    fireEvent.pointerUp(brightnessSlider);
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 1 步");
+
+    // No-op drag (drag away and back to 45 before pointerUp) adds ZERO history entries
+    fireEvent.change(brightnessSlider, { target: { value: "60" } });
+    fireEvent.change(brightnessSlider, { target: { value: "45" } });
+    fireEvent.pointerUp(brightnessSlider);
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 1 步");
+
+    // Switch to Color category and adjust saturation
+    fireEvent.click(screen.getByRole("button", { name: "色彩调整" }));
+    const satSlider = screen.getByTestId("slider-saturation") as HTMLInputElement;
+    fireEvent.change(satSlider, { target: { value: "-50" } });
+    fireEvent.pointerUp(satSlider);
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 2 步");
+
+    // Reset All records one undoable step
+    fireEvent.click(screen.getByTestId("image-editor-reset-btn"));
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 3 步");
+    expect((screen.getByTestId("slider-saturation") as HTMLInputElement).value).toBe("0");
+
+    // Ctrl+Z performs LOCAL undo only and does NOT touch workspace.undo / project history
+    const workspaceUndoSpy = vi.spyOn(workspace, "undo");
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(workspaceUndoSpy).not.toHaveBeenCalled();
+    expect(workspace.project.getState().past).toHaveLength(projectHistoryBefore);
+    expect((screen.getByTestId("slider-saturation") as HTMLInputElement).value).toBe("-50");
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 2 步 · 可重做 1 步");
+
+    // Local redo restores reset
+    fireEvent.click(screen.getByTestId("image-editor-redo-btn"));
+    expect((screen.getByTestId("slider-saturation") as HTMLInputElement).value).toBe("0");
+
+    // Undo back to { brightness: 45, saturation: -50 }
+    fireEvent.click(screen.getByTestId("image-editor-undo-btn"));
+    expect((screen.getByTestId("slider-saturation") as HTMLInputElement).value).toBe("-50");
+
+    // Toggle Before/After comparison shows both labeled canvases
+    fireEvent.click(screen.getByTestId("image-editor-compare-btn"));
+    expect(screen.getByTestId("image-editor-compare-view")).toBeInTheDocument();
+    expect(screen.getByText("原工作图")).toBeInTheDocument();
+    expect(screen.getByText("编辑后预览")).toBeInTheDocument();
+    expect(screen.getByTestId("image-editor-original-canvas")).toBeInTheDocument();
+
+    // Return to workbench (unmount) and remount: draft & local history for objA persist!
+    fireEvent.click(screen.getByTestId("image-editor-back-btn"));
+    expect(onBack).toHaveBeenCalledOnce();
+    view.unmount();
+
+    render(<ImageEditorWorkspacePage onBack={onBack} />);
+    await waitFor(() => expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 2 步"));
+    const keyA = makeImageEditorDraftKey(workspace.project.getState().document.id, objA.id);
+    expect(imageEditorDraftStore.getState().drafts[keyA]?.current).toMatchObject({
+      brightness: 45,
+      saturation: -50,
+    });
+
+    // Apply edits to current object -> renders PNG, preserves source origin, flushes 1 project history step, keeps objB intact
+    const objBBefore = workspace.project.getState().document.objects[1];
+    const objBGenBefore = workspace.project.getState().generations[objB.id];
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("image-editor-apply-btn"));
+    });
+    await waitFor(() =>
+      expect(workspace.project.getState().past.length).toBe(projectHistoryBefore + 1),
+    );
+    const updatedImgFile = useConverterStore.getState().imageFile;
+    expect(updatedImgFile).not.toBeNull();
+    expect(updatedImgFile).not.toBe(fileA);
+    expect(updatedImgFile?.type).toBe("image/png");
+    expect(resolveSourceFile(updatedImgFile)).toBe(fileA);
+
+    const updatedDoc = workspace.project.getState().document;
+    expect(updatedDoc.objects[0].workingImage.revision).toBe(1);
+    expect(updatedDoc.objects[1]).toEqual(objBBefore);
+    expect(workspace.project.getState().generations[objB.id]).toBe(objBGenBefore);
+  });
+
+  it("protects SVG objects from silent raster overwrite and allows creating an independent bitmap copy", async () => {
+    const svgFile = makeSvgFile("crest.svg");
+    expect(await workspace.importFiles([svgFile])).toBe(true);
+    const svgObj = workspace.project.getState().document.objects[0];
+
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+
+    const banner = screen.getByTestId("svg-vector-protection-banner");
+    expect(banner).toHaveTextContent("当前对象为 SVG 矢量图，像素级明暗/色彩调整仅适用于位图");
+    expect(screen.getByTestId("slider-brightness")).toBeDisabled();
+    expect(screen.getByTestId("image-editor-apply-btn")).toBeDisabled();
+
+    // Clicking "创建位图副本并编辑" imports a new PNG object without overwriting the original SVG
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("create-bitmap-copy-btn"));
+    });
+
+    await waitFor(() =>
+      expect(workspace.project.getState().document.objects).toHaveLength(2),
+    );
+    const doc = workspace.project.getState().document;
+    const originalSvgStillPresent = doc.objects.find(o => o.id === svgObj.id);
+    expect(originalSvgStillPresent).toBeDefined();
+    expect(doc.sources.find(s => s.id === originalSvgStillPresent!.sourceId)?.kind).toBe("svg");
+
+    const bitmapCopy = doc.objects.find(o => o.id !== svgObj.id)!;
+    expect(doc.sources.find(s => s.id === bitmapCopy.sourceId)?.kind).toBe("raster");
+    expect(bitmapCopy.name).toMatch(/crest-bitmap\.png$/);
+    await waitFor(() => expect(workspace.project.getState().selectedObjectId).toBe(bitmapCopy.id));
+    expect(workspace.ui.getState().error).toBeNull();
+
+    // Editor now enables pixel adjustments on the new bitmap copy
+    await waitFor(() => expect(screen.getByTestId("slider-brightness")).not.toBeDisabled());
+    expect(screen.queryByTestId("svg-vector-protection-banner")).not.toBeInTheDocument();
+
+    // Verify local state store holds clean Adjust state for the new bitmap object
+    const emptyDraft: Partial<ImageEditAdjustments> =
+      imageEditorDraftStore.getState().drafts[makeImageEditorDraftKey(doc.id, bitmapCopy.id)]?.current ?? {};
+    expect(emptyDraft.brightness).toBe(0);
+  });
+
+  it("keeps per-object drafts and local undo stacks isolated when switching objects via dropdown", async () => {
+    const fileA = makeRasterFile("obj-a.png", "bytes-a");
+    const fileB = makeRasterFile("obj-b.png", "bytes-b");
+    expect(await workspace.importFiles([fileA, fileB])).toBe(true);
+    const [objA, objB] = workspace.project.getState().document.objects;
+    await workspace.activate(objA.id);
+
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+
+    // Edit objA brightness -> +30
+    const sliderA = screen.getByTestId("slider-brightness") as HTMLInputElement;
+    fireEvent.change(sliderA, { target: { value: "30" } });
+    fireEvent.pointerUp(sliderA);
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 1 步");
+
+    // Switch to objB via top-bar dropdown
+    fireEvent.change(screen.getByTestId("image-editor-object-select"), {
+      target: { value: objB.id },
+    });
+    await waitFor(() => expect(workspace.project.getState().selectedObjectId).toBe(objB.id));
+    expect((screen.getByTestId("slider-brightness") as HTMLInputElement).value).toBe("0");
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 0 步");
+
+    // Edit objB contrast -> -25
+    const contrastB = screen.getByTestId("slider-contrast") as HTMLInputElement;
+    fireEvent.change(contrastB, { target: { value: "-25" } });
+    fireEvent.pointerUp(contrastB);
+
+    // Switch back to objA: its draft brightness=30 and 1 undo step are intact
+    fireEvent.change(screen.getByTestId("image-editor-object-select"), {
+      target: { value: objA.id },
+    });
+    await waitFor(() => expect(workspace.project.getState().selectedObjectId).toBe(objA.id));
+    expect((screen.getByTestId("slider-brightness") as HTMLInputElement).value).toBe("30");
+    expect((screen.getByTestId("slider-contrast") as HTMLInputElement).value).toBe("0");
+    expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 1 步");
+  });
+});

@@ -1,0 +1,1558 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { useStore } from "zustand";
+import {
+  AdjustmentsHorizontalIcon,
+  ArrowPathIcon,
+  ArrowUturnLeftIcon,
+  ArrowUturnRightIcon,
+  ArrowsRightLeftIcon,
+  ArrowsUpDownIcon,
+  CheckIcon,
+  CursorArrowRaysIcon,
+  ExclamationTriangleIcon,
+  MagnifyingGlassMinusIcon,
+  MagnifyingGlassPlusIcon,
+  PaintBrushIcon,
+  PhotoIcon,
+  ScissorsIcon,
+  SparklesIcon,
+  SwatchIcon,
+  TrashIcon,
+} from "@heroicons/react/24/outline";
+import Button from "../components/ui/Button";
+import { cx, workstationInputClass } from "../components/ui/panelPrimitives";
+import { useI18n } from "../i18n/context";
+import { getProjectWorkspace } from "../project/workspace";
+import { useConverterStore } from "../stores/converter";
+import { isSvgImageFile } from "../utils/imageRotation";
+import {
+  applyImageAdjustmentsToRgba,
+  areImageEditAdjustmentsEqual,
+  cloneImageEditAdjustments,
+  createDefaultImageEditAdjustments,
+  decodeImageFileToRgba,
+  hasImageEditAdjustments,
+  imageEditorDraftStore,
+  makeImageEditorDraftKey,
+  normalizeCropRect,
+  rasterizeSvgToPngFile,
+  renderEditedImageFile,
+  resolveOutputDimensions,
+  type DecodedRgbaBitmap,
+  type ImageEditAdjustments,
+  type ImageEditCropRect,
+  type ImageEditRotationDeg,
+} from "./imageEditorProcessor";
+import "./studio.css";
+
+export interface ImageEditorWorkspacePageProps {
+  onBack: () => void;
+}
+
+type ToolCategory = "geometry" | "tone" | "color";
+
+const DEFAULT_ADJUSTMENTS_SNAPSHOT = createDefaultImageEditAdjustments();
+
+interface EditorCopy {
+  pageLabel: string;
+  objectSelectLabel: string;
+  noObjectsOption: string;
+  localUndo: string;
+  localRedo: string;
+  compareToggle: string;
+  resetAll: string;
+  discardDraft: string;
+  applyToObject: string;
+  backToWorkbench: string;
+  toolsHeading: string;
+  toolGeometry: string;
+  toolTone: string;
+  toolColor: string;
+  toolLevelsCurves: string;
+  toolSelectionBrush: string;
+  nextPhaseBadge: string;
+  zoomOut: string;
+  zoomIn: string;
+  zoomFit: string;
+  zoomActual: string;
+  originalLabel: string;
+  editedLabel: string;
+  emptyTitle: string;
+  emptyHint: string;
+  svgProtectionTitle: string;
+  svgProtectionBody: string;
+  bitmapSizeLabel: string;
+  createBitmapCopy: string;
+  creatingBitmapCopy: string;
+  bitmapCopyCreated: string;
+  bitmapCopyFailed: string;
+  geometrySection: string;
+  rotateLeft90: string;
+  rotateRight90: string;
+  rotate180: string;
+  flipHorizontal: string;
+  flipVertical: string;
+  cropSection: string;
+  cropReset: string;
+  cropFree: string;
+  cropX: string;
+  cropY: string;
+  cropW: string;
+  cropH: string;
+  toneSection: string;
+  gamma: string;
+  brightness: string;
+  contrast: string;
+  highlights: string;
+  shadows: string;
+  colorSection: string;
+  saturation: string;
+  hue: string;
+  temperature: string;
+  tint: string;
+  scopeBadge: string;
+  undoCountPrefix: string;
+  redoCountPrefix: string;
+  stepsUnit: string;
+  dirtyBadge: string;
+  cleanBadge: string;
+  applySuccess: string;
+  applyFailed: string;
+  decodeFailed: string;
+  loadingPreview: string;
+}
+
+const ZH_COPY: EditorCopy = {
+  pageLabel: "图像编辑工作区",
+  objectSelectLabel: "当前编辑对象",
+  noObjectsOption: "无对象",
+  localUndo: "撤销",
+  localRedo: "重做",
+  compareToggle: "前后对比",
+  resetAll: "重置全部调整",
+  discardDraft: "丢弃草稿",
+  applyToObject: "应用到当前对象",
+  backToWorkbench: "返回工作台",
+  toolsHeading: "编辑工具",
+  toolGeometry: "裁剪与几何",
+  toolTone: "明暗调整",
+  toolColor: "色彩调整",
+  toolLevelsCurves: "色阶曲线",
+  toolSelectionBrush: "选区涂抹",
+  nextPhaseBadge: "下一阶段开放",
+  zoomOut: "缩小",
+  zoomIn: "放大",
+  zoomFit: "适合窗口",
+  zoomActual: "100%",
+  originalLabel: "原工作图",
+  editedLabel: "编辑后预览",
+  emptyTitle: "暂无可编辑图像对象",
+  emptyHint: "请先在项目工作台导入位图或 SVG 对象后再进入图像编辑。",
+  svgProtectionTitle: "当前对象为 SVG 矢量图，像素级明暗/色彩调整仅适用于位图",
+  svgProtectionBody: "为保留 SVG 矢量权威几何与真实孔洞精度，像素调色和裁剪不会静默覆盖原 SVG。你可以创建独立的位图副本再编辑。",
+  bitmapSizeLabel: "副本长边像素",
+  createBitmapCopy: "创建位图副本并编辑",
+  creatingBitmapCopy: "正在生成位图副本…",
+  bitmapCopyCreated: "已创建独立 PNG 位图副本并切换编辑（原 SVG 保持不变）",
+  bitmapCopyFailed: "创建位图副本失败",
+  geometrySection: "旋转与翻转",
+  rotateLeft90: "逆时针 90°",
+  rotateRight90: "顺时针 90°",
+  rotate180: "旋转 180°",
+  flipHorizontal: "水平翻转",
+  flipVertical: "垂直翻转",
+  cropSection: "裁剪范围（%）",
+  cropReset: "清除裁剪",
+  cropFree: "全图",
+  cropX: "左边距 X",
+  cropY: "上边距 Y",
+  cropW: "宽度 W",
+  cropH: "高度 H",
+  toneSection: "明暗像素调整",
+  gamma: "伽马 (Gamma)",
+  brightness: "亮度",
+  contrast: "对比度",
+  highlights: "高光",
+  shadows: "阴影",
+  colorSection: "色彩像素调整",
+  saturation: "饱和度",
+  hue: "色相",
+  temperature: "色温",
+  tint: "色调",
+  scopeBadge: "局部撤销作用域：图像编辑",
+  undoCountPrefix: "可撤销",
+  redoCountPrefix: "可重做",
+  stepsUnit: "步",
+  dirtyBadge: "未应用草稿",
+  cleanBadge: "与工作图一致",
+  applySuccess: "已渲染并应用到当前对象",
+  applyFailed: "应用图像编辑失败",
+  decodeFailed: "无法解码当前图像像素",
+  loadingPreview: "正在解码像素画布…",
+};
+
+const EN_COPY: EditorCopy = {
+  pageLabel: "Image Editor Workspace",
+  objectSelectLabel: "Active Object",
+  noObjectsOption: "No object",
+  localUndo: "Undo",
+  localRedo: "Redo",
+  compareToggle: "Before / After",
+  resetAll: "Reset All",
+  discardDraft: "Discard Draft",
+  applyToObject: "Apply to Object",
+  backToWorkbench: "Back to Workbench",
+  toolsHeading: "Tools",
+  toolGeometry: "Crop & Geometry",
+  toolTone: "Light & Tone",
+  toolColor: "Color",
+  toolLevelsCurves: "Levels & Curves",
+  toolSelectionBrush: "Selection & Brush",
+  nextPhaseBadge: "Next Phase",
+  zoomOut: "Zoom out",
+  zoomIn: "Zoom in",
+  zoomFit: "Fit",
+  zoomActual: "100%",
+  originalLabel: "Original Working",
+  editedLabel: "Edited Preview",
+  emptyTitle: "No Editable Image Object",
+  emptyHint: "Import a raster or SVG object in the Project Workbench before editing.",
+  svgProtectionTitle: "This object is an SVG vector; pixel tone/color adjustments apply to bitmaps only",
+  svgProtectionBody: "To preserve authoritative vector geometry and true holes, pixel edits will never overwrite the SVG silently. Create an independent bitmap copy to edit.",
+  bitmapSizeLabel: "Copy long edge",
+  createBitmapCopy: "Create Bitmap Copy & Edit",
+  creatingBitmapCopy: "Creating bitmap copy…",
+  bitmapCopyCreated: "Created an independent PNG bitmap copy (original SVG preserved)",
+  bitmapCopyFailed: "Failed to create bitmap copy",
+  geometrySection: "Rotate & Flip",
+  rotateLeft90: "Rotate 90° CCW",
+  rotateRight90: "Rotate 90° CW",
+  rotate180: "Rotate 180°",
+  flipHorizontal: "Flip Horizontal",
+  flipVertical: "Flip Vertical",
+  cropSection: "Crop Region (%)",
+  cropReset: "Clear Crop",
+  cropFree: "Full",
+  cropX: "Left X",
+  cropY: "Top Y",
+  cropW: "Width W",
+  cropH: "Height H",
+  toneSection: "Light & Tone",
+  gamma: "Gamma",
+  brightness: "Brightness",
+  contrast: "Contrast",
+  highlights: "Highlights",
+  shadows: "Shadows",
+  colorSection: "Color",
+  saturation: "Saturation",
+  hue: "Hue",
+  temperature: "Temperature",
+  tint: "Tint",
+  scopeBadge: "Scope: Image Editor Local History",
+  undoCountPrefix: "Undo",
+  redoCountPrefix: "Redo",
+  stepsUnit: "",
+  dirtyBadge: "Unapplied draft",
+  cleanBadge: "Matches working image",
+  applySuccess: "Rendered and applied to current object",
+  applyFailed: "Failed to apply image edits",
+  decodeFailed: "Unable to decode working image pixels",
+  loadingPreview: "Decoding pixel buffer…",
+};
+
+interface EditorSliderProps {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  decimals?: number;
+  disabled?: boolean;
+  onPreview: (value: number) => void;
+  onCommit: () => void;
+  onDirectCommit: (value: number) => void;
+}
+
+function EditorSlider({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  unit = "",
+  decimals = 0,
+  disabled = false,
+  onPreview,
+  onCommit,
+  onDirectCommit,
+}: EditorSliderProps) {
+  const [draftText, setDraftText] = useState<string | null>(null);
+  const formatted = value.toFixed(decimals);
+
+  const commitText = (raw: string) => {
+    const parsed = Number.parseFloat(raw);
+    setDraftText(null);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.min(max, Math.max(min, parsed));
+    const rounded = Number(clamped.toFixed(decimals));
+    if (rounded !== value) onDirectCommit(rounded);
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="truncate text-xs font-medium text-[var(--studio-text)]">
+          {label}
+        </label>
+        <div className="flex items-center gap-1 rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-1.5 py-0.5">
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label={`${label} ${unit}`.trim()}
+            disabled={disabled}
+            value={draftText ?? formatted}
+            onFocus={() => setDraftText(formatted)}
+            onChange={event => setDraftText(event.target.value)}
+            onBlur={event => commitText(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter") {
+                commitText(event.currentTarget.value);
+                event.currentTarget.blur();
+              } else if (event.key === "Escape") {
+                setDraftText(null);
+                event.currentTarget.blur();
+              }
+            }}
+            className="w-14 bg-transparent text-right text-xs tabular-nums text-[var(--studio-text)] outline-none disabled:cursor-not-allowed"
+          />
+          {unit && <span className="text-[11px] text-[var(--studio-muted)]">{unit}</span>}
+        </div>
+      </div>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        aria-label={label}
+        data-testid={`slider-${id}`}
+        onChange={event => onPreview(Number(event.target.value))}
+        onPointerUp={onCommit}
+        onMouseUp={onCommit}
+        onTouchEnd={onCommit}
+        onBlur={onCommit}
+        onKeyUp={event => {
+          if (
+            event.key === "ArrowLeft" ||
+            event.key === "ArrowRight" ||
+            event.key === "ArrowUp" ||
+            event.key === "ArrowDown" ||
+            event.key === "Home" ||
+            event.key === "End" ||
+            event.key === "PageUp" ||
+            event.key === "PageDown"
+          ) {
+            onCommit();
+          }
+        }}
+        className="slider-track h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--studio-line)] accent-[var(--button-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-45"
+      />
+    </div>
+  );
+}
+
+function paintRgbaOnCanvas(
+  canvas: HTMLCanvasElement | null,
+  bitmap: { data: Uint8ClampedArray; width: number; height: number } | null,
+): void {
+  if (!canvas || !bitmap) return;
+  if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
+  if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const imageData = ctx.createImageData(bitmap.width, bitmap.height);
+  imageData.data.set(bitmap.data);
+  ctx.putImageData(imageData, 0, 0);
+}
+
+export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspacePageProps) {
+  const { lang } = useI18n();
+  const copy = lang === "en" ? EN_COPY : ZH_COPY;
+
+  const workspace = getProjectWorkspace();
+  const projectId = useStore(workspace.project, state => state.document.id);
+  const objects = useStore(workspace.project, state => state.document.objects);
+  const sources = useStore(workspace.project, state => state.document.sources);
+  const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
+  const workspaceBusy = useStore(workspace.ui, state => state.busy);
+  const converterImageFile = useConverterStore(state => state.imageFile);
+
+  const [fallbackObjectId, setFallbackObjectId] = useState<string | null>(null);
+  const activeObject = useMemo(() => {
+    if (objects.length === 0) return null;
+    const preferredId = selectedObjectId ?? fallbackObjectId;
+    return objects.find(item => item.id === preferredId) ?? objects[0];
+  }, [objects, selectedObjectId, fallbackObjectId]);
+
+  const currentSource = useMemo(
+    () => (activeObject ? sources.find(src => src.id === activeObject.sourceId) ?? null : null),
+    [activeObject, sources],
+  );
+
+  const workingFile = useMemo(() => {
+    if (activeObject) {
+      try {
+        return workspace.assets.get(activeObject.workingImage.assetId);
+      } catch {
+        return converterImageFile;
+      }
+    }
+    return converterImageFile;
+  }, [activeObject, converterImageFile, workspace.assets]);
+
+  const isSvg = useMemo(
+    () =>
+      Boolean(
+        currentSource?.kind === "svg" ||
+          isSvgImageFile(workingFile) ||
+          (activeObject && /\.svg$/i.test(activeObject.name)),
+      ),
+    [activeObject, currentSource, workingFile],
+  );
+
+  const draftKey = useMemo(() => {
+    if (activeObject) return makeImageEditorDraftKey(projectId, activeObject.id);
+    if (workingFile) return makeImageEditorDraftKey(projectId, "__converter__");
+    return null;
+  }, [activeObject, projectId, workingFile]);
+
+  const baseAssetId = activeObject?.workingImage.assetId ?? null;
+
+  useEffect(() => {
+    if (draftKey) {
+      imageEditorDraftStore.getState().ensureDraft(draftKey, baseAssetId);
+    }
+  }, [draftKey, baseAssetId]);
+
+  const draft = useStore(imageEditorDraftStore, state =>
+    draftKey ? state.drafts[draftKey] : undefined,
+  );
+  const adjustments = draft?.current ?? DEFAULT_ADJUSTMENTS_SNAPSHOT;
+  const pastCount = draft?.past.length ?? 0;
+  const futureCount = draft?.future.length ?? 0;
+  const canLocalUndo = pastCount > 0;
+  const canLocalRedo = futureCount > 0;
+  const hasChanges = hasImageEditAdjustments(adjustments);
+
+  const [activeTool, setActiveTool] = useState<ToolCategory>("tone");
+  const [compareMode, setCompareMode] = useState(false);
+  const [zoomMode, setZoomMode] = useState<"fit" | "custom">("fit");
+  const [zoomScale, setZoomScale] = useState(1);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [bitmapLongEdge, setBitmapLongEdge] = useState(1024);
+  const [applying, setApplying] = useState(false);
+  const [creatingCopy, setCreatingCopy] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [decodedState, setDecodedState] = useState<{
+    file: File;
+    bitmap: DecodedRgbaBitmap | null;
+    error: string | null;
+  } | null>(null);
+  const [fallbackBlobUrl, setFallbackBlobUrl] = useState<{ file: File; url: string } | null>(null);
+
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const originalCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gestureBaselineRef = useRef<{ key: string; baseline: ImageEditAdjustments } | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
+
+  // Fallback object URL for fast SVG preview or environments without full Canvas decode
+  useEffect(() => {
+    if (!workingFile) return;
+    const url = URL.createObjectURL(workingFile);
+    const timer = setTimeout(() => setFallbackBlobUrl({ file: workingFile, url }), 0);
+    return () => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    };
+  }, [workingFile]);
+
+  // Decode raster working file once per file change (max 1280px for smooth 60fps preview)
+  useEffect(() => {
+    if (!workingFile || isSvg) return;
+    let cancelled = false;
+    void decodeImageFileToRgba(workingFile, 1280)
+      .then(bitmap => {
+        if (!cancelled) {
+          setDecodedState({ file: workingFile, bitmap, error: null });
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setDecodedState({
+            file: workingFile,
+            bitmap: null,
+            error: error instanceof Error ? error.message : copy.decodeFailed,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workingFile, isSvg, copy.decodeFailed]);
+
+  const decodedBitmap =
+    workingFile && !isSvg && decodedState?.file === workingFile ? decodedState.bitmap : null;
+  const decodeError =
+    workingFile && !isSvg && decodedState?.file === workingFile ? decodedState.error : null;
+
+  const previewResult = useMemo(() => {
+    if (!decodedBitmap) return null;
+    return applyImageAdjustmentsToRgba(
+      decodedBitmap.data,
+      decodedBitmap.width,
+      decodedBitmap.height,
+      adjustments,
+    );
+  }, [decodedBitmap, adjustments]);
+
+  useEffect(() => {
+    paintRgbaOnCanvas(previewCanvasRef.current, previewResult);
+  }, [previewResult, compareMode]);
+
+  useEffect(() => {
+    if (compareMode) {
+      paintRgbaOnCanvas(originalCanvasRef.current, decodedBitmap);
+    }
+  }, [decodedBitmap, compareMode]);
+
+  const flushPendingGesture = useCallback(() => {
+    const pending = gestureBaselineRef.current;
+    if (!pending || !draftKey || pending.key !== draftKey) {
+      gestureBaselineRef.current = null;
+      return;
+    }
+    gestureBaselineRef.current = null;
+    const current = imageEditorDraftStore.getState().drafts[draftKey]?.current ?? adjustments;
+    imageEditorDraftStore.getState().commitAdjustment(draftKey, current, pending.baseline, baseAssetId);
+  }, [adjustments, baseAssetId, draftKey]);
+
+  const commitDiscreteChange = useCallback(
+    (updater: (prev: ImageEditAdjustments) => ImageEditAdjustments) => {
+      if (!draftKey || isSvg) return;
+      flushPendingGesture();
+      const current = imageEditorDraftStore.getState().drafts[draftKey]?.current ?? createDefaultImageEditAdjustments();
+      const next = updater(current);
+      imageEditorDraftStore.getState().commitAdjustment(draftKey, next, current, baseAssetId);
+      setErrorMessage(null);
+      setStatusMessage(null);
+    },
+    [baseAssetId, draftKey, flushPendingGesture, isSvg],
+  );
+
+  const handleSliderPreview = useCallback(
+    (field: keyof ImageEditAdjustments, value: number) => {
+      if (!draftKey || isSvg) return;
+      if (!gestureBaselineRef.current || gestureBaselineRef.current.key !== draftKey) {
+        const baseline =
+          imageEditorDraftStore.getState().drafts[draftKey]?.current ??
+          createDefaultImageEditAdjustments();
+        gestureBaselineRef.current = {
+          key: draftKey,
+          baseline: cloneImageEditAdjustments(baseline),
+        };
+      }
+      const current =
+        imageEditorDraftStore.getState().drafts[draftKey]?.current ??
+        createDefaultImageEditAdjustments();
+      imageEditorDraftStore.getState().previewAdjustment(
+        draftKey,
+        { ...current, [field]: value },
+        baseAssetId,
+      );
+      setErrorMessage(null);
+      setStatusMessage(null);
+    },
+    [baseAssetId, draftKey, isSvg],
+  );
+
+  const handleSliderDirectCommit = useCallback(
+    (field: keyof ImageEditAdjustments, value: number) => {
+      commitDiscreteChange(prev => ({ ...prev, [field]: value }));
+    },
+    [commitDiscreteChange],
+  );
+
+  const handleLocalUndo = useCallback(() => {
+    if (!draftKey || isSvg) return;
+    flushPendingGesture();
+    imageEditorDraftStore.getState().undo(draftKey);
+    setErrorMessage(null);
+    setStatusMessage(null);
+  }, [draftKey, flushPendingGesture, isSvg]);
+
+  const handleLocalRedo = useCallback(() => {
+    if (!draftKey || isSvg) return;
+    flushPendingGesture();
+    imageEditorDraftStore.getState().redo(draftKey);
+    setErrorMessage(null);
+    setStatusMessage(null);
+  }, [draftKey, flushPendingGesture, isSvg]);
+
+  const handleResetAll = useCallback(() => {
+    if (!draftKey || isSvg) return;
+    flushPendingGesture();
+    imageEditorDraftStore.getState().resetAll(draftKey);
+    setErrorMessage(null);
+    setStatusMessage(null);
+  }, [draftKey, flushPendingGesture, isSvg]);
+
+  const handleDiscardDraft = useCallback(() => {
+    if (!draftKey) return;
+    gestureBaselineRef.current = null;
+    imageEditorDraftStore.getState().discardDraft(draftKey, baseAssetId);
+    setErrorMessage(null);
+    setStatusMessage(null);
+  }, [baseAssetId, draftKey]);
+
+  // Isolate Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z to Image Editor local history only (never workspace.undo)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLInputElement && target.type !== "range") ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        handleLocalUndo();
+      } else if (key === "y" || (key === "z" && event.shiftKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        handleLocalRedo();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [handleLocalUndo, handleLocalRedo]);
+
+  const handleObjectSwitch = async (nextObjectId: string) => {
+    if (!nextObjectId) return;
+    flushPendingGesture();
+    setFallbackObjectId(nextObjectId);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setPanOffset({ x: 0, y: 0 });
+    await workspace.activate(nextObjectId);
+  };
+
+  const handleApplyToObject = async () => {
+    if (!workingFile || isSvg || !draftKey) return;
+    flushPendingGesture();
+    setApplying(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    const targetObjectId = activeObject?.id ?? null;
+    const appliedAdjustments = cloneImageEditAdjustments(
+      imageEditorDraftStore.getState().drafts[draftKey]?.current ?? adjustments,
+    );
+    try {
+      const editedFile = await renderEditedImageFile(workingFile, appliedAdjustments);
+      if (targetObjectId && workspace.bridge.activeObjectId !== targetObjectId) {
+        const activated = await workspace.activate(targetObjectId);
+        if (!activated) {
+          throw new Error(workspace.ui.getState().error ?? copy.applyFailed);
+        }
+      }
+      useConverterStore.getState().setImageFile(editedFile);
+      if (targetObjectId) {
+        await workspace.bridge.flush();
+        const updatedObject = workspace.project
+          .getState()
+          .document.objects.find(item => item.id === targetObjectId);
+        imageEditorDraftStore
+          .getState()
+          .markApplied(draftKey, updatedObject?.workingImage.assetId ?? null);
+      } else {
+        imageEditorDraftStore.getState().markApplied(draftKey, null);
+      }
+      setStatusMessage(copy.applySuccess);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : copy.applyFailed);
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleCreateBitmapCopy = async () => {
+    if (!workingFile || !isSvg) return;
+    setCreatingCopy(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const bitmapFile = await rasterizeSvgToPngFile(workingFile, bitmapLongEdge);
+      const imported = await workspace.importFiles([bitmapFile]);
+      if (!imported) {
+        throw new Error(workspace.ui.getState().error ?? copy.bitmapCopyFailed);
+      }
+      setStatusMessage(copy.bitmapCopyCreated);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : copy.bitmapCopyFailed);
+    } finally {
+      setCreatingCopy(false);
+    }
+  };
+
+  const handleRotate = (deltaDeg: 90 | 180 | 270) => {
+    commitDiscreteChange(prev => ({
+      ...prev,
+      rotationDeg: (((prev.rotationDeg + deltaDeg) % 360) as ImageEditRotationDeg),
+    }));
+  };
+
+  const handleCropField = (field: keyof ImageEditCropRect, percentValue: number) => {
+    const safePct = Math.min(100, Math.max(0, Number.isFinite(percentValue) ? percentValue : 0));
+    commitDiscreteChange(prev => {
+      const base = prev.crop ?? { x: 0, y: 0, width: 1, height: 1 };
+      const updated: ImageEditCropRect = { ...base, [field]: safePct / 100 };
+      return { ...prev, crop: normalizeCropRect(updated) };
+    });
+  };
+
+  const applyAspectCrop = (ratio: number | null) => {
+    if (ratio === null) {
+      commitDiscreteChange(prev => ({ ...prev, crop: null }));
+      return;
+    }
+    const baseW = decodedBitmap?.width ?? currentSource?.width ?? 1;
+    const baseH = decodedBitmap?.height ?? currentSource?.height ?? 1;
+    const swapped = adjustments.rotationDeg === 90 || adjustments.rotationDeg === 270;
+    const imgW = swapped ? baseH : baseW;
+    const imgH = swapped ? baseW : baseH;
+    const imgRatio = imgW / Math.max(1, imgH);
+    let normW = 1;
+    let normH = 1;
+    if (imgRatio > ratio) {
+      normW = ratio / imgRatio;
+    } else {
+      normH = imgRatio / ratio;
+    }
+    const crop = normalizeCropRect({
+      x: (1 - normW) / 2,
+      y: (1 - normH) / 2,
+      width: normW,
+      height: normH,
+    });
+    commitDiscreteChange(prev => ({ ...prev, crop }));
+  };
+
+  const sourceDims = useMemo(() => {
+    if (decodedBitmap) return { width: decodedBitmap.width, height: decodedBitmap.height };
+    if (currentSource) return { width: currentSource.width, height: currentSource.height };
+    return null;
+  }, [decodedBitmap, currentSource]);
+
+  const outputDims = useMemo(() => {
+    if (!sourceDims) return null;
+    return resolveOutputDimensions(sourceDims.width, sourceDims.height, adjustments);
+  }, [sourceDims, adjustments]);
+
+  const controlsBusy = workspaceBusy || applying || creatingCopy;
+  const pixelControlsDisabled = !workingFile || isSvg || controlsBusy;
+  const currentBlobUrl = fallbackBlobUrl?.file === workingFile ? fallbackBlobUrl.url : null;
+  const cropRect = adjustments.crop ?? { x: 0, y: 0, width: 1, height: 1 };
+
+  const adjustZoom = (factor: number) => {
+    setZoomMode("custom");
+    setZoomScale(prev => Number(Math.min(4, Math.max(0.25, prev * factor)).toFixed(2)));
+  };
+
+  const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (zoomMode === "fit" || compareMode) return;
+    panDragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: panOffset.x,
+      originY: panOffset.y,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleCanvasPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    if (!drag) return;
+    setPanOffset({
+      x: drag.originX + (event.clientX - drag.startX),
+      y: drag.originY + (event.clientY - drag.startY),
+    });
+  };
+
+  const handleCanvasPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!panDragRef.current) return;
+    panDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const canvasTransformStyle =
+    zoomMode === "fit"
+      ? undefined
+      : {
+          transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
+          transformOrigin: "center center",
+        };
+
+  return (
+    <div
+      className="studio-workspace"
+      data-testid="image-editor-workspace"
+      aria-label={copy.pageLabel}
+    >
+      {/* Top Bar */}
+      <header className="studio-project-toolbar flex-wrap gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <select
+            aria-label={copy.objectSelectLabel}
+            data-testid="image-editor-object-select"
+            value={activeObject?.id ?? ""}
+            disabled={controlsBusy || objects.length === 0}
+            onChange={event => void handleObjectSwitch(event.target.value)}
+            className={cx(
+              workstationInputClass,
+              "!min-h-8 !w-auto max-w-[220px] !rounded-lg !px-2.5 !py-1 !text-xs",
+            )}
+          >
+            {objects.length === 0 ? (
+              <option value="">{workingFile?.name ?? copy.noObjectsOption}</option>
+            ) : (
+              objects.map(obj => {
+                const src = sources.find(item => item.id === obj.sourceId);
+                const suffix = src?.kind === "svg" ? " (SVG)" : "";
+                return (
+                  <option key={obj.id} value={obj.id}>
+                    {`${obj.name}${suffix}`}
+                  </option>
+                );
+              })
+            )}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="sm"
+            label={copy.localUndo}
+            title={`${copy.localUndo} (Ctrl+Z)`}
+            data-testid="image-editor-undo-btn"
+            leadingIcon={<ArrowUturnLeftIcon className="size-4" />}
+            disabled={!canLocalUndo || controlsBusy || isSvg}
+            onClick={handleLocalUndo}
+          />
+          <Button
+            size="sm"
+            label={copy.localRedo}
+            title={`${copy.localRedo} (Ctrl+Y)`}
+            data-testid="image-editor-redo-btn"
+            leadingIcon={<ArrowUturnRightIcon className="size-4" />}
+            disabled={!canLocalRedo || controlsBusy || isSvg}
+            onClick={handleLocalRedo}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            active={compareMode}
+            label={copy.compareToggle}
+            data-testid="image-editor-compare-btn"
+            disabled={!workingFile || isSvg}
+            onClick={() => setCompareMode(prev => !prev)}
+          />
+          <Button
+            size="sm"
+            label={copy.resetAll}
+            data-testid="image-editor-reset-btn"
+            disabled={!hasChanges || pixelControlsDisabled}
+            onClick={handleResetAll}
+          />
+          <Button
+            size="sm"
+            tone="danger"
+            label={copy.discardDraft}
+            data-testid="image-editor-discard-btn"
+            leadingIcon={<TrashIcon className="size-3.5" />}
+            disabled={(!hasChanges && !canLocalUndo && !canLocalRedo) || pixelControlsDisabled}
+            onClick={handleDiscardDraft}
+          />
+        </div>
+
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="primary"
+            label={copy.applyToObject}
+            data-testid="image-editor-apply-btn"
+            loading={applying}
+            leadingIcon={<CheckIcon className="size-4" />}
+            disabled={!hasChanges || pixelControlsDisabled}
+            onClick={() => void handleApplyToObject()}
+          />
+          <Button
+            size="sm"
+            label={copy.backToWorkbench}
+            data-testid="image-editor-back-btn"
+            disabled={applying || creatingCopy}
+            onClick={() => {
+              flushPendingGesture();
+              onBack();
+            }}
+          />
+        </div>
+      </header>
+
+      {/* Main 3-Zone Workspace */}
+      <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)_310px] grid-rows-[minmax(0,1fr)] overflow-hidden">
+        {/* Left Tool Category Rail */}
+        <aside
+          aria-label={copy.toolsHeading}
+          className="flex min-h-0 flex-col gap-1 overflow-y-auto border-r border-[var(--studio-line)] bg-[var(--studio-panel)] p-2.5"
+        >
+          <h2 className="px-2 pb-1 text-xs font-semibold text-[var(--studio-muted)]">
+            {copy.toolsHeading}
+          </h2>
+
+          <button
+            type="button"
+            aria-pressed={activeTool === "geometry"}
+            onClick={() => setActiveTool("geometry")}
+            className={cx(
+              "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
+              activeTool === "geometry"
+                ? "border-[var(--studio-line)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
+                : "border-transparent text-[var(--studio-text)] hover:bg-[var(--studio-surface)]",
+            )}
+          >
+            <ScissorsIcon className="size-4 shrink-0" />
+            <span className="truncate">{copy.toolGeometry}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={activeTool === "tone"}
+            onClick={() => setActiveTool("tone")}
+            className={cx(
+              "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
+              activeTool === "tone"
+                ? "border-[var(--studio-line)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
+                : "border-transparent text-[var(--studio-text)] hover:bg-[var(--studio-surface)]",
+            )}
+          >
+            <AdjustmentsHorizontalIcon className="size-4 shrink-0" />
+            <span className="truncate">{copy.toolTone}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={activeTool === "color"}
+            onClick={() => setActiveTool("color")}
+            className={cx(
+              "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
+              activeTool === "color"
+                ? "border-[var(--studio-line)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
+                : "border-transparent text-[var(--studio-text)] hover:bg-[var(--studio-surface)]",
+            )}
+          >
+            <SwatchIcon className="size-4 shrink-0" />
+            <span className="truncate">{copy.toolColor}</span>
+          </button>
+
+          <div className="my-2 border-t border-[var(--studio-line)]" />
+
+          {/* Batch 2 tools: explicitly disabled per §8.2, never fake clickable buttons */}
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            data-testid="tool-levels-curves-disabled"
+            className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-transparent px-2.5 py-2 text-left opacity-50"
+          >
+            <span className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text)]">
+              <SparklesIcon className="size-4 shrink-0" />
+              <span className="truncate">{copy.toolLevelsCurves}</span>
+            </span>
+            <span className="pl-6 text-[10px] text-[var(--studio-muted)]">
+              {copy.nextPhaseBadge}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            data-testid="tool-selection-brush-disabled"
+            className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-transparent px-2.5 py-2 text-left opacity-50"
+          >
+            <span className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text)]">
+              <PaintBrushIcon className="size-4 shrink-0" />
+              <span className="truncate">{copy.toolSelectionBrush}</span>
+            </span>
+            <span className="pl-6 text-[10px] text-[var(--studio-muted)]">
+              {copy.nextPhaseBadge}
+            </span>
+          </button>
+        </aside>
+
+        {/* Center Checkerboard Canvas */}
+        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--studio-canvas)]">
+          {/* Canvas Sub-Toolbar */}
+          <div className="flex flex-none items-center justify-between gap-2 border-b border-[var(--studio-line)] px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={copy.zoomOut}
+                onClick={() => adjustZoom(0.8)}
+                className="ghost-control rounded-md p-1"
+              >
+                <MagnifyingGlassMinusIcon className="size-4" />
+              </button>
+              <span className="min-w-12 text-center tabular-nums text-[var(--studio-muted)]">
+                {zoomMode === "fit" ? copy.zoomFit : `${Math.round(zoomScale * 100)}%`}
+              </span>
+              <button
+                type="button"
+                aria-label={copy.zoomIn}
+                onClick={() => adjustZoom(1.25)}
+                className="ghost-control rounded-md p-1"
+              >
+                <MagnifyingGlassPlusIcon className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setZoomMode("fit");
+                  setZoomScale(1);
+                  setPanOffset({ x: 0, y: 0 });
+                }}
+                className={cx(
+                  "ghost-control rounded-md px-2 py-0.5 text-xs",
+                  zoomMode === "fit" && "bg-[var(--studio-selected)]",
+                )}
+              >
+                {copy.zoomFit}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setZoomMode("custom");
+                  setZoomScale(1);
+                  setPanOffset({ x: 0, y: 0 });
+                }}
+                className={cx(
+                  "ghost-control rounded-md px-2 py-0.5 text-xs",
+                  zoomMode === "custom" && zoomScale === 1 && "bg-[var(--studio-selected)]",
+                )}
+              >
+                {copy.zoomActual}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 text-[var(--studio-muted)] tabular-nums">
+              {sourceDims && (
+                <span>
+                  {outputDims &&
+                  (outputDims.width !== sourceDims.width || outputDims.height !== sourceDims.height)
+                    ? `${sourceDims.width}×${sourceDims.height} → ${outputDims.width}×${outputDims.height} px`
+                    : `${sourceDims.width}×${sourceDims.height} px`}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* SVG Vector Boundary Protection Banner */}
+          {workingFile && isSvg && (
+            <div
+              role="alert"
+              data-testid="svg-vector-protection-banner"
+              className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-panel)] p-3"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <ExclamationTriangleIcon className="mt-0.5 size-5 shrink-0 text-[var(--button-primary)]" />
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm font-semibold text-[var(--studio-text)]">
+                    {copy.svgProtectionTitle}
+                  </p>
+                  <p className="text-xs leading-relaxed text-[var(--studio-muted)]">
+                    {copy.svgProtectionBody}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-xs text-[var(--studio-muted)]">
+                  <span>{copy.bitmapSizeLabel}</span>
+                  <select
+                    value={bitmapLongEdge}
+                    disabled={controlsBusy}
+                    onChange={event => setBitmapLongEdge(Number(event.target.value))}
+                    className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs text-[var(--studio-text)]"
+                  >
+                    <option value={512}>{`${512} px`}</option>
+                    <option value={1024}>{`${1024} px`}</option>
+                    <option value={2048}>{`${2048} px`}</option>
+                  </select>
+                </label>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={creatingCopy}
+                  disabled={controlsBusy}
+                  data-testid="create-bitmap-copy-btn"
+                  label={creatingCopy ? copy.creatingBitmapCopy : copy.createBitmapCopy}
+                  onClick={() => void handleCreateBitmapCopy()}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Checkerboard Preview Area */}
+          <div
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
+            onPointerCancel={handleCanvasPointerUp}
+            className={cx(
+              "relative m-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-[var(--studio-line)]",
+              zoomMode === "custom" && !compareMode ? "cursor-grab active:cursor-grabbing" : "",
+            )}
+            style={{
+              backgroundImage:
+                "repeating-conic-gradient(var(--studio-surface) 0% 25%, var(--studio-line) 0% 50%)",
+              backgroundSize: "16px 16px",
+            }}
+          >
+            {!workingFile ? (
+              <div className="flex max-w-sm flex-col items-center gap-2 rounded-xl bg-[var(--studio-panel)] p-6 text-center">
+                <PhotoIcon className="size-8 text-[var(--studio-muted)]" />
+                <p className="text-sm font-semibold text-[var(--studio-text)]">{copy.emptyTitle}</p>
+                <p className="text-xs text-[var(--studio-muted)]">{copy.emptyHint}</p>
+                <Button size="sm" variant="primary" label={copy.backToWorkbench} onClick={onBack} />
+              </div>
+            ) : isSvg ? (
+              <div className="flex max-h-full max-w-full items-center justify-center p-4" style={canvasTransformStyle}>
+                {currentBlobUrl && (
+                  <img
+                    src={currentBlobUrl}
+                    alt={activeObject?.name ?? workingFile.name}
+                    draggable={false}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                )}
+              </div>
+            ) : compareMode ? (
+              <div
+                data-testid="image-editor-compare-view"
+                className="grid h-full w-full grid-cols-2 gap-3 p-3"
+              >
+                <div className="flex min-h-0 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[var(--studio-line)] bg-[color-mix(in_srgb,var(--studio-panel)_35%,transparent)] p-2">
+                  <span className="rounded bg-[var(--studio-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--studio-text)]">
+                    {copy.originalLabel}
+                  </span>
+                  {decodedBitmap ? (
+                    <canvas
+                      ref={originalCanvasRef}
+                      data-testid="image-editor-original-canvas"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : currentBlobUrl ? (
+                    <img
+                      src={currentBlobUrl}
+                      alt={copy.originalLabel}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : null}
+                </div>
+
+                <div className="flex min-h-0 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[var(--studio-line)] bg-[color-mix(in_srgb,var(--studio-panel)_35%,transparent)] p-2">
+                  <span className="rounded bg-[var(--studio-selected)] px-2 py-0.5 text-[11px] font-medium text-[var(--studio-text)]">
+                    {copy.editedLabel}
+                  </span>
+                  {previewResult ? (
+                    <canvas
+                      ref={previewCanvasRef}
+                      data-testid="image-editor-preview-canvas"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : currentBlobUrl ? (
+                    <img
+                      src={currentBlobUrl}
+                      alt={copy.editedLabel}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div
+                className="relative flex max-h-full max-w-full items-center justify-center p-4"
+                style={canvasTransformStyle}
+              >
+                {previewResult ? (
+                  <canvas
+                    ref={previewCanvasRef}
+                    data-testid="image-editor-preview-canvas"
+                    className="max-h-full max-w-full object-contain"
+                  />
+                ) : currentBlobUrl ? (
+                  <img
+                    src={currentBlobUrl}
+                    alt={activeObject?.name ?? workingFile.name}
+                    draggable={false}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                ) : (
+                  <span className="text-xs text-[var(--studio-muted)]">
+                    {decodeError ?? copy.loadingPreview}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Right Parameter Panel */}
+        <aside className="flex min-h-0 flex-col overflow-hidden border-l border-[var(--studio-line)] bg-[var(--studio-panel)]">
+          <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-3.5">
+            {activeTool === "geometry" && (
+              <div className="space-y-4">
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                    {copy.geometrySection}
+                  </h3>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      size="sm"
+                      label={copy.rotateLeft90}
+                      data-testid="rotate-ccw-90-btn"
+                      leadingIcon={<ArrowPathIcon className="size-3.5 -scale-x-100" />}
+                      disabled={pixelControlsDisabled}
+                      onClick={() => handleRotate(270)}
+                    />
+                    <Button
+                      size="sm"
+                      label={copy.rotateRight90}
+                      data-testid="rotate-cw-90-btn"
+                      leadingIcon={<ArrowPathIcon className="size-3.5" />}
+                      disabled={pixelControlsDisabled}
+                      onClick={() => handleRotate(90)}
+                    />
+                    <Button
+                      size="sm"
+                      label={copy.rotate180}
+                      disabled={pixelControlsDisabled}
+                      onClick={() => handleRotate(180)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      active={adjustments.flipHorizontal}
+                      label={copy.flipHorizontal}
+                      data-testid="flip-horizontal-btn"
+                      leadingIcon={<ArrowsRightLeftIcon className="size-3.5" />}
+                      disabled={pixelControlsDisabled}
+                      onClick={() =>
+                        commitDiscreteChange(prev => ({
+                          ...prev,
+                          flipHorizontal: !prev.flipHorizontal,
+                        }))
+                      }
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      active={adjustments.flipVertical}
+                      label={copy.flipVertical}
+                      data-testid="flip-vertical-btn"
+                      leadingIcon={<ArrowsUpDownIcon className="size-3.5" />}
+                      disabled={pixelControlsDisabled}
+                      onClick={() =>
+                        commitDiscreteChange(prev => ({
+                          ...prev,
+                          flipVertical: !prev.flipVertical,
+                        }))
+                      }
+                    />
+                  </div>
+                </section>
+
+                <section className="space-y-2.5 border-t border-[var(--studio-line)] pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                      {copy.cropSection}
+                    </h3>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      label={copy.cropReset}
+                      disabled={pixelControlsDisabled || adjustments.crop === null}
+                      onClick={() => commitDiscreteChange(prev => ({ ...prev, crop: null }))}
+                    />
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      active={adjustments.crop === null}
+                      label={copy.cropFree}
+                      disabled={pixelControlsDisabled}
+                      onClick={() => applyAspectCrop(null)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      label="1:1"
+                      disabled={pixelControlsDisabled}
+                      onClick={() => applyAspectCrop(1)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      label="4:3"
+                      disabled={pixelControlsDisabled}
+                      onClick={() => applyAspectCrop(4 / 3)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      label="16:9"
+                      disabled={pixelControlsDisabled}
+                      onClick={() => applyAspectCrop(16 / 9)}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropX}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={Math.round(cropRect.x * 100)}
+                        onChange={event => handleCropField("x", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropY}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={Math.round(cropRect.y * 100)}
+                        onChange={event => handleCropField("y", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropW}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={Math.round(cropRect.width * 100)}
+                        onChange={event => handleCropField("width", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropH}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={Math.round(cropRect.height * 100)}
+                        onChange={event => handleCropField("height", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {activeTool === "tone" && (
+              <section className="space-y-3.5">
+                <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                  {copy.toneSection}
+                </h3>
+                <EditorSlider
+                  id="gamma"
+                  label={copy.gamma}
+                  value={adjustments.gamma}
+                  min={0.2}
+                  max={3.0}
+                  step={0.05}
+                  decimals={2}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("gamma", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("gamma", value)}
+                />
+                <EditorSlider
+                  id="brightness"
+                  label={copy.brightness}
+                  value={adjustments.brightness}
+                  min={-100}
+                  max={100}
+                  step={1}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("brightness", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("brightness", value)}
+                />
+                <EditorSlider
+                  id="contrast"
+                  label={copy.contrast}
+                  value={adjustments.contrast}
+                  min={-100}
+                  max={100}
+                  step={1}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("contrast", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("contrast", value)}
+                />
+                <EditorSlider
+                  id="highlights"
+                  label={copy.highlights}
+                  value={adjustments.highlights}
+                  min={-100}
+                  max={100}
+                  step={1}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("highlights", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("highlights", value)}
+                />
+                <EditorSlider
+                  id="shadows"
+                  label={copy.shadows}
+                  value={adjustments.shadows}
+                  min={-100}
+                  max={100}
+                  step={1}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("shadows", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("shadows", value)}
+                />
+              </section>
+            )}
+
+            {activeTool === "color" && (
+              <section className="space-y-3.5">
+                <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                  {copy.colorSection}
+                </h3>
+                <EditorSlider
+                  id="saturation"
+                  label={copy.saturation}
+                  value={adjustments.saturation}
+                  min={-100}
+                  max={100}
+                  step={1}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("saturation", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("saturation", value)}
+                />
+                <EditorSlider
+                  id="hueDeg"
+                  label={copy.hue}
+                  value={adjustments.hueDeg}
+                  min={-180}
+                  max={180}
+                  step={1}
+                  unit="°"
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("hueDeg", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("hueDeg", value)}
+                />
+                <EditorSlider
+                  id="temperature"
+                  label={copy.temperature}
+                  value={adjustments.temperature}
+                  min={-100}
+                  max={100}
+                  step={1}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("temperature", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("temperature", value)}
+                />
+                <EditorSlider
+                  id="tint"
+                  label={copy.tint}
+                  value={adjustments.tint}
+                  min={-100}
+                  max={100}
+                  step={1}
+                  disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("tint", value)}
+                  onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("tint", value)}
+                />
+              </section>
+            )}
+
+            {/* Quick status summary inside inspector */}
+            {!areImageEditAdjustmentsEqual(adjustments, DEFAULT_ADJUSTMENTS_SNAPSHOT) && (
+              <div className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5 text-[11px] text-[var(--studio-muted)]">
+                <CursorArrowRaysIcon className="mr-1 inline size-3.5 align-text-bottom" />
+                <span>{copy.dirtyBadge}</span>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* Bottom Compact Local History & Status Bar */}
+      <footer className="studio-statusbar" data-testid="image-editor-statusbar">
+        <span className="shrink-0 font-medium text-[var(--studio-text)]">{copy.scopeBadge}</span>
+        <span className="shrink-0 tabular-nums" data-testid="image-editor-history-counts">
+          {`${copy.undoCountPrefix} ${pastCount}${copy.stepsUnit ? ` ${copy.stepsUnit}` : ""} · ${copy.redoCountPrefix} ${futureCount}${copy.stepsUnit ? ` ${copy.stepsUnit}` : ""}`}
+        </span>
+        <span className="shrink-0">
+          {hasChanges ? copy.dirtyBadge : copy.cleanBadge}
+        </span>
+        <div className="studio-operation-status" aria-live="polite">
+          {errorMessage ? (
+            <span role="alert">{errorMessage}</span>
+          ) : decodeError ? (
+            <span role="alert">{decodeError}</span>
+          ) : statusMessage ? (
+            <span role="status">{statusMessage}</span>
+          ) : null}
+        </div>
+      </footer>
+    </div>
+  );
+}

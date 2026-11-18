@@ -1,0 +1,810 @@
+import { createStore } from "zustand/vanilla";
+import { isSvgImageFile } from "../utils/imageRotation";
+import { rememberDerivedImageSource, resolveSourceFile } from "../utils/sourceFileOrigins";
+
+export type ImageEditRotationDeg = 0 | 90 | 180 | 270;
+
+/** Normalized crop rectangle in [0, 1] relative to the rotated and flipped image. */
+export interface ImageEditCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Serializable pixel and geometric adjustment parameters for the Image Editor. */
+export interface ImageEditAdjustments {
+  rotationDeg: ImageEditRotationDeg;
+  flipHorizontal: boolean;
+  flipVertical: boolean;
+  crop: ImageEditCropRect | null;
+  /** Midtone gamma curve (0.2..3.0, default 1.0). Values > 1 brighten midtones via pow(c, 1 / gamma). */
+  gamma: number;
+  /** Brightness offset (-100..100, default 0). */
+  brightness: number;
+  /** Contrast adjustment (-100..100, default 0). */
+  contrast: number;
+  /** Highlight recovery/boost (-100..100, default 0). */
+  highlights: number;
+  /** Shadow lift/deepen (-100..100, default 0). */
+  shadows: number;
+  /** Saturation adjustment (-100..100, default 0). -100 yields Rec.709 grayscale. */
+  saturation: number;
+  /** Hue rotation in degrees (-180..180, default 0). */
+  hueDeg: number;
+  /** Color temperature (-100..100, default 0). Negative = cool/blue, positive = warm/amber. */
+  temperature: number;
+  /** Color tint (-100..100, default 0). Negative = green, positive = magenta. */
+  tint: number;
+}
+
+export interface RgbaBufferResult {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+export interface ImageEditorDraftEntry {
+  baseAssetId: string | null;
+  current: ImageEditAdjustments;
+  past: ImageEditAdjustments[];
+  future: ImageEditAdjustments[];
+  dirty: boolean;
+}
+
+export const LOCAL_HISTORY_MAX_STEPS = 100;
+
+export const DEFAULT_IMAGE_EDIT_ADJUSTMENTS: Readonly<ImageEditAdjustments> = Object.freeze({
+  rotationDeg: 0,
+  flipHorizontal: false,
+  flipVertical: false,
+  crop: null,
+  gamma: 1.0,
+  brightness: 0,
+  contrast: 0,
+  highlights: 0,
+  shadows: 0,
+  saturation: 0,
+  hueDeg: 0,
+  temperature: 0,
+  tint: 0,
+});
+
+function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function clamp01(value: number): number {
+  return value <= 0 ? 0 : value >= 1 ? 1 : value;
+}
+
+function normalizeRotationDeg(value: unknown): ImageEditRotationDeg {
+  if (value === 90 || value === 180 || value === 270) return value;
+  return 0;
+}
+
+export function normalizeCropRect(crop: ImageEditCropRect | null | undefined): ImageEditCropRect | null {
+  if (!crop) return null;
+  const x = clamp01(Number.isFinite(crop.x) ? crop.x : 0);
+  const y = clamp01(Number.isFinite(crop.y) ? crop.y : 0);
+  const maxWidth = Math.max(0.01, 1 - x);
+  const maxHeight = Math.max(0.01, 1 - y);
+  const width = clampNumber(Number.isFinite(crop.width) ? crop.width : 1, 0.01, maxWidth);
+  const height = clampNumber(Number.isFinite(crop.height) ? crop.height : 1, 0.01, maxHeight);
+  const normalized: ImageEditCropRect = {
+    x: Number(x.toFixed(6)),
+    y: Number(y.toFixed(6)),
+    width: Number(width.toFixed(6)),
+    height: Number(height.toFixed(6)),
+  };
+  if (
+    normalized.x <= 0 &&
+    normalized.y <= 0 &&
+    normalized.width >= 0.999999 &&
+    normalized.height >= 0.999999
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+export function createDefaultImageEditAdjustments(): ImageEditAdjustments {
+  return { ...DEFAULT_IMAGE_EDIT_ADJUSTMENTS, crop: null };
+}
+
+export function cloneImageEditAdjustments(adjustments: ImageEditAdjustments): ImageEditAdjustments {
+  return {
+    ...adjustments,
+    crop: adjustments.crop ? { ...adjustments.crop } : null,
+  };
+}
+
+export function normalizeImageEditAdjustments(
+  input: Partial<ImageEditAdjustments> | null | undefined,
+): ImageEditAdjustments {
+  const src = input ?? {};
+  return {
+    rotationDeg: normalizeRotationDeg(src.rotationDeg),
+    flipHorizontal: Boolean(src.flipHorizontal),
+    flipVertical: Boolean(src.flipVertical),
+    crop: normalizeCropRect(src.crop),
+    gamma: Number(clampNumber(src.gamma ?? 1.0, 0.2, 3.0).toFixed(4)),
+    brightness: clampNumber(src.brightness ?? 0, -100, 100),
+    contrast: clampNumber(src.contrast ?? 0, -100, 100),
+    highlights: clampNumber(src.highlights ?? 0, -100, 100),
+    shadows: clampNumber(src.shadows ?? 0, -100, 100),
+    saturation: clampNumber(src.saturation ?? 0, -100, 100),
+    hueDeg: clampNumber(src.hueDeg ?? 0, -180, 180),
+    temperature: clampNumber(src.temperature ?? 0, -100, 100),
+    tint: clampNumber(src.tint ?? 0, -100, 100),
+  };
+}
+
+export function areImageEditAdjustmentsEqual(
+  a: ImageEditAdjustments,
+  b: ImageEditAdjustments,
+): boolean {
+  const cropEqual =
+    (a.crop === null && b.crop === null) ||
+    (a.crop !== null &&
+      b.crop !== null &&
+      a.crop.x === b.crop.x &&
+      a.crop.y === b.crop.y &&
+      a.crop.width === b.crop.width &&
+      a.crop.height === b.crop.height);
+  return (
+    cropEqual &&
+    a.rotationDeg === b.rotationDeg &&
+    a.flipHorizontal === b.flipHorizontal &&
+    a.flipVertical === b.flipVertical &&
+    a.gamma === b.gamma &&
+    a.brightness === b.brightness &&
+    a.contrast === b.contrast &&
+    a.highlights === b.highlights &&
+    a.shadows === b.shadows &&
+    a.saturation === b.saturation &&
+    a.hueDeg === b.hueDeg &&
+    a.temperature === b.temperature &&
+    a.tint === b.tint
+  );
+}
+
+export function hasImageEditAdjustments(adjustments: ImageEditAdjustments): boolean {
+  return !areImageEditAdjustmentsEqual(adjustments, DEFAULT_IMAGE_EDIT_ADJUSTMENTS);
+}
+
+export function resolveOutputDimensions(
+  width: number,
+  height: number,
+  adjustments: Pick<ImageEditAdjustments, "rotationDeg" | "crop">,
+): {
+  geomWidth: number;
+  geomHeight: number;
+  cropX: number;
+  cropY: number;
+  width: number;
+  height: number;
+} {
+  const safeW = Math.max(1, Math.floor(width));
+  const safeH = Math.max(1, Math.floor(height));
+  const swapped = adjustments.rotationDeg === 90 || adjustments.rotationDeg === 270;
+  const geomWidth = swapped ? safeH : safeW;
+  const geomHeight = swapped ? safeW : safeH;
+  const crop = normalizeCropRect(adjustments.crop);
+  if (!crop) {
+    return { geomWidth, geomHeight, cropX: 0, cropY: 0, width: geomWidth, height: geomHeight };
+  }
+  const cropX = Math.min(geomWidth - 1, Math.max(0, Math.round(crop.x * geomWidth)));
+  const cropY = Math.min(geomHeight - 1, Math.max(0, Math.round(crop.y * geomHeight)));
+  const outW = Math.min(geomWidth - cropX, Math.max(1, Math.round(crop.width * geomWidth)));
+  const outH = Math.min(geomHeight - cropY, Math.max(1, Math.round(crop.height * geomHeight)));
+  return { geomWidth, geomHeight, cropX, cropY, width: outW, height: outH };
+}
+
+function srgbToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgb(c: number): number {
+  const clamped = clamp01(c);
+  return clamped <= 0.0031308
+    ? clamped * 12.92
+    : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) * 0.5;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) {
+    h = (g - b) / d + (g < b ? 6 : 0);
+  } else if (max === g) {
+    h = (b - r) / d + 2;
+  } else {
+    h = (r - g) / d + 4;
+  }
+  h /= 6;
+  return [h, s, l];
+}
+
+function hueToRgb(p: number, q: number, t: number): number {
+  let wrapped = t;
+  if (wrapped < 0) wrapped += 1;
+  if (wrapped > 1) wrapped -= 1;
+  if (wrapped < 1 / 6) return p + (q - p) * 6 * wrapped;
+  if (wrapped < 1 / 2) return q;
+  if (wrapped < 2 / 3) return p + (q - p) * (2 / 3 - wrapped) * 6;
+  return p;
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) return [l, l, l];
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    hueToRgb(p, q, h + 1 / 3),
+    hueToRgb(p, q, h),
+    hueToRgb(p, q, h - 1 / 3),
+  ];
+}
+
+/**
+ * Pure deterministic RGBA pixel processor for the Samina Image Editor.
+ *
+ * Guarantees:
+ * - No CSS filters or lossy canvas shortcuts; computes exact per-pixel RGB values.
+ * - Strict alpha channel preservation: tone/color adjustments never alter alpha,
+ *   and transparent pixels (`alpha === 0`) keep exact zero alpha and original RGB.
+ * - Geometry transforms (rotation 0/90/180/270 CW, horizontal/vertical flip, normalized crop)
+ *   preserve all 4 RGBA channels identically.
+ */
+export function applyImageAdjustmentsToRgba(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  adjustments: ImageEditAdjustments,
+): RgbaBufferResult {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    throw new Error(`Invalid image dimensions: ${width}x${height}`);
+  }
+  if (src.length < width * height * 4) {
+    throw new Error(`RGBA buffer too small for ${width}x${height}: got ${src.length} bytes`);
+  }
+
+  const adj = normalizeImageEditAdjustments(adjustments);
+  const { geomWidth, geomHeight, cropX, cropY, width: outWidth, height: outHeight } =
+    resolveOutputDimensions(width, height, adj);
+
+  const dst = new Uint8ClampedArray(outWidth * outHeight * 4);
+  const hasToneOrColor =
+    adj.gamma !== 1.0 ||
+    adj.brightness !== 0 ||
+    adj.contrast !== 0 ||
+    adj.highlights !== 0 ||
+    adj.shadows !== 0 ||
+    adj.saturation !== 0 ||
+    adj.hueDeg !== 0 ||
+    adj.temperature !== 0 ||
+    adj.tint !== 0;
+
+  const hasWhiteBalance = adj.temperature !== 0 || adj.tint !== 0;
+  const tempNorm = adj.temperature / 100;
+  const tintNorm = adj.tint / 100;
+  const tempR = 1 + 0.25 * tempNorm + 0.1 * tintNorm;
+  const tempG = 1 - 0.2 * tintNorm;
+  const tempB = 1 - 0.25 * tempNorm + 0.1 * tintNorm;
+
+  const brightnessOffset = (adj.brightness / 100) * 0.5;
+  const contrast255 = adj.contrast * 2.55;
+  const contrastFactor =
+    adj.contrast === 0
+      ? 1
+      : (259 * (contrast255 + 255)) / (255 * (259 - contrast255));
+  const invGamma = adj.gamma === 1.0 ? 1.0 : 1 / adj.gamma;
+  const satFactor = 1 + adj.saturation / 100;
+  const hueShift = adj.hueDeg / 360;
+  const shadowsNorm = (adj.shadows / 100) * 0.35;
+  const highlightsNorm = (adj.highlights / 100) * 0.35;
+
+  for (let oy = 0; oy < outHeight; oy++) {
+    const gy = cropY + oy;
+    const fy = adj.flipVertical ? geomHeight - 1 - gy : gy;
+    for (let ox = 0; ox < outWidth; ox++) {
+      const gx = cropX + ox;
+      const fx = adj.flipHorizontal ? geomWidth - 1 - gx : gx;
+
+      let sx = fx;
+      let sy = fy;
+      if (adj.rotationDeg === 90) {
+        sx = fy;
+        sy = height - 1 - fx;
+      } else if (adj.rotationDeg === 180) {
+        sx = width - 1 - fx;
+        sy = height - 1 - fy;
+      } else if (adj.rotationDeg === 270) {
+        sx = width - 1 - fy;
+        sy = fx;
+      }
+
+      const srcIdx = (sy * width + sx) * 4;
+      const dstIdx = (oy * outWidth + ox) * 4;
+
+      const srcR = src[srcIdx];
+      const srcG = src[srcIdx + 1];
+      const srcB = src[srcIdx + 2];
+      const srcA = src[srcIdx + 3];
+
+      if (!hasToneOrColor || srcA === 0) {
+        dst[dstIdx] = srcR;
+        dst[dstIdx + 1] = srcG;
+        dst[dstIdx + 2] = srcB;
+        dst[dstIdx + 3] = srcA;
+        continue;
+      }
+
+      let r = srcR / 255;
+      let g = srcG / 255;
+      let b = srcB / 255;
+
+      // 1. White balance (temperature & tint) in linear light
+      if (hasWhiteBalance) {
+        r = linearToSrgb(srgbToLinear(r) * tempR);
+        g = linearToSrgb(srgbToLinear(g) * tempG);
+        b = linearToSrgb(srgbToLinear(b) * tempB);
+      }
+
+      // 2. Gamma (pow(c, 1 / gamma))
+      if (invGamma !== 1.0) {
+        r = Math.pow(clamp01(r), invGamma);
+        g = Math.pow(clamp01(g), invGamma);
+        b = Math.pow(clamp01(b), invGamma);
+      }
+
+      // 3. Brightness & Contrast
+      if (brightnessOffset !== 0) {
+        r = clamp01(r + brightnessOffset);
+        g = clamp01(g + brightnessOffset);
+        b = clamp01(b + brightnessOffset);
+      }
+      if (contrastFactor !== 1) {
+        r = clamp01((r - 0.5) * contrastFactor + 0.5);
+        g = clamp01((g - 0.5) * contrastFactor + 0.5);
+        b = clamp01((b - 0.5) * contrastFactor + 0.5);
+      }
+
+      // 4. Highlights & Shadows (luminance-weighted tone recovery)
+      if (shadowsNorm !== 0 || highlightsNorm !== 0) {
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const shadowWeight = (1 - lum) * (1 - lum);
+        const highlightWeight = lum * lum;
+        const delta = shadowsNorm * shadowWeight + highlightsNorm * highlightWeight;
+        r = clamp01(r + delta);
+        g = clamp01(g + delta);
+        b = clamp01(b + delta);
+      }
+
+      // 5. Saturation (Rec.709 luminance)
+      if (adj.saturation !== 0) {
+        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        r = clamp01(luma + (r - luma) * satFactor);
+        g = clamp01(luma + (g - luma) * satFactor);
+        b = clamp01(luma + (b - luma) * satFactor);
+      }
+
+      // 6. Hue shift in HSL
+      if (adj.hueDeg !== 0) {
+        const [h, s, l] = rgbToHsl(r, g, b);
+        if (s > 0) {
+          let nextH = (h + hueShift) % 1;
+          if (nextH < 0) nextH += 1;
+          [r, g, b] = hslToRgb(nextH, s, l);
+        }
+      }
+
+      dst[dstIdx] = Math.round(clamp01(r) * 255);
+      dst[dstIdx + 1] = Math.round(clamp01(g) * 255);
+      dst[dstIdx + 2] = Math.round(clamp01(b) * 255);
+      dst[dstIdx + 3] = srcA;
+    }
+  }
+
+  return { data: dst, width: outWidth, height: outHeight };
+}
+
+export interface DecodedRgbaBitmap {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+const IMAGE_DECODE_TIMEOUT_MS = 30_000;
+
+function loadHtmlImageFromFile(file: File): Promise<HTMLImageElement> {
+  const url = URL.createObjectURL(file);
+  let image: HTMLImageElement | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    image = new Image();
+    const target = image;
+    timer = setTimeout(() => {
+      reject(new Error(`Image decode timed out: ${file.name}`));
+    }, IMAGE_DECODE_TIMEOUT_MS);
+    target.onload = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(target);
+    };
+    target.onerror = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      reject(new Error(`Unable to decode image: ${file.name}`));
+    };
+    target.src = url;
+  }).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+    if (image) {
+      image.onload = null;
+      image.onerror = null;
+    }
+    URL.revokeObjectURL(url);
+  });
+}
+
+export async function decodeImageFileToRgba(
+  file: File,
+  maxDimension?: number,
+): Promise<DecodedRgbaBitmap> {
+  const image = await loadHtmlImageFromFile(file);
+  const naturalWidth = image.naturalWidth || image.width;
+  const naturalHeight = image.naturalHeight || image.height;
+  if (!naturalWidth || !naturalHeight) {
+    throw new Error(`Image has invalid dimensions: ${file.name}`);
+  }
+  let targetWidth = naturalWidth;
+  let targetHeight = naturalHeight;
+  if (maxDimension && maxDimension > 0 && Math.max(naturalWidth, naturalHeight) > maxDimension) {
+    const scale = maxDimension / Math.max(naturalWidth, naturalHeight);
+    targetWidth = Math.max(1, Math.round(naturalWidth * scale));
+    targetHeight = Math.max(1, Math.round(naturalHeight * scale));
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context is unavailable");
+  ctx.clearRect(0, 0, targetWidth, targetHeight);
+  ctx.drawImage(image, 0, 0, targetWidth, targetHeight);
+  const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+  return {
+    data: new Uint8ClampedArray(imageData.data),
+    width: targetWidth,
+    height: targetHeight,
+  };
+}
+
+export function encodeRgbaToPngBlob(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return Promise.reject(new Error("Canvas 2D context is unavailable"));
+  }
+  const imageData = ctx.createImageData(width, height);
+  imageData.data.set(data);
+  ctx.putImageData(imageData, 0, 0);
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (blob) {
+        resolve(blob);
+        return;
+      }
+      reject(new Error("Unable to encode edited PNG image"));
+    }, "image/png");
+  });
+}
+
+function buildEditedFilename(sourceName: string): string {
+  const trimmed = sourceName.trim() || "image";
+  const stripped = trimmed.replace(/\.[^.]+$/, "") || "image";
+  return `${stripped}-edited.png`;
+}
+
+function buildBitmapCopyFilename(sourceName: string): string {
+  const trimmed = sourceName.trim() || "vector";
+  const stripped = trimmed.replace(/\.svg$/i, "") || "vector";
+  return `${stripped}-bitmap.png`;
+}
+
+/**
+ * Render adjusted working image into a new PNG `File` at full source resolution
+ * and link it to the original source file via `rememberDerivedImageSource`.
+ */
+export async function renderEditedImageFile(
+  sourceFile: File,
+  adjustments: ImageEditAdjustments,
+): Promise<File> {
+  if (isSvgImageFile(sourceFile)) {
+    throw new Error("SVG vector files must not be silently overwritten with pixel edits");
+  }
+  const decoded = await decodeImageFileToRgba(sourceFile);
+  const processed = applyImageAdjustmentsToRgba(decoded.data, decoded.width, decoded.height, adjustments);
+  const blob = await encodeRgbaToPngBlob(processed.data, processed.width, processed.height);
+  const editedFile = new File([blob], buildEditedFilename(sourceFile.name), {
+    type: "image/png",
+    lastModified: Date.now(),
+  });
+  rememberDerivedImageSource(editedFile, resolveSourceFile(sourceFile) ?? sourceFile);
+  return editedFile;
+}
+
+/** Parse intrinsic SVG dimensions from viewBox or width/height attributes. */
+export function parseSvgIntrinsicDimensions(svgText: string): { width: number; height: number } {
+  if (typeof DOMParser === "undefined") return { width: 512, height: 512 };
+  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  const root = doc.documentElement;
+  if (!root || root.localName !== "svg" || doc.querySelector("parsererror")) {
+    return { width: 512, height: 512 };
+  }
+  const viewBox = root.getAttribute("viewBox");
+  if (viewBox) {
+    const parts = viewBox.trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+      return { width: parts[2], height: parts[3] };
+    }
+  }
+  const w = Number.parseFloat(root.getAttribute("width") ?? "");
+  const h = Number.parseFloat(root.getAttribute("height") ?? "");
+  if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
+    return { width: w, height: h };
+  }
+  return { width: 512, height: 512 };
+}
+
+/**
+ * Rasterize an SVG file into a transparent PNG `File` copy at the chosen long-edge resolution.
+ * Never mutates or overwrites the original SVG file.
+ */
+export async function rasterizeSvgToPngFile(
+  svgFile: File,
+  longEdgePx = 1024,
+): Promise<File> {
+  const safeLongEdge = Math.max(64, Math.min(4096, Math.round(longEdgePx)));
+  const svgText = await svgFile.text();
+  const intrinsic = parseSvgIntrinsicDimensions(svgText);
+  const image = await loadHtmlImageFromFile(svgFile);
+  const srcW = image.naturalWidth || intrinsic.width;
+  const srcH = image.naturalHeight || intrinsic.height;
+  const ratio = srcW > 0 && srcH > 0 ? srcW / srcH : 1;
+  const targetWidth = ratio >= 1 ? safeLongEdge : Math.max(1, Math.round(safeLongEdge * ratio));
+  const targetHeight = ratio >= 1 ? Math.max(1, Math.round(safeLongEdge / ratio)) : safeLongEdge;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context is unavailable");
+  ctx.clearRect(0, 0, targetWidth, targetHeight);
+  ctx.drawImage(image, 0, 0, targetWidth, targetHeight);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(result => {
+      if (result) {
+        resolve(result);
+        return;
+      }
+      reject(new Error("Unable to rasterize SVG to PNG"));
+    }, "image/png");
+  });
+
+  return new File([blob], buildBitmapCopyFilename(svgFile.name), {
+    type: "image/png",
+    lastModified: Date.now(),
+  });
+}
+
+// ===========================================================================
+// Per-object Image Editor Draft & Local Undo/Redo Store
+// Keyed by `${projectId}:${objectId}` so drafts survive page & object switches
+// and stay completely isolated from project-level workspace.undo()/redo().
+// ===========================================================================
+
+export function makeImageEditorDraftKey(projectId: string, objectId: string): string {
+  return `${projectId}:${objectId}`;
+}
+
+function createEmptyDraft(baseAssetId: string | null = null): ImageEditorDraftEntry {
+  return {
+    baseAssetId,
+    current: createDefaultImageEditAdjustments(),
+    past: [],
+    future: [],
+    dirty: false,
+  };
+}
+
+export interface ImageEditorDraftStoreState {
+  drafts: Record<string, ImageEditorDraftEntry>;
+  /** Ensure a draft entry exists for `${projectId}:${objectId}`; resets only if baseAssetId changed when clean. */
+  ensureDraft: (key: string, baseAssetId: string | null) => void;
+  /** Preview an adjustment change live without writing to local undo history (used during slider drag). */
+  previewAdjustment: (key: string, next: ImageEditAdjustments, baseAssetId?: string | null) => void;
+  /** Commit an adjustment relative to `baseline` into local undo history. No-op if equal to baseline. */
+  commitAdjustment: (
+    key: string,
+    next: ImageEditAdjustments,
+    baseline?: ImageEditAdjustments,
+    baseAssetId?: string | null,
+  ) => boolean;
+  /** Local undo within the Image Editor scope only. */
+  undo: (key: string) => boolean;
+  /** Local redo within the Image Editor scope only. */
+  redo: (key: string) => boolean;
+  /** Reset adjustments back to default (records one undoable step unless already default). */
+  resetAll: (key: string) => boolean;
+  /** Explicitly discard unapplied draft & local history for a key. */
+  discardDraft: (key: string, baseAssetId?: string | null) => void;
+  /** Mark draft applied after flushing a new working image to the object. */
+  markApplied: (key: string, nextBaseAssetId: string | null) => void;
+  /** Test helper to clear all in-memory drafts. */
+  _resetAllForTests: () => void;
+}
+
+export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((set, get) => ({
+  drafts: {},
+
+  ensureDraft(key, baseAssetId) {
+    const existing = get().drafts[key];
+    if (!existing) {
+      set(state => ({
+        drafts: { ...state.drafts, [key]: createEmptyDraft(baseAssetId) },
+      }));
+      return;
+    }
+    if (!existing.dirty && existing.past.length === 0 && existing.future.length === 0 && existing.baseAssetId !== baseAssetId) {
+      set(state => ({
+        drafts: { ...state.drafts, [key]: createEmptyDraft(baseAssetId) },
+      }));
+    }
+  },
+
+  previewAdjustment(key, next, baseAssetId = null) {
+    const normalized = normalizeImageEditAdjustments(next);
+    set(state => {
+      const existing = state.drafts[key] ?? createEmptyDraft(baseAssetId);
+      if (areImageEditAdjustmentsEqual(existing.current, normalized)) {
+        return state;
+      }
+      return {
+        drafts: {
+          ...state.drafts,
+          [key]: {
+            ...existing,
+            current: normalized,
+            dirty: hasImageEditAdjustments(normalized),
+          },
+        },
+      };
+    });
+  },
+
+  commitAdjustment(key, next, baseline, baseAssetId = null) {
+    const normalizedNext = normalizeImageEditAdjustments(next);
+    const existing = get().drafts[key] ?? createEmptyDraft(baseAssetId);
+    const prevState = baseline ? normalizeImageEditAdjustments(baseline) : existing.current;
+    if (areImageEditAdjustmentsEqual(prevState, normalizedNext)) {
+      return false;
+    }
+    const nextPast = [...existing.past, cloneImageEditAdjustments(prevState)].slice(-LOCAL_HISTORY_MAX_STEPS);
+    set(state => ({
+      drafts: {
+        ...state.drafts,
+        [key]: {
+          baseAssetId: existing.baseAssetId ?? baseAssetId,
+          current: normalizedNext,
+          past: nextPast,
+          future: [],
+          dirty: hasImageEditAdjustments(normalizedNext),
+        },
+      },
+    }));
+    return true;
+  },
+
+  undo(key) {
+    const existing = get().drafts[key];
+    if (!existing || existing.past.length === 0) return false;
+    const previous = existing.past[existing.past.length - 1];
+    const nextPast = existing.past.slice(0, -1);
+    const nextFuture = [...existing.future, cloneImageEditAdjustments(existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
+    set(state => ({
+      drafts: {
+        ...state.drafts,
+        [key]: {
+          ...existing,
+          current: cloneImageEditAdjustments(previous),
+          past: nextPast,
+          future: nextFuture,
+          dirty: hasImageEditAdjustments(previous),
+        },
+      },
+    }));
+    return true;
+  },
+
+  redo(key) {
+    const existing = get().drafts[key];
+    if (!existing || existing.future.length === 0) return false;
+    const next = existing.future[existing.future.length - 1];
+    const nextFuture = existing.future.slice(0, -1);
+    const nextPast = [...existing.past, cloneImageEditAdjustments(existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
+    set(state => ({
+      drafts: {
+        ...state.drafts,
+        [key]: {
+          ...existing,
+          current: cloneImageEditAdjustments(next),
+          past: nextPast,
+          future: nextFuture,
+          dirty: hasImageEditAdjustments(next),
+        },
+      },
+    }));
+    return true;
+  },
+
+  resetAll(key) {
+    const existing = get().drafts[key];
+    const defaults = createDefaultImageEditAdjustments();
+    if (!existing || areImageEditAdjustmentsEqual(existing.current, defaults)) {
+      return false;
+    }
+    const nextPast = [...existing.past, cloneImageEditAdjustments(existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
+    set(state => ({
+      drafts: {
+        ...state.drafts,
+        [key]: {
+          ...existing,
+          current: defaults,
+          past: nextPast,
+          future: [],
+          dirty: false,
+        },
+      },
+    }));
+    return true;
+  },
+
+  discardDraft(key, baseAssetId = null) {
+    set(state => {
+      const existing = state.drafts[key];
+      const nextBase = baseAssetId ?? existing?.baseAssetId ?? null;
+      return {
+        drafts: {
+          ...state.drafts,
+          [key]: createEmptyDraft(nextBase),
+        },
+      };
+    });
+  },
+
+  markApplied(key, nextBaseAssetId) {
+    set(state => ({
+      drafts: {
+        ...state.drafts,
+        [key]: createEmptyDraft(nextBaseAssetId),
+      },
+    }));
+  },
+
+  _resetAllForTests() {
+    set({ drafts: {} });
+  },
+}));
