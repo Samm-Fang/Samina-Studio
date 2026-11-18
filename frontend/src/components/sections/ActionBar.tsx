@@ -18,6 +18,7 @@ import {
   exportSidecar,
   MODEL_SURFACE_RECIPE_EXPORT_UNAVAILABLE_ERROR,
 } from "../../recipe/importFlow"
+import { getProjectWorkspace } from "../../project/workspace"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 const EXPORT_NO_IMAGE_MESSAGE = "No image file loaded"
@@ -463,6 +464,16 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
               await submitBatch()
               const state = useConverterStore.getState()
               return state.downloadUrl ?? state.threemfDiskPath ?? null
+            }
+            if (outputContainer) {
+              const projectWorkspace = getProjectWorkspace()
+              const placedCount = projectWorkspace.project
+                .getState()
+                .document.objects.filter((item) => item.placement === "plate").length
+              if (placedCount > 1 && !largeFormatEnabled && !modelSurfaceEnabled) {
+                const artifact = await projectWorkspace.exportPlate()
+                return artifact?.downloadUrl ?? artifact?.threemfDiskPath ?? null
+              }
             }
             await submitFullPipeline()
             const state = useConverterStore.getState()

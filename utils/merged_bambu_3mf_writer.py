@@ -191,6 +191,8 @@ __all__ = [
     "MergedItem",
     "MergedBambu3MFWriter",
     "MergedSlicer3MFWriter",
+    "read_layout_source_bounds_and_slots",
+    "build_centered_layout_transform",
 ]
 
 
@@ -614,6 +616,70 @@ def read_merge_source_info(
     return (
         (assembly.max_x - assembly.min_x, assembly.max_y - assembly.min_y),
         assembly.source_metadata["slots"],
+    )
+
+
+def read_layout_source_bounds_and_slots(
+    source_3mf_path: str | Path, *, metadata_target: MetadataTarget | None = None,
+) -> tuple[tuple[float, float, float, float, float, float], list[dict[str, Any]]]:
+    """Read exact local 3D bounds and material slots from a source 3MF.
+
+    讀取源 3MF 在组件变换后的本地三维包围盒 (min_x, max_x, min_y, max_y, min_z, max_z)
+    与材料槽位身份，忽略单件导出时的临时热床居中/擦料塔平移。
+    """
+    path = Path(source_3mf_path)
+    assembly = _parse_source_assembly(
+        0, MergedItem(path.name, path, (), 0.0, 0.0), metadata_target=metadata_target,
+    )
+    return (
+        (
+            assembly.min_x,
+            assembly.max_x,
+            assembly.min_y,
+            assembly.max_y,
+            assembly.min_z,
+            assembly.max_z,
+        ),
+        assembly.source_metadata["slots"],
+    )
+
+
+def build_centered_layout_transform(
+    *,
+    min_x: float,
+    max_x: float,
+    min_y: float,
+    max_y: float,
+    min_z: float,
+    x_mm: float,
+    y_mm: float,
+    rotation_deg: float = 0.0,
+) -> tuple[float, ...]:
+    """Build a 12-element 3MF row-vector affine transform for centre-anchored layout.
+
+    根据源局部包围盒与底面 Z，计算绕源局部 XY 中心逆时针旋转 ``rotation_deg``、
+    底面贴合 ``z = 0``、中心落于盘坐标 ``(x_mm, y_mm)`` 的 12 项 3MF 变换。
+    """
+    values = (min_x, max_x, min_y, max_y, min_z, x_mm, y_mm, rotation_deg)
+    if not all(math.isfinite(float(v)) for v in values) or max_x <= min_x or max_y <= min_y:
+        raise MergedWriteError("Layout source bounds and target coordinates must be finite and positive")
+    cx = (float(min_x) + float(max_x)) / 2.0
+    cy = (float(min_y) + float(max_y)) / 2.0
+    radians = math.radians(float(rotation_deg) % 360.0)
+    cos_a = math.cos(radians)
+    sin_a = math.sin(radians)
+    if abs(cos_a) < 1e-15:
+        cos_a = 0.0
+    if abs(sin_a) < 1e-15:
+        sin_a = 0.0
+    tx = float(x_mm) - (cos_a * cx - sin_a * cy)
+    ty = float(y_mm) - (sin_a * cx + cos_a * cy)
+    tz = -float(min_z)
+    return (
+        cos_a, sin_a, 0.0,
+        -sin_a, cos_a, 0.0,
+        0.0, 0.0, 1.0,
+        tx, ty, tz,
     )
 
 

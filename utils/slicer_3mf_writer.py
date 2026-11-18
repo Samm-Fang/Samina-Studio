@@ -19,6 +19,8 @@ from utils.merged_bambu_3mf_writer import (
     MergedItem,
     MergedSlicer3MFWriter,
     MergedWriteError,
+    build_centered_layout_transform,
+    read_layout_source_bounds_and_slots,
 )
 
 __all__ = [
@@ -27,6 +29,8 @@ __all__ = [
     "MaterialSlot",
     "MergedItem",
     "MergedWriteError",
+    "build_centered_layout_transform",
+    "read_layout_source_bounds_and_slots",
     "export_scene_with_slicer_metadata",
     "load_export_project_settings",
     "read_wipe_tower_placement_warnings",

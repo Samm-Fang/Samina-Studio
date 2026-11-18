@@ -183,3 +183,771 @@ def test_transform_count_must_match_the_object_count(real_layout_sources, tmp_pa
     with pytest.raises(merged.MergedWriteError, match="(?i)(transform|count|length)"):
         _write_layout(real_layout_sources, output, [LAYOUT_TRANSFORMS[0]] * count, enabled=enabled)
     assert not output.exists()
+
+
+# ---------------------------------------------------------------------------
+# Centered layout transform math & POST /api/convert/generate-plate E2E tests
+# ---------------------------------------------------------------------------
+
+
+def _transform_aabb(
+    bounds_xyz: tuple[float, float, float, float, float, float],
+    transform_12: tuple[float, ...] | list[float],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Apply a 12-element 3MF row-vector affine matrix to a local XYZ box."""
+    min_x, max_x, min_y, max_y, min_z, max_z = bounds_xyz
+    corners = np.asarray(
+        [
+            (x, y, z)
+            for x in (min_x, max_x)
+            for y in (min_y, max_y)
+            for z in (min_z, max_z)
+        ],
+        dtype=np.float64,
+    )
+    matrix = np.asarray(transform_12, dtype=np.float64)
+    world = corners @ matrix[:9].reshape(3, 3) + matrix[9:12]
+    return world.min(axis=0), world.max(axis=0)
+
+
+@pytest.mark.parametrize("rotation_deg", [0.0, 90.0, 180.0, 270.0, 30.0])
+def test_centered_layout_transform_aligns_bitmap_and_mirrored_svg_bounds(
+    rotation_deg: float,
+) -> None:
+    """Bitmap [0,40]x[0,20] and mirrored SVG [-40,0]x[-20,0] share world AABB."""
+    bitmap_bounds = (0.0, 40.0, 0.0, 20.0, 0.5, 2.5)
+    svg_bounds = (-40.0, 0.0, -20.0, 0.0, -0.4, 1.6)
+    x_mm, y_mm = 125.0, 95.0
+
+    t_bmp = merged.build_centered_layout_transform(
+        min_x=bitmap_bounds[0],
+        max_x=bitmap_bounds[1],
+        min_y=bitmap_bounds[2],
+        max_y=bitmap_bounds[3],
+        min_z=bitmap_bounds[4],
+        x_mm=x_mm,
+        y_mm=y_mm,
+        rotation_deg=rotation_deg,
+    )
+    t_svg = merged.build_centered_layout_transform(
+        min_x=svg_bounds[0],
+        max_x=svg_bounds[1],
+        min_y=svg_bounds[2],
+        max_y=svg_bounds[3],
+        min_z=svg_bounds[4],
+        x_mm=x_mm,
+        y_mm=y_mm,
+        rotation_deg=rotation_deg,
+    )
+
+    assert t_bmp[11] == pytest.approx(-bitmap_bounds[4], abs=1e-12)
+    assert t_svg[11] == pytest.approx(-svg_bounds[4], abs=1e-12)
+
+    bmp_min, bmp_max = _transform_aabb(bitmap_bounds, t_bmp)
+    svg_min, svg_max = _transform_aabb(svg_bounds, t_svg)
+
+    np.testing.assert_allclose(bmp_min, svg_min, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(bmp_max, svg_max, rtol=0, atol=1e-12)
+    assert bmp_min[2] == pytest.approx(0.0, abs=1e-12)
+    assert svg_min[2] == pytest.approx(0.0, abs=1e-12)
+    assert (bmp_min[0] + bmp_max[0]) / 2.0 == pytest.approx(x_mm, abs=1e-12)
+    assert (bmp_min[1] + bmp_max[1]) / 2.0 == pytest.approx(y_mm, abs=1e-12)
+
+    if rotation_deg in {0.0, 90.0, 180.0, 270.0}:
+        for transform in (t_bmp, t_svg):
+            for coeff in transform[:9]:
+                assert coeff in (0.0, 1.0, -1.0)
+        if rotation_deg in {0.0, 180.0}:
+            np.testing.assert_allclose(bmp_min[:2], [105.0, 85.0], rtol=0, atol=1e-12)
+            np.testing.assert_allclose(bmp_max[:2], [145.0, 105.0], rtol=0, atol=1e-12)
+        else:
+            np.testing.assert_allclose(bmp_min[:2], [115.0, 75.0], rtol=0, atol=1e-12)
+            np.testing.assert_allclose(bmp_max[:2], [135.0, 115.0], rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "bad_kwargs",
+    [
+        {"min_x": 10.0, "max_x": 10.0, "min_y": 0.0, "max_y": 20.0, "min_z": 0.0, "x_mm": 50.0, "y_mm": 50.0},
+        {"min_x": 0.0, "max_x": 20.0, "min_y": 5.0, "max_y": 2.0, "min_z": 0.0, "x_mm": 50.0, "y_mm": 50.0},
+        {"min_x": 0.0, "max_x": 20.0, "min_y": 0.0, "max_y": 20.0, "min_z": float("nan"), "x_mm": 50.0, "y_mm": 50.0},
+    ],
+)
+def test_centered_layout_transform_rejects_invalid_bounds(bad_kwargs: dict) -> None:
+    with pytest.raises(merged.MergedWriteError):
+        merged.build_centered_layout_transform(**bad_kwargs)
+
+
+def _write_test_rybw_lut(path: Path) -> str:
+    from config import LUTMetadata, PaletteEntry
+    from utils.lut_manager import LUTManager
+
+    rgb = np.asarray(
+        [
+            [255, 255, 255],
+            [255, 0, 0],
+            [255, 255, 0],
+            [0, 0, 255],
+        ],
+        dtype=np.uint8,
+    )
+    stacks = np.asarray([[0, 0], [1, 1], [2, 2], [3, 3]], dtype=np.int32)
+    LUTManager.save_npz_with_metadata(
+        str(path),
+        rgb,
+        stacks,
+        LUTMetadata(
+            color_mode="4-Color (RYBW)",
+            palette=[
+                PaletteEntry(color=name, material="PLA")
+                for name in ("White", "Red", "Yellow", "Blue")
+            ],
+        ),
+    )
+    return str(path)
+
+
+def _seed_plate_object_session(
+    store,
+    tmp_path: Path,
+    *,
+    name: str,
+    size_px: tuple[int, int],
+    color_rgb: tuple[int, int, int],
+    lut_path: str,
+    target_width_mm: float,
+    material_source: str = "lut",
+    selected_materials: list[str] | None = None,
+) -> str:
+    from PIL import Image
+
+    image_path = tmp_path / f"{name}.png"
+    Image.new("RGB", size_px, color_rgb).save(image_path)
+    sid = store.create()
+    store.put(sid, "image_path", str(image_path))
+    store.put(sid, "source_basename", name)
+    store.put(sid, "lut_path", lut_path)
+    store.put(sid, "material_source", material_source)
+    if selected_materials is not None:
+        store.put(sid, "selected_materials", selected_materials)
+    store.put(sid, "replacement_regions", [])
+    store.put(sid, "free_color_set", set())
+    store.put(
+        sid,
+        "preview_cache",
+        {
+            "target_w": size_px[0],
+            "target_h": size_px[1],
+            "target_width_mm": target_width_mm,
+        },
+    )
+    return sid
+
+
+def _base_generate_params(target_width_mm: float, **overrides) -> dict:
+    params = {
+        "lut_name": "test_lut",
+        "target_width_mm": target_width_mm,
+        "spacer_thick": 0.60,
+        "structure_mode": "Single-sided",
+        "color_mode": "4-Color (RYBW)",
+        "modeling_mode": "high-fidelity",
+        "color_layers": 2,
+        "layer_height_mm": 0.08,
+        "printer_id": "bambu-h2d",
+        "slicer": "BambuStudio",
+        "nozzle_size": "0.4",
+        "enable_wipe_tower_auto_placement": False,
+    }
+    params.update(overrides)
+    return params
+
+
+def _extract_merged_plate_world_aabbs(
+    threemf_path: Path,
+) -> tuple[list[ET.Element], list[ET.Element], list[tuple[np.ndarray, np.ndarray]]]:
+    """Unzip a merged 3MF and compute world XYZ AABBs for every <build>/<item>."""
+    ns = {
+        "m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02",
+        "p": "http://schemas.microsoft.com/3dmanufacturing/production/2015/06",
+    }
+    with zipfile.ZipFile(threemf_path) as package:
+        main_root = ET.fromstring(package.read("3D/3dmodel.model"))
+        objects = main_root.findall("./m:resources/m:object", ns)
+        items = main_root.findall("./m:build/m:item", ns)
+        objects_by_id = {obj.attrib["id"]: obj for obj in objects}
+        parsed_parts: dict[str, ET.Element] = {}
+        aabbs: list[tuple[np.ndarray, np.ndarray]] = []
+
+        for item in items:
+            item_matrix = [float(v) for v in item.attrib["transform"].split()]
+            assert len(item_matrix) == 12
+            obj = objects_by_id[item.attrib["objectid"]]
+            components = obj.findall("./m:components/m:component", ns)
+            assert components, f"Object {obj.attrib['id']} has no <component> entries"
+            world_points: list[np.ndarray] = []
+            for comp in components:
+                comp_path = (comp.attrib.get(f"{{{ns['p']}}}path") or "/3D/3dmodel.model").lstrip("/")
+                if comp_path not in parsed_parts:
+                    parsed_parts[comp_path] = ET.fromstring(package.read(comp_path))
+                part_root = parsed_parts[comp_path]
+                mesh_obj = next(
+                    cand
+                    for cand in part_root.findall("./m:resources/m:object", ns)
+                    if cand.attrib["id"] == comp.attrib["objectid"]
+                )
+                verts = np.asarray(
+                    [
+                        (float(v.attrib["x"]), float(v.attrib["y"]), float(v.attrib["z"]))
+                        for v in mesh_obj.findall("./m:mesh/m:vertices/m:vertex", ns)
+                    ],
+                    dtype=np.float64,
+                )
+                assert verts.size > 0
+                comp_str = comp.attrib.get("transform", "").strip()
+                if comp_str:
+                    c_mat = np.asarray([float(v) for v in comp_str.split()], dtype=np.float64)
+                    verts = verts @ c_mat[:9].reshape(3, 3) + c_mat[9:12]
+                i_mat = np.asarray(item_matrix, dtype=np.float64)
+                verts = verts @ i_mat[:9].reshape(3, 3) + i_mat[9:12]
+                world_points.append(verts)
+            stacked = np.vstack(world_points)
+            aabbs.append((stacked.min(axis=0), stacked.max(axis=0)))
+        return objects, items, aabbs
+
+
+@pytest.fixture()
+def plate_route_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Create an isolated FastAPI TestClient running real worker_generate_model in-process."""
+    from unittest.mock import MagicMock
+    from fastapi.testclient import TestClient
+
+    from api.app import create_app
+    from api.dependencies import get_file_registry, get_session_store, get_worker_pool
+    from api.file_registry import FileRegistry
+    from api.session_store import SessionStore
+    from api.worker_pool import WorkerPoolManager
+    from core.pipeline import s09_export_3mf as s09
+
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(s09, "MODELS_DIR", str(models_dir))
+
+    store = SessionStore(ttl=1800)
+    registry = FileRegistry()
+    pool = MagicMock(spec=WorkerPoolManager)
+
+    async def _run_inprocess_timed(fn, *args, **kwargs):
+        return fn(*args, **kwargs), {}
+
+    pool.submit_timed.side_effect = _run_inprocess_timed
+
+    test_app = create_app()
+    test_app.dependency_overrides[get_session_store] = lambda: store
+    test_app.dependency_overrides[get_file_registry] = lambda: registry
+    test_app.dependency_overrides[get_worker_pool] = lambda: pool
+
+    client = TestClient(test_app, raise_server_exceptions=False)
+    try:
+        yield {
+            "client": client,
+            "store": store,
+            "registry": registry,
+            "pool": pool,
+            "tmp_path": tmp_path,
+        }
+    finally:
+        store.clear_all()
+        registry.clear_all()
+
+
+def test_generate_plate_route_exports_two_independent_objects_and_edits(
+    plate_route_harness,
+) -> None:
+    """POST /api/convert/generate-plate merges 2 distinct objects with exact world AABBs."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "plate_lut.npz")
+
+    sid1 = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="obj_rect",
+        size_px=(8, 4),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=40.0,
+    )
+    sid2 = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="obj_square",
+        size_px=(6, 6),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=30.0,
+    )
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "obj-1",
+                    "name": "Rect Object",
+                    "session_id": sid1,
+                    "x_mm": 60.0,
+                    "y_mm": 50.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(40.0),
+                },
+                {
+                    "object_id": "obj-2",
+                    "name": "Rotated Replaced Object",
+                    "session_id": sid2,
+                    "x_mm": 150.0,
+                    "y_mm": 110.0,
+                    "width_mm": 30.0,
+                    "height_mm": 30.0,
+                    "rotation_deg": 30.0,
+                    "params": _base_generate_params(
+                        30.0,
+                        replacement_regions=[
+                            {
+                                "quantized_hex": "#ff0000",
+                                "matched_hex": "#ff0000",
+                                "replacement_hex": "#0000ff",
+                            }
+                        ],
+                    ),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert payload["download_url"].startswith("/api/files/")
+
+    dl_response = client.get(payload["download_url"])
+    assert dl_response.status_code == 200
+    merged_path = tmp_path / "downloaded_plate.3mf"
+    merged_path.write_bytes(dl_response.content)
+
+    objects, items, aabbs = _extract_merged_plate_world_aabbs(merged_path)
+    assert len(objects) == 2
+    assert len(items) == 2
+    assert all("transform" in item.attrib for item in items)
+
+    (min1, max1), (min2, max2) = aabbs
+    np.testing.assert_allclose(min1, [40.0, 40.0, 0.0], rtol=0, atol=1e-4)
+    np.testing.assert_allclose(max1[:2], [80.0, 60.0], rtol=0, atol=1e-4)
+
+    half_rot = 15.0 * (np.cos(np.radians(30.0)) + np.sin(np.radians(30.0)))
+    np.testing.assert_allclose(min2, [150.0 - half_rot, 110.0 - half_rot, 0.0], rtol=0, atol=1e-4)
+    np.testing.assert_allclose(max2[:2], [150.0 + half_rot, 110.0 + half_rot], rtol=0, atol=1e-4)
+
+    # Confirm the two world-space XY boxes are strictly disjoint.
+    assert max1[0] < min2[0] and max1[1] < min2[1]
+
+    # Verify replacement_regions took effect on object 2 (Blue instead of Red).
+    obj2_id = items[1].attrib["objectid"]
+    with zipfile.ZipFile(merged_path) as package:
+        model_settings = package.read("Metadata/model_settings.config").decode("utf-8")
+        project_settings = json.loads(package.read("Metadata/project_settings.config"))
+    settings_root = ET.fromstring(model_settings)
+    obj2_extruders = {
+        int(meta.attrib["value"])
+        for meta in settings_root.findall(f"./object[@id='{obj2_id}']/part/metadata[@key='extruder']")
+    }
+    used_colors = {
+        project_settings["filament_colour"][extruder_id - 1].upper()
+        for extruder_id in obj2_extruders
+    }
+    assert "#0A2989" in used_colors
+    assert "#C12E1F" not in used_colors
+
+
+def test_generate_plate_route_forwards_explicit_plate_z_boundaries_um(
+    plate_route_harness,
+) -> None:
+    """Explicit plate_z_boundaries_um drives physical Z vertices and layer_config_ranges.xml."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "zplan_lut.npz")
+
+    sid1 = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="z_obj1",
+        size_px=(6, 4),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=30.0,
+    )
+    sid2 = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="z_obj2",
+        size_px=(4, 4),
+        color_rgb=(0, 0, 255),
+        lut_path=lut_path,
+        target_width_mm=20.0,
+    )
+
+    boundaries = [0, 80, 160, 360, 560, 760]
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "plate_z_boundaries_um": boundaries,
+            "objects": [
+                {
+                    "object_id": "z-1",
+                    "name": "Z Obj 1",
+                    "session_id": sid1,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 30.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(30.0),
+                },
+                {
+                    "object_id": "z-2",
+                    "name": "Z Obj 2",
+                    "session_id": sid2,
+                    "x_mm": 130.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    dl_response = client.get(response.json()["download_url"])
+    assert dl_response.status_code == 200
+    merged_path = tmp_path / "zplan_plate.3mf"
+    merged_path.write_bytes(dl_response.content)
+
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    with zipfile.ZipFile(merged_path) as package:
+        for name in ("3D/Objects/object_1.model", "3D/Objects/object_2.model"):
+            root = ET.fromstring(package.read(name))
+            z_values = sorted({round(float(v.attrib["z"]), 6) for v in root.findall(".//m:vertex", ns)})
+            assert z_values == [0.0, 0.16, 0.76]
+        ranges_root = ET.fromstring(package.read("Metadata/layer_config_ranges.xml"))
+        obj_nodes = ranges_root.findall("./object")
+        assert len(obj_nodes) == 2
+        for obj_node in obj_nodes:
+            ranges = sorted(
+                (
+                    float(item.attrib["min_z"]),
+                    float(item.attrib["max_z"]),
+                    float(item.find("./option[@opt_key='layer_height']").text),
+                )
+                for item in obj_node.findall("./range")
+                if item.find("./option[@opt_key='layer_height']") is not None
+            )
+            np.testing.assert_allclose(ranges, [(0.0, 0.16, 0.08), (0.16, 0.76, 0.20)], rtol=0, atol=1e-8)
+
+
+def test_generate_plate_route_rejects_mismatched_z_plan_and_backing_422(
+    plate_route_harness,
+) -> None:
+    """Conflicting per-object Z boundaries or backing modes return deterministic 422."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "mismatch_lut.npz")
+
+    sid1 = _seed_plate_object_session(
+        store, tmp_path, name="m1", size_px=(4, 4), color_rgb=(255, 0, 0), lut_path=lut_path, target_width_mm=20.0,
+    )
+    sid2 = _seed_plate_object_session(
+        store, tmp_path, name="m2", size_px=(4, 4), color_rgb=(0, 0, 255), lut_path=lut_path, target_width_mm=20.0,
+    )
+
+    def _post(plate_z, params1, params2):
+        return client.post(
+            "/api/convert/generate-plate",
+            json={
+                "plate_width_mm": 350.0,
+                "plate_depth_mm": 320.0,
+                "plate_z_boundaries_um": plate_z,
+                "objects": [
+                    {
+                        "object_id": "m-1",
+                        "name": "Obj 1",
+                        "session_id": sid1,
+                        "x_mm": 50.0,
+                        "y_mm": 50.0,
+                        "width_mm": 20.0,
+                        "height_mm": 20.0,
+                        "rotation_deg": 0.0,
+                        "params": params1,
+                    },
+                    {
+                        "object_id": "m-2",
+                        "name": "Obj 2",
+                        "session_id": sid2,
+                        "x_mm": 120.0,
+                        "y_mm": 50.0,
+                        "width_mm": 20.0,
+                        "height_mm": 20.0,
+                        "rotation_deg": 0.0,
+                        "params": params2,
+                    },
+                ],
+            },
+        )
+
+    res_z = _post(
+        [0, 80, 160, 360, 560, 760],
+        _base_generate_params(20.0),
+        _base_generate_params(20.0, plate_z_boundaries_um=[0, 80, 160, 380, 580, 780]),
+    )
+    assert res_z.status_code == 422
+    assert "plate_z_boundaries_um" in res_z.json()["detail"]
+
+    res_separate = _post(
+        None,
+        _base_generate_params(20.0, separate_backing=False),
+        _base_generate_params(20.0, separate_backing=True),
+    )
+    assert res_separate.status_code == 422
+    assert "separate_backing" in res_separate.json()["detail"]
+
+    res_backing_out = _post(
+        None,
+        _base_generate_params(20.0, separate_backing=True, backing_output="same_project"),
+        _base_generate_params(20.0, separate_backing=True, backing_output="separate_project"),
+    )
+    assert res_backing_out.status_code == 422
+    assert "separate_project" in res_backing_out.json()["detail"]
+
+
+def test_generate_plate_route_rejects_mismatched_material_source_422(
+    plate_route_harness, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mixing 'lut' and 'material_archive' sessions on the same plate returns 422."""
+    from api.routers.converter import generate as generate_router
+
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    pool = plate_route_harness["pool"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "source_conflict.npz")
+
+    sid_lut = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="lut_obj",
+        size_px=(4, 4),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=20.0,
+        material_source="lut",
+    )
+    sid_archive = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="archive_obj",
+        size_px=(4, 4),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=20.0,
+        material_source="material_archive",
+        selected_materials=["White", "Red"],
+    )
+    # Material-archive sessions require cached matched_rgb/mask_solid/material_matrix.
+    archive_cache = store.get(sid_archive)["preview_cache"]
+    archive_cache["matched_rgb"] = np.full((4, 4, 3), 255, dtype=np.uint8)
+    archive_cache["mask_solid"] = np.ones((4, 4), dtype=bool)
+    archive_cache["material_matrix"] = np.zeros((4, 4, 2), dtype=np.int16)
+
+    monkeypatch.setattr(generate_router, "require_material_selection", lambda *_a, **_kw: {"ready": True})
+
+    async def _stub_submit(fn, *args, **kwargs):
+        stub_3mf = tmp_path / "stub_source.3mf"
+        stub_3mf.write_bytes(b"stub-3mf")
+        return {"threemf_path": str(stub_3mf), "glb_path": None, "status_msg": "ok"}, {}
+
+    pool.submit_timed.side_effect = _stub_submit
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "src-1",
+                    "name": "LUT Object",
+                    "session_id": sid_lut,
+                    "x_mm": 50.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+                {
+                    "object_id": "src-2",
+                    "name": "Archive Object",
+                    "session_id": sid_archive,
+                    "x_mm": 120.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 422
+    assert "material_source" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("size_px", "width_mm", "height_mm", "x_mm", "y_mm", "rotation_deg"),
+    [
+        ((16, 4), 40.0, 10.0, 15.0, 50.0, 0.0),    # min_x = -5 < 0
+        ((16, 4), 40.0, 10.0, 50.0, 92.0, 90.0),   # rotated 90deg -> y in [72, 112] > bed_d
+        ((4, 16), 10.0, 40.0, 92.0, 50.0, 90.0),   # rotated 90deg -> x in [72, 112] > bed_w
+    ],
+)
+def test_generate_plate_route_rejects_out_of_bounds_object_422(
+    plate_route_harness,
+    size_px: tuple[int, int],
+    width_mm: float,
+    height_mm: float,
+    x_mm: float,
+    y_mm: float,
+    rotation_deg: float,
+) -> None:
+    """Objects extending past bed bounds (< 0 or > bed_w/bed_d after rotation) return 422."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "oob_lut.npz")
+
+    sid = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="oob",
+        size_px=size_px,
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=width_mm,
+    )
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 100.0,
+            "plate_depth_mm": 100.0,
+            "objects": [
+                {
+                    "object_id": "oob-1",
+                    "name": "OOB Object",
+                    "session_id": sid,
+                    "x_mm": x_mm,
+                    "y_mm": y_mm,
+                    "width_mm": width_mm,
+                    "height_mm": height_mm,
+                    "rotation_deg": rotation_deg,
+                    "params": _base_generate_params(width_mm),
+                }
+            ],
+        },
+    )
+    assert response.status_code == 422
+    assert "outside the build plate" in response.json()["detail"]
+
+
+def test_generate_plate_route_download_survives_closing_source_sessions(
+    plate_route_harness,
+) -> None:
+    """Merged plate.3mf owns an independent TTL entry and survives closing all source sessions."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    registry = plate_route_harness["registry"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "ttl_lut.npz")
+
+    sid1 = _seed_plate_object_session(
+        store, tmp_path, name="ttl1", size_px=(4, 4), color_rgb=(255, 0, 0), lut_path=lut_path, target_width_mm=20.0,
+    )
+    sid2 = _seed_plate_object_session(
+        store, tmp_path, name="ttl2", size_px=(4, 4), color_rgb=(0, 0, 255), lut_path=lut_path, target_width_mm=20.0,
+    )
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "ttl-1",
+                    "name": "TTL 1",
+                    "session_id": sid1,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+                {
+                    "object_id": "ttl-2",
+                    "name": "TTL 2",
+                    "session_id": sid2,
+                    "x_mm": 120.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    download_url = response.json()["download_url"]
+    file_id = download_url.rsplit("/", 1)[-1]
+
+    entry = registry.get_entry(file_id)
+    assert entry is not None
+    assert entry["lifecycle"] == "ephemeral"
+    assert entry["session_id"] not in {sid1, sid2}
+
+    for sid in (sid1, sid2):
+        close_resp = client.post("/api/session/close", json={"session_id": sid})
+        assert close_resp.status_code == 200
+        assert store.get(sid) is None
+
+    resolved = registry.resolve(file_id)
+    assert resolved is not None
+    disk_path, filename = resolved
+    assert filename == "plate.3mf"
+    assert Path(disk_path).exists()
+
+    dl_resp = client.get(download_url)
+    assert dl_resp.status_code == 200
+    assert zipfile.is_zipfile(Path(disk_path))
+    with zipfile.ZipFile(disk_path) as package:
+        root = ET.fromstring(package.read("3D/3dmodel.model"))
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    assert len(root.findall("./m:build/m:item", ns)) == 2

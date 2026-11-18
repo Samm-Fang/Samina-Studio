@@ -15,6 +15,7 @@ import { importProjectFiles, ProjectAssets } from "./importFiles";
 import { joinConverterSettings, splitConverterSettings } from "./converterSettings";
 import { applyConverterDevice, createConverterEditorPort, prepareConverterDevice } from "./converterPort";
 import { ProjectEditorBridge, type PlateEditorSnapshot } from "./editorBridge";
+import { executePlateExport, isPlateExportArtifactCurrent, type PlateExportArtifact } from "./plateExport";
 import { decodeProjectArchive, encodeProjectArchive } from "./archive";
 import { createRecoveryStorage } from "./recovery";
 import type { RecoveryCheckpoint } from "./recovery";
@@ -33,10 +34,37 @@ export function createProjectWorkspace() {
   const modelTexture = createModelTextureWorkspace(project, assets);
   const port = createConverterEditorPort();
   const bridge = new ProjectEditorBridge(project, assets, port);
-  const ui = createStore<{ busy: boolean; error: string | null; saved: boolean; recovery: RecoveryCheckpoint | null }>(() => ({ busy: false, error: null, saved: false, recovery: null }));
+  const ui = createStore<{
+    busy: boolean;
+    error: string | null;
+    saved: boolean;
+    recovery: RecoveryCheckpoint | null;
+    plateExport: PlateExportArtifact | null;
+    plateExportStale: boolean;
+  }>(() => ({
+    busy: false,
+    error: null,
+    saved: false,
+    recovery: null,
+    plateExport: null,
+    plateExportStale: false,
+  }));
   const recoveryStorage = createRecoveryStorage();
   let recoveryEnabled = false;
   let recoveryReady = false;
+
+  project.subscribe(() => {
+    const currentExport = ui.getState().plateExport;
+    if (!currentExport) return;
+    const isCurrent = isPlateExportArtifactCurrent(currentExport, project);
+    const nextStale = !isCurrent;
+    if (ui.getState().plateExportStale !== nextStale) {
+      ui.setState({ plateExportStale: nextStale });
+      if (nextStale && useConverterStore.getState().downloadUrl === currentExport.downloadUrl) {
+        useConverterStore.setState({ downloadUrl: null, threemfDiskPath: null });
+      }
+    }
+  });
 
   async function persistRecovery() {
     if (!recoveryEnabled || !recoveryReady || ui.getState().recovery) return;
@@ -287,6 +315,22 @@ export function createProjectWorkspace() {
         snapshot = await bridge.capturePlate();
       });
       return success ? snapshot : null;
+    },
+    async exportPlate(): Promise<PlateExportArtifact | null> {
+      let result: PlateExportArtifact | null = null;
+      const success = await perform(async () => {
+        await adoptCurrentEditor();
+        const snapshot = await bridge.capturePlate();
+        const { artifact } = await executePlateExport(snapshot, project);
+        result = artifact;
+        ui.setState({ plateExport: artifact, plateExportStale: false });
+        useConverterStore.setState({
+          downloadUrl: artifact.downloadUrl,
+          threemfDiskPath: artifact.threemfDiskPath,
+          generateWarnings: artifact.warnings,
+        });
+      });
+      return success ? result : null;
     },
     save() {
       return perform(async () => {

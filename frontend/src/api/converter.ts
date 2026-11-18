@@ -2,6 +2,7 @@ import apiClient, { type ApiRequestOptions } from "./client";
 import type {
   ConvertPreviewRequest,
   ConvertGenerateRequest,
+  PlateGenerateRequest,
   ExportMaterialSelection,
   PreviewResponse,
   GenerateResponse,
@@ -88,6 +89,18 @@ export async function convertGenerate(
       preserve_upload_filename_for_3mf: preserveUploadFilenameFor3mf,
       params,
     },
+    { timeout: 0 },
+  );
+  return response.data;
+}
+
+/** Generate one merged whole-plate 3MF from confirmed object sessions and layout transforms. */
+export async function convertGeneratePlate(
+  body: PlateGenerateRequest,
+): Promise<GenerateResponse> {
+  const response = await apiClient.post<GenerateResponse>(
+    "/convert/generate-plate",
+    body,
     { timeout: 0 },
   );
   return response.data;

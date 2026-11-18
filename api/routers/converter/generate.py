@@ -46,6 +46,7 @@ from api.schemas.converter import (
     LargeFormatConvertGenerateRequest,
     LargeFormatGenerateRequest,
     ModelingMode,
+    PlateGenerateRequest,
     StructureMode,
 )
 from api.schemas.lut import LutSourceSelection
@@ -82,7 +83,10 @@ from core.wipe_tower_placement import WIPE_TOWER_MANUAL_WARNING_CODE
 from utils.merged_bambu_3mf_writer import (
     MergedBambu3MFWriter,
     MergedItem,
+    MergedWriteError,
     MaterialSlot as WriterMaterialSlot,
+    build_centered_layout_transform,
+    read_layout_source_bounds_and_slots,
 )
 from utils.fatcat_metadata import MetadataTarget, select_metadata_target
 from config import (
@@ -1981,32 +1985,23 @@ def _validate_native_vector_relief_compatibility(
         )
 
 
-@router.post("/generate")
-async def convert_generate(
-    body: _GenerateBody,
-    store: SessionStore = Depends(get_session_store),
-    registry: FileRegistry = Depends(get_file_registry),
-    pool: WorkerPoolManager = Depends(get_worker_pool),
-) -> GenerateResponse:
-    """Generate a printable 3MF model via process pool.
-    通过进程池生成可打印的 3MF 模型。
-
-    Session and FileRegistry operations run on the main thread.
-    CPU-intensive model generation is offloaded to the worker pool.
-    Session 和 FileRegistry 操作在主线程完成。
-    CPU 密集型模型生成卸载到工作进程池。
-    """
-    api_t0 = time.perf_counter()
-
-    # 1. Session validation and immutable input snapshot (main thread).
-    request = body.params
+async def _generate_validated_session_model(
+    *,
+    session_id: str,
+    request: ConvertGenerateRequest,
+    store: SessionStore,
+    registry: FileRegistry,
+    pool: WorkerPoolManager,
+    allow_surface_overlay: bool = True,
+) -> dict[str, object]:
+    """Validate one session snapshot and run its 3MF worker."""
     (
         session_data,
         committed_content_revision,
         committed_selection_revision,
     ) = _capture_generation_snapshot(
         store,
-        body.session_id,
+        session_id,
         requested_revision=request.editor_content_revision,
         requested_selection_revision=request.selection_revision,
         revision_mismatch_detail=(
@@ -2015,6 +2010,11 @@ async def convert_generate(
             "refresh the editor state and try again."
         ),
     )
+    if not allow_surface_overlay and _should_use_model_surface_overlay(session_data):
+        raise HTTPException(
+            status_code=422,
+            detail="Whole-plate layout export does not support model-surface overlay sessions.",
+        )
     cache, cache_ref = _require_preview_cache_for_generate(session_data)
     validate_export_device_selection(
         printer_id=request.printer_id,
@@ -2131,7 +2131,7 @@ async def convert_generate(
             raise HTTPException(status_code=409, detail="color_palette has no hex entries.")
         from core.color_card import generate_color_card_svg
         svg_path = generate_color_card_svg(hex_colors, show_labels=True, output_dir=TEMP_DIR)
-        store.register_temp_file(body.session_id, svg_path)
+        store.register_temp_file(session_id, svg_path)
         image_path = svg_path
         core_modeling_mode = CoreModelingMode.VECTOR
         generated_color_card_svg = True
@@ -2172,7 +2172,7 @@ async def convert_generate(
             os.close(fd)
             Image.fromarray(heightmap_grayscale).save(hm_temp_path)
             heightmap_path = hm_temp_path
-            store.register_temp_file(body.session_id, hm_temp_path)
+            store.register_temp_file(session_id, hm_temp_path)
 
     # 2a. Serialize cached matched_rgb to temp file if requested
     # 当存在区域替换时，将缓存的 matched_rgb 序列化为临时文件供 Worker 使用
@@ -2269,7 +2269,7 @@ async def convert_generate(
         ) = _resolve_validated_large_format_cached_analysis_paths(
             cache=cache,
             cache_ref=cache_ref,
-            sid=body.session_id,
+            sid=session_id,
             store=store,
             require_quantized_image=requires_dynamic_quantized_analysis,
             dynamic_max_layer_count=(
@@ -2299,7 +2299,7 @@ async def convert_generate(
             ) = _resolve_validated_edit_projection_paths(
                 cache=cache,
                 cache_ref=cache_ref,
-                sid=body.session_id,
+                sid=session_id,
                 store=store,
                 matched_rgb_path=matched_rgb_path,
                 material_matrix_path=material_matrix_path,
@@ -2353,7 +2353,7 @@ async def convert_generate(
         ) = _resolve_validated_large_format_cached_analysis_paths(
             cache=cache,
             cache_ref=cache_ref,
-            sid=body.session_id,
+            sid=session_id,
             store=store,
             require_quantized_image=True,
             dynamic_max_layer_count=dynamic_material_settings[2],
@@ -2404,7 +2404,7 @@ async def convert_generate(
                 cache=cache,
                 cache_ref=cache_ref,
                 field_name="matched_rgb",
-                sid=body.session_id,
+                sid=session_id,
                 store=store,
             )
         if require_cached_material_analysis:
@@ -2416,7 +2416,7 @@ async def convert_generate(
             cache=cache,
             cache_ref=cache_ref,
             field_name="height_identity_rgb",
-            sid=body.session_id,
+            sid=session_id,
             store=store,
         )
         if height_identity_rgb_path is None:
@@ -2424,7 +2424,7 @@ async def convert_generate(
                 cache=cache,
                 cache_ref=cache_ref,
                 field_name="original_matched_rgb",
-                sid=body.session_id,
+                sid=session_id,
                 store=store,
             )
         if height_identity_rgb_path is None:
@@ -2466,7 +2466,7 @@ async def convert_generate(
                     cache=cache,
                     cache_ref=cache_ref,
                     field_name="mask_solid",
-                    sid=body.session_id,
+                    sid=session_id,
                     store=store,
                 )
             if require_cached_material_analysis:
@@ -2480,7 +2480,7 @@ async def convert_generate(
                     cache=cache,
                     cache_ref=cache_ref,
                     field_name="material_matrix",
-                    sid=body.session_id,
+                    sid=session_id,
                     store=store,
                 )
             if require_cached_material_analysis:
@@ -2501,7 +2501,7 @@ async def convert_generate(
     preview_glb_path = _resolve_reusable_preview_glb_path(
         cache=cache,
         request=request,
-        sid=body.session_id,
+        sid=session_id,
         registry=registry,
         reuse_preview_glb=reuse_preview_glb,
     )
@@ -2512,7 +2512,7 @@ async def convert_generate(
         session_data=session_data,
         recipe_overrides=recipe_overrides,
         request=request,
-        sid=body.session_id,
+        sid=session_id,
         store=store,
     )
     if override_material_matrix_path is not None:
@@ -2614,7 +2614,7 @@ async def convert_generate(
     # assembly, reject the mixed snapshot before enqueueing the worker.
     _assert_editor_snapshot_current(
         store,
-        body.session_id,
+        session_id,
         committed_content_revision,
         expected_selection_revision=committed_selection_revision,
     )
@@ -2684,7 +2684,7 @@ async def convert_generate(
     try:
         _assert_editor_snapshot_current(
             store,
-            body.session_id,
+            session_id,
             committed_content_revision,
             expected_selection_revision=committed_selection_revision,
             allow_missing_session=True,
@@ -2694,6 +2694,63 @@ async def convert_generate(
         if glb_path and not glb_reuses_preview_path:
             _remove_temp_path(glb_path)
         raise
+
+    return {
+        "session_id": session_id,
+        "session_data": session_data,
+        "request": request,
+        "threemf_path": threemf_path,
+        "glb_path": glb_path,
+        "glb_reuses_preview_path": glb_reuses_preview_path,
+        "status_msg": status_msg,
+        "generated_color_card_svg": generated_color_card_svg,
+        "session_material_source": session_material_source,
+        "committed_content_revision": committed_content_revision,
+        "committed_selection_revision": committed_selection_revision,
+        "worker_t0": worker_t0,
+        "worker_elapsed": worker_elapsed,
+        "worker_pool_timing": worker_pool_timing,
+    }
+
+
+@router.post("/generate")
+async def convert_generate(
+    body: _GenerateBody,
+    store: SessionStore = Depends(get_session_store),
+    registry: FileRegistry = Depends(get_file_registry),
+    pool: WorkerPoolManager = Depends(get_worker_pool),
+) -> GenerateResponse:
+    """Generate a printable 3MF model via process pool.
+    通过进程池生成可打印的 3MF 模型。
+
+    Session and FileRegistry operations run on the main thread.
+    CPU-intensive model generation is offloaded to the worker pool.
+    Session 和 FileRegistry 操作在主线程完成。
+    CPU 密集型模型生成卸载到工作进程池。
+    """
+    api_t0 = time.perf_counter()
+
+    generated = await _generate_validated_session_model(
+        session_id=body.session_id,
+        request=body.params,
+        store=store,
+        registry=registry,
+        pool=pool,
+        allow_surface_overlay=True,
+    )
+    request = generated["request"]  # type: ignore[assignment]
+    session_data = generated["session_data"]  # type: ignore[assignment]
+    threemf_path = str(generated["threemf_path"])
+    glb_path = generated["glb_path"]  # type: ignore[assignment]
+    glb_reuses_preview_path = bool(generated["glb_reuses_preview_path"])
+    status_msg = str(generated["status_msg"] or "")
+    generated_color_card_svg = bool(generated["generated_color_card_svg"])
+    session_material_source = generated["session_material_source"]
+    committed_content_revision = int(generated["committed_content_revision"])  # type: ignore[arg-type]
+    committed_selection_revision = int(generated["committed_selection_revision"])  # type: ignore[arg-type]
+    worker_t0 = float(generated["worker_t0"])  # type: ignore[arg-type]
+    worker_elapsed = float(generated["worker_elapsed"])  # type: ignore[arg-type]
+    worker_pool_timing = generated["worker_pool_timing"]  # type: ignore[assignment]
 
     placement_warnings = read_wipe_tower_placement_warnings(threemf_path)
 
@@ -2842,6 +2899,343 @@ async def convert_generate(
         performance_timing=performance_timing,
         editor_content_revision=committed_content_revision,
         selection_revision=committed_selection_revision,
+    )
+
+
+def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple[int, ...] | None:
+    """Ensure every object on the plate shares device, backing, and Z-plan settings."""
+    first = body.objects[0].params
+    effective_z = (
+        body.plate_z_boundaries_um
+        if body.plate_z_boundaries_um is not None
+        else first.plate_z_boundaries_um
+    )
+    if first.backing_output != "same_project":
+        raise HTTPException(
+            status_code=422,
+            detail="Whole-plate layout export does not support separate_project backing output.",
+        )
+    shared_keys = (
+        "printer_id",
+        "slicer",
+        "nozzle_size",
+        "device_profile_id",
+        "build_plate_id",
+        "custom_3mf_template_id",
+        "spacer_thick",
+        "structure_mode",
+        "separate_backing",
+        "backing_output",
+        "enable_base_layer_height_modifier",
+        "enable_wipe_tower_auto_placement",
+    )
+    for item in body.objects:
+        params = item.params
+        if params.backing_output != "same_project":
+            raise HTTPException(
+                status_code=422,
+                detail="Whole-plate layout export does not support separate_project backing output.",
+            )
+        if not math.isclose(float(item.width_mm), float(params.target_width_mm), rel_tol=0.0, abs_tol=1e-6):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Object '{item.name}' transform width_mm does not match target_width_mm.",
+            )
+        item_z = (
+            params.plate_z_boundaries_um
+            if params.plate_z_boundaries_um is not None
+            else effective_z
+        )
+        if item_z != effective_z:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Object '{item.name}' plate_z_boundaries_um conflicts with the plate Z plan.",
+            )
+        for key in shared_keys:
+            if getattr(params, key) != getattr(first, key):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Object '{item.name}' setting '{key}' conflicts with the shared plate configuration.",
+                )
+    return effective_z
+
+
+def _validate_plate_shared_session_source(
+    sessions: list[tuple[str, dict[str, object], ConvertGenerateRequest]],
+) -> None:
+    """Require all plate objects to use the same shared material pool and layer schedule."""
+    if not sessions:
+        return
+    first_name, first_session, first_req = sessions[0]
+    first_source = str(first_session.get("material_source") or "lut")
+    first_materials = list(first_session.get("selected_materials") or [])  # type: ignore[arg-type]
+    first_lut_path = str(first_session.get("lut_path") or "")
+    first_color_mode = str(first_req.color_mode.value)
+    first_layer_h = first_req.layer_height_mm
+    first_layers = first_req.color_layers
+
+    for obj_name, session_data, req in sessions[1:]:
+        source = str(session_data.get("material_source") or "lut")
+        if source != first_source:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Object '{obj_name}' material_source conflicts with '{first_name}'.",
+            )
+        if source == "material_archive":
+            materials = list(session_data.get("selected_materials") or [])  # type: ignore[arg-type]
+            if materials != first_materials:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Object '{obj_name}' selected_materials conflicts with the shared plate palette.",
+                )
+        else:
+            lut_path = str(session_data.get("lut_path") or "")
+            if lut_path != first_lut_path or str(req.color_mode.value) != first_color_mode:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Object '{obj_name}' LUT or color_mode conflicts with the shared plate palette.",
+                )
+        if not _nullable_float_equal(req.layer_height_mm, first_layer_h) or req.color_layers != first_layers:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Object '{obj_name}' layer schedule conflicts with the shared plate Z plan.",
+            )
+
+
+def _align_plate_material_slots(
+    raw_slots_per_object: list[list[dict[str, object]]],
+) -> list[tuple[WriterMaterialSlot, ...]]:
+    """Assign consistent global slot IDs across plate objects while keeping source_slot_index."""
+    global_slots_by_key: dict[tuple[str, str, str], int] = {}
+    aligned: list[tuple[WriterMaterialSlot, ...]] = []
+    for raw_slots in raw_slots_per_object:
+        item_slots: list[WriterMaterialSlot] = []
+        seen_ids: set[int] = set()
+        for s in raw_slots:
+            source_idx = int(s["slot_id"])  # type: ignore[arg-type]
+            slot_name = str(s["slot_name"])
+            preview_color = str(s["preview_color"])
+            material_id = str(s["material_id"])
+            key = (slot_name, material_id, preview_color.upper())
+            global_id = global_slots_by_key.get(key)
+            if global_id is None:
+                global_id = len(global_slots_by_key)
+                global_slots_by_key[key] = global_id
+            if global_id in seen_ids:
+                continue
+            seen_ids.add(global_id)
+            item_slots.append(
+                WriterMaterialSlot(
+                    slot_id=global_id,
+                    slot_name=slot_name,
+                    preview_color=preview_color,
+                    material_id=material_id,
+                    source_slot_index=source_idx,
+                )
+            )
+        aligned.append(tuple(item_slots))
+    return aligned
+
+
+@router.post("/generate-plate")
+async def convert_generate_plate(
+    body: PlateGenerateRequest,
+    store: SessionStore = Depends(get_session_store),
+    registry: FileRegistry = Depends(get_file_registry),
+    pool: WorkerPoolManager = Depends(get_worker_pool),
+) -> GenerateResponse:
+    """Generate and merge all confirmed plate objects into one layout-locked 3MF."""
+    api_t0 = time.perf_counter()
+    effective_z = _validate_plate_shared_request_contract(body)
+    first_params = body.objects[0].params
+    if effective_z is not None:
+        first_params = first_params.model_copy(update={"plate_z_boundaries_um": effective_z})
+
+    metadata_target = select_metadata_target(
+        slicer=first_params.slicer,
+        printer_id=first_params.printer_id,
+        nozzle_size=first_params.nozzle_size,
+        device_profile_id=first_params.device_profile_id,
+        build_plate_id=first_params.build_plate_id,
+    )
+
+    generated_items: list[dict[str, object]] = []
+    temp_3mf_paths: list[str] = []
+    temp_glb_paths: list[str] = []
+    merged_3mf_path: Path | None = None
+    download_id: str | None = None
+    registration_complete = False
+
+    try:
+        for item in body.objects:
+            item_request = (
+                item.params.model_copy(update={"plate_z_boundaries_um": effective_z})
+                if effective_z is not None
+                else item.params
+            )
+            generated = await _generate_validated_session_model(
+                session_id=item.session_id,
+                request=item_request,
+                store=store,
+                registry=registry,
+                pool=pool,
+                allow_surface_overlay=False,
+            )
+            threemf_path = str(generated["threemf_path"])
+            temp_3mf_paths.append(threemf_path)
+            glb_path = generated.get("glb_path")
+            if isinstance(glb_path, str) and not bool(generated.get("glb_reuses_preview_path")):
+                temp_glb_paths.append(glb_path)
+            generated_items.append(
+                {
+                    "placement": item,
+                    "generated": generated,
+                    "threemf_path": threemf_path,
+                }
+            )
+
+        _validate_plate_shared_session_source(
+            [
+                (
+                    entry["placement"].name,  # type: ignore[union-attr]
+                    entry["generated"]["session_data"],  # type: ignore[index]
+                    entry["generated"]["request"],  # type: ignore[index]
+                )
+                for entry in generated_items
+            ]
+        )
+
+        raw_slots_per_object: list[list[dict[str, object]]] = []
+        build_transforms: list[tuple[float, ...]] = []
+        bounds_per_object: list[tuple[float, float, float, float, float, float]] = []
+        tolerance_mm = 1e-4
+
+        for entry in generated_items:
+            placement = entry["placement"]  # type: ignore[assignment]
+            threemf_path = str(entry["threemf_path"])
+            try:
+                bounds_xyz, raw_slots = read_layout_source_bounds_and_slots(
+                    threemf_path, metadata_target=metadata_target
+                )
+                min_x, max_x, min_y, max_y, min_z, max_z = bounds_xyz
+                transform_12 = build_centered_layout_transform(
+                    min_x=min_x,
+                    max_x=max_x,
+                    min_y=min_y,
+                    max_y=max_y,
+                    min_z=min_z,
+                    x_mm=placement.x_mm,
+                    y_mm=placement.y_mm,
+                    rotation_deg=placement.rotation_deg,
+                )
+            except MergedWriteError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            corners = np.asarray(
+                [
+                    (x, y, z)
+                    for x in (min_x, max_x)
+                    for y in (min_y, max_y)
+                    for z in (min_z, max_z)
+                ],
+                dtype=np.float64,
+            )
+            matrix = np.asarray(transform_12, dtype=np.float64)
+            world_corners = corners @ matrix[:9].reshape(3, 3) + matrix[9:12]
+            w_min_x = float(world_corners[:, 0].min())
+            w_max_x = float(world_corners[:, 0].max())
+            w_min_y = float(world_corners[:, 1].min())
+            w_max_y = float(world_corners[:, 1].max())
+            if (
+                w_min_x < -tolerance_mm
+                or w_min_y < -tolerance_mm
+                or w_max_x > float(body.plate_width_mm) + tolerance_mm
+                or w_max_y > float(body.plate_depth_mm) + tolerance_mm
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Object '{placement.name}' extends outside the build plate "
+                        f"({body.plate_width_mm:g} × {body.plate_depth_mm:g} mm)."
+                    ),
+                )
+
+            raw_slots_per_object.append(raw_slots)
+            build_transforms.append(transform_12)
+            bounds_per_object.append(bounds_xyz)
+
+        aligned_slots = _align_plate_material_slots(raw_slots_per_object)
+        merged_items = [
+            MergedItem(
+                source_filename=entry["placement"].name,  # type: ignore[union-attr]
+                source_3mf_path=Path(str(entry["threemf_path"])),
+                slots=slots,
+                tx_mm=0.0,
+                ty_mm=0.0,
+            )
+            for entry, slots in zip(generated_items, aligned_slots)
+        ]
+
+        fd, merged_path_str = tempfile.mkstemp(
+            suffix=".3mf", dir=TEMP_DIR, prefix="plate-layout-"
+        )
+        os.close(fd)
+        merged_3mf_path = Path(merged_path_str)
+
+        try:
+            MergedBambu3MFWriter().write_layout(
+                merged_items,
+                merged_3mf_path,
+                build_transforms=build_transforms,
+                overview_png_bytes=None,
+                metadata_target=metadata_target,
+                printer_id=first_params.printer_id,
+                nozzle_size=first_params.nozzle_size,
+                device_profile_id=first_params.device_profile_id,
+                build_plate_id=first_params.build_plate_id,
+                enable_wipe_tower_auto_placement=first_params.enable_wipe_tower_auto_placement,
+            )
+        except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
+            raise to_http_exception(exc, "plate 3MF layout") from exc
+        except MergedWriteError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        placement_warnings = read_wipe_tower_placement_warnings(str(merged_3mf_path))
+        download_id = registry.register_path(
+            str(uuid.uuid4()),
+            str(merged_3mf_path),
+            filename="plate.3mf",
+            ttl_seconds=BATCH_DOWNLOAD_TTL_SECONDS,
+        )
+        registration_complete = True
+    finally:
+        for path in temp_3mf_paths:
+            _remove_temp_path(path)
+        for path in temp_glb_paths:
+            _remove_temp_path(path)
+        if merged_3mf_path is not None and not registration_complete:
+            if download_id is not None:
+                with suppress(Exception):
+                    registry.cleanup_file(download_id)
+            else:
+                _remove_temp_path(str(merged_3mf_path))
+
+    first_session_data = generated_items[0]["generated"]["session_data"]  # type: ignore[index]
+    if str(first_session_data.get("material_source") or "lut") == "material_archive":  # type: ignore[union-attr]
+        _record_material_archive_usage_safe(
+            selected_materials=first_session_data.get("selected_materials"),  # type: ignore[union-attr]
+            color_mode=first_params.color_mode,
+        )
+
+    total_ms = round((time.perf_counter() - api_t0) * 1000, 3)
+    return GenerateResponse(
+        status="ok",
+        message=f"Plate layout generated ({len(generated_items)} object(s))",
+        download_url=f"/api/files/{download_id}",
+        preview_3d_url=None,
+        threemf_disk_path=None,
+        warnings=placement_warnings,
+        performance_timing={"total_ms": total_ms},
     )
 
 
