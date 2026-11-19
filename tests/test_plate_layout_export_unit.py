@@ -363,6 +363,55 @@ def _base_generate_params(target_width_mm: float, **overrides) -> dict:
     return params
 
 
+def test_raster_and_native_svg_share_source_npy_material_slots(plate_route_harness) -> None:
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path = plate_route_harness["tmp_path"]
+    lut_path = Path(__file__).resolve().parents[1] / "lut-preset/bambulab/bambulab_pla_basic_rybw.npy"
+    sessions = [
+        _seed_plate_object_session(
+            store, tmp_path, name=name, size_px=(8, 4), color_rgb=(255, 0, 0),
+            lut_path=str(lut_path), target_width_mm=40.0,
+        )
+        for name in ("bitmap", "vector")
+    ]
+    svg_path = tmp_path / "vector.svg"
+    svg_path.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40">'
+        '<path fill="#ff0000" d="M0 0H80V40H0Z"/></svg>',
+        encoding="utf-8",
+    )
+    store.put(sessions[1], "image_path", str(svg_path))
+    response = client.post("/api/convert/generate-plate", json={
+        "plate_width_mm": 350.0,
+        "plate_depth_mm": 320.0,
+        "objects": [
+            {
+                "object_id": mode, "name": mode, "session_id": session,
+                "x_mm": x, "y_mm": 55.0, "width_mm": 40.0, "height_mm": 20.0,
+                "params": _base_generate_params(40.0, modeling_mode=mode, color_layers=None),
+            }
+            for session, mode, x in zip(sessions, ("high-fidelity", "vector"), (80.0, 175.0))
+        ],
+    })
+    assert response.status_code == 200, response.text
+    download = client.get(response.json()["download_url"])
+    assert download.status_code == 200
+    package_path = tmp_path / "one-palette.3mf"
+    package_path.write_bytes(download.content)
+    with zipfile.ZipFile(package_path) as package:
+        settings = json.loads(package.read("Metadata/project_settings.config"))
+        model = ET.fromstring(package.read("Metadata/model_settings.config"))
+
+    assert settings["filament_colour"] == ["#FFFFFF", "#C12E1F", "#F4EE2A", "#0A2989"]
+    slot_maps = [
+        json.loads(obj.find('./metadata[@key="lumina_merged_slots_json"]').attrib["value"])
+        for obj in model.findall("./object")
+    ]
+    assert len(slot_maps) == 2
+    assert slot_maps[0] == slot_maps[1]
+
+
 def _extract_merged_plate_world_aabbs(
     threemf_path: Path,
 ) -> tuple[list[ET.Element], list[ET.Element], list[tuple[np.ndarray, np.ndarray]]]:

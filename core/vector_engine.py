@@ -4972,7 +4972,7 @@ class VectorProcessor:
         # ``build_palette_preview_colors`` 的规范颜色名兜底，保证 hex_color 缺省
         # 的 ColorDB 条目也能拿到正确 RGBA。
         lut_path = self.img_processor.lut_path
-        if lut_path.endswith((".json", ".msgpack", ".npz")):
+        if lut_path.endswith((".json", ".msgpack", ".npy", ".npz")):
             try:
                 from utils.lut_manager import LUTManager
                 from core.pipeline.preview_color_utils import build_palette_preview_colors
