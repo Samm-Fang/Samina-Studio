@@ -82,6 +82,10 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const workspace = useWorkspaceMode()
   const projectWorkspace = getProjectWorkspace()
   const projectObjects = useStore(projectWorkspace.project, (s) => s.document.objects)
+  const zBoundariesUm = useStore(projectWorkspace.project, (s) => s.document.plate.zBoundariesUm)
+  const plateExport = useStore(projectWorkspace.ui, (s) => s.plateExport)
+  const plateExportStale = useStore(projectWorkspace.ui, (s) => s.plateExportStale)
+  const projectBusy = useStore(projectWorkspace.ui, (s) => s.busy)
   const [zoomedLayerIdx, setZoomedLayerIdx] = useState<number | null>(null)
   const fetchedLayerSourceRef = useRef<string | null>(null)
 
@@ -172,6 +176,15 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportNotice, setExportNotice] = useState<string | null>(null)
 
+  const placedObjects = outputContainer
+    ? projectObjects.filter((object) => object.placement === "plate")
+    : []
+  const usesLockedZPlan = placedObjects.length > 0 && zBoundariesUm.length > 0
+  const usesPlateLayout = usesLockedZPlan ||
+    (placedObjects.length > 1 && !batchMode && !largeFormatEnabled && !modelSurfaceEnabled)
+  const reusablePlateOutput = !plateExportStale && plateExport && downloadUrl === plateExport.downloadUrl
+  const outputDownloadUrl = usesPlateLayout && !reusablePlateOutput ? null : downloadUrl
+  const outputDiskPath = usesPlateLayout && !reusablePlateOutput ? null : threemfDiskPath
   const canSubmit = !!imageFile && sourceSelection.isReady
   const largeFormatModelSurfaceConflict = largeFormatEnabled && modelSurfaceEnabled
   // Retained downloads remain available when the current modes cannot generate.
@@ -449,7 +462,7 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
         </div>
       )}
 
-      {downloadUrl &&
+      {outputDownloadUrl &&
         generateWarnings.includes("wipe_tower_manual_adjustment_required") && (
           <StatusBanner
             tone="warning"
@@ -460,47 +473,39 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
         )}
 
       {(() => {
-        const placedObjects = outputContainer
-          ? projectObjects.filter((item) => item.placement === "plate")
-          : []
-        const puzzleConflicts =
-          placedObjects.length > 1 && !largeFormatEnabled && !modelSurfaceEnabled
-            ? findPlatePuzzleConflictNames(placedObjects)
-            : []
+        const puzzleConflicts = usesPlateLayout ? findPlatePuzzleConflictNames(placedObjects) : []
         const output = <div data-tutorial="print-output" className="flex flex-col gap-2">
         {puzzleConflicts.length > 0 && (
           <StatusBanner tone="warning" data-testid="action-bar-plate-puzzle-warning">
-            {formatPlatePuzzleUnsupportedError(puzzleConflicts)}
+            {formatPlatePuzzleUnsupportedError(puzzleConflicts, usesLockedZPlan)}
           </StatusBanner>
         )}
         <SlicerSelector
-          threemfDiskPath={threemfDiskPath}
-          downloadUrl={downloadUrl}
-          canSubmit={!nativeMaterialSelectionLoading && (batchMode ? canBatchSubmit && !batchLoading : canSubmitSlicerOutput && !isLoading && !replacePreviewLoading && contentCommitStatus !== "unknown")}
-          largeFormat={batchMode ? false : largeFormatEnabled || (separatedBacking && backingOutput === "separate_project")}
+          threemfDiskPath={outputDiskPath}
+          downloadUrl={outputDownloadUrl}
+          canSubmit={!nativeMaterialSelectionLoading && (!outputContainer || !projectBusy) && (batchMode && !usesLockedZPlan ? canBatchSubmit && !batchLoading : canSubmitSlicerOutput && !isLoading && !replacePreviewLoading && contentCommitStatus !== "unknown")}
+          largeFormat={!usesPlateLayout && !batchMode && (largeFormatEnabled || (separatedBacking && backingOutput === "separate_project"))}
           onAutoGenerate={async () => {
+            if (usesPlateLayout) {
+              useConverterStore.setState({ error: null, downloadUrl: null, threemfDiskPath: null })
+              if (usesLockedZPlan && (batchMode || largeFormatEnabled || modelSurfaceEnabled)) {
+                useConverterStore.setState({ error: t("project_plate_z_output_unsupported") })
+                return null
+              }
+              const artifact = await projectWorkspace.exportPlate()
+              if (!artifact) {
+                const workspaceError = projectWorkspace.ui.getState().error
+                if (workspaceError) {
+                  useConverterStore.setState({ error: workspaceError })
+                }
+                return null
+              }
+              return artifact.downloadUrl ?? artifact.threemfDiskPath ?? null
+            }
             if (batchMode) {
               await submitBatch()
               const state = useConverterStore.getState()
               return state.downloadUrl ?? state.threemfDiskPath ?? null
-            }
-            if (outputContainer) {
-              const activeWorkspace = getProjectWorkspace()
-              const activePlaced = activeWorkspace.project
-                .getState()
-                .document.objects.filter((item) => item.placement === "plate")
-              if (activePlaced.length > 1 && !largeFormatEnabled && !modelSurfaceEnabled) {
-                useConverterStore.setState({ error: null })
-                const artifact = await activeWorkspace.exportPlate()
-                if (!artifact) {
-                  const workspaceError = activeWorkspace.ui.getState().error
-                  if (workspaceError) {
-                    useConverterStore.setState({ error: workspaceError })
-                  }
-                  return null
-                }
-                return artifact.downloadUrl ?? artifact.threemfDiskPath ?? null
-              }
             }
             await submitFullPipeline()
             const state = useConverterStore.getState()

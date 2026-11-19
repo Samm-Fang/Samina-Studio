@@ -345,4 +345,61 @@ describe("project whole-plate multi-object export", () => {
     expect(generatePlateSpy).not.toHaveBeenCalled();
     outputHost.remove();
   });
+
+  it("uses the locked Z plan for a single placed object even with a previous standalone download", async () => {
+    vi.spyOn(slicerApi, "detectSlicers").mockResolvedValue({ slicers: [] });
+    useSlicerStore.setState({ slicers: [], isDetecting: false, error: null });
+    const fetchDownload = vi.fn().mockResolvedValue(new Response());
+    vi.stubGlobal("fetch", fetchDownload);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "single-locked",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    const generate = vi.spyOn(converterApi, "convertGeneratePlate").mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      download_url: "/api/files/locked-plate.3mf",
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+
+    const workspace = getProjectWorkspace();
+    expect(await workspace.importFiles([createSvgFile("single.svg")])).toBe(true);
+    const plate = workspace.project.getState().document.plate;
+    const boundaries = [0, 80, 160, 360, 560, 760];
+    act(() => {
+      workspace.project.getState().execute({
+        type: "set-plate",
+        plate: { ...plate, zBoundariesUm: boundaries },
+      });
+      useConverterStore.setState({ downloadUrl: "/api/files/old-standalone.3mf" });
+    });
+
+    const outputHost = document.createElement("div");
+    document.body.appendChild(outputHost);
+    try {
+      render(createElement(I18nProvider, null, createElement(
+        ActionBar as ComponentType<{ outputContainer?: HTMLElement | null }>,
+        { outputContainer: outputHost },
+      )));
+      fireEvent.click(await screen.findByRole("button", { name: translations.slicer_generate_download.zh }));
+      await waitFor(() => expect(generate).toHaveBeenCalledWith(expect.objectContaining({
+        plate_z_boundaries_um: boundaries,
+        objects: [expect.objectContaining({
+          name: "single.svg",
+          params: expect.objectContaining({ plate_z_boundaries_um: boundaries }),
+        })],
+      })));
+      await waitFor(() => expect(workspace.ui.getState().busy).toBe(false));
+      expect(fetchDownload.mock.calls.some(([url]) => String(url).includes("old-standalone.3mf"))).toBe(false);
+    } finally {
+      outputHost.remove();
+    }
+  });
 });

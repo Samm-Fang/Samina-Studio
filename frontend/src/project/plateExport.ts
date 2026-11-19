@@ -338,9 +338,13 @@ export function findPlatePuzzleConflictNames(
     .map((object) => object.name);
 }
 
-export function formatPlatePuzzleUnsupportedError(names: readonly string[]): string {
+export function formatPlatePuzzleUnsupportedError(
+  names: readonly string[],
+  usesLockedZPlan = false,
+): string {
   const joined = names.join(", ");
-  return tRuntime("project_plate_puzzle_unsupported").replace("{names}", joined);
+  return tRuntime(usesLockedZPlan ? "project_plate_z_puzzle_unsupported" : "project_plate_puzzle_unsupported")
+    .replace("{names}", joined);
 }
 
 /**
@@ -380,7 +384,10 @@ export async function executePlateExport(
     resolvedObjects.map((entry) => entry.object),
   );
   if (puzzleConflictNames.length > 0) {
-    throw new Error(formatPlatePuzzleUnsupportedError(puzzleConflictNames));
+    throw new Error(formatPlatePuzzleUnsupportedError(
+      puzzleConflictNames,
+      snapshot.document.plate.zBoundariesUm.length > 0,
+    ));
   }
 
   const activeTasks: TaskIdentity[] = [];

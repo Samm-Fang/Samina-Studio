@@ -11117,6 +11117,14 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "对象「{names}」已启用拼图定制；当前整盘多对象合包导出暂不支持拼图分块。请先关闭拼图开关后再整盘导出，或移出其余对象后单独生成拼图 3MF。",
     en: "Puzzle mode is enabled on \"{names}\". Whole-plate multi-object export does not support Puzzle objects yet; disable Puzzle for whole-plate export or isolate this object to generate a standalone Puzzle 3MF.",
   },
+  project_plate_z_puzzle_unsupported: {
+    zh: "对象「{names}」已启用拼图定制。请关闭拼图以使用锁定的 Z 计划，或将该对象单独放在盘上并恢复自动分层后生成拼图。",
+    en: "Puzzle mode is enabled on \"{names}\". Turn off Puzzle to use the locked Z-plan, or isolate the Puzzle object and reset to automatic layers to export it.",
+  },
+  project_plate_z_output_unsupported: {
+    zh: "当前生成模式无法使用锁定的 Z 计划。请关闭当前特殊模式，或在「堆叠」中恢复自动分层。",
+    en: "This output mode cannot use the locked Z-plan. Turn off the special mode or reset to automatic layers in the Stack tab.",
+  },
   plate_z_plan_title: {
     zh: "共享整盘 Z 层计划",
     en: "Shared Plate Z-Layer Plan",
