@@ -184,6 +184,8 @@ export type ConvertGenerateRequest = ConvertPreviewRequest & {
   editor_content_revision?: number;
   /** Exact shared-selection revision captured for generation. */
   selection_revision?: number;
+  /** Puzzle mode flag (rejected on multi-object plate export). */
+  puzzle_enabled?: boolean;
   /** Explicit physical plate Z boundaries in integer micrometres. */
   plate_z_boundaries_um?: number[];
 };

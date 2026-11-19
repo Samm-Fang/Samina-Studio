@@ -1,5 +1,6 @@
 import { useMemo, useState, useRef, useEffect } from "react"
 import { createPortal } from "react-dom"
+import { useStore } from "zustand"
 import { buildLayerImagesSourceKey, CONVERTER_ERROR_KEYS, resolveConverterSourceSelection, useConverterStore } from "../../stores/converter"
 import Button from "../ui/Button"
 import Checkbox from "../ui/Checkbox"
@@ -19,6 +20,10 @@ import {
   MODEL_SURFACE_RECIPE_EXPORT_UNAVAILABLE_ERROR,
 } from "../../recipe/importFlow"
 import { getProjectWorkspace } from "../../project/workspace"
+import {
+  findPlatePuzzleConflictNames,
+  formatPlatePuzzleUnsupportedError,
+} from "../../project/plateExport"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 const EXPORT_NO_IMAGE_MESSAGE = "No image file loaded"
@@ -75,6 +80,8 @@ function resolveRecipeExportError(error: unknown, t: (key: string) => string): s
 export default function ActionBar({ outputContainer }: { outputContainer?: HTMLElement | null } = {}) {
   const { t } = useI18n()
   const workspace = useWorkspaceMode()
+  const projectWorkspace = getProjectWorkspace()
+  const projectObjects = useStore(projectWorkspace.project, (s) => s.document.objects)
   const [zoomedLayerIdx, setZoomedLayerIdx] = useState<number | null>(null)
   const fetchedLayerSourceRef = useRef<string | null>(null)
 
@@ -453,7 +460,19 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
         )}
 
       {(() => {
-        const output = <div data-tutorial="print-output">
+        const placedObjects = outputContainer
+          ? projectObjects.filter((item) => item.placement === "plate")
+          : []
+        const puzzleConflicts =
+          placedObjects.length > 1 && !largeFormatEnabled && !modelSurfaceEnabled
+            ? findPlatePuzzleConflictNames(placedObjects)
+            : []
+        const output = <div data-tutorial="print-output" className="flex flex-col gap-2">
+        {puzzleConflicts.length > 0 && (
+          <StatusBanner tone="warning" data-testid="action-bar-plate-puzzle-warning">
+            {formatPlatePuzzleUnsupportedError(puzzleConflicts)}
+          </StatusBanner>
+        )}
         <SlicerSelector
           threemfDiskPath={threemfDiskPath}
           downloadUrl={downloadUrl}
@@ -466,13 +485,21 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
               return state.downloadUrl ?? state.threemfDiskPath ?? null
             }
             if (outputContainer) {
-              const projectWorkspace = getProjectWorkspace()
-              const placedCount = projectWorkspace.project
+              const activeWorkspace = getProjectWorkspace()
+              const activePlaced = activeWorkspace.project
                 .getState()
-                .document.objects.filter((item) => item.placement === "plate").length
-              if (placedCount > 1 && !largeFormatEnabled && !modelSurfaceEnabled) {
-                const artifact = await projectWorkspace.exportPlate()
-                return artifact?.downloadUrl ?? artifact?.threemfDiskPath ?? null
+                .document.objects.filter((item) => item.placement === "plate")
+              if (activePlaced.length > 1 && !largeFormatEnabled && !modelSurfaceEnabled) {
+                useConverterStore.setState({ error: null })
+                const artifact = await activeWorkspace.exportPlate()
+                if (!artifact) {
+                  const workspaceError = activeWorkspace.ui.getState().error
+                  if (workspaceError) {
+                    useConverterStore.setState({ error: workspaceError })
+                  }
+                  return null
+                }
+                return artifact.downloadUrl ?? artifact.threemfDiskPath ?? null
               }
             }
             await submitFullPipeline()

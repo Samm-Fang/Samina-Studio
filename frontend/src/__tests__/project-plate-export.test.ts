@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, type ComponentType } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { webcrypto } from "node:crypto";
 import { IDBFactory } from "fake-indexeddb";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
 import * as converterApi from "../api/converter";
 import * as sessionApi from "../api/session";
+import * as slicerApi from "../api/slicer";
 import { ColorMode } from "../api/types";
-import { createProjectWorkspace } from "../project/workspace";
+import { useSlicerStore } from "../stores/slicerStore";
+import { createProjectWorkspace, getProjectWorkspace } from "../project/workspace";
+import { I18nProvider } from "../i18n/context";
+import ActionBar from "../components/sections/ActionBar";
+import { translations } from "../i18n/translations";
 
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
@@ -26,10 +33,16 @@ beforeEach(() => {
       },
     ],
   });
-  useSettingsStore.setState({ ...DEFAULT_SETTINGS });
+    useSettingsStore.setState({ ...DEFAULT_SETTINGS, language: "zh" });
 });
 
 afterEach(() => {
+  cleanup();
+  const singleton = getProjectWorkspace();
+  singleton.bridge.clearBinding();
+  for (const obj of [...singleton.project.getState().document.objects]) {
+    singleton.project.getState().execute({ type: "delete", objectId: obj.id });
+  }
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -260,5 +273,76 @@ describe("project whole-plate multi-object export", () => {
         layer_order: "Top2Bottom",
       },
     ]);
+  });
+
+  it("blocks whole-plate export before starting preview or generation when any placed object has confirmed puzzle enabled", async () => {
+    const previewSpy = vi.spyOn(converterApi, "convertPreview");
+    const generatePlateSpy = vi.spyOn(converterApi, "convertGeneratePlate");
+    const closeSessionSpy = vi.spyOn(sessionApi, "closeSession");
+    vi.spyOn(slicerApi, "detectSlicers").mockResolvedValue({ slicers: [] });
+    useSlicerStore.setState({ slicers: [], isDetecting: false, error: null });
+
+    const workspace = getProjectWorkspace();
+    expect(
+      await workspace.importFiles([
+        createSvgFile("puzzle-badge.svg"),
+        createSvgFile("plain-coaster.svg"),
+      ]),
+    ).toBe(true);
+    const [puzzleObj] = workspace.project.getState().document.objects;
+    expect(await workspace.activate(puzzleObj.id)).toBe(true);
+    act(() => {
+      useConverterStore.getState().setPuzzleEnabled(true);
+    });
+    await workspace.bridge.flush();
+    expect(
+      workspace.project
+        .getState()
+        .document.objects.find((o) => o.id === puzzleObj.id)
+        ?.converterSettings?.features.puzzle.puzzle_enabled,
+    ).toBe(true);
+
+    // Direct workspace.exportPlate rejects pre-generation without touching backend APIs.
+    const directResult = await workspace.exportPlate();
+    expect(directResult).toBeNull();
+    expect(workspace.ui.getState().error).toContain("puzzle-badge.svg");
+    expect(previewSpy).not.toHaveBeenCalled();
+    expect(generatePlateSpy).not.toHaveBeenCalled();
+    expect(closeSessionSpy).not.toHaveBeenCalled();
+
+    // Render workbench ActionBar footer output entry & click Generate button -> rejects pre-generation with actionable UI warning.
+    const outputHost = document.createElement("div");
+    document.body.appendChild(outputHost);
+    render(
+      createElement(
+        I18nProvider,
+        null,
+        createElement(
+          ActionBar as ComponentType<{ outputContainer?: HTMLElement | null }>,
+          { outputContainer: outputHost },
+        ),
+      ),
+    );
+
+    expect(screen.getByTestId("action-bar-plate-puzzle-warning")).toHaveTextContent(
+      "puzzle-badge.svg",
+    );
+
+    const generateButton = await screen.findByRole("button", {
+      name: translations.slicer_generate_download.zh,
+    });
+    expect(generateButton).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(generateButton);
+    });
+
+    await waitFor(() => {
+      expect(workspace.ui.getState().busy).toBe(false);
+      expect(workspace.bridge.isBusy).toBe(false);
+      expect(useConverterStore.getState().error).toContain("puzzle-badge.svg");
+    });
+    expect(previewSpy).not.toHaveBeenCalled();
+    expect(generatePlateSpy).not.toHaveBeenCalled();
+    outputHost.remove();
   });
 });

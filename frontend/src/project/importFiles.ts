@@ -126,7 +126,7 @@ export async function importProjectFiles(
       transform: { xMm: current.document.plate.widthMm / 2, yMm: current.document.plate.heightMm / 2,
         widthMm: options.widthMm, heightMm: options.widthMm * size.height / size.width,
         rotationDeg: 0, lockAspectRatio: true },
-      outline: { enabled: false, widthMm: 0 }, workingImage: { assetId: hash, revision: 0 },
+      outline: { enabled: false, widthMm: 1.5 }, workingImage: { assetId: hash, revision: 0 },
       colorEdits: [], toolDrafts: {}, editorCheckpointAssetId: null,
     };
     if (!fitsPlate(object, current.document.plate)) object.placement = "pending";

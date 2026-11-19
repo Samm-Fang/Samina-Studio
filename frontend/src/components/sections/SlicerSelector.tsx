@@ -189,6 +189,7 @@ export default function SlicerSelector({
   const isLaunching = useSlicerStore((s) => s.isLaunching);
   const launchMessage = useSlicerStore((s) => s.launchMessage);
   const error = useSlicerStore((s) => s.error);
+  const converterError = useConverterStore((s) => s.error);
   const detectSlicers = useSlicerStore((s) => s.detectSlicers);
   const setSelectedSlicerId = useSlicerStore((s) => s.setSelectedSlicerId);
   const launchSlicer = useSlicerStore((s) => s.launchSlicer);
@@ -551,6 +552,9 @@ export default function SlicerSelector({
       )}
       {error && (
         <p className="text-xs text-red-400">{error}</p>
+      )}
+      {!error && converterError && !downloadError && (
+        <p role="alert" className="text-xs text-red-400">{t(converterError)}</p>
       )}
       {downloadError && (
         <p role="alert" className="text-xs text-red-400">{downloadError}</p>

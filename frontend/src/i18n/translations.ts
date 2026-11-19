@@ -11113,4 +11113,44 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "设置项旁边的问号图标可以查看说明和在线文档；右上角这个菜单里的“反馈问题”可以把问题发给开发者。\n想再看一遍这份引导，随时打开这个菜单选择“新手引导”。祝打印顺利！",
     en: "The question-mark icons next to settings show explanations and link to the online docs, and Report a bug in this menu at the top right sends problems to the developers.\nTo see this tour again, open this menu and choose Beginner tour any time. Happy printing!",
   },
+  project_plate_puzzle_unsupported: {
+    zh: "对象「{names}」已启用拼图定制；当前整盘多对象合包导出暂不支持拼图分块。请先关闭拼图开关后再整盘导出，或移出其余对象后单独生成拼图 3MF。",
+    en: "Puzzle mode is enabled on \"{names}\". Whole-plate multi-object export does not support Puzzle objects yet; disable Puzzle for whole-plate export or isolate this object to generate a standalone Puzzle 3MF.",
+  },
+  plate_z_plan_title: {
+    zh: "共享整盘 Z 层计划",
+    en: "Shared Plate Z-Layer Plan",
+  },
+  plate_z_plan_hint: {
+    zh: "单位为整数微米（µm），从 0 严格递增。光学显色层须匹配校准层高，底板段总厚须等于底板厚度。",
+    en: "Integer micrometres (µm), strictly increasing from 0. Optical colour layers must match calibrated layer height and backing intervals must sum to backing thickness.",
+  },
+  plate_z_plan_mode_auto: {
+    zh: "自动分层",
+    en: "Automatic",
+  },
+  plate_z_plan_mode_explicit: {
+    zh: "已锁定共享 Z 计划",
+    en: "Locked Shared Z-Plan",
+  },
+  plate_z_plan_backing_step: {
+    zh: "底板步进层高 (mm)",
+    en: "Backing step height (mm)",
+  },
+  plate_z_plan_boundaries_label: {
+    zh: "Z 边界列表 (µm)",
+    en: "Z boundaries (µm)",
+  },
+  plate_z_plan_apply: {
+    zh: "应用 Z 边界",
+    en: "Apply Z-Plan",
+  },
+  plate_z_plan_generate_preset: {
+    zh: "按当前参数生成并锁定",
+    en: "Generate & Lock from Settings",
+  },
+  plate_z_plan_clear: {
+    zh: "恢复自动",
+    en: "Reset to Auto",
+  },
 };

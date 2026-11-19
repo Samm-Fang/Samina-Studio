@@ -26,6 +26,7 @@ import type { ConverterState } from "../stores/converter/types";
 import { useSettingsStore, type NozzleSize, type SettingsState } from "../stores/settingsStore";
 import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
+import { tRuntime } from "../i18n/runtime";
 import { fitsPlate } from "./document";
 import type { EditorInput, PlateEditorSnapshot } from "./editorBridge";
 import type { createProjectStore } from "./store";
@@ -276,6 +277,7 @@ async function prepareObjectPlacementRequest(
 
   const params: ConvertGenerateRequest = {
     ...generateParams,
+    puzzle_enabled: Boolean(objectState.puzzleEnabled),
     ...(plateZBoundariesUm.length > 0
       ? { plate_z_boundaries_um: [...plateZBoundariesUm] }
       : {}),
@@ -328,6 +330,19 @@ export function isPlateExportArtifactCurrent(
   return serializePlateSignature(document) === artifact.plateSignature;
 }
 
+export function findPlatePuzzleConflictNames(
+  objects: readonly ObjectDocument[],
+): string[] {
+  return objects
+    .filter((object) => Boolean(object.converterSettings?.features?.puzzle?.puzzle_enabled))
+    .map((object) => object.name);
+}
+
+export function formatPlatePuzzleUnsupportedError(names: readonly string[]): string {
+  const joined = names.join(", ");
+  return tRuntime("project_plate_puzzle_unsupported").replace("{names}", joined);
+}
+
 /**
  * Execute whole-plate multi-object generation from a confirmed PlateEditorSnapshot.
  * Each placed object runs in an isolated preview session that is always closed on exit.
@@ -359,6 +374,13 @@ export async function executePlateExport(
       generation: item.generation,
       input: item.input,
     });
+  }
+
+  const puzzleConflictNames = findPlatePuzzleConflictNames(
+    resolvedObjects.map((entry) => entry.object),
+  );
+  if (puzzleConflictNames.length > 0) {
+    throw new Error(formatPlatePuzzleUnsupportedError(puzzleConflictNames));
   }
 
   const activeTasks: TaskIdentity[] = [];

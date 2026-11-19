@@ -8,6 +8,10 @@ import { ConverterDropIntentBanner, useConverterDropRouting } from "../hooks/use
 import { useConverterDataInit } from "../hooks/useConverterDataInit";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
+import {
+  findPlatePuzzleConflictNames,
+  formatPlatePuzzleUnsupportedError,
+} from "../project/plateExport";
 import { useConverterStore } from "../stores/converter";
 import { useWidgetStore } from "../stores/widgetStore";
 import ProjectToolbar from "./ProjectToolbar";
@@ -26,8 +30,17 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const error = useStore(workspace.ui, state => state.error);
   const saved = useStore(workspace.ui, state => state.saved);
   const recovery = useStore(workspace.ui, state => state.recovery);
-  const objectCount = useStore(workspace.project, state => state.document.objects.length);
-  const currentName = useStore(workspace.project, state => state.document.objects.find(object => object.id === state.selectedObjectId)?.name);
+  const objects = useStore(workspace.project, state => state.document.objects);
+  const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
+  const objectCount = objects.length;
+  const placedObjects = objects.filter(object => object.placement === "plate");
+  const largeFormatEnabled = useConverterStore(state => state.largeFormatEnabled);
+  const modelSurfaceEnabled = useConverterStore(state => state.modelSurfaceEnabled);
+  const puzzleConflicts =
+    placedObjects.length > 1 && !largeFormatEnabled && !modelSurfaceEnabled
+      ? findPlatePuzzleConflictNames(placedObjects)
+      : [];
+  const currentName = objects.find(object => object.id === selectedObjectId)?.name;
   const bedLabel = useConverterStore(state => state.bed_label);
   const imageFile = useConverterStore(state => state.imageFile);
   const color2DOverlayOpen = useWidgetStore(state => state.color2DOverlayOpen);
@@ -76,7 +89,11 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
         <div className="studio-operation-status" aria-live="polite">
           {busy ? <span>{t("project_working")}</span> : error ? <span role="alert">{t("project_operation_failed")}: {error}</span> : saved ? <span>{t("project_saved")}</span> : null}
         </div>
-        {objectCount > 1 && <span className="studio-export-limitation">{t("project_export_transition")}</span>}
+        {puzzleConflicts.length > 0 && (
+          <span role="status" data-testid="plate-puzzle-warning" className="studio-export-limitation">
+            {formatPlatePuzzleUnsupportedError(puzzleConflicts)}
+          </span>
+        )}
       </footer>
       <BasicSettings studioSlots={{ input: inputContainer, source: sourceContainer, object: objectContainer }} />
       <ConverterDropIntentBanner intent={dropImportIntent} />

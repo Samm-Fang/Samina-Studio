@@ -72,7 +72,10 @@ function buildConversionInputParams(
     high_precision_3d_preview: state.high_precision_3d_preview,
     enable_cleanup: state.enable_cleanup,
     enable_outline: state.enable_outline,
-    outline_width: state.outline_width,
+    outline_width:
+      state.enable_outline || state.outline_width >= 0.5
+        ? state.outline_width
+        : 1.5,
     svg_pixels_per_mm: settings.svgPixelsPerMm,
     ...svgHoleCompensationOptions(state),
     ...resolveColorMatchingWeights(state),
