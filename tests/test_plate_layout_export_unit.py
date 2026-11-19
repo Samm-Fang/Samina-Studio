@@ -951,3 +951,243 @@ def test_generate_plate_route_download_survives_closing_source_sessions(
         root = ET.fromstring(package.read("3D/3dmodel.model"))
     ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
     assert len(root.findall("./m:build/m:item", ns)) == 2
+
+
+def test_generate_plate_route_preserves_unlocked_height_scale_and_rotation(
+    plate_route_harness,
+) -> None:
+    """Unlocked heightMm on plate placements scales the generated 3D geometry before rotation."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "unlocked_scale_lut.npz")
+
+    # 16x8 PNG at target_width_mm=40 naturally produces 40 x 20 mm; unlocked workbench requests 40 x 35 mm.
+    sid_a = _seed_plate_object_session(
+        store, tmp_path, name="stretch0", size_px=(16, 8), color_rgb=(255, 0, 0), lut_path=lut_path, target_width_mm=40.0,
+    )
+    sid_b = _seed_plate_object_session(
+        store, tmp_path, name="stretch30", size_px=(16, 8), color_rgb=(0, 0, 255), lut_path=lut_path, target_width_mm=40.0,
+    )
+    sid_c = _seed_plate_object_session(
+        store, tmp_path, name="stretch90", size_px=(16, 8), color_rgb=(255, 255, 0), lut_path=lut_path, target_width_mm=40.0,
+    )
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "stretch-0",
+                    "name": "Stretch 0",
+                    "session_id": sid_a,
+                    "x_mm": 60.0,
+                    "y_mm": 90.0,
+                    "width_mm": 40.0,
+                    "height_mm": 35.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(40.0),
+                },
+                {
+                    "object_id": "stretch-30",
+                    "name": "Stretch 30",
+                    "session_id": sid_b,
+                    "x_mm": 150.0,
+                    "y_mm": 90.0,
+                    "width_mm": 40.0,
+                    "height_mm": 35.0,
+                    "rotation_deg": 30.0,
+                    "params": _base_generate_params(40.0),
+                },
+                {
+                    "object_id": "stretch-90",
+                    "name": "Stretch 90",
+                    "session_id": sid_c,
+                    "x_mm": 240.0,
+                    "y_mm": 90.0,
+                    "width_mm": 40.0,
+                    "height_mm": 35.0,
+                    "rotation_deg": 90.0,
+                    "params": _base_generate_params(40.0),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    dl = client.get(response.json()["download_url"])
+    assert dl.status_code == 200
+    out_3mf = tmp_path / "unlocked-scale.3mf"
+    out_3mf.write_bytes(dl.content)
+
+    _objects, _items, aabbs = _extract_merged_plate_world_aabbs(out_3mf)
+    assert len(aabbs) == 3
+
+    # 0 deg: 40 x 35 mm centered at (60, 90)
+    b0_min, b0_max = aabbs[0]
+    np.testing.assert_allclose(b0_max[:2] - b0_min[:2], [40.0, 35.0], atol=0.15)
+    np.testing.assert_allclose((b0_min[:2] + b0_max[:2]) / 2.0, [60.0, 90.0], atol=0.15)
+    assert b0_min[2] == pytest.approx(0.0, abs=1e-5)
+
+    # 30 deg CCW: stretched 40x35 rotated AABB + centre preserved
+    cos30 = float(np.cos(np.radians(30.0)))
+    sin30 = float(np.sin(np.radians(30.0)))
+    expected_w30 = 40.0 * cos30 + 35.0 * sin30
+    expected_h30 = 40.0 * sin30 + 35.0 * cos30
+    b30_min, b30_max = aabbs[1]
+    np.testing.assert_allclose(b30_max[:2] - b30_min[:2], [expected_w30, expected_h30], atol=0.2)
+    np.testing.assert_allclose((b30_min[:2] + b30_max[:2]) / 2.0, [150.0, 90.0], atol=0.15)
+    assert b30_min[2] == pytest.approx(0.0, abs=1e-5)
+
+    # 90 deg CCW: swapped axes -> 35 x 40 mm centered at (240, 90)
+    b90_min, b90_max = aabbs[2]
+    np.testing.assert_allclose(b90_max[:2] - b90_min[:2], [35.0, 40.0], atol=0.15)
+    np.testing.assert_allclose((b90_min[:2] + b90_max[:2]) / 2.0, [240.0, 90.0], atol=0.15)
+    assert b90_min[2] == pytest.approx(0.0, abs=1e-5)
+
+
+def test_generate_plate_route_rejects_stretched_rotated_out_of_bounds_422(
+    plate_route_harness,
+) -> None:
+    """Unlocked non-uniform stretch followed by rotation is checked against plate boundaries."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "stretch_oob_lut.npz")
+
+    # Natural size 20 x 10 mm; stretched to 20 x 50 mm and rotated 90 deg -> X span 50 mm at x=80 exceeds 100 mm bed.
+    sid = _seed_plate_object_session(
+        store, tmp_path, name="stretch_oob", size_px=(16, 8), color_rgb=(255, 0, 0), lut_path=lut_path, target_width_mm=20.0,
+    )
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 100.0,
+            "plate_depth_mm": 100.0,
+            "objects": [
+                {
+                    "object_id": "stretch-oob-1",
+                    "name": "Stretched OOB",
+                    "session_id": sid,
+                    "x_mm": 80.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 50.0,
+                    "rotation_deg": 90.0,
+                    "params": _base_generate_params(20.0),
+                }
+            ],
+        },
+    )
+    assert response.status_code == 422
+    assert "outside the build plate" in response.json()["detail"]
+
+
+def test_generate_plate_route_rejects_puzzle_enabled_422_before_generation(
+    plate_route_harness,
+) -> None:
+    """Plate export rejects any object with puzzle_enabled=True before starting worker generation."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    pool = plate_route_harness["pool"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "puzzle_conflict_lut.npz")
+
+    sid1 = _seed_plate_object_session(
+        store, tmp_path, name="plain_obj", size_px=(4, 4), color_rgb=(255, 0, 0), lut_path=lut_path, target_width_mm=20.0,
+    )
+    sid2 = _seed_plate_object_session(
+        store, tmp_path, name="puzzle_obj", size_px=(4, 4), color_rgb=(0, 0, 255), lut_path=lut_path, target_width_mm=20.0,
+    )
+
+    pool.submit_timed.reset_mock()
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "obj-1",
+                    "name": "Plain Badge",
+                    "session_id": sid1,
+                    "x_mm": 50.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0, puzzle_enabled=False),
+                },
+                {
+                    "object_id": "obj-2",
+                    "name": "Puzzle Coaster",
+                    "session_id": sid2,
+                    "x_mm": 120.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0, puzzle_enabled=True),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 422
+    assert "Puzzle Coaster" in response.json()["detail"]
+    assert "Puzzle" in response.json()["detail"]
+    pool.submit_timed.assert_not_called()
+
+
+def test_generate_plate_route_matches_explicit_override_layers_with_lut_default_layers(
+    plate_route_harness,
+) -> None:
+    """Object with explicit color_layers (e.g. from recipe override) matches omitted default on same LUT."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "default_layers_lut.npz")
+
+    sid1 = _seed_plate_object_session(
+        store, tmp_path, name="recolored", size_px=(4, 4), color_rgb=(255, 0, 0), lut_path=lut_path, target_width_mm=20.0,
+    )
+    sid2 = _seed_plate_object_session(
+        store, tmp_path, name="plain", size_px=(4, 4), color_rgb=(0, 0, 255), lut_path=lut_path, target_width_mm=20.0,
+    )
+
+    p1 = _base_generate_params(20.0, color_layers=2, layer_height_mm=None)
+    p2 = _base_generate_params(20.0, color_layers=None, layer_height_mm=None)
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "plate_z_boundaries_um": [0, 80, 160, 360, 560, 760],
+            "objects": [
+                {
+                    "object_id": "d-1",
+                    "name": "Recolored Object",
+                    "session_id": sid1,
+                    "x_mm": 50.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": p1,
+                },
+                {
+                    "object_id": "d-2",
+                    "name": "Plain Object",
+                    "session_id": sid2,
+                    "x_mm": 120.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": p2,
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text

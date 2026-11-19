@@ -668,6 +668,10 @@ class ConvertGenerateRequest(LutSourceSelection, SvgHoleCompensationOptions):
         ge=0,
         description="前端提交的已确认共享选区版本",
     )
+    puzzle_enabled: bool = Field(
+        False,
+        description="是否启用拼图切割（整盘多对象合包导出暂不支持）",
+    )
     plate_z_boundaries_um: tuple[int, ...] | None = Field(
         None,
         description="显式物理打印盘 Z 边界（整数微米，从 0 开始严格递增）",

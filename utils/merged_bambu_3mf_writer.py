@@ -654,15 +654,26 @@ def build_centered_layout_transform(
     x_mm: float,
     y_mm: float,
     rotation_deg: float = 0.0,
+    scale_x: float = 1.0,
+    scale_y: float = 1.0,
 ) -> tuple[float, ...]:
     """Build a 12-element 3MF row-vector affine transform for centre-anchored layout.
 
-    根据源局部包围盒与底面 Z，计算绕源局部 XY 中心逆时针旋转 ``rotation_deg``、
-    底面贴合 ``z = 0``、中心落于盘坐标 ``(x_mm, y_mm)`` 的 12 项 3MF 变换。
+    根据源局部包围盒与底面 Z，先绕源局部 XY 中心按 ``(scale_x, scale_y)`` 非等比缩放、
+    再逆时针旋转 ``rotation_deg``、底面贴合 ``z = 0``、中心落于盘坐标 ``(x_mm, y_mm)``
+    的 12 项 3MF 变换。
     """
-    values = (min_x, max_x, min_y, max_y, min_z, x_mm, y_mm, rotation_deg)
-    if not all(math.isfinite(float(v)) for v in values) or max_x <= min_x or max_y <= min_y:
-        raise MergedWriteError("Layout source bounds and target coordinates must be finite and positive")
+    values = (min_x, max_x, min_y, max_y, min_z, x_mm, y_mm, rotation_deg, scale_x, scale_y)
+    if (
+        not all(math.isfinite(float(v)) for v in values)
+        or max_x <= min_x
+        or max_y <= min_y
+        or float(scale_x) <= 0.0
+        or float(scale_y) <= 0.0
+    ):
+        raise MergedWriteError("Layout source bounds, scales, and target coordinates must be finite and positive")
+    sx = float(scale_x)
+    sy = float(scale_y)
     cx = (float(min_x) + float(max_x)) / 2.0
     cy = (float(min_y) + float(max_y)) / 2.0
     radians = math.radians(float(rotation_deg) % 360.0)
@@ -672,12 +683,16 @@ def build_centered_layout_transform(
         cos_a = 0.0
     if abs(sin_a) < 1e-15:
         sin_a = 0.0
-    tx = float(x_mm) - (cos_a * cx - sin_a * cy)
-    ty = float(y_mm) - (sin_a * cx + cos_a * cy)
+    m00 = sx * cos_a
+    m01 = sx * sin_a
+    m10 = -sy * sin_a
+    m11 = sy * cos_a
+    tx = float(x_mm) - (m00 * cx + m10 * cy)
+    ty = float(y_mm) - (m01 * cx + m11 * cy)
     tz = -float(min_z)
     return (
-        cos_a, sin_a, 0.0,
-        -sin_a, cos_a, 0.0,
+        m00, m01, 0.0,
+        m10, m11, 0.0,
         0.0, 0.0, 1.0,
         tx, ty, tz,
     )

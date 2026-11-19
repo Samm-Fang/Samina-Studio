@@ -2931,6 +2931,15 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
     )
     for item in body.objects:
         params = item.params
+        if params.puzzle_enabled:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Object '{item.name}' has Puzzle enabled. "
+                    "Whole-plate layout export does not support Puzzle objects yet; "
+                    "disable Puzzle on this object or export it individually."
+                ),
+            )
         if params.backing_output != "same_project":
             raise HTTPException(
                 status_code=422,
@@ -2960,6 +2969,86 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
     return effective_z
 
 
+def _resolve_plate_effective_layer_schedule(
+    session_data: dict[str, object],
+    req: ConvertGenerateRequest,
+) -> tuple[int | None, float | None]:
+    """Resolve effective (color_layers, layer_height_mm) including LUT/pipeline defaults."""
+    from config import PrinterConfig
+
+    raw_cache = session_data.get("preview_cache")
+    cache_meta = (
+        get_preview_cache_metadata(raw_cache)
+        if isinstance(raw_cache, dict)
+        else {}
+    )
+    lut_metadata = cache_meta.get("lut_metadata")
+    stack_layers: int | None = None
+    if str(session_data.get("material_source") or "lut") != "material_archive":
+        lut_path = str(session_data.get("lut_path") or "").strip()
+        if lut_path and Path(lut_path).exists():
+            try:
+                from utils.lut_manager import LUTManager
+
+                _, stacks, loaded_meta = LUTManager.load_lut_with_metadata(lut_path)
+                if lut_metadata is None:
+                    lut_metadata = loaded_meta
+                if stacks is not None and getattr(stacks, "ndim", 0) == 2 and stacks.size > 0:
+                    stack_layers = int(stacks.shape[1])
+            except Exception:
+                pass
+
+    layers: int | None = req.color_layers
+    if layers is None:
+        raw_layers = session_data.get("color_layers")
+        if raw_layers is None and str(session_data.get("material_source") or "lut") == "material_archive":
+            raw_layers = session_data.get("material_layer_count")
+        if raw_layers is None:
+            raw_layers = cache_meta.get("color_layers")
+        if raw_layers is None and stack_layers is not None:
+            raw_layers = stack_layers
+        if raw_layers is None and lut_metadata is not None:
+            raw_layers = (
+                lut_metadata.get("max_color_layers")
+                if isinstance(lut_metadata, dict)
+                else getattr(lut_metadata, "max_color_layers", None)
+            )
+        if raw_layers is None and isinstance(raw_cache, dict):
+            mm_arr = raw_cache.get("material_matrix")
+            mm_shape = getattr(mm_arr, "shape", None)
+            if isinstance(mm_shape, tuple) and len(mm_shape) >= 3:
+                raw_layers = int(mm_shape[2])
+            elif isinstance(raw_cache.get("fields"), dict):
+                mm_field = raw_cache["fields"].get("material_matrix")
+                if isinstance(mm_field, dict):
+                    field_shape = mm_field.get("shape")
+                    if isinstance(field_shape, (list, tuple)) and len(field_shape) >= 3:
+                        raw_layers = int(field_shape[2])
+        if raw_layers is not None:
+            layers = int(raw_layers)  # type: ignore[arg-type]
+        elif str(session_data.get("material_source") or "lut") != "material_archive":
+            layers = int(PrinterConfig.COLOR_LAYERS)
+
+    layer_h: float | None = req.layer_height_mm
+    if layer_h is None:
+        raw_h = session_data.get("layer_height_mm")
+        if raw_h is None and str(session_data.get("material_source") or "lut") == "material_archive":
+            raw_h = session_data.get("material_layer_height_mm")
+        if raw_h is None:
+            raw_h = cache_meta.get("layer_height_mm")
+        if raw_h is None and lut_metadata is not None:
+            raw_h = (
+                lut_metadata.get("layer_height_mm")
+                if isinstance(lut_metadata, dict)
+                else getattr(lut_metadata, "layer_height_mm", None)
+            )
+        if raw_h is not None:
+            layer_h = float(raw_h)  # type: ignore[arg-type]
+        else:
+            layer_h = 0.08
+    return layers, layer_h
+
+
 def _validate_plate_shared_session_source(
     sessions: list[tuple[str, dict[str, object], ConvertGenerateRequest]],
 ) -> None:
@@ -2971,8 +3060,9 @@ def _validate_plate_shared_session_source(
     first_materials = list(first_session.get("selected_materials") or [])  # type: ignore[arg-type]
     first_lut_path = str(first_session.get("lut_path") or "")
     first_color_mode = str(first_req.color_mode.value)
-    first_layer_h = first_req.layer_height_mm
-    first_layers = first_req.color_layers
+    first_layers, first_layer_h = _resolve_plate_effective_layer_schedule(
+        first_session, first_req
+    )
 
     for obj_name, session_data, req in sessions[1:]:
         source = str(session_data.get("material_source") or "lut")
@@ -2995,7 +3085,8 @@ def _validate_plate_shared_session_source(
                     status_code=422,
                     detail=f"Object '{obj_name}' LUT or color_mode conflicts with the shared plate palette.",
                 )
-        if not _nullable_float_equal(req.layer_height_mm, first_layer_h) or req.color_layers != first_layers:
+        layers, layer_h = _resolve_plate_effective_layer_schedule(session_data, req)
+        if not _nullable_float_equal(layer_h, first_layer_h) or layers != first_layers:
             raise HTTPException(
                 status_code=422,
                 detail=f"Object '{obj_name}' layer schedule conflicts with the shared plate Z plan.",
@@ -3035,6 +3126,53 @@ def _align_plate_material_slots(
             )
         aligned.append(tuple(item_slots))
     return aligned
+
+
+def _resolve_plate_object_scales(
+    *,
+    placement: PlateObjectPlacement,
+    bounds_xyz: tuple[float, float, float, float, float, float],
+    session_data: dict[str, object],
+) -> tuple[float, float]:
+    """Resolve XY layout scales so unlocked aspect-ratio sizes match workbench geometry."""
+    min_x, max_x, min_y, max_y, _min_z, _max_z = bounds_xyz
+    src_w = float(max_x) - float(min_x)
+    src_h = float(max_y) - float(min_y)
+    req_w = float(placement.width_mm)
+    req_h = float(placement.height_mm)
+    if src_w <= 0.0 or src_h <= 0.0 or req_w <= 0.0 or req_h <= 0.0:
+        return 1.0, 1.0
+
+    raw_cache = session_data.get("preview_cache")
+    cache_meta = (
+        get_preview_cache_metadata(raw_cache)
+        if isinstance(raw_cache, dict)
+        else {}
+    )
+    cache_w = float(cache_meta.get("target_w") or 0.0)
+    cache_h = float(cache_meta.get("target_h") or 0.0)
+    if cache_w > 0.0 and cache_h > 0.0:
+        natural_w = req_w
+        natural_h = req_w * (cache_h / cache_w)
+    else:
+        natural_w = src_w
+        natural_h = src_h
+
+    additive_border = bool(placement.params.enable_outline or placement.params.add_loop)
+    tight_to_canvas = (
+        not additive_border
+        and abs(src_w - natural_w) <= max(0.5, 0.03 * natural_w)
+        and abs(src_h - natural_h) <= max(0.5, 0.03 * natural_h)
+    )
+    if tight_to_canvas:
+        return req_w / src_w, req_h / src_h
+
+    if (
+        abs(req_w - natural_w) <= max(0.25, 0.02 * natural_w)
+        and abs(req_h - natural_h) <= max(0.25, 0.02 * natural_h)
+    ):
+        return 1.0, 1.0
+    return req_w / natural_w, req_h / natural_h
 
 
 @router.post("/generate-plate")
@@ -3112,12 +3250,18 @@ async def convert_generate_plate(
 
         for entry in generated_items:
             placement = entry["placement"]  # type: ignore[assignment]
+            session_data = entry["generated"]["session_data"]  # type: ignore[index]
             threemf_path = str(entry["threemf_path"])
             try:
                 bounds_xyz, raw_slots = read_layout_source_bounds_and_slots(
                     threemf_path, metadata_target=metadata_target
                 )
                 min_x, max_x, min_y, max_y, min_z, max_z = bounds_xyz
+                scale_x, scale_y = _resolve_plate_object_scales(
+                    placement=placement,
+                    bounds_xyz=bounds_xyz,
+                    session_data=session_data,
+                )
                 transform_12 = build_centered_layout_transform(
                     min_x=min_x,
                     max_x=max_x,
@@ -3127,6 +3271,8 @@ async def convert_generate_plate(
                     x_mm=placement.x_mm,
                     y_mm=placement.y_mm,
                     rotation_deg=placement.rotation_deg,
+                    scale_x=scale_x,
+                    scale_y=scale_y,
                 )
             except MergedWriteError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
