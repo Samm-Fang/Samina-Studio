@@ -358,3 +358,80 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 11 月 15 日独立 Edge 实际重新执行上传、选面、配置、预览、耗材预检、生成与下载。新成品 `.scratch/model-texture-materials-fixed.3mf` 为 307587 字节，SHA-256 `723c28870635d556900594eee1c53d56cbe08b949d1b9ad1c7dc36e24c9555fa`。ZIP 实读仅 White/Black 两槽，surface_base 与 White 共用材料索引 0/extruder 1，Black 为索引 1/extruder 2。预检、保存配置和最终包两项 profile 均为 Bambu PLA Basic @BBL H2D，打印板为 Textured PEI。关闭源 session 后 GET 200，全部字节相同。证据为 `.scratch/model-texture-materials-fixed-{browser,preflight,generated,audit}.json`；旧三槽样例及报告保留未覆盖。
 
 偏蓝预测色逐项对应原 NPY 的第 4/11/9/22/8 行，原 LUT SHA-256 `81042d279a99fffaab86e740fe7d07b42e37035c18e6346c35cbe953eae739e1` 未变。此处证明颜色数据来源与材料槽归属，不证明实物配色。切片器导入、实际切片及打印尚未执行；A19/P11 继续部分完成。
+
+## 2026-11-18：整盘快照、显式 Z 全链路、多对象合包导出与工作台专用页补齐
+
+在分支 `Samm-Fang/feat/project-refactor-continuation`（基于 `2e34650b`）按 `plan.md` §0.4 顺序完成第 1–4 项交付，分 4 个独立提交落库：
+
+1. **整盘已确认输入快照（`850ba888`）**：
+   - `frontend/src/project/editorBridge.ts`（`PlateEditorSnapshot` / `capturePlate()`）、`store.ts`（`freezeTree`）、`workspace.ts`（`capturePlateInputs()`）及 `frontend/src/__tests__/project-editor-bridge.test.ts`（14 项测试）。
+   - 覆盖活动编辑屏障确认、待排（`pending`）对象排除、原图/工作图/高度图/编辑检查点完整资产捕获、异步捕获期间对象或盘参数变更拒绝，以及深冻结防后续突变。
+2. **`plate_z_boundaries_um` 全链路透传与领域异常映射（`3ff1e1ab`）**：
+   - `core/plate_z_plan.py` 新增 `PlateZPlanError(CoreValidationError, ValueError)`，使非法或与 `spacer_thick`/`color_layers`/`layer_height_mm` 冲突的微米边界在 API 边界统一映射为 HTTP 422。
+   - `api/schemas/converter.py`、`api/routers/converter/generation_params.py`、`api/workers/converter_workers.py`（`worker_generate_model`、`worker_batch_convert_item`、`worker_generate_large_format_svg_native` 及 `worker_generate_model_surface_overlay` 的明确拒绝）和 `core/converter.py`、`core/pipeline/stages/s06_voxel_building.py` 完整透传并应用显式 Z 计划。
+   - 实跑 `tests/test_plate_z_plan_unit.py`、`tests/test_plate_z_pipeline_unit.py`、`tests/test_plate_z_vector_unit.py`：`111 passed in 30.24s`。
+3. **整盘多对象独立会话生成与 `write_layout` 合包导出（`c14f8884`）**：
+   - 后端：`utils/merged_bambu_3mf_writer.py` 与 `utils/slicer_3mf_writer.py` 新增 `read_layout_source_bounds_and_slots` 与 `build_centered_layout_transform`（消除位图 `[0,w]×[0,h]` 与原生 SVG `[-w,0]×[-h,0]` 局部原点差异，围绕源网格中心旋转并贴底 `z=0`，90° 整倍数无三角函数浮点尾差）；`api/routers/converter/generate.py` 新增 `POST /api/convert/generate-plate`，校验全盘共享材料源/物理 Z/设备契约、逐对象生成并对齐全局材料槽、合包写入 `MergedSlicer3MFWriter.write_layout`，产出绑定独立导出会话 ID（源会话关闭后仍可下载）。
+   - 前端：`frontend/src/project/plateExport.ts` 与 `workspace.ts`（`exportPlate()`、`plateExport`、`plateExportStale`）、`ActionBar.tsx` 接线；支持读取编辑检查点 `binding.target_width_mm` 在原始网格恢复后再投影到当前盘上尺寸，并在 `finally` 关闭全部临时预览会话；盘上任一对象移动/缩放/改参后自动标记整盘旧产物 `plateExportStale: true`，撤销后恢复有效状态。
+   - 实跑 `tests/test_plate_layout_export_unit.py`：`58 passed in 10.79s`；前端 `project-plate-export.test.ts` 与 `project-workspace.test.ts`：`23 passed`。
+4. **前端工作台第 5 页签「堆叠」、创意中心下拉定制页与独立「图像编辑」板块（`1d517f3f`）**：
+   - 右栏检查器 `ObjectInspector.tsx` 拆出独立第 5 页签 `ObjectStackTab.tsx`（「堆叠」与「预览」分离，无选区时显示层计划摘要防伪造单配方，32+ 层在独立滚动容器内完整渲染不截断，衔接 `CustomRecipeDialog` 与手动配方覆盖清除）。
+   - 顶栏 `TabNavBar.tsx` 与 `App.tsx` 增加「创意中心」下拉菜单（拼图定制 / 浮雕定制 / 掐丝珐琅 → `CreativeCustomPage.tsx` 专属定制页，按 `${projectId}:${objectId}:${tool}` 隔离未应用草稿，矢量模式进入掐丝珐琅显式提示兼容边界）及一级入口「图像编辑」（`ImageEditorWorkspacePage.tsx` + `imageEditorProcessor.ts` 真实 RGBA 像素级计算、100% 保留 alpha 透明通道、与项目级撤销隔离的局部撤销/重做栈、滑杆拖动合并单步历史、SVG 矢量保护与「创建位图副本并编辑」）；「模型贴图」保持既有独立一级板块不降级。
+   - 实跑前端 6 套单测（`project-plate-export`、`project-workspace`、`project-editor-bridge`、`studio-stack-tab`、`studio-creative-page`、`studio-image-editor`）：`15/15` suites、`52/52` tests passed；`frontend/` 下 `tsc -b --pretty false` 与目标文件 `eslint`、`git diff --check` 均退出 `0`。真实浏览器端到端手势与目标切片器导入检查留待下一阶段（§0.4 #5）执行。
+
+## 2026-11-19：三项复现问题修复、混排整盘端到端与 Bambu Studio 切片交付
+
+在 `Samm-Fang/feat/project-refactor-continuation`（接续 `1d517f3f`）按可独立评审粒度完成四笔代码提交，并完成桌面工作台 PNG + SVG 混排端到端与目标切片器验证：
+
+### 1. 本批代码提交与解决问题
+
+1. **`4f011748` — `fix(plate): preserve unlocked XY scale/rotation, omitted layer defaults, and puzzle 422 pre-flight`（后端整盘非等比缩放/旋转、省略层计划回退与拼图 422 拦截）**：
+   - `utils/merged_bambu_3mf_writer.py::build_centered_layout_transform` 新增 `(scale_x, scale_y)` 正有限检验与行向量复合变换（先绕源局部中心按 `(scale_x, scale_y)` 缩放，再旋转 `rotation_deg`，最后贴底 `z=0` 落盘）；`api/routers/converter/generate.py::_resolve_plate_object_scales` 按满画幅与透明/描边图解析真实宽高缩放比例并在包围盒越界预检前应用。
+   - 同步补齐 `api/routers/converter/generate.py::_resolve_plate_effective_layer_schedule`（解决局部改色带显式 `color_layers` 与默认 LUT 省略该字段对象混排时被误判层计划冲突的问题，并兼容无 `preview_cache` 耗材档案的 `material_layer_count`/`material_layer_height_mm` 回退）以及 `api/schemas/converter.py::ConvertGenerateRequest.puzzle_enabled` + `_validate_plate_shared_request_contract` 拼图请求在调用 worker 前直接返回 HTTP 422。
+   - 回归：`tests/test_plate_layout_export_unit.py` 新增 `test_generate_plate_route_preserves_unlocked_height_scale_and_rotation`（`40×35 mm` 读回及 `0°`/`30°`/`90°` 世界包围盒）、`test_generate_plate_route_rejects_stretched_rotated_out_of_bounds_422`、`test_generate_plate_route_matches_explicit_override_layers_with_lut_default_layers` 及 `test_generate_plate_route_rejects_puzzle_enabled_422_before_generation`。
+2. **`a7d0ca80` — `fix(creative): isolate unapplied creative drafts from project history and auto-recovery`（创意草稿与项目历史/自动恢复隔离）**：
+   - 新增 `frontend/src/studio/creativeDraftStore.ts`（含 `maskUnappliedCreativeDrafts`、`filesMatch`、`markApplied`），配合 `CreativeCustomPage.tsx`、`converterPort.ts`、`workspace.ts` 隔离未点击「应用到当前对象」的草稿。
+   - 覆盖自动恢复 `capture()` / `isCurrent()` 掩码、工具切换/返回/卸载恢复已确认值（含无对象作用域与脏态下同步刷新 `confirmed`）、`relief.heightmapFile` 同元数据文件避免假脏，以及点击「应用到当前对象」仅产生唯一一条可撤销项目历史。
+   - 回归：`frontend/src/__tests__/studio-creative-page.test.tsx` 实测 `1200ms` 自动恢复、切工具、切对象、返回与 `save()` 均不污染历史，点击应用产生 `+1` 可撤销条目且 `undo()` 还原干净。
+3. **`aee30a82` — `fix(plate-export): reject puzzle-enabled whole-plate export pre-generation and align defaults`（整盘拼图冲突前端预检、默认参数与错误可见性）**：
+   - 当前多对象整盘合包尚未支持拼图分块；`frontend/src/project/plateExport.ts` 在启动 `beginTask` 或创建任何临时预览会话前检测已确认 `puzzle_enabled` 冲突并抛出可操作错误（含冲突对象名），`ActionBar.tsx` 同步透出 `workspace.ui.error` 到全局错误状态，`StudioWorkspacePage.tsx`（含订阅 `selectedObjectId` 与过滤 `largeFormatEnabled || modelSurfaceEnabled`）及底栏提示同步对齐，不再出现旧过渡提示；`api/types.ts`、`i18n/translations.ts` 补齐中英字段。
+   - Live 端到端发现并顺带修复：`importFiles.ts` 与 `stores/converter/requests.ts` 默认 `outline_width` 为 `0.0` 触发校验拒绝的问题（对齐 `1.5 mm`），以及 `SlicerSelector.tsx` 底部透出 `useConverterStore.error` (`role="alert"`) 使非预览页签也能看到导出阻塞错误。
+   - 回归：`frontend/src/__tests__/project-plate-export.test.ts` 验证有拼图对象从已确认状态走到工作台导出入口时零 API 请求并在 UI 展示含对象名的可执行报错。
+4. **`04d63ea6` — `feat(studio): add shared plate Z-layer plan configuration section in Stack tab`（共享整盘 Z 层计划产品 UI 入口）**：
+   - 新增 `frontend/src/project/plateZPlan.ts`（`resolvePlateZFace` 含 `ColorMode.FIVE_COLOR_EXT` 与 `"双面"` 匹配、`buildFlatPlateZBoundariesUm`、`parsePlateZBoundariesText`、`validateFlatPlateZBoundaries`）与 `frontend/src/studio/PlateZPlanSection.tsx`（使用 `resolveMaterialPrintLayerCount` 适配动态材料层数，随外部 `plate.zBoundariesUm` 重置输入与报错），挂载至 `ObjectStackTab.tsx`（有/无选区两分支）。
+   - 回归：`frontend/src/__tests__/studio-stack-tab.test.tsx` 实测按当前参数生成锁定、冲突拦截、手工 µm 边界校验、`.samina.json` 编解码往返及清除恢复自动。
+
+### 2. 真实桌面工作台 PNG + SVG 混排端到端与 Bambu Studio 切片证据
+
+- **端到端链路**（Vite `:4174` + FastAPI `:8000` + Edge 无头 `1440×900`，脚本 `.scratch/e2e_workbench_playwright.py`，完成后已停止 `:4174`/`:8000` 并确认无后台任务残留）：
+  1. 同项目导入位图 `.scratch/e2e_assets/badge-raster.png`（240×120 PNG）与矢量 `.scratch/e2e_assets/emblem-vector.svg`（`viewBox="0 0 120 60"`）。
+  2. 解锁宽高比并设置非等比缩放与旋转：`badge-raster.png` 放 `(80, 110)` 尺寸 `40 × 35 mm` 旋转 `30°`；`emblem-vector.svg` 放 `(175, 110)` 尺寸 `50 × 30 mm` 旋转 `15°`。
+  3. 对 `badge-raster.png` 在 2D 预览「颜色调整」中选中右半区蓝色区域，按目标色 `#FFD400` 局部替换为最接近可打印黄 `#e9b843`（截图 `e2e_evidence/e2e_recolor_overlay.png`）。
+  4. 通过右栏「堆叠」页签 `<PlateZPlanSection />` 配置并锁定共享整盘 Z 计划：`0, 80, 160, 240, 320, 400, 600, 800, 1000, 1200, 1400, 1600` µm（11 层，总高 `1.60 mm`；截图 `e2e_evidence/e2e_before_save.png`）。
+  5. 点击「保存项目」下载 `.scratch/e2e_output/mixed_plate.samina.json`（`122,619` 字节），另起全新浏览器上下文点击「打开项目」冷重开并核对两件对象坐标、非等比宽高、旋转、未锁比例与共享 Z 计划完整还原（截图 `e2e_evidence/e2e_after_reopen.png`）。
+  6. 从重开工作台触发整盘导出（截图 `e2e_evidence/e2e_after_export.png`），生成 `.scratch/e2e_output/e2e_plate.3mf`（`32,982` 字节，SHA-256 `209aa796d82cf23c9389f70c4635a1b0f57dae0664429d2d7f3725446864882c`），零 console / HTTP errors；两个临时预览会话 `200 OK` 关闭后，继续请求下载 `/api/files/8dd8fff1-783f-48e2-980b-395319f72af7` 仍返回 `HTTP 200`，`32,982` 字节 SHA-256 完全一致。
+- **3MF 几何/材料槽/物理 Z 读回（`.scratch/e2e_plate_audit.py`）**：
+  - `badge-raster.png` (`object_id="6"`)：世界中心 `[80.0, 110.0]`、旋转 `30.0°`、缩放 `[1.0, 1.75]`、世界 AABB `52.141 × 50.3109 mm`（`40×35 @ 30°` 精确值）、物理 Z 边界 `[0.0, 0.08, 0.16, 0.24, 0.32, 0.4, 1.6]`、零件槽位 `White(1)` / `Red(2)` / `Yellow(3)`（原 Blue 槽已替换为 Yellow）。
+  - `emblem-vector.svg` (`object_id="10"`)：世界中心 `[175.0, 110.0]`、旋转 `15.0°`、世界 AABB `56.0609 × 41.9187 mm`（`50×30 @ 15°` 精确值）、物理 Z 边界 `[0.0, 0.16, 0.4, 1.6]`、零件槽位 `White(1)` / `Red(5)` / `Yellow(6)`（White 共享 extruder 1）。
+  - `Metadata/layer_config_ranges.xml`：`0–0.4 mm` 设 `layer_height=0.08`，`0.4–1.6 mm` 设 `layer_height=0.20`。
+- **目标切片器实测**：
+  - 软件：**Bambu Studio `02.09.01.70`**（`D:\Bambu Studio\bambu-studio.exe --slice 0 --outputdir D:\CodePrograms\Samina\.scratch\e2e_output\bambu_slice --export-3mf sliced_export.3mf --export-slicedata slicedata --debug 2 D:\CodePrograms\Samina\.scratch\e2e_output\e2e_plate.3mf`）。
+  - 结果：返回码 `0`，`result.json` 为 `"error_string": "Success."`、`"warning_message": ""`；生成 `.scratch/e2e_output/bambu_slice/plate_1.gcode`（`344,370` 字节）、`sliced_export.3mf`（`103,962` 字节）、`result.json`（`4,693` 字节）；G-code 实读 `; total layer number: 11`、`; max_z_height: 1.60`、`Z_HEIGHT` 序列 `[0.08, 0.16, 0.24, 0.32, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6]` 与共享计划完全一致，`filament_change_times: 7`，使用槽位 `[1, 2, 3, 5, 6]`。（未做实体硬件打印。）
+
+### 3. `2e34650b` 启动健康检查失败现象单独核查
+
+- `git show --stat 2e34650b` 确认仅修改 `AGENTS.md` 与 `plan.md`（+80 / -3），未触及后端/启动代码；`WorkerPoolManager.start()` 属惰性初始化，并非卡顿来源。
+- 实际造成早期 `/api/health` 500 的根因为：`start_all.py:668-669` 与后端并行同时启动 Vite，而 `api_server.py` 需完成全部路由与 Numba/native 导入及 `lifespan` 启动清理后再监听 `:8000`，期间 Vite 先行开放代理致前端首批健康检查命中 500；叠加 `start_all.py:271-281` 仅清理路径匹配本仓库的进程且 `384-386` 丢弃 `_wait_port_free()` 返回值、旧版环境/独立 `lumina-backend.exe` 残留或 `frontend/devServerConfig.ts:3` 对 `http://localhost:8000` (`::1` vs IPv4 `0.0.0.0:8000`) 代理竞争，以及只读 `core/__pycache__` 下 Numba `@njit(cache=True)` 卡顿（对比 `electron/main.cjs:1054-1086` 绑定 `127.0.0.1` 并等待 `/api/health` 就绪后再起 Vite）。本轮未修改 `start_all.py`，交由 Topaz 评审是否需在后续或合并前顺带序列化启动顺序。
+
+### 4. 最终代码定稿后实测结果
+
+- 后端受影响与日志/异常全量 10 文件（`.venv\Scripts\python.exe -m pytest tests/test_plate_layout_export_unit.py tests/test_plate_z_plan_unit.py tests/test_plate_z_pipeline_unit.py tests/test_plate_z_vector_unit.py tests/test_merged_transform_bounds_unit.py tests/test_merged_3mf_writer_integration.py tests/test_merged_3mf_writer_properties.py tests/test_api_errors_unit.py tests/test_structured_logging_unit.py tests/test_logger_unit.py -v`）：**`213 passed, 0 failed, 0 skipped`**（1 warning）。
+- 后端 smoke（`.venv\Scripts\python.exe -m pytest tests -m smoke -q`）：**`176 passed, 8276 deselected`**（1 warning）；另核查 `test_converter_generate_integration_unit.py` 既有 2 项使用 `np.zeros((1,))` 伪 `.npy` 的金丝雀用例自 `7a7a34ab` 起失败（与本轮无关）。
+- 日志质量（`.venv\Scripts\python.exe scripts/log_quality_check.py --mode fast`）：**`RESULT: PASS`**（`INFO: 15, WARNING: 0, ERROR: 0`）；`--mode full` 在常规沙箱内因代理环境变量拒绝直接访问 `127.0.0.1` 返回 `HTTP 400`，在 `BypassSandbox` 同命令实跑通过：**`RESULT: PASS`**（`INFO: 28, WARNING: 0, ERROR: 0`，7 项日志与 6 项工作流检查全 `PASS`）。全仓 785 个 Python 文件 `ast.parse` 零语法错误，`git diff --check` 退出 `0`。
+- 前端构建与 Lint（`frontend/` 下）：`tsc -b --pretty false` 退出 `0`（0 errors）；`eslint.js` 覆盖本次全部 16 个改动/新增源码与测试文件退出 `0`（0 errors，仅 `CreativeCustomPage.tsx` L35/L36/L893 保留 3 条非阻塞 style/deps warnings）；`vite.js build` 退出 `0`（2206 modules，10.39s）。
+- 前端 Vitest：
+  - 创意/导出/ActionBar/工作台/i18n 10 文件专项（`.scratch/final-creative-vitest.json`）：**`21/21` suites、`76/76` tests passed**。
+  - Z 层计划/项目文档/布局 4 文件专项（`.scratch/final-stack-vitest.json`）：**`14/14` suites、`54/54` tests passed**。
+  - `run_smoke_tests.py` 指定 10 个 smoke 套件（`.scratch/final-smoke10-vitest.json`）：**`50/50` suites、`190/190` tests passed**（注：`run_smoke_tests.py` 在当前 Windows 沙箱 PATH 无全局 `pnpm` shim 致末步 `pnpm lint` 未通，改由 `node_modules/eslint/bin/eslint.js` 实跑替代验证）。
+  - 全量 Vitest（`.scratch/final-smoke-vitest.json`）：**`1034/1043` suites、`4052/4059` tests passed**，仅 5 个基线既有文件共 7 项失败（`app-settings-bootstrap.test.tsx`、`App.test.tsx` L216、`health-status.property.test.tsx`、`layout.test.tsx` L84、`BasicSettings.batch.test.tsx`；经 `git show` 核查 `layout.test.tsx` 与 `App.test.tsx` 早于本轮改动自 `4296ef40`/`1d517f3f` 即存在）。
+- **AI 协助与交接**：本批修改、审查与测试执行由 Antigravity（协作者会话使用 `gemini-4-argon-medium` 及 Swarm `gemini-4-hydrogen-xhigh` / `gemini-4-hydrogen-high`、`research` / `browser` 子 agent）协助实现与核验，全部断言、3MF 读回与 Bambu Studio 切片均基于本机真实命令输出核对。所有功能验收与端到端目标无阻塞；`main` 合并前由 Topaz 复审待审 HEAD 并评估上述 5 项全量 Vitest 基线失败、`start_all.py` 启动顺序及未执行实物硬件打印边界。

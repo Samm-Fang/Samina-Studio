@@ -83,9 +83,10 @@
 
 | 执行者 | 当前任务 | 当前占用文件 | 状态与交接条件 |
 | --- | --- | --- | --- |
-| Codex / Topaz | P02/P10 整盘已确认输入快照及回归 | 上表三份 `frontend/src/project/` 文件；接续时登记实际测试文件 | 在建、尚未提交；跨文件/接口扩展前更新范围。Gemini 可在交接后接手或共同推进 |
-| Codex / Topaz | 写入本轮共目录协作规则 | 根及仓库 `AGENTS.md`、`plan.md` | 已写入并核对，文档写入占用释放；Git 协调职责仍由 Codex 持有 |
-| Antigravity Gemini | 尚未登记；可承接前端、后端、核心或跨端任务 | 尚未登记 | 开工时填写具体任务和文件；不把默认倾向当作禁止跨端修改 |
+| Codex / Topaz & Antigravity Gemini | P02/P10 整盘已确认输入快照、显式 `plate_z_boundaries_um` 全链路透传、整盘多对象独立会话生成与 `write_layout` 合包导出、工作台右栏第 5 页签「堆叠」/ 顶部「创意中心」下拉定制页 / 独立「图像编辑」板块 | `frontend/src/project/{editorBridge,store,workspace,plateExport}.ts`、`core/plate_z_plan.py`、`core/converter.py`、`core/pipeline/stages/s06_voxel_building.py`、`api/schemas/converter.py`、`api/routers/converter/{generation_params,generate}.py`、`api/workers/converter_workers.py`、`utils/{merged_bambu_3mf_writer,slicer_3mf_writer}.py`、`frontend/src/studio/{ObjectInspector,ObjectStackTab,CreativeCustomPage,imageEditorProcessor,ImageEditorWorkspacePage}.tsx`、`frontend/src/components/widget/TabNavBar.tsx`、`frontend/src/App.tsx` 及对应单测文件 | 已在分支 `Samm-Fang/feat/project-refactor-continuation` 分 4 个独立提交落库（`850ba888`、`3ff1e1ab`、`c14f8884`、`1d517f3f`）并完成后端 Pytest（169 passed）与前端 Vitest（52 passed）、`tsc -b`、`eslint` 验证；文件占用已释放 |
+| Codex / Topaz | 写入本轮共目录协作规则 | 根及仓库 `AGENTS.md`、`plan.md` | 已写入并核对，文档写入占用释放 |
+| Antigravity Gemini | 安装项目级 Agent Skills（8 项开源与领域规范） | `.agents/skills/*/SKILL.md`（8 个目录）、`plan.md`（§0.4 本表更新） | 已写入并完成 UTF-8 / frontmatter / `git diff --check` 校验；文件写入占用已释放 |
+| Antigravity Gemini | 复现三项问题修复（Bug 1 解锁宽高+旋转与省略层计划回退、Bug 2 创意草稿/自动恢复隔离、Bug 3 整盘拼图 422 预检）、工作台「堆叠」共享 Z 计划 UI、PNG+SVG 混排端到端 `.3mf`+Bambu Studio 切片与 `2e34650b` 健康检查核查 | 代码已提交为 `4f011748`、`a7d0ca80`、`aee30a82`、`04d63ea6`，本文档提交收尾 `plan.md` 与 `docs/samina-refactor-progress.md` | 已交付可独立评审提交与完整验证证据，文件占用已全部释放；待 review HEAD 移交 Codex / Topaz 复审并决定合并至 `main` 前是否处理 5 项既有全量 Vitest 基线失败与 `start_all.py` 启动竞态 |
 
 本轮仅更新协作文档，`git diff --check` 无错误；三份在建源码的更新前后 SHA-256 一致，未纳入文档提交。根 `AGENTS.md` 写入后恢复原只读属性。未重新运行业务测试，也未把此前测试记录当作本轮新增验证。根目录两份入口文档不在子仓库 Git 范围内；本轮仓库提交范围为 `AGENTS.md` 与 `plan.md`，包含保留并审查的既有阶段进度补充。
 
