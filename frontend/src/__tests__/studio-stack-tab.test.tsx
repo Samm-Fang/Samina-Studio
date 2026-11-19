@@ -5,6 +5,8 @@ import { ModelingMode } from "../api/types";
 import { I18nProvider } from "../i18n/context";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { useSettingsStore } from "../stores/settingsStore";
+import { getProjectWorkspace } from "../project/workspace";
+import { decodeProjectArchive, encodeProjectArchive } from "../project/archive";
 import ObjectStackTab from "../studio/ObjectStackTab";
 
 const fetchRegionRecipeMock = vi.hoisted(() => vi.fn());
@@ -375,5 +377,57 @@ describe("ObjectStackTab", () => {
     expect(screen.getByTestId("stack-edit-recipe-btn")).toBeDisabled();
     expect(screen.getByTestId("stack-clear-override-btn")).not.toBeDisabled();
     expect(fetchRegionRecipeMock).not.toHaveBeenCalled();
+  });
+
+  it("configures, validates, persists, and reloads shared plate zBoundariesUm via the Stack tab product UI", async () => {
+    const workspace = getProjectWorkspace();
+    const initialPlate = workspace.project.getState().document.plate;
+    workspace.project.getState().execute({
+      type: "set-plate",
+      plate: { ...initialPlate, zBoundariesUm: [] },
+    });
+
+    useConverterStore.setState({
+      color_layers: 5,
+      layer_height_mm: 0.08,
+      spacer_thick: 0.6,
+    });
+
+    renderStackTab();
+
+    // Generate & lock preset Z plan (5 * 80um = 400um color + 3 * 200um = 600um backing).
+    fireEvent.click(screen.getByTestId("plate-z-plan-generate-btn"));
+    expect(workspace.project.getState().document.plate.zBoundariesUm).toEqual([
+      0, 80, 160, 240, 320, 400, 600, 800, 1000,
+    ]);
+    expect(screen.getByTestId("plate-z-plan-status")).toHaveTextContent("1.00 mm");
+
+    // Reject conflicting manual edit (backing sum 100um != 600um spacer_thick).
+    fireEvent.change(screen.getByTestId("plate-z-plan-input"), {
+      target: { value: "0, 80, 160, 240, 320, 400, 500" },
+    });
+    fireEvent.click(screen.getByTestId("plate-z-plan-apply-btn"));
+    expect(screen.getByTestId("plate-z-plan-error")).toBeInTheDocument();
+
+    // Apply valid custom backing splits [400, 700, 1000] (2 backing layers of 0.30mm each).
+    fireEvent.change(screen.getByTestId("plate-z-plan-input"), {
+      target: { value: "0, 80, 160, 240, 320, 400, 700, 1000" },
+    });
+    fireEvent.click(screen.getByTestId("plate-z-plan-apply-btn"));
+    expect(workspace.project.getState().document.plate.zBoundariesUm).toEqual([
+      0, 80, 160, 240, 320, 400, 700, 1000,
+    ]);
+
+    // Round-trip through .samina.json archive encode/decode.
+    const { document } = workspace.project.getState();
+    const archiveBlob = await encodeProjectArchive(document, workspace.assets);
+    const decoded = await decodeProjectArchive(archiveBlob);
+    expect(decoded.document.plate.zBoundariesUm).toEqual([
+      0, 80, 160, 240, 320, 400, 700, 1000,
+    ]);
+
+    // Clear back to auto mode.
+    fireEvent.click(screen.getByTestId("plate-z-plan-clear-btn"));
+    expect(workspace.project.getState().document.plate.zBoundariesUm).toEqual([]);
   });
 });

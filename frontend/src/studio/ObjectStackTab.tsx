@@ -14,6 +14,7 @@ import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
 import { inferDefaultMaterialBackingDirName } from "../stores/converter/sources";
+import PlateZPlanSection from "./PlateZPlanSection";
 
 type StackSourceKind = "override" | "material" | "lut" | "unavailable";
 
@@ -800,6 +801,8 @@ export default function ObjectStackTab() {
             )}
           </dl>
         </div>
+
+        <PlateZPlanSection />
       </section>
     );
   }
@@ -1039,6 +1042,8 @@ export default function ObjectStackTab() {
         baseChannelIdx={selectedLutInfo?.base_channel_idx ?? 0}
         onClose={() => setRecipeDialogOpen(false)}
       />
+
+      <PlateZPlanSection />
     </section>
   );
 }
