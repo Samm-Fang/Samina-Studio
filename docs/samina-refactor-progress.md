@@ -435,3 +435,13 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
   - `run_smoke_tests.py` 指定 10 个 smoke 套件（`.scratch/final-smoke10-vitest.json`）：**`50/50` suites、`190/190` tests passed**（注：`run_smoke_tests.py` 在当前 Windows 沙箱 PATH 无全局 `pnpm` shim 致末步 `pnpm lint` 未通，改由 `node_modules/eslint/bin/eslint.js` 实跑替代验证）。
   - 全量 Vitest（`.scratch/final-smoke-vitest.json`）：**`1034/1043` suites、`4052/4059` tests passed**，仅 5 个基线既有文件共 7 项失败（`app-settings-bootstrap.test.tsx`、`App.test.tsx` L216、`health-status.property.test.tsx`、`layout.test.tsx` L84、`BasicSettings.batch.test.tsx`；经 `git show` 核查 `layout.test.tsx` 与 `App.test.tsx` 早于本轮改动自 `4296ef40`/`1d517f3f` 即存在）。
 - **AI 协助与交接**：本批修改、审查与测试执行由 Antigravity（协作者会话使用 `gemini-4-argon-medium` 及 Swarm `gemini-4-hydrogen-xhigh` / `gemini-4-hydrogen-high`、`research` / `browser` 子 agent）协助实现与核验，全部断言、3MF 读回与 Bambu Studio 切片均基于本机真实命令输出核对。所有功能验收与端到端目标无阻塞；`main` 合并前由 Topaz 复审待审 HEAD 并评估上述 5 项全量 Vitest 基线失败、`start_all.py` 启动顺序及未执行实物硬件打印边界。
+
+## 2026-11-19：Topaz 合并前复审
+
+- 独立检出 `183a8ddf`。复跑整盘几何、Z 计划、下载、既有生成与合包测试，后端 432 项通过。前端项目快照、工作区、创意、堆叠、图像、导航和模型贴图 100 项通过。确认原三项复现对应的独立回归通过。
+- 实读交接 3MF 后，复现同一经典 `.npy` 在栅格端采用 LUT 调色板、原生 SVG 端采用通用调色板，令本应共享的红黄蓝分配到额外槽位。原版真实 3MF 回归产出七槽并失败。`665a0b75` 保留 LUT 的实际调色板，回归读回四槽且两个对象的槽位映射相同。
+- 复现单个盘上对象锁定 Z 后仍能直接下载此前的普通单件产物。`616c0156` 将锁定计划交给整盘导出入口并过滤旧产物。若拼图等模式有冲突，界面提示如何解除。回归在旧版本失败，修复后核对请求层计划与下载路径。
+- 同环境复跑交接所列的五个前端文件，`1d517f3f` 和 `183a8ddf` 各为 25 通过、7 失败，原 `main` `1308c06f` 为 32 通过。查明启动测试漏模拟工作台依赖，健康检查的 mock 计入了其他请求，导航和导入断言沿用旧入口。`bdbe000c` 对齐测试后同组 32 通过。真实启动服务的顺序与这些 Vitest 用例分开记录，本轮未改启动器。
+- `pytest` 复跑修复后整盘 Layout、Z 计划、原生 SVG 和单对象生成，合计 423 通过。另独立对照 `test_converter_generate_integration_unit.py`，原 `main` 与合并候选均以相同错误失败两项。TypeScript、改动文件 ESLint 错误检查、Vite 生产构建与 `git diff --check` 退出 0。
+- 全量 Vitest 首轮 4,056 通过、4 失败，四项均为真实回环 XHR 或 HTTP 重试。`run_vitest.py` 将两个相关文件在允许本机回环连接的环境中重跑，48 项全部通过，覆盖首轮的全部失败。两轮原始报告分别为 `.scratch/topaz-frontend-full.json`、`.scratch/topaz-frontend-loopback.json`。
+- 用独立 Edge 在本机 `4178` / `8018` 重开交接的 `mixed_plate.samina.json` 并生成新 3MF。首次从零重放在等待 LUT 选择器时超时，随后从保存的项目重跑成功，两个源会话关闭均返 200，产物仍可下载且 SHA-256 一致。新 3MF 为 32,725 字节，SHA-256 `75e54e61475971d8a198746494f7278e1abce2272dce6349a7a3c362db3b4f70`，对象尺寸、中心和旋转与原项目一致，同用 White 1、Red 2、Yellow 3，蓝色槽保留且未使用。Bambu Studio 02.09.01.70 切片退出 0，G-code 实读 11 层、总高 1.60 mm，层边界一致，`result.json` 记录换料 3 次，旧样例为 7 次。证据保留在独立合并检出的 `.scratch/topaz-e2e/`，本轮服务已清理。未做实体打印。

@@ -87,6 +87,7 @@
 | Codex / Topaz | 写入本轮共目录协作规则 | 根及仓库 `AGENTS.md`、`plan.md` | 已写入并核对，文档写入占用释放 |
 | Antigravity Gemini | 安装项目级 Agent Skills（8 项开源与领域规范） | `.agents/skills/*/SKILL.md`（8 个目录）、`plan.md`（§0.4 本表更新） | 已写入并完成 UTF-8 / frontmatter / `git diff --check` 校验；文件写入占用已释放 |
 | Antigravity Gemini | 复现三项问题修复（Bug 1 解锁宽高+旋转与省略层计划回退、Bug 2 创意草稿/自动恢复隔离、Bug 3 整盘拼图 422 预检）、工作台「堆叠」共享 Z 计划 UI、PNG+SVG 混排端到端 `.3mf`+Bambu Studio 切片与 `2e34650b` 健康检查核查 | 代码已提交为 `4f011748`、`a7d0ca80`、`aee30a82`、`04d63ea6`，本文档提交收尾 `plan.md` 与 `docs/samina-refactor-progress.md` | 已交付可独立评审提交与完整验证证据，文件占用已全部释放；待 review HEAD 移交 Codex / Topaz 复审并决定合并至 `main` 前是否处理 5 项既有全量 Vitest 基线失败与 `start_all.py` 启动竞态 |
+| Codex / Topaz | 复审 `183a8ddf`，补齐同源耗材槽、单件锁定 Z 和前端回归 | 代码与测试提交 `665a0b75`、`616c0156`、`bdbe000c`；复审证据见实施记录 | 独立检出完成针对性回归及保存项目重开、3MF 读回和 Bambu 实切，原协作工作区无需移交文件 |
 
 本轮仅更新协作文档，`git diff --check` 无错误；三份在建源码的更新前后 SHA-256 一致，未纳入文档提交。根 `AGENTS.md` 写入后恢复原只读属性。未重新运行业务测试，也未把此前测试记录当作本轮新增验证。根目录两份入口文档不在子仓库 Git 范围内；本轮仓库提交范围为 `AGENTS.md` 与 `plan.md`，包含保留并审查的既有阶段进度补充。
 
