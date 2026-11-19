@@ -83,7 +83,9 @@ describe("Widget Workspace Layout", () => {
 
     expect(primaryTabs).toEqual([
       "tab-converter",
+      "tab-image-editor",
       "tab-model-texture",
+      "tab-creative-center",
       "tab-lut-management",
       "tab-material-management",
       "tab-vectorizer",

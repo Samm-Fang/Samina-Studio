@@ -2,7 +2,8 @@
 import { render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../api/client")>(),
   default: {
     get: vi.fn().mockRejectedValue(new Error("unmocked")),
     post: vi.fn().mockRejectedValue(new Error("unmocked")),
@@ -34,7 +35,8 @@ vi.mock("../api/lut", () => ({
   compareLuts: vi.fn(),
 }));
 
-vi.mock("../api/extractor", () => ({
+vi.mock("../api/extractor", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../api/extractor")>(),
   colorcheckerConfirm: vi.fn(),
   colorcheckerRelease: vi.fn(),
   colorcheckerTouch: vi.fn(() => Promise.resolve()),

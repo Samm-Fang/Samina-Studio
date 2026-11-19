@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 
 // Mock the API client module — default to rejecting so unexpected calls don't crash
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../api/client")>(),
   default: {
     get: vi.fn().mockRejectedValue(new Error("unmocked")),
     post: vi.fn().mockRejectedValue(new Error("unmocked")),
@@ -189,7 +190,7 @@ describe("App component", () => {
 
   it("rechecks health and preserves the workspace through later disconnects", async () => {
     vi.useFakeTimers();
-    vi.mocked(apiClient.get)
+    const health = vi.fn()
       .mockRejectedValueOnce(new Error("Network Error"))
       .mockResolvedValueOnce({
         data: { status: "ok", version: "2.0", uptime_seconds: 120 },
@@ -198,6 +199,9 @@ describe("App component", () => {
       .mockResolvedValue({
         data: { status: "ok", version: "2.0", uptime_seconds: 120 },
       });
+    vi.mocked(apiClient.get).mockImplementation((url, options) =>
+      url === "/health" ? health(url, options) : Promise.reject(new Error(`Unmocked request: ${url}`)),
+    );
 
     try {
       render(<App />);
@@ -213,13 +217,13 @@ describe("App component", () => {
         await Promise.resolve();
       });
 
-      expect(apiClient.get).toHaveBeenCalledTimes(2);
-      expect(apiClient.get).toHaveBeenNthCalledWith(1, "/health", {
+      expect(health).toHaveBeenCalledTimes(2);
+      expect(health).toHaveBeenNthCalledWith(1, "/health", {
         suppressClientLog: true,
         timeout: 4_000,
         signal: expect.any(AbortSignal),
       });
-      expect(apiClient.get).toHaveBeenNthCalledWith(2, "/health", {
+      expect(health).toHaveBeenNthCalledWith(2, "/health", {
         suppressClientLog: true,
         timeout: 4_000,
         signal: expect.any(AbortSignal),
@@ -240,7 +244,7 @@ describe("App component", () => {
       });
       expect(screen.getByTestId("health-badge-ok")).toBeInTheDocument();
       expect(screen.getByText("Lumina Studio 2")).toBe(workspaceHeader);
-      expect(apiClient.get).toHaveBeenCalledTimes(4);
+      expect(health).toHaveBeenCalledTimes(4);
     } finally {
       vi.useRealTimers();
     }
