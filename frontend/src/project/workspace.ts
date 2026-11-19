@@ -32,7 +32,10 @@ export function createProjectWorkspace() {
   }));
   const assets = new ProjectAssets();
   const modelTexture = createModelTextureWorkspace(project, assets);
-  const port = createConverterEditorPort();
+  const port = createConverterEditorPort(() => ({
+    projectId: project.getState().document.id,
+    objectId: project.getState().selectedObjectId,
+  }));
   const bridge = new ProjectEditorBridge(project, assets, port);
   const ui = createStore<{
     busy: boolean;
@@ -202,8 +205,11 @@ export function createProjectWorkspace() {
         }, 1200);
       });
       const unsubscribeModel = project.subscribe((next, previous) => {
-        if (JSON.stringify(next.document.modelTexture) === JSON.stringify(previous.document.modelTexture) ||
-          ui.getState().busy || !recoveryReady || ui.getState().recovery) return;
+        if (
+          (JSON.stringify(next.document.modelTexture) === JSON.stringify(previous.document.modelTexture) &&
+            JSON.stringify(next.document.plate) === JSON.stringify(previous.document.plate)) ||
+          ui.getState().busy || !recoveryReady || ui.getState().recovery
+        ) return;
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
           if (!disposed && !ui.getState().busy) void perform(async () => { await bridge.flush(); });

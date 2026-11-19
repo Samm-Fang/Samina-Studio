@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { create, useStore } from "zustand";
+import { useStore } from "zustand";
 import { ArrowLeftIcon, ArrowPathIcon, CheckIcon } from "@heroicons/react/24/outline";
 import {
   ColorMode,
   ModelingMode,
   StructureMode,
-  type AutoHeightMode,
-  type PuzzleConnectorStyle,
-  type PuzzleSizingMode,
-  type PuzzleStyle,
 } from "../api/types";
 import CloisonneSettings from "../components/sections/CloisonneSettings";
 import PuzzleSettings from "../components/sections/PuzzleSettings";
@@ -17,14 +13,34 @@ import Button from "../components/ui/Button";
 import Switch from "../components/ui/Switch";
 import { StatusBanner, cx, wellPadClass } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
-import type { ProjectAssets } from "../project/importFiles";
-import type { ObjectDocument } from "../project/types";
 import { getProjectWorkspace } from "../project/workspace";
-import { DEFAULT_CONVERTER_RECIPE_PUZZLE } from "../recipe/types";
-import { useConverterStore, type ConverterState } from "../stores/converter";
+import { useConverterStore } from "../stores/converter";
+import {
+  buildCreativeDraftKey,
+  readConfirmedSnapshotFromObject,
+  readToolSnapshotFromConverter,
+  snapshotsEqual,
+  useCreativeDraftStore,
+  writeToolSnapshotToConverter,
+  type CloisonneDraftSnapshot,
+  type CreativeDraftEntry,
+  type CreativeToolDraftSnapshot,
+  type CreativeToolId,
+  type PuzzleDraftSnapshot,
+  type ReliefDraftSnapshot,
+} from "./creativeDraftStore";
 import "./studio.css";
 
-export type CreativeToolId = "puzzle" | "relief" | "cloisonne";
+export {
+  buildCreativeDraftKey,
+  useCreativeDraftStore,
+  type CloisonneDraftSnapshot,
+  type CreativeDraftEntry,
+  type CreativeToolDraftSnapshot,
+  type CreativeToolId,
+  type PuzzleDraftSnapshot,
+  type ReliefDraftSnapshot,
+};
 
 export interface CreativeCustomPageProps {
   tool: CreativeToolId;
@@ -32,355 +48,7 @@ export interface CreativeCustomPageProps {
   onBack: () => void;
 }
 
-export interface PuzzleDraftSnapshot {
-  puzzleEnabled: boolean;
-  puzzleStyle: PuzzleStyle;
-  puzzleSizingMode: PuzzleSizingMode;
-  pieceWidthMm: number;
-  pieceHeightMm: number;
-  puzzleRows: number;
-  puzzleCols: number;
-  targetPieceCount: number;
-  connectorStyle: PuzzleConnectorStyle;
-  labelsEnabled: boolean;
-  engraveBackLabels: boolean;
-  irregularityStrength: number;
-  minNeckWidthMm: number;
-}
-
-export interface ReliefDraftSnapshot {
-  enable_relief: boolean;
-  heightmap_max_height: number;
-  autoHeightMode: AutoHeightMode;
-  color_height_map: Record<string, number>;
-  heightmapFile: File | null;
-  heightmapThumbnailUrl: string | null;
-}
-
-export interface CloisonneDraftSnapshot {
-  enable_cloisonne: boolean;
-  wire_width_mm: number;
-  wire_height_mm: number;
-}
-
-export type CreativeToolDraftSnapshot =
-  | PuzzleDraftSnapshot
-  | ReliefDraftSnapshot
-  | CloisonneDraftSnapshot;
-
-export interface CreativeDraftEntry<T = CreativeToolDraftSnapshot> {
-  tool: CreativeToolId;
-  draft: T;
-  confirmed: T;
-  dirty: boolean;
-  updatedAt: number;
-}
-
-interface CreativeDraftStoreState {
-  entries: Record<string, CreativeDraftEntry>;
-  setEntry: (key: string, entry: CreativeDraftEntry) => void;
-  updateDraft: (key: string, tool: CreativeToolId, draft: CreativeToolDraftSnapshot) => void;
-  resetDraft: (key: string) => void;
-  markApplied: (key: string, snapshot: CreativeToolDraftSnapshot) => void;
-  clearAll: () => void;
-}
-
 const TOOL_ORDER: readonly CreativeToolId[] = ["puzzle", "relief", "cloisonne"];
-
-export function buildCreativeDraftKey(
-  projectId: string,
-  objectId: string,
-  tool: CreativeToolId,
-): string {
-  return `${projectId}:${objectId}:${tool}`;
-}
-
-function cloneToolSnapshot(
-  tool: CreativeToolId,
-  snapshot: CreativeToolDraftSnapshot,
-): CreativeToolDraftSnapshot {
-  if (tool === "relief") {
-    const relief = snapshot as ReliefDraftSnapshot;
-    return {
-      ...relief,
-      color_height_map: { ...relief.color_height_map },
-    };
-  }
-  return { ...snapshot };
-}
-
-function snapshotsEqual(
-  tool: CreativeToolId,
-  a: CreativeToolDraftSnapshot,
-  b: CreativeToolDraftSnapshot,
-): boolean {
-  if (tool === "puzzle") {
-    const left = a as PuzzleDraftSnapshot;
-    const right = b as PuzzleDraftSnapshot;
-    return (
-      left.puzzleEnabled === right.puzzleEnabled &&
-      left.puzzleStyle === right.puzzleStyle &&
-      left.puzzleSizingMode === right.puzzleSizingMode &&
-      left.pieceWidthMm === right.pieceWidthMm &&
-      left.pieceHeightMm === right.pieceHeightMm &&
-      left.puzzleRows === right.puzzleRows &&
-      left.puzzleCols === right.puzzleCols &&
-      left.targetPieceCount === right.targetPieceCount &&
-      left.connectorStyle === right.connectorStyle &&
-      left.labelsEnabled === right.labelsEnabled &&
-      left.engraveBackLabels === right.engraveBackLabels &&
-      left.irregularityStrength === right.irregularityStrength &&
-      left.minNeckWidthMm === right.minNeckWidthMm
-    );
-  }
-  if (tool === "relief") {
-    const left = a as ReliefDraftSnapshot;
-    const right = b as ReliefDraftSnapshot;
-    if (
-      left.enable_relief !== right.enable_relief ||
-      left.heightmap_max_height !== right.heightmap_max_height ||
-      left.autoHeightMode !== right.autoHeightMode ||
-      left.heightmapFile !== right.heightmapFile ||
-      left.heightmapThumbnailUrl !== right.heightmapThumbnailUrl
-    ) {
-      return false;
-    }
-    const leftKeys = Object.keys(left.color_height_map);
-    const rightKeys = Object.keys(right.color_height_map);
-    if (leftKeys.length !== rightKeys.length) return false;
-    return leftKeys.every(
-      (key) => left.color_height_map[key] === right.color_height_map[key],
-    );
-  }
-  const left = a as CloisonneDraftSnapshot;
-  const right = b as CloisonneDraftSnapshot;
-  return (
-    left.enable_cloisonne === right.enable_cloisonne &&
-    left.wire_width_mm === right.wire_width_mm &&
-    left.wire_height_mm === right.wire_height_mm
-  );
-}
-
-export const useCreativeDraftStore = create<CreativeDraftStoreState>((set, get) => ({
-  entries: {},
-  setEntry: (key, entry) =>
-    set((state) => ({
-      entries: {
-        ...state.entries,
-        [key]: {
-          ...entry,
-          draft: cloneToolSnapshot(entry.tool, entry.draft),
-          confirmed: cloneToolSnapshot(entry.tool, entry.confirmed),
-        },
-      },
-    })),
-  updateDraft: (key, tool, draft) => {
-    const existing = get().entries[key];
-    const confirmed = existing
-      ? existing.confirmed
-      : cloneToolSnapshot(tool, draft);
-    const dirty = !snapshotsEqual(tool, draft, confirmed);
-    if (
-      existing &&
-      existing.dirty === dirty &&
-      snapshotsEqual(tool, existing.draft, draft)
-    ) {
-      return;
-    }
-    set((state) => ({
-      entries: {
-        ...state.entries,
-        [key]: {
-          tool,
-          draft: cloneToolSnapshot(tool, draft),
-          confirmed: cloneToolSnapshot(tool, confirmed),
-          dirty,
-          updatedAt: Date.now(),
-        },
-      },
-    }));
-  },
-  resetDraft: (key) => {
-    const existing = get().entries[key];
-    if (!existing) return;
-    set((state) => ({
-      entries: {
-        ...state.entries,
-        [key]: {
-          ...existing,
-          draft: cloneToolSnapshot(existing.tool, existing.confirmed),
-          dirty: false,
-          updatedAt: Date.now(),
-        },
-      },
-    }));
-  },
-  markApplied: (key, snapshot) => {
-    const existing = get().entries[key];
-    const tool = existing?.tool ?? "puzzle";
-    set((state) => ({
-      entries: {
-        ...state.entries,
-        [key]: {
-          tool,
-          draft: cloneToolSnapshot(tool, snapshot),
-          confirmed: cloneToolSnapshot(tool, snapshot),
-          dirty: false,
-          updatedAt: Date.now(),
-        },
-      },
-    }));
-  },
-  clearAll: () => set({ entries: {} }),
-}));
-
-function readToolSnapshotFromConverter(
-  tool: CreativeToolId,
-  state: ConverterState,
-): CreativeToolDraftSnapshot {
-  if (tool === "puzzle") {
-    return {
-      puzzleEnabled: state.puzzleEnabled,
-      puzzleStyle: state.puzzleStyle,
-      puzzleSizingMode: state.puzzleSizingMode,
-      pieceWidthMm: state.pieceWidthMm,
-      pieceHeightMm: state.pieceHeightMm,
-      puzzleRows: state.puzzleRows,
-      puzzleCols: state.puzzleCols,
-      targetPieceCount: state.targetPieceCount,
-      connectorStyle: state.connectorStyle,
-      labelsEnabled: state.labelsEnabled,
-      engraveBackLabels: state.engraveBackLabels,
-      irregularityStrength: state.irregularityStrength,
-      minNeckWidthMm: state.minNeckWidthMm,
-    };
-  }
-  if (tool === "relief") {
-    return {
-      enable_relief: state.enable_relief,
-      heightmap_max_height: state.heightmap_max_height,
-      autoHeightMode: state.autoHeightMode,
-      color_height_map: { ...state.color_height_map },
-      heightmapFile: state.heightmapFile,
-      heightmapThumbnailUrl: state.heightmapThumbnailUrl,
-    };
-  }
-  return {
-    enable_cloisonne: state.enable_cloisonne,
-    wire_width_mm: state.wire_width_mm,
-    wire_height_mm: state.wire_height_mm,
-  };
-}
-
-function readConfirmedSnapshotFromObject(
-  tool: CreativeToolId,
-  object: ObjectDocument | null,
-  fallbackState: ConverterState,
-  assets: ProjectAssets,
-): CreativeToolDraftSnapshot {
-  const features = object?.converterSettings?.features;
-  if (!features) {
-    return readToolSnapshotFromConverter(tool, fallbackState);
-  }
-  if (tool === "puzzle") {
-    const p = features.puzzle ?? DEFAULT_CONVERTER_RECIPE_PUZZLE;
-    return {
-      puzzleEnabled: Boolean(p.puzzle_enabled),
-      puzzleStyle: (p.puzzle_style as PuzzleStyle) ?? "regular",
-      puzzleSizingMode: (p.puzzle_sizing_mode as PuzzleSizingMode) ?? "piece_size",
-      pieceWidthMm: p.piece_width_mm ?? DEFAULT_CONVERTER_RECIPE_PUZZLE.piece_width_mm,
-      pieceHeightMm: p.piece_height_mm ?? DEFAULT_CONVERTER_RECIPE_PUZZLE.piece_height_mm,
-      puzzleRows: p.puzzle_rows ?? DEFAULT_CONVERTER_RECIPE_PUZZLE.puzzle_rows,
-      puzzleCols: p.puzzle_cols ?? DEFAULT_CONVERTER_RECIPE_PUZZLE.puzzle_cols,
-      targetPieceCount:
-        p.target_piece_count ?? DEFAULT_CONVERTER_RECIPE_PUZZLE.target_piece_count,
-      connectorStyle: (p.connector_style as PuzzleConnectorStyle) ?? "classic",
-      labelsEnabled: Boolean(p.labels_enabled),
-      engraveBackLabels: Boolean(p.engrave_back_labels),
-      irregularityStrength:
-        p.irregularity_strength ?? DEFAULT_CONVERTER_RECIPE_PUZZLE.irregularity_strength,
-      minNeckWidthMm:
-        p.min_neck_width_mm ?? DEFAULT_CONVERTER_RECIPE_PUZZLE.min_neck_width_mm,
-    };
-  }
-  if (tool === "relief") {
-    const r = features.relief;
-    const normalizedMap: Record<string, number> = {};
-    for (const [hex, height] of Object.entries(r?.color_height_map ?? {})) {
-      normalizedMap[hex.replace(/^#/, "")] = height;
-    }
-    let heightmapFile: File | null = null;
-    const assetId = object?.converterSettings?.heightmapAssetId;
-    if (assetId) {
-      try {
-        heightmapFile = assets.get(assetId);
-      } catch {
-        heightmapFile = null;
-      }
-    }
-    return {
-      enable_relief: Boolean(r?.enable_relief),
-      heightmap_max_height: r?.heightmap_max_height ?? fallbackState.heightmap_max_height,
-      autoHeightMode:
-        (r?.auto_height_mode as AutoHeightMode) ?? fallbackState.autoHeightMode,
-      color_height_map: normalizedMap,
-      heightmapFile,
-      heightmapThumbnailUrl:
-        heightmapFile === fallbackState.heightmapFile
-          ? fallbackState.heightmapThumbnailUrl
-          : null,
-    };
-  }
-  const c = features.cloisonne;
-  return {
-    enable_cloisonne: Boolean(c?.enable_cloisonne),
-    wire_width_mm: c?.wire_width_mm ?? fallbackState.wire_width_mm,
-    wire_height_mm: c?.wire_height_mm ?? fallbackState.wire_height_mm,
-  };
-}
-
-function writeToolSnapshotToConverter(
-  tool: CreativeToolId,
-  snapshot: CreativeToolDraftSnapshot,
-): void {
-  if (tool === "puzzle") {
-    const s = snapshot as PuzzleDraftSnapshot;
-    useConverterStore.setState({
-      puzzleEnabled: s.puzzleEnabled,
-      puzzleStyle: s.puzzleStyle,
-      puzzleSizingMode: s.puzzleSizingMode,
-      pieceWidthMm: s.pieceWidthMm,
-      pieceHeightMm: s.pieceHeightMm,
-      puzzleRows: s.puzzleRows,
-      puzzleCols: s.puzzleCols,
-      targetPieceCount: s.targetPieceCount,
-      connectorStyle: s.connectorStyle,
-      labelsEnabled: s.labelsEnabled,
-      engraveBackLabels: s.engraveBackLabels,
-      irregularityStrength: s.irregularityStrength,
-      minNeckWidthMm: s.minNeckWidthMm,
-    });
-    return;
-  }
-  if (tool === "relief") {
-    const s = snapshot as ReliefDraftSnapshot;
-    useConverterStore.setState({
-      enable_relief: s.enable_relief,
-      heightmap_max_height: s.heightmap_max_height,
-      autoHeightMode: s.autoHeightMode,
-      color_height_map: { ...s.color_height_map },
-      heightmapFile: s.heightmapFile,
-      heightmapThumbnailUrl: s.heightmapThumbnailUrl,
-    });
-    return;
-  }
-  const s = snapshot as CloisonneDraftSnapshot;
-  useConverterStore.setState({
-    enable_cloisonne: s.enable_cloisonne,
-    wire_width_mm: s.wire_width_mm,
-    wire_height_mm: s.wire_height_mm,
-  });
-}
 
 function useAssetUrl(file: File | null): string | null {
   const [resource, setResource] = useState<{ file: File; url: string } | null>(null);
@@ -998,6 +666,7 @@ export default function CreativeCustomPage({
   const [actionStatus, setActionStatus] = useState<string | null>(null);
 
   const hydratingRef = useRef(false);
+  const switchingObjectRef = useRef(false);
 
   // Sync/initialize draft entry whenever project, active object, or active tool changes.
   useEffect(() => {
@@ -1013,6 +682,15 @@ export default function CreativeCustomPage({
 
     if (existing) {
       if (existing.dirty) {
+        if (
+          activeObject?.converterSettings?.features &&
+          !snapshotsEqual(activeTool, confirmedFromObject, existing.confirmed)
+        ) {
+          draftStore.setEntry(currentKey, {
+            ...existing,
+            confirmed: confirmedFromObject,
+          });
+        }
         hydratingRef.current = true;
         try {
           writeToolSnapshotToConverter(activeTool, existing.draft);
@@ -1028,23 +706,41 @@ export default function CreativeCustomPage({
           updatedAt: Date.now(),
         });
       }
-      return;
+    } else {
+      const currentSnapshot = readToolSnapshotFromConverter(activeTool, storeState);
+      const hasObjectBaseline = Boolean(activeObject?.converterSettings?.features);
+      const confirmed = hasObjectBaseline ? confirmedFromObject : currentSnapshot;
+      const dirty = hasObjectBaseline
+        ? !snapshotsEqual(activeTool, currentSnapshot, confirmed)
+        : false;
+      draftStore.setEntry(currentKey, {
+        tool: activeTool,
+        draft: currentSnapshot,
+        confirmed,
+        dirty,
+        updatedAt: Date.now(),
+      });
     }
 
-    const currentSnapshot = readToolSnapshotFromConverter(activeTool, storeState);
-    const hasObjectBaseline = Boolean(activeObject?.converterSettings?.features);
-    const confirmed = hasObjectBaseline ? confirmedFromObject : currentSnapshot;
-    const dirty = hasObjectBaseline
-      ? !snapshotsEqual(activeTool, currentSnapshot, confirmed)
-      : false;
-    draftStore.setEntry(currentKey, {
-      tool: activeTool,
-      draft: currentSnapshot,
-      confirmed,
-      dirty,
-      updatedAt: Date.now(),
-    });
-  }, [activeObject, activeTool, currentKey, workspace.assets]);
+    const capturedObjectId = activeObject?.id ?? null;
+    return () => {
+      const entry = useCreativeDraftStore.getState().entries[currentKey];
+      const currentSelectedId = workspace.project.getState().selectedObjectId;
+      const sameObjectScope = capturedObjectId
+        ? currentSelectedId === capturedObjectId
+        : currentSelectedId === null;
+      // Restore confirmed creative fields into live converter state when unmounting or
+      // changing tools on the same object, while keeping the dirty draft in draftStore.
+      if (entry?.dirty && sameObjectScope && !switchingObjectRef.current) {
+        hydratingRef.current = true;
+        try {
+          writeToolSnapshotToConverter(activeTool, entry.confirmed);
+        } finally {
+          hydratingRef.current = false;
+        }
+      }
+    };
+  }, [activeObject, activeTool, currentKey, workspace.assets, workspace.bridge, workspace.project]);
 
   // Mirror converter store mutations for the active tool into the draft store.
   useEffect(() => {
@@ -1064,16 +760,28 @@ export default function CreativeCustomPage({
     useCreativeDraftStore.getState().updateDraft(currentKey, activeTool, snapshot);
   }, [activeTool, currentKey]);
 
+  const restoreConfirmedIfDirty = useCallback(() => {
+    const entry = useCreativeDraftStore.getState().entries[currentKey];
+    if (!entry?.dirty) return;
+    hydratingRef.current = true;
+    try {
+      writeToolSnapshotToConverter(activeTool, entry.confirmed);
+    } finally {
+      hydratingRef.current = false;
+    }
+  }, [activeTool, currentKey]);
+
   const handleSelectTool = useCallback(
     (nextTool: CreativeToolId) => {
       if (nextTool === activeTool) return;
       flushCurrentSnapshotToDraft();
+      restoreConfirmedIfDirty();
       setActionError(null);
       setActionStatus(null);
       setFallbackTool(nextTool);
       onSelectTool?.(nextTool);
     },
-    [activeTool, flushCurrentSnapshotToDraft, onSelectTool],
+    [activeTool, flushCurrentSnapshotToDraft, onSelectTool, restoreConfirmedIfDirty],
   );
 
   const handleObjectSwitch = useCallback(
@@ -1084,6 +792,7 @@ export default function CreativeCustomPage({
       flushCurrentSnapshotToDraft();
 
       const previousEntry = useCreativeDraftStore.getState().entries[currentKey];
+      switchingObjectRef.current = true;
       setSwitchingObject(true);
       hydratingRef.current = true;
       try {
@@ -1112,6 +821,7 @@ export default function CreativeCustomPage({
         );
       } finally {
         hydratingRef.current = false;
+        switchingObjectRef.current = false;
         setSwitchingObject(false);
       }
     },
@@ -1134,27 +844,44 @@ export default function CreativeCustomPage({
   }, [activeTool, currentKey, label]);
 
   const handleApplyDraft = useCallback(async () => {
+    if (!activeObject || !workspace.bridge.activeObjectId) {
+      setActionError(label("请先导入或选择一个对象。", "Import or select an object first."));
+      return;
+    }
     setActionError(null);
     setActionStatus(null);
     setApplying(true);
+    const entry = useCreativeDraftStore.getState().entries[currentKey];
+    const previousConfirmed = entry?.confirmed ?? null;
+    const draftToApply = entry
+      ? entry.draft
+      : readToolSnapshotFromConverter(activeTool, useConverterStore.getState());
     try {
-      const entry = useCreativeDraftStore.getState().entries[currentKey];
-      if (entry) {
-        hydratingRef.current = true;
-        try {
-          writeToolSnapshotToConverter(activeTool, entry.draft);
-        } finally {
-          hydratingRef.current = false;
-        }
+      hydratingRef.current = true;
+      try {
+        writeToolSnapshotToConverter(activeTool, draftToApply);
+      } finally {
+        hydratingRef.current = false;
       }
+      // Mark applied before flushing so converterPort captures the confirmed draft in one history step.
+      useCreativeDraftStore.getState().markApplied(currentKey, draftToApply, activeTool);
       await workspace.bridge.flush();
       const applied = readToolSnapshotFromConverter(
         activeTool,
         useConverterStore.getState(),
       );
-      useCreativeDraftStore.getState().markApplied(currentKey, applied);
+      useCreativeDraftStore.getState().markApplied(currentKey, applied, activeTool);
       setActionStatus(label("已应用到当前对象", "Applied to current object"));
     } catch (err) {
+      if (previousConfirmed) {
+        useCreativeDraftStore.getState().setEntry(currentKey, {
+          tool: activeTool,
+          draft: draftToApply,
+          confirmed: previousConfirmed,
+          dirty: true,
+          updatedAt: Date.now(),
+        });
+      }
       setActionError(
         err instanceof Error
           ? err.message
@@ -1167,8 +894,9 @@ export default function CreativeCustomPage({
 
   const handleBack = useCallback(() => {
     flushCurrentSnapshotToDraft();
+    restoreConfirmedIfDirty();
     onBack();
-  }, [flushCurrentSnapshotToDraft, onBack]);
+  }, [flushCurrentSnapshotToDraft, onBack, restoreConfirmedIfDirty]);
 
   const toolTitle = useCallback(
     (id: CreativeToolId) => {

@@ -231,4 +231,182 @@ describe("CreativeCustomPage", () => {
       screen.getByRole("switch", { name: "启用掐丝珐琅" }),
     ).toBeEnabled();
   });
+
+  it("isolates unapplied creative drafts from auto-recovery, tool switching, back navigation, saving, and object switching, while Apply pushes one undoable commit", async () => {
+    const workspace = getProjectWorkspace();
+    expect(
+      await workspace.importFiles([
+        makeSvgFile("alpha.svg", "0 0 100 100"),
+        makeSvgFile("beta.svg", "0 0 80 80"),
+      ]),
+    ).toBe(true);
+    await workspace.bridge.flush();
+
+    const [alpha, beta] = workspace.project.getState().document.objects;
+    await workspace.activate(alpha.id);
+    const baselinePastLength = workspace.project.getState().past.length;
+    const projectId = workspace.project.getState().document.id;
+
+    // Fake only setTimeout/clearTimeout so startRecovery's 1200ms debounce can be driven without blocking IndexedDB/CompressionStream.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stopRecovery = workspace.startRecovery();
+    try {
+      const onBack = vi.fn();
+      let activeTool: "puzzle" | "relief" | "cloisonne" = "puzzle";
+      const view = render(
+        <CreativeCustomPage
+          tool={activeTool}
+          onSelectTool={(nextTool) => {
+            activeTool = nextTool;
+          }}
+          onBack={onBack}
+        />,
+      );
+
+      // Allow initial recoveryStorage.read() and mount effects to settle.
+      await act(async () => {
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      // Toggle puzzle ON without clicking Apply.
+      fireEvent.click(screen.getByRole("switch", { name: "启用拼图模式" }));
+      act(() => {
+        useConverterStore.getState().setPuzzleRows(6);
+      });
+
+      const entryAfterToggle =
+        useCreativeDraftStore.getState().entries[
+          buildCreativeDraftKey(projectId, alpha.id, "puzzle")
+        ];
+      expect(entryAfterToggle?.dirty).toBe(true);
+
+      // 1) Auto-recovery triggers after 1200ms -> MUST NOT commit draft into project history or document.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      while (workspace.ui.getState().busy || workspace.bridge.isBusy) {
+        await act(async () => {
+          await Promise.resolve();
+          await vi.advanceTimersByTimeAsync(50);
+        });
+      }
+      expect(workspace.project.getState().past).toHaveLength(baselinePastLength);
+      const afterRecoveryAlpha = workspace.project
+        .getState()
+        .document.objects.find((o) => o.id === alpha.id);
+      expect(afterRecoveryAlpha?.converterSettings?.features.puzzle.puzzle_enabled).toBe(false);
+
+      // Switch back to real timers so async object activation & Testing Library waitFor run normally.
+      vi.useRealTimers();
+
+      // 2) Switching creative tool tab -> keeps unapplied puzzle draft out of project history & leaves converter store clean for confirmed baseline.
+      view.rerender(
+        <CreativeCustomPage
+          tool="relief"
+          onSelectTool={(nextTool) => {
+            activeTool = nextTool;
+          }}
+          onBack={onBack}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(workspace.project.getState().past).toHaveLength(baselinePastLength);
+      expect(useConverterStore.getState().puzzleEnabled).toBe(false);
+
+      // Switch back to puzzle -> draft is restored inside CreativeCustomPage.
+      view.rerender(
+        <CreativeCustomPage
+          tool="puzzle"
+          onSelectTool={(nextTool) => {
+            activeTool = nextTool;
+          }}
+          onBack={onBack}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(useConverterStore.getState().puzzleEnabled).toBe(true);
+
+      // 3) Switching objects externally/via toolbar -> beta stays unaffected, history untouched.
+      const objectSelect = screen.getByRole("combobox", { name: "目标对象" });
+      await act(async () => {
+        fireEvent.change(objectSelect, { target: { value: beta.id } });
+      });
+      await waitFor(() => {
+        expect(workspace.project.getState().selectedObjectId).toBe(beta.id);
+        expect(workspace.ui.getState().busy).toBe(false);
+        expect(workspace.bridge.isBusy).toBe(false);
+      });
+      expect(workspace.project.getState().past).toHaveLength(baselinePastLength);
+      expect(
+        workspace.project
+          .getState()
+          .document.objects.find((o) => o.id === alpha.id)
+          ?.converterSettings?.features.puzzle.puzzle_enabled,
+      ).toBe(false);
+
+      await act(async () => {
+        fireEvent.change(objectSelect, { target: { value: alpha.id } });
+      });
+      await waitFor(() => {
+        expect(workspace.project.getState().selectedObjectId).toBe(alpha.id);
+        expect(workspace.ui.getState().busy).toBe(false);
+        expect(workspace.bridge.isBusy).toBe(false);
+      });
+
+      // 4) Unmount / navigate Back -> workbench store returns to confirmed state & save() does not persist draft.
+      fireEvent.click(screen.getByRole("button", { name: "返回工作台" }));
+      expect(onBack).toHaveBeenCalledOnce();
+      view.unmount();
+      expect(useConverterStore.getState().puzzleEnabled).toBe(false);
+      await act(async () => {
+        await workspace.save();
+      });
+      expect(workspace.project.getState().past).toHaveLength(baselinePastLength);
+      expect(
+        workspace.project
+          .getState()
+          .document.objects.find((o) => o.id === alpha.id)
+          ?.converterSettings?.features.puzzle.puzzle_enabled,
+      ).toBe(false);
+
+      // 5) Re-mount CreativeCustomPage, click Apply -> produces EXACTLY ONE undoable history entry.
+      render(<CreativeCustomPage tool="puzzle" onBack={onBack} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(useConverterStore.getState().puzzleEnabled).toBe(true);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "应用到当前对象" }));
+      });
+      await waitFor(() => {
+        expect(workspace.project.getState().past).toHaveLength(baselinePastLength + 1);
+      });
+      expect(
+        workspace.project
+          .getState()
+          .document.objects.find((o) => o.id === alpha.id)
+          ?.converterSettings?.features.puzzle.puzzle_enabled,
+      ).toBe(true);
+
+      // Undo reverts that single Apply commit cleanly.
+      await act(async () => {
+        await workspace.undo();
+      });
+      expect(workspace.project.getState().past).toHaveLength(baselinePastLength);
+      expect(
+        workspace.project
+          .getState()
+          .document.objects.find((o) => o.id === alpha.id)
+          ?.converterSettings?.features.puzzle.puzzle_enabled,
+      ).toBe(false);
+    } finally {
+      stopRecovery();
+      vi.useRealTimers();
+    }
+  });
 });

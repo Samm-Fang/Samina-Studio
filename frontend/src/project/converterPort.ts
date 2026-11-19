@@ -6,6 +6,7 @@ import { restoreConverterRecipe } from "../recipe/importRecipe";
 import type { ConverterRecipe } from "../recipe/types";
 import type { RestoreResult } from "../recipe/importRecipe";
 import { rememberDerivedImageSource, resolveSourceFile } from "../utils/sourceFileOrigins";
+import { maskUnappliedCreativeDrafts } from "../studio/creativeDraftStore";
 import type { EditorPort } from "./editorBridge";
 
 export interface PreparedConverterObject {
@@ -14,29 +15,55 @@ export interface PreparedConverterObject {
   machineProfileId: string;
 }
 
+export interface ConverterActiveScope {
+  projectId: string | null;
+  objectId: string | null;
+}
+
 /** Reuse the actual export barrier and recipe restore route, not a second editor history. */
-export function createConverterEditorPort(): EditorPort<PreparedConverterObject> {
+export function createConverterEditorPort(
+  getActiveScope?: () => ConverterActiveScope,
+): EditorPort<PreparedConverterObject> {
   return {
     async capture() {
       const { state, editorFile } = await useConverterStore.getState().prepareRecipeExport();
       if (!state.imageFile) throw new Error("The current object has no working image");
       if (state.modelSurfaceEnabled) throw new Error("Model-surface project persistence is not yet available");
       if (state.isLoading || state.isCropping || state.batchMode) throw new Error("Wait for the current image operation before switching objects");
+      const scope = getActiveScope?.();
+      const maskedState = maskUnappliedCreativeDrafts(
+        state,
+        scope?.projectId ?? null,
+        scope?.objectId ?? null,
+      );
       const settings = useSettingsStore.getState();
-      const recipe = exportConverterRecipe(state, settings);
+      const recipe = exportConverterRecipe(maskedState, settings);
       const serialized = JSON.stringify(recipe);
       return {
-        recipe, workingFile: state.imageFile, originalFile: resolveSourceFile(state.imageFile)!, heightmapFile: state.heightmapFile,
-        editorFile, workshopSource: state.workshopSource,
+        recipe,
+        workingFile: maskedState.imageFile ?? state.imageFile,
+        originalFile: resolveSourceFile(state.imageFile)!,
+        heightmapFile: maskedState.heightmapFile,
+        editorFile,
+        workshopSource: maskedState.workshopSource,
         isCurrent() {
           const current = useConverterStore.getState();
-          return current.imageFile === state.imageFile && current.heightmapFile === state.heightmapFile &&
-            current.sessionId === state.sessionId && current.previewRequestRevision === state.previewRequestRevision &&
-            current.selectionDocument?.selection_revision === state.selectionDocument?.selection_revision &&
-            current.selectionDocument?.editor_content_revision === state.selectionDocument?.editor_content_revision &&
-            current.contentCommitStatus !== "pending" && current.contentCommitStatus !== "unknown" &&
-            !current.isLoading && !current.isCropping && !current.batchMode &&
-            JSON.stringify(exportConverterRecipe(current, useSettingsStore.getState())) === serialized;
+          const currentScope = getActiveScope?.();
+          const maskedCurrent = maskUnappliedCreativeDrafts(
+            current,
+            currentScope?.projectId ?? null,
+            currentScope?.objectId ?? null,
+          );
+          return maskedCurrent.imageFile === state.imageFile &&
+            maskedCurrent.heightmapFile === maskedState.heightmapFile &&
+            maskedCurrent.sessionId === state.sessionId &&
+            maskedCurrent.previewRequestRevision === state.previewRequestRevision &&
+            maskedCurrent.selectionDocument?.selection_revision === state.selectionDocument?.selection_revision &&
+            maskedCurrent.selectionDocument?.editor_content_revision === state.selectionDocument?.editor_content_revision &&
+            maskedCurrent.contentCommitStatus !== "pending" &&
+            maskedCurrent.contentCommitStatus !== "unknown" &&
+            !maskedCurrent.isLoading && !maskedCurrent.isCropping && !maskedCurrent.batchMode &&
+            JSON.stringify(exportConverterRecipe(maskedCurrent, useSettingsStore.getState())) === serialized;
         },
       };
     },
