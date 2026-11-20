@@ -455,3 +455,708 @@ def test_editor_restore_route_rejects_different_source_before_session_mutation(s
         app.dependency_overrides.update(previous)
         store.close(sid)
         client.close()
+
+
+def _render_transformed_pil_image(
+    image: Image.Image,
+    *,
+    rotation_deg: int,
+    crop_x: int,
+    crop_y: int,
+    crop_w: int,
+    crop_h: int,
+) -> Image.Image:
+    """Apply CW rotation + exact pixel crop matching ``imageEditorProcessor.ts``."""
+    if rotation_deg == 90:
+        rotated = image.transpose(Image.Transpose.ROTATE_270)
+    elif rotation_deg == 180:
+        rotated = image.transpose(Image.Transpose.ROTATE_180)
+    elif rotation_deg == 270:
+        rotated = image.transpose(Image.Transpose.ROTATE_90)
+    else:
+        rotated = image.copy()
+    return rotated.crop((crop_x, crop_y, crop_x + crop_w, crop_y + crop_h))
+
+
+def _image_to_png_bytes(image: Image.Image) -> bytes:
+    from io import BytesIO
+
+    buf = BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _session_from_raster(
+    image_path: Path,
+    *,
+    target_width_mm: float,
+    modeling_mode: str = "high-fidelity",
+    material_source: str = "lut",
+) -> dict:
+    from config import PrinterConfig
+
+    with Image.open(image_path) as opened:
+        img = opened.convert("RGBA")
+        if material_source == "material_archive" or modeling_mode == "high-fidelity":
+            target_w = max(1, int(target_width_mm * 10))
+            pixel_scale = 0.1
+        else:
+            target_w = max(1, int(target_width_mm / PrinterConfig.NOZZLE_WIDTH))
+            pixel_scale = PrinterConfig.NOZZLE_WIDTH
+        target_h = max(1, int(target_w * img.height / img.width))
+        resized = img.resize((target_w, target_h), Image.Resampling.NEAREST)
+        arr = np.asarray(resized, dtype=np.uint8)
+    mask_solid = np.ascontiguousarray(arr[:, :, 3] >= 10, dtype=np.bool_)
+    rgb = np.ascontiguousarray(arr[:, :, :3].copy(), dtype=np.uint8)
+    rgb[~mask_solid] = 0
+    matrix = np.zeros((target_h, target_w, 3), dtype=np.int16)
+    matrix[~mask_solid] = -1
+    return {
+        "image_path": str(image_path),
+        "material_source": material_source,
+        "lut_source_kind": "legacy_single",
+        "lut_name": "example",
+        "lut_path": "/tmp/example.npy",
+        "preview_cache": {
+            "matched_rgb": rgb,
+            "material_matrix": matrix,
+            "original_matched_rgb": rgb.copy(),
+            "original_material_matrix": matrix.copy(),
+            "height_identity_rgb": rgb.copy(),
+            "mask_solid": mask_solid,
+            "quantized_image": rgb.copy(),
+            "original_quantized_image": rgb.copy(),
+            "target_w": target_w,
+            "target_h": target_h,
+            "target_width_mm": target_width_mm,
+            "pixel_scale": pixel_scale,
+            "modeling_mode": modeling_mode,
+            "lut_metadata": LUTMetadata(
+                palette=[PaletteEntry("Red", "PETG"), PaletteEntry("White", "PETG")],
+                max_color_layers=3,
+                layer_height_mm=0.08,
+            ),
+        },
+        "editor_selection_mask": None,
+        "editor_selection_revision": 0,
+        "editor_selection_content_generation": 0,
+        "replacement_regions": [],
+        "recipe_overrides": [],
+        "recipe_override_count": 0,
+        "recipe_override_applied_masks": {},
+        "free_color_set": set(),
+        "region_replacement_count": 0,
+    }
+
+
+@pytest.mark.parametrize("rotation_deg", [90, 180, 270])
+def test_transform_editor_project_orthogonal_rotations_preserve_exact_masks_and_pixels(
+    tmp_path: Path,
+    rotation_deg: int,
+) -> None:
+    from api.editor_project import build_editor_project, decode_editor_project, transform_editor_project
+
+    # Asymmetric 6x4 RGBA image (pixel_scale=0.1 -> 6x4 preview grid at 0.6mm)
+    src_img = Image.new("RGBA", (6, 4), (200, 30, 40, 255))
+    src_img.putpixel((0, 0), (10, 20, 30, 255))
+    src_path = tmp_path / "asym.png"
+    src_img.save(src_path)
+
+    source = _session_from_raster(src_path, target_width_mm=0.6)
+    override_mask = np.zeros((4, 6), dtype=bool)
+    override_mask[0, 1] = True
+    override_mask[1, 0] = True
+    selection_mask = np.zeros((4, 6), dtype=bool)
+    selection_mask[3, 5] = True
+
+    source["preview_cache"]["matched_rgb"][override_mask] = [20, 210, 40]
+    source["preview_cache"]["material_matrix"][override_mask] = [1, 0, 1]
+    source["region_replacement_count"] = 1
+    source["recipe_overrides"] = [
+        {"region_id": "region-rot", "recipe": [1, 0, 1], "layer_order": "Top2Bottom"},
+    ]
+    source["recipe_override_applied_masks"] = {
+        "region-rot": pack_applied_region_mask(override_mask),
+    }
+    source["editor_selection_mask"] = selection_mask
+    source["editor_selection_revision"] = 4
+    source["global_replacement_base_matched_rgb"] = source["preview_cache"]["original_matched_rgb"].copy()
+    source["global_replacement_base_material_matrix"] = source["preview_cache"]["original_material_matrix"].copy()
+    source["gradient_region_id_map"] = np.arange(24, dtype=np.int32).reshape(4, 6)
+    source["gradient_groups"] = [{"group_id": 1}]
+
+    exported = build_editor_project(source)
+
+    swapped = rotation_deg in (90, 270)
+    geom_w, geom_h = (4, 6) if swapped else (6, 4)
+    new_width_mm = 0.4 if swapped else 0.6
+    rot_img = _render_transformed_pil_image(
+        src_img, rotation_deg=rotation_deg, crop_x=0, crop_y=0, crop_w=geom_w, crop_h=geom_h,
+    )
+    rot_path = tmp_path / f"asym_rot_{rotation_deg}.png"
+    rot_img.save(rot_path)
+
+    result = transform_editor_project(
+        exported,
+        rot_path.read_bytes(),
+        source_width_px=6,
+        source_height_px=4,
+        rotation_deg=rotation_deg,
+        crop_x_px=0,
+        crop_y_px=0,
+        crop_width_px=geom_w,
+        crop_height_px=geom_h,
+        new_target_width_mm=new_width_mm,
+    )
+
+    assert result.has_surviving_edits is True
+    assert result.retained_recipe_overrides == 1
+    assert result.clipped_recipe_overrides == 0
+    assert result.pruned_recipe_overrides == 0
+    assert result.selection_retained is True
+    assert (result.width, result.height) == (geom_w, geom_h)
+
+    fresh = _session_from_raster(rot_path, target_width_mm=new_width_mm)
+    restored = decode_editor_project(result.payload, fresh)
+
+    # np.rot90 rotates CCW by k*90, so CW rotation_deg maps to k = -(rotation_deg // 90)
+    rot_k = -(rotation_deg // 90)
+    expected_override_mask = np.rot90(override_mask, k=rot_k)
+    expected_selection_mask = np.rot90(selection_mask, k=rot_k)
+    expected_rgb = np.rot90(source["preview_cache"]["matched_rgb"], k=rot_k)
+    expected_mat = np.rot90(source["preview_cache"]["material_matrix"], k=rot_k)
+
+    np.testing.assert_array_equal(restored["preview_cache_arrays"]["matched_rgb"], expected_rgb)
+    np.testing.assert_array_equal(restored["preview_cache_arrays"]["material_matrix"], expected_mat)
+    np.testing.assert_array_equal(restored["session_fields"]["editor_selection_mask"], expected_selection_mask)
+    resolved = resolve_recipe_override_masks(
+        restored["session_fields"],
+        restored["session_fields"]["recipe_overrides"],
+        (geom_h, geom_w),
+    )
+    np.testing.assert_array_equal(resolved["region-rot"], expected_override_mask)
+    assert restored["session_fields"]["gradient_region_id_map"] is None
+    assert restored["session_fields"]["gradient_groups"] is None
+    assert restored["session_fields"]["global_replacement_base_matched_rgb"].shape == (geom_h, geom_w, 3)
+
+
+def test_transform_editor_project_crop_retains_clips_and_prunes_recipe_overrides(tmp_path: Path) -> None:
+    from api.editor_project import build_editor_project, decode_editor_project, transform_editor_project
+
+    # 10x10 RGBA -> 10x10 preview grid at 1.0mm
+    src_img = Image.new("RGBA", (10, 10), (180, 60, 40, 255))
+    src_path = tmp_path / "crop_src.png"
+    src_img.save(src_path)
+
+    source = _session_from_raster(src_path, target_width_mm=1.0)
+    # Crop will keep x in [4, 10), y in [4, 10) -> 6x6
+    mask_keep = np.zeros((10, 10), dtype=bool)
+    mask_keep[6:8, 6:8] = True  # fully inside [4..10, 4..10]
+
+    mask_clip = np.zeros((10, 10), dtype=bool)
+    mask_clip[3:6, 5:7] = True  # straddles y=4 boundary
+
+    mask_drop = np.zeros((10, 10), dtype=bool)
+    mask_drop[0:3, 0:3] = True  # fully outside crop
+
+    sel_drop = np.zeros((10, 10), dtype=bool)
+    sel_drop[0, 0] = True  # outside crop
+
+    source["preview_cache"]["matched_rgb"][mask_keep] = [10, 200, 30]
+    source["preview_cache"]["material_matrix"][mask_keep] = [1, 1, 0]
+    source["preview_cache"]["matched_rgb"][mask_clip] = [30, 40, 220]
+    source["preview_cache"]["material_matrix"][mask_clip] = [0, 1, 1]
+    source["preview_cache"]["matched_rgb"][mask_drop] = [240, 240, 10]
+    source["preview_cache"]["material_matrix"][mask_drop] = [1, 0, 0]
+
+    source["recipe_overrides"] = [
+        {"region_id": "keep", "recipe": [1, 1, 0], "layer_order": "Top2Bottom"},
+        {"region_id": "clip", "recipe": [0, 1, 1], "layer_order": "Top2Bottom"},
+        {"region_id": "drop", "recipe": [1, 0, 0], "layer_order": "Top2Bottom"},
+    ]
+    source["recipe_override_applied_masks"] = {
+        "keep": pack_applied_region_mask(mask_keep),
+        "clip": pack_applied_region_mask(mask_clip),
+        "drop": pack_applied_region_mask(mask_drop),
+    }
+    source["editor_selection_mask"] = sel_drop
+    source["region_replacement_count"] = 3
+
+    exported = build_editor_project(source)
+
+    cropped_img = _render_transformed_pil_image(
+        src_img, rotation_deg=0, crop_x=4, crop_y=4, crop_w=6, crop_h=6,
+    )
+    cropped_path = tmp_path / "cropped.png"
+    cropped_img.save(cropped_path)
+
+    result = transform_editor_project(
+        exported,
+        cropped_path.read_bytes(),
+        source_width_px=10,
+        source_height_px=10,
+        rotation_deg=0,
+        crop_x_px=4,
+        crop_y_px=4,
+        crop_width_px=6,
+        crop_height_px=6,
+        new_target_width_mm=0.6,
+    )
+
+    assert result.has_surviving_edits is True
+    assert result.retained_recipe_overrides == 1
+    assert result.clipped_recipe_overrides == 1
+    assert result.pruned_recipe_overrides == 1
+    assert result.selection_retained is False
+
+    fresh = _session_from_raster(cropped_path, target_width_mm=0.6)
+    restored = decode_editor_project(result.payload, fresh)
+
+    fields = restored["session_fields"]
+    assert [item["region_id"] for item in fields["recipe_overrides"]] == ["keep", "clip"]
+    assert fields["recipe_override_count"] == 2
+    assert fields["editor_selection_mask"] is None
+    resolved = resolve_recipe_override_masks(fields, fields["recipe_overrides"], (6, 6))
+    np.testing.assert_array_equal(resolved["keep"], mask_keep[4:10, 4:10])
+    np.testing.assert_array_equal(resolved["clip"], mask_clip[4:10, 4:10])
+
+    # Now crop ONLY the unedited top-right corner [7..10, 0..3] -> all edits pruned!
+    empty_crop = _render_transformed_pil_image(
+        src_img, rotation_deg=0, crop_x=7, crop_y=0, crop_w=3, crop_h=3,
+    )
+    empty_path = tmp_path / "cropped_empty.png"
+    empty_crop.save(empty_path)
+    empty_result = transform_editor_project(
+        exported,
+        empty_path.read_bytes(),
+        source_width_px=10,
+        source_height_px=10,
+        rotation_deg=0,
+        crop_x_px=7,
+        crop_y_px=0,
+        crop_width_px=3,
+        crop_height_px=3,
+        new_target_width_mm=0.3,
+    )
+    assert empty_result.has_surviving_edits is False
+    assert empty_result.retained_recipe_overrides == 0
+    assert empty_result.clipped_recipe_overrides == 0
+    assert empty_result.pruned_recipe_overrides == 3
+    assert empty_result.selection_retained is False
+    restored_empty = decode_editor_project(
+        empty_result.payload,
+        _session_from_raster(empty_path, target_width_mm=0.3),
+    )
+    assert restored_empty["session_fields"]["recipe_overrides"] == []
+    assert restored_empty["session_fields"]["region_replacement_count"] == 0
+
+
+def test_transform_editor_project_handles_non_divisible_truncation_drift_repro5(tmp_path: Path) -> None:
+    """Repro 5: 100x33 at 50.3mm (503x165) rotated 90° CW -> 33x100 at 16.599mm (165x500)."""
+    from api.editor_project import build_editor_project, decode_editor_project, transform_editor_project
+
+    src_img = Image.new("RGBA", (100, 33), (180, 30, 30, 255))
+    src_path = tmp_path / "repro5.png"
+    src_img.save(src_path)
+
+    source = _session_from_raster(src_path, target_width_mm=50.3)
+    assert (source["preview_cache"]["target_w"], source["preview_cache"]["target_h"]) == (503, 165)
+
+    # Mark top-left quadrant (rows 0..80, cols 0..200) with a recipe override
+    mask = np.zeros((165, 503), dtype=bool)
+    mask[10:60, 20:120] = True
+    source["preview_cache"]["matched_rgb"][mask] = [30, 220, 50]
+    source["preview_cache"]["material_matrix"][mask] = [1, 0, 1]
+    source["recipe_overrides"] = [
+        {"region_id": "tl-block", "recipe": [1, 0, 1], "layer_order": "Top2Bottom"},
+    ]
+    source["recipe_override_applied_masks"] = {"tl-block": pack_applied_region_mask(mask)}
+    source["region_replacement_count"] = 1
+
+    exported = build_editor_project(source)
+
+    rot_img = _render_transformed_pil_image(
+        src_img, rotation_deg=90, crop_x=0, crop_y=0, crop_w=33, crop_h=100,
+    )
+    rot_path = tmp_path / "repro5_rot90.png"
+    rot_img.save(rot_path)
+
+    new_width_mm = round(50.3 * 33 / 100, 4)  # 16.599
+    fresh = _session_from_raster(rot_path, target_width_mm=new_width_mm)
+    # Confirm the 3-pixel truncation drift (503 -> 500) exists!
+    assert (fresh["preview_cache"]["target_w"], fresh["preview_cache"]["target_h"]) == (165, 500)
+
+    result = transform_editor_project(
+        exported,
+        rot_path.read_bytes(),
+        source_width_px=100,
+        source_height_px=33,
+        rotation_deg=90,
+        crop_x_px=0,
+        crop_y_px=0,
+        crop_width_px=33,
+        crop_height_px=100,
+        new_target_width_mm=new_width_mm,
+    )
+    assert (result.width, result.height) == (165, 500)
+    assert result.retained_recipe_overrides == 1
+    assert result.clipped_recipe_overrides == 0
+    assert result.pruned_recipe_overrides == 0
+
+    # Must pass strict decode_editor_project against the fresh 165x500 session!
+    restored = decode_editor_project(result.payload, fresh)
+    resolved = resolve_recipe_override_masks(
+        restored["session_fields"],
+        restored["session_fields"]["recipe_overrides"],
+        (500, 165),
+    )
+    migrated_mask = resolved["tl-block"]
+    # Under 90° CW, old top-left (y in [10..60), x in [20..120)) moves to top-right (y in ~[20..120), x in ~[105..155))
+    assert migrated_mask[70, 130] is np.True_
+    assert migrated_mask[450, 20] is np.False_
+    np.testing.assert_array_equal(
+        restored["preview_cache_arrays"]["material_matrix"][70, 130],
+        np.array([1, 0, 1], dtype=np.int16),
+    )
+
+
+def test_transform_editor_project_reconciles_alpha_edge_mask_solid_parity(tmp_path: Path) -> None:
+    """Alpha silhouette with diagonal edge + hole must keep exact mask_solid parity and no air inside solid."""
+    from api.editor_project import build_editor_project, decode_editor_project, transform_editor_project
+
+    # 37x23 RGBA with diagonal alpha edge and central hole (triggers NEAREST boundary jitter when rotated)
+    arr = np.zeros((23, 37, 4), dtype=np.uint8)
+    for y in range(23):
+        for x in range(37):
+            if x + y >= 10 and not (8 <= y <= 14 and 14 <= x <= 22):
+                arr[y, x] = [210, 40, 50, 255]
+    src_img = Image.fromarray(arr, mode="RGBA")
+    src_path = tmp_path / "alpha_edge.png"
+    src_img.save(src_path)
+
+    source = _session_from_raster(src_path, target_width_mm=11.3)
+    h, w = source["preview_cache"]["mask_solid"].shape
+    # Apply override on the entire solid mask (tests clipping against exact new_mask_solid)
+    override_mask = source["preview_cache"]["mask_solid"].copy()
+    source["preview_cache"]["matched_rgb"][override_mask] = [40, 180, 90]
+    source["preview_cache"]["material_matrix"][override_mask] = [1, 1, 1]
+    source["recipe_overrides"] = [
+        {"region_id": "solid-all", "recipe": [1, 1, 1], "layer_order": "Top2Bottom"},
+    ]
+    source["recipe_override_applied_masks"] = {"solid-all": pack_applied_region_mask(override_mask)}
+    source["editor_selection_mask"] = override_mask.copy()
+
+    exported = build_editor_project(source)
+
+    rot_img = _render_transformed_pil_image(
+        src_img, rotation_deg=90, crop_x=2, crop_y=3, crop_w=19, crop_h=31,
+    )
+    rot_path = tmp_path / "alpha_edge_rot_crop.png"
+    rot_img.save(rot_path)
+
+    rot_w_mm = 11.3 * 23 / 37
+    crop_w_mm = round(rot_w_mm * 19 / 23, 4)
+    fresh = _session_from_raster(rot_path, target_width_mm=crop_w_mm)
+
+    result = transform_editor_project(
+        exported,
+        rot_path.read_bytes(),
+        source_width_px=37,
+        source_height_px=23,
+        rotation_deg=90,
+        crop_x_px=2,
+        crop_y_px=3,
+        crop_width_px=19,
+        crop_height_px=31,
+        new_target_width_mm=crop_w_mm,
+    )
+    restored = decode_editor_project(result.payload, fresh)
+    new_mask_solid = restored["preview_cache_arrays"]["mask_solid"]
+    np.testing.assert_array_equal(new_mask_solid, fresh["preview_cache"]["mask_solid"])
+
+    # Every solid pixel must have non-air material indices (>= 0); every air pixel must be -1
+    mat = restored["preview_cache_arrays"]["material_matrix"]
+    assert np.all(mat[new_mask_solid] >= 0)
+    assert np.all(mat[~new_mask_solid] == -1)
+
+    resolved = resolve_recipe_override_masks(
+        restored["session_fields"],
+        restored["session_fields"]["recipe_overrides"],
+        new_mask_solid.shape,
+    )
+    # Masks must never include air pixels
+    assert not np.any(resolved["solid-all"] & ~new_mask_solid)
+    assert not np.any(restored["session_fields"]["editor_selection_mask"] & ~new_mask_solid)
+
+
+def test_transform_editor_project_route_rejects_invalid_inputs_with_422(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from api.app import app
+    from api.editor_project import build_editor_project
+
+    src_img = Image.new("RGBA", (8, 6), (200, 40, 40, 255))
+    src_path = tmp_path / "valid.png"
+    src_img.save(src_path)
+    png_bytes = src_path.read_bytes()
+
+    raster_ckpt = build_editor_project(_session_from_raster(src_path, target_width_mm=0.8))
+    vector_session = _session_from_raster(src_path, target_width_mm=0.8, modeling_mode="vector")
+    vector_ckpt = build_editor_project(vector_session)
+
+    client = TestClient(app)
+    try:
+        def post_transform(ckpt: bytes, img_bytes: bytes, **overrides: object):
+            data = {
+                "source_width_px": "8",
+                "source_height_px": "6",
+                "rotation_deg": "0",
+                "crop_x_px": "0",
+                "crop_y_px": "0",
+                "crop_width_px": "8",
+                "crop_height_px": "6",
+                "new_target_width_mm": "0.8",
+                **{k: str(v) for k, v in overrides.items()},
+            }
+            return client.post(
+                "/api/convert/editor-project/transform",
+                files={
+                    "checkpoint_file": ("editor.json.gz", ckpt, "application/gzip"),
+                    "new_working_image": ("edited.png", img_bytes, "image/png"),
+                },
+                data=data,
+            )
+
+        # 1. Non-orthogonal rotation (45°)
+        res_rot = post_transform(raster_ckpt, png_bytes, rotation_deg=45)
+        assert res_rot.status_code == 422, res_rot.text
+
+        # 2. Vector (SVG) checkpoint rejected
+        res_vec = post_transform(vector_ckpt, png_bytes)
+        assert res_vec.status_code == 422, res_vec.text
+        assert "Vector" in res_vec.json()["detail"] or "SVG" in res_vec.json()["detail"]
+
+        # 3. Out-of-bounds crop rectangle
+        res_oob = post_transform(raster_ckpt, png_bytes, crop_x_px=5, crop_width_px=6)
+        assert res_oob.status_code == 422, res_oob.text
+
+        # 4. Mismatched image pixel size vs crop rect
+        small_bytes = _image_to_png_bytes(Image.new("RGBA", (4, 4), (200, 40, 40, 255)))
+        res_dim = post_transform(raster_ckpt, small_bytes, crop_width_px=8, crop_height_px=6)
+        assert res_dim.status_code == 422, res_dim.text
+
+        # 5. Corrupt checkpoint payload
+        res_corrupt = post_transform(b"not-a-gzip", png_bytes)
+        assert res_corrupt.status_code == 422, res_corrupt.text
+
+        # 6. Non-positive target width
+        res_width = post_transform(raster_ckpt, png_bytes, new_target_width_mm=0)
+        assert res_width.status_code == 422, res_width.text
+    finally:
+        client.close()
+
+
+def test_end_to_end_edit_export_transform_restore_and_generate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Full lifecycle: preview -> local recipe override -> export -> transform (90° CW + crop) -> restore -> generate."""
+    import base64
+    from fastapi.testclient import TestClient
+    from api.app import app
+    from api.dependencies import get_file_registry, get_session_store, get_worker_pool
+    from api.file_registry import FileRegistry
+
+    store = SessionStore(ttl=1800)
+    registry = FileRegistry()
+
+    # 8x6 two-color source image: left half white, right half red
+    src_img = Image.new("RGBA", (8, 6), (210, 20, 30, 255))
+    for y in range(6):
+        for x in range(4):
+            src_img.putpixel((x, y), (255, 255, 255, 255))
+    src_path = tmp_path / "e2e_src.png"
+    src_img.save(src_path)
+
+    # Rotate 90° CW -> 6x8 (top 4 rows white, bottom 4 rows red), then crop x in [1..5), y in [2..6) -> 4x4
+    # In this 4x4 crop: rows [0..2) are white (was left half -> got recipe override!), rows [2..4) are red!
+    edited_img = _render_transformed_pil_image(
+        src_img, rotation_deg=90, crop_x=1, crop_y=2, crop_w=4, crop_h=4,
+    )
+    edited_path = tmp_path / "e2e_edited.png"
+    edited_img.save(edited_path)
+
+    lut_path = tmp_path / "e2e.msgpack"
+    lut_path.write_bytes(b"fixture")
+    fake_threemf = tmp_path / "out.3mf"
+    fake_threemf.write_bytes(b"PK\x03\x04fake3mf")
+
+    metadata = LUTMetadata(
+        palette=[PaletteEntry("Red", "PETG"), PaletteEntry("White", "PETG")],
+        max_color_layers=3,
+        layer_height_mm=0.08,
+    )
+
+    orig_sid = store.create()
+    orig_session = _session_from_raster(src_path, target_width_mm=8.0)
+    orig_session["lut_path"] = str(lut_path)
+    orig_session["preview_cache"]["lut_metadata"] = metadata
+    for k, v in orig_session.items():
+        store.put(orig_sid, k, v)
+
+    fresh_sid = store.create()
+    fresh_session = _session_from_raster(edited_path, target_width_mm=4.0)
+    fresh_session["lut_path"] = str(lut_path)
+    fresh_session["preview_cache"]["lut_metadata"] = metadata
+    for k, v in fresh_session.items():
+        store.put(fresh_sid, k, v)
+
+    captured_worker_args: list[tuple] = []
+
+    class _FakePool:
+        async def submit_timed(self, fn, *args, **kwargs):
+            captured_worker_args.append((fn, args, kwargs))
+            return (
+                {"threemf_path": str(fake_threemf), "glb_path": None, "status_msg": "OK"},
+                {"queue_wait_s": 0.0, "worker_execution_s": 0.01, "result_delivery_s": 0.0, "pool_roundtrip_s": 0.01},
+            )
+
+    monkeypatch.setattr(
+        "api.routers.converter.replace.LUTManager.load_lut_with_metadata",
+        lambda _path: (np.zeros((0, 3), dtype=np.uint8), None, metadata),
+    )
+    monkeypatch.setattr(
+        "api.routers.converter.replace.predict_recipe_color",
+        lambda *args, **kwargs: {
+            "rgb": [20, 210, 40], "lab": [55.0, 2.0, 3.0],
+            "source": "stage_model", "runtime_mode_key": "0.08x3",
+        },
+    )
+    monkeypatch.setattr("api.routers.converter.replace.schedule_glb_build", lambda *args, **kwargs: None)
+    monkeypatch.setattr("api.routers.converter.replace._schedule_or_run_overridden_glb_build", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "api.routers.converter.generate.LUTManager.get_lut_path",
+        lambda _name: str(lut_path),
+    )
+
+    previous = dict(app.dependency_overrides)
+    app.dependency_overrides[get_session_store] = lambda: store
+    app.dependency_overrides[get_file_registry] = lambda: registry
+    app.dependency_overrides[get_worker_pool] = lambda: _FakePool()
+    client = TestClient(app)
+    try:
+        # 1. Select left white region & apply custom recipe [1, 0, 1]
+        sel_doc = client.get(f"/api/convert/selection/{orig_sid}").json()
+        mutated = client.post(
+            "/api/convert/selection/mutate",
+            json={
+                "session_id": orig_sid,
+                "operation": "point-toggle",
+                "x": 1,
+                "y": 1,
+                "base_selection_revision": sel_doc["selection_revision"],
+                "content_revision": sel_doc["content_revision"],
+            },
+        )
+        assert mutated.status_code == 200, mutated.text
+        region_id = mutated.json()["region_ids"][0]
+
+        applied = client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": orig_sid,
+                "region_ids": [region_id],
+                "recipe": [1, 0, 1],
+                "layer_order": "Top2Bottom",
+                "color_layers": 3,
+                "layer_height_mm": 0.08,
+            },
+        )
+        assert applied.status_code == 200, applied.text
+
+        # 2. Export portable editor checkpoint
+        exported = client.get(f"/api/convert/editor-project/{orig_sid}")
+        assert exported.status_code == 200, exported.text
+
+        # 3. Transform checkpoint via HTTP endpoint (90° CW + crop 4x4)
+        transformed_resp = client.post(
+            "/api/convert/editor-project/transform",
+            files={
+                "checkpoint_file": ("orig-editor.json.gz", exported.content, "application/gzip"),
+                "new_working_image": ("e2e_edited.png", edited_path.read_bytes(), "image/png"),
+            },
+            data={
+                "source_width_px": "8",
+                "source_height_px": "6",
+                "rotation_deg": "90",
+                "crop_x_px": "1",
+                "crop_y_px": "2",
+                "crop_width_px": "4",
+                "crop_height_px": "4",
+                "new_target_width_mm": "4.0",
+            },
+        )
+        assert transformed_resp.status_code == 200, transformed_resp.text
+        body = transformed_resp.json()
+        assert body["filename"] == "orig-editor.json.gz"
+        assert body["has_surviving_edits"] is True
+        assert body["clipped_recipe_overrides"] == 1
+        assert body["retained_recipe_overrides"] == 0
+        assert body["pruned_recipe_overrides"] == 0
+        assert body["selection_retained"] is True
+        assert (body["width"], body["height"]) == (40, 40)
+        transformed_bytes = base64.b64decode(body["checkpoint_b64"])
+
+        # 4. Restore transformed checkpoint onto fresh preview session of edited image
+        restored = client.post(
+            f"/api/convert/editor-project/{fresh_sid}/restore",
+            files={"file": (body["filename"], transformed_bytes, "application/gzip")},
+            data={"operation_id": "e2e-restore-1"},
+        )
+        assert restored.status_code == 200, restored.text
+        restored_json = restored.json()
+        assert restored_json["status"] == "committed"
+        assert restored_json["result"]["recipe_override_count"] == 1
+
+        # 5. Generate from the restored session and verify the worker receives exact migrated recipe matrix!
+        gen_resp = client.post(
+            "/api/convert/generate",
+            json={
+                "session_id": fresh_sid,
+                "params": {
+                    "lut_name": "example",
+                    "modeling_mode": "high-fidelity",
+                    "target_width_mm": 4.0,
+                    "color_layers": 3,
+                    "layer_height_mm": 0.08,
+                    "editor_content_revision": restored_json["editor_content_revision"],
+                    "selection_revision": restored_json["selection_revision"],
+                },
+            },
+        )
+        assert gen_resp.status_code == 200, gen_resp.text
+        assert len(captured_worker_args) == 1
+        _fn, args, _kwargs = captured_worker_args[0]
+        converter_params = args[2]
+        mat_path = converter_params.get("material_matrix_path")
+        assert mat_path is not None
+        delivered_matrix = np.load(mat_path, allow_pickle=False)
+        assert delivered_matrix.shape == (40, 40, 3)
+        # Top 20 rows (migrated white region) carry custom recipe [1, 0, 1]; bottom 20 rows (red) keep [0, 0, 0]
+        np.testing.assert_array_equal(delivered_matrix[:20, :, :], np.broadcast_to([1, 0, 1], (20, 40, 3)))
+        np.testing.assert_array_equal(delivered_matrix[20:, :, :], np.broadcast_to([0, 0, 0], (20, 40, 3)))
+        masks_path = converter_params.get("recipe_override_masks_path")
+        assert masks_path is not None
+        import pickle
+
+        with open(masks_path, "rb") as masks_file:
+            loaded_masks = pickle.load(masks_file)
+        assert region_id in loaded_masks
+        expected_mask = np.zeros((40, 40), dtype=bool)
+        expected_mask[:20, :] = True
+        np.testing.assert_array_equal(loaded_masks[region_id], expected_mask)
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+        store.close(orig_sid)
+        store.close(fresh_sid)
+        client.close()

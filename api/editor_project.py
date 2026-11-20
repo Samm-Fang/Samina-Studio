@@ -6,14 +6,17 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
 import gzip
 import hashlib
 from io import BytesIO
 import json
+import math
 from typing import Any
 import zlib
 
 import numpy as np
+from PIL import Image, UnidentifiedImageError
 
 from api.preview_cache_artifacts import hydrate_preview_cache_for_worker
 from api.replacement_history import (
@@ -22,15 +25,43 @@ from api.replacement_history import (
 )
 from api.selection_state import pack_applied_region_mask, resolve_recipe_override_masks
 from api.session_value_codec import decode_session_value, encode_session_value
+from config import ModelingMode, PrinterConfig, SVG_PIXELS_PER_MM_DEFAULT
 from core.material_lut_synthesis import infer_material_archive_base_channel_idx
 
 EDITOR_PROJECT_MAX_BYTES = 512 * 1024 * 1024
+_VALID_ROTATION_DEGREES = frozenset({0, 90, 180, 270})
 _ARRAY_FIELDS = frozenset({
     "matched_rgb", "material_matrix", "mask_solid", "quantized_image",
     "height_identity_rgb", "original_matched_rgb", "original_material_matrix",
     "original_quantized_image",
 })
+_RGB_ARRAY_FIELDS = frozenset({
+    "matched_rgb", "quantized_image", "height_identity_rgb",
+    "original_matched_rgb", "original_quantized_image",
+})
+_MATERIAL_ARRAY_FIELDS = frozenset({
+    "material_matrix", "original_material_matrix",
+})
 _METADATA_FIELDS = REPLACEMENT_CACHE_METADATA_FIELDS
+_NEIGHBOR_OFFSETS_3X3: tuple[tuple[int, int], ...] = (
+    (-1, 0), (1, 0), (0, -1), (0, 1),
+    (-1, -1), (-1, 1), (1, -1), (1, 1),
+)
+
+
+@dataclass(frozen=True)
+class EditorProjectTransformResult:
+    """Result of migrating a portable editor checkpoint across crop / 90° rotation."""
+
+    payload: bytes
+    has_surviving_edits: bool
+    retained_recipe_overrides: int
+    clipped_recipe_overrides: int
+    pruned_recipe_overrides: int
+    selection_retained: bool
+    width: int
+    height: int
+    target_width_mm: float
 
 
 def _cache(session: dict[str, Any]) -> dict[str, Any]:
@@ -134,11 +165,66 @@ def _validate_checkpoint(checkpoint: dict[str, Any], shape: tuple[int, int]) -> 
         not isinstance(selection, np.ndarray) or selection.shape != shape or selection.dtype != np.bool_
     ):
         raise ValueError("Project selection mask does not match the image")
+    for field_name in (
+        "global_replacement_base_matched_rgb",
+        "global_replacement_base_material_matrix",
+        "gradient_region_id_map",
+    ):
+        value = fields.get(field_name)
+        if value is None:
+            continue
+        if not isinstance(value, np.ndarray) or value.dtype.hasobject:
+            raise ValueError(f"Project edit session array is invalid: {field_name}")
+        if value.shape[:2] != shape:
+            raise ValueError(f"Project edit coordinates do not match: {field_name}")
+        if field_name == "global_replacement_base_matched_rgb":
+            valid = value.ndim == 3 and value.shape[2] == 3 and value.dtype == np.uint8
+        elif field_name == "global_replacement_base_material_matrix":
+            valid = value.ndim == 3 and value.dtype.kind in "iu"
+        else:
+            valid = value.ndim == 2 and value.dtype.kind in "iu"
+        if not valid:
+            raise ValueError(f"Project edit session array shape or dtype is invalid: {field_name}")
     resolved = resolve_recipe_override_masks(fields, fields.get("recipe_overrides"), shape)
     fields["recipe_override_count"] = len(fields.get("recipe_overrides") or [])
     fields["recipe_override_applied_masks"] = {
         region: pack_applied_region_mask(mask) for region, mask in resolved.items()
     }
+
+
+def _read_checkpoint_document(payload: bytes) -> dict[str, Any]:
+    if not payload:
+        raise ValueError("Project edit asset is empty")
+    if len(payload) > EDITOR_PROJECT_MAX_BYTES:
+        raise ValueError("Project edit asset is too large")
+    with gzip.GzipFile(fileobj=BytesIO(payload)) as compressed:
+        raw = compressed.read(EDITOR_PROJECT_MAX_BYTES + 1)
+    if len(raw) > EDITOR_PROJECT_MAX_BYTES:
+        raise ValueError("Project edit asset expands beyond the size limit")
+    document = json.loads(raw)
+    if (
+        not isinstance(document, dict)
+        or document.get("format") != "lumina-editor-checkpoint"
+        or document.get("version") != 1
+        or not isinstance(document.get("binding"), dict)
+    ):
+        raise ValueError("Unsupported project edit asset")
+    return document
+
+
+def _serialize_checkpoint_document(binding: dict[str, Any], checkpoint: dict[str, Any]) -> bytes:
+    encoded = encode_session_value(checkpoint)
+    _validate_codec(encoded)
+    document = {
+        "format": "lumina-editor-checkpoint",
+        "version": 1,
+        "binding": binding,
+        "checkpoint": encoded,
+    }
+    raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(raw) > EDITOR_PROJECT_MAX_BYTES:
+        raise ValueError("Project edit data exceeds the 512 MiB asset limit")
+    return gzip.compress(raw, mtime=0)
 
 
 def build_editor_project(session: dict[str, Any]) -> bytes:
@@ -162,16 +248,7 @@ def build_editor_project(session: dict[str, Any]) -> bytes:
         },
     }
     _validate_checkpoint(checkpoint, np.asarray(cache["mask_solid"]).shape)
-    encoded = encode_session_value(checkpoint)
-    _validate_codec(encoded)
-    document = {
-        "format": "lumina-editor-checkpoint", "version": 1,
-        "binding": _binding(session, cache), "checkpoint": encoded,
-    }
-    raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(raw) > EDITOR_PROJECT_MAX_BYTES:
-        raise ValueError("Project edit data exceeds the 512 MiB asset limit")
-    return gzip.compress(raw, mtime=0)
+    return _serialize_checkpoint_document(_binding(session, cache), checkpoint)
 
 
 def decode_editor_project(payload: bytes, session: dict[str, Any]) -> dict[str, Any]:
@@ -188,15 +265,7 @@ def decode_editor_project(payload: bytes, session: dict[str, Any]) -> dict[str, 
         复用新会话缓存资源的已校验快照。
     """
     try:
-        if len(payload) > EDITOR_PROJECT_MAX_BYTES:
-            raise ValueError("Project edit asset is too large")
-        with gzip.GzipFile(fileobj=BytesIO(payload)) as compressed:
-            raw = compressed.read(EDITOR_PROJECT_MAX_BYTES + 1)
-        if len(raw) > EDITOR_PROJECT_MAX_BYTES:
-            raise ValueError("Project edit asset expands beyond the size limit")
-        document = json.loads(raw)
-        if document["format"] != "lumina-editor-checkpoint" or document["version"] != 1:
-            raise ValueError("Unsupported project edit asset")
+        document = _read_checkpoint_document(payload)
         cache = _cache(session)
         if document["binding"] != _binding(session, cache):
             raise ValueError("Project edit source or coordinates do not match the current preview")
@@ -213,3 +282,416 @@ def decode_editor_project(payload: bytes, session: dict[str, Any]) -> dict[str, 
         "session_fields": checkpoint["session_fields"],
         "preview_cache_arrays": {**deepcopy(cache), **checkpoint["preview_cache_arrays"]},
     }
+
+
+def _resolve_raster_preview_grid(
+    new_working_image: bytes,
+    *,
+    expected_size: tuple[int, int],
+    new_target_width_mm: float,
+    modeling_mode: object,
+    material_source: str,
+) -> tuple[int, int, np.ndarray, np.ndarray]:
+    """Compute exact preview grid dimensions and ``mask_solid`` for a raster image.
+
+    Matches :func:`core.pipeline.p03_core_processing._run_material_archive_branch`
+    and :meth:`core.image_processing.LuminaImageProcessor._calc_dimensions` so the
+    migrated checkpoint passes ``decode_editor_project`` without 1-px drift.
+    """
+    mode_value = str(getattr(modeling_mode, "value", modeling_mode) or ModelingMode.HIGH_FIDELITY.value).strip().lower()
+    if mode_value == ModelingMode.VECTOR.value:
+        raise ValueError("Vector (SVG) editor checkpoints cannot be pixel-transformed; create a bitmap copy first")
+    if not new_working_image:
+        raise ValueError("Transformed working image is empty")
+    try:
+        with Image.open(BytesIO(new_working_image)) as opened:
+            img = opened.convert("RGBA")
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise ValueError("Transformed working image is damaged or unsupported") from exc
+    if img.size != expected_size:
+        raise ValueError(
+            f"Transformed working image dimensions {img.size[0]}x{img.size[1]} do not match "
+            f"crop dimensions {expected_size[0]}x{expected_size[1]}"
+        )
+    if material_source == "material_archive":
+        target_w = max(1, int(new_target_width_mm * SVG_PIXELS_PER_MM_DEFAULT))
+    elif mode_value == ModelingMode.HIGH_FIDELITY.value:
+        target_w = max(1, int(new_target_width_mm * 10))
+    else:
+        target_w = max(1, int(new_target_width_mm / PrinterConfig.NOZZLE_WIDTH))
+    target_h = max(1, int(target_w * img.height / img.width))
+    resized = img.resize((target_w, target_h), Image.Resampling.NEAREST)
+    resized_arr = np.asarray(resized, dtype=np.uint8)
+    mask_solid = np.ascontiguousarray(resized_arr[:, :, 3] >= 10, dtype=np.bool_)
+    resized_rgb = np.ascontiguousarray(resized_arr[:, :, :3], dtype=np.uint8)
+    return target_w, target_h, mask_solid, resized_rgb
+
+
+def _build_inverse_grid_map(
+    old_shape: tuple[int, int],
+    new_shape: tuple[int, int],
+    *,
+    source_width_px: int,
+    source_height_px: int,
+    rotation_deg: int,
+    crop_x_px: int,
+    crop_y_px: int,
+    crop_width_px: int,
+    crop_height_px: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build exact nearest-neighbor inverse index maps ``(src_y, src_x)``."""
+    old_h, old_w = old_shape
+    new_h, new_w = new_shape
+    swapped = rotation_deg in (90, 270)
+    geom_w = source_height_px if swapped else source_width_px
+    geom_h = source_width_px if swapped else source_height_px
+
+    u_crop = (np.arange(new_w, dtype=np.float64) + 0.5) / float(new_w)
+    v_crop = (np.arange(new_h, dtype=np.float64) + 0.5) / float(new_h)
+    u_rot = (float(crop_x_px) + u_crop * float(crop_width_px)) / float(geom_w)
+    v_rot = (float(crop_y_px) + v_crop * float(crop_height_px)) / float(geom_h)
+
+    if rotation_deg == 0:
+        src_x_1d = np.clip(np.floor(u_rot * old_w).astype(np.intp), 0, old_w - 1)
+        src_y_1d = np.clip(np.floor(v_rot * old_h).astype(np.intp), 0, old_h - 1)
+        src_y = np.broadcast_to(src_y_1d[:, None], (new_h, new_w))
+        src_x = np.broadcast_to(src_x_1d[None, :], (new_h, new_w))
+    elif rotation_deg == 180:
+        src_x_1d = np.clip(np.floor((1.0 - u_rot) * old_w).astype(np.intp), 0, old_w - 1)
+        src_y_1d = np.clip(np.floor((1.0 - v_rot) * old_h).astype(np.intp), 0, old_h - 1)
+        src_y = np.broadcast_to(src_y_1d[:, None], (new_h, new_w))
+        src_x = np.broadcast_to(src_x_1d[None, :], (new_h, new_w))
+    elif rotation_deg == 90:
+        # 90° CW: u_src = v_rot (indexed by oy), v_src = 1 - u_rot (indexed by ox)
+        src_x_by_oy = np.clip(np.floor(v_rot * old_w).astype(np.intp), 0, old_w - 1)
+        src_y_by_ox = np.clip(np.floor((1.0 - u_rot) * old_h).astype(np.intp), 0, old_h - 1)
+        src_y = np.broadcast_to(src_y_by_ox[None, :], (new_h, new_w))
+        src_x = np.broadcast_to(src_x_by_oy[:, None], (new_h, new_w))
+    else:
+        # 270° (90° CCW): u_src = 1 - v_rot (indexed by oy), v_src = u_rot (indexed by ox)
+        src_x_by_oy = np.clip(np.floor((1.0 - v_rot) * old_w).astype(np.intp), 0, old_w - 1)
+        src_y_by_ox = np.clip(np.floor(u_rot * old_h).astype(np.intp), 0, old_h - 1)
+        src_y = np.broadcast_to(src_y_by_ox[None, :], (new_h, new_w))
+        src_x = np.broadcast_to(src_x_by_oy[:, None], (new_h, new_w))
+    return src_y, src_x
+
+
+def _build_old_in_crop_mask(
+    old_shape: tuple[int, int],
+    *,
+    source_width_px: int,
+    source_height_px: int,
+    rotation_deg: int,
+    crop_x_px: int,
+    crop_y_px: int,
+    crop_width_px: int,
+    crop_height_px: int,
+) -> np.ndarray | None:
+    """Return bool mask of old-grid pixels whose centers fall inside the crop rect."""
+    swapped = rotation_deg in (90, 270)
+    geom_w = source_height_px if swapped else source_width_px
+    geom_h = source_width_px if swapped else source_height_px
+    if crop_x_px == 0 and crop_y_px == 0 and crop_width_px == geom_w and crop_height_px == geom_h:
+        return None
+    old_h, old_w = old_shape
+    u_src = (np.arange(old_w, dtype=np.float64) + 0.5) / float(old_w)
+    v_src = (np.arange(old_h, dtype=np.float64) + 0.5) / float(old_h)
+    x0 = float(crop_x_px) / float(geom_w)
+    x1 = float(crop_x_px + crop_width_px) / float(geom_w)
+    y0 = float(crop_y_px) / float(geom_h)
+    y1 = float(crop_y_px + crop_height_px) / float(geom_h)
+
+    if rotation_deg == 0:
+        in_x = (u_src >= x0) & (u_src < x1)
+        in_y = (v_src >= y0) & (v_src < y1)
+        return np.outer(in_y, in_x)
+    if rotation_deg == 180:
+        u_rot = 1.0 - u_src
+        v_rot = 1.0 - v_src
+        in_x = (u_rot >= x0) & (u_rot < x1)
+        in_y = (v_rot >= y0) & (v_rot < y1)
+        return np.outer(in_y, in_x)
+    if rotation_deg == 90:
+        # u_rot = 1 - v_src (axis 0), v_rot = u_src (axis 1)
+        in_x_by_row = ((1.0 - v_src) >= x0) & ((1.0 - v_src) < x1)
+        in_y_by_col = (u_src >= y0) & (u_src < y1)
+        return np.outer(in_x_by_row, in_y_by_col)
+    # 270°: u_rot = v_src (axis 0), v_rot = 1 - u_src (axis 1)
+    in_x_by_row = (v_src >= x0) & (v_src < x1)
+    in_y_by_col = ((1.0 - u_src) >= y0) & ((1.0 - u_src) < y1)
+    return np.outer(in_x_by_row, in_y_by_col)
+
+
+def _reconcile_alpha_edges(
+    arrays: dict[str, Any],
+    session_fields: dict[str, Any],
+    *,
+    mapped_old_solid: np.ndarray,
+    new_mask_solid: np.ndarray,
+    fallback_rgb: np.ndarray,
+    base_channel_idx: int,
+) -> None:
+    """Align remapped spatial arrays with ``new_mask_solid`` without leaving air in solid pixels."""
+    new_h, new_w = new_mask_solid.shape
+    air_mask = ~new_mask_solid
+
+    rgb_targets: list[np.ndarray] = [
+        arrays[key] for key in _RGB_ARRAY_FIELDS if isinstance(arrays.get(key), np.ndarray)
+    ]
+    mat_targets: list[np.ndarray] = [
+        arrays[key] for key in _MATERIAL_ARRAY_FIELDS if isinstance(arrays.get(key), np.ndarray)
+    ]
+    if isinstance(session_fields.get("global_replacement_base_matched_rgb"), np.ndarray):
+        rgb_targets.append(session_fields["global_replacement_base_matched_rgb"])
+    if isinstance(session_fields.get("global_replacement_base_material_matrix"), np.ndarray):
+        mat_targets.append(session_fields["global_replacement_base_material_matrix"])
+
+    orphan_solid = new_mask_solid & ~mapped_old_solid
+    if np.any(orphan_solid):
+        remaining = orphan_solid.copy()
+        for dy, dx in _NEIGHBOR_OFFSETS_3X3:
+            if not np.any(remaining):
+                break
+            dst_y0 = max(0, dy)
+            dst_y1 = min(new_h, new_h + dy)
+            dst_x0 = max(0, dx)
+            dst_x1 = min(new_w, new_w + dx)
+            if dst_y0 >= dst_y1 or dst_x0 >= dst_x1:
+                continue
+            src_y0 = dst_y0 - dy
+            src_y1 = dst_y1 - dy
+            src_x0 = dst_x0 - dx
+            src_x1 = dst_x1 - dx
+            fill_mask = remaining[dst_y0:dst_y1, dst_x0:dst_x1] & mapped_old_solid[src_y0:src_y1, src_x0:src_x1]
+            if not np.any(fill_mask):
+                continue
+            for arr in rgb_targets:
+                arr[dst_y0:dst_y1, dst_x0:dst_x1][fill_mask] = arr[src_y0:src_y1, src_x0:src_x1][fill_mask]
+            for arr in mat_targets:
+                arr[dst_y0:dst_y1, dst_x0:dst_x1][fill_mask] = arr[src_y0:src_y1, src_x0:src_x1][fill_mask]
+            remaining[dst_y0:dst_y1, dst_x0:dst_x1] &= ~fill_mask
+
+        if np.any(remaining):
+            for arr in rgb_targets:
+                arr[remaining] = fallback_rgb[remaining]
+            for arr in mat_targets:
+                arr[remaining] = int(base_channel_idx)
+
+    if np.any(air_mask):
+        for arr in rgb_targets:
+            arr[air_mask] = 0
+        for arr in mat_targets:
+            arr[air_mask] = -1
+
+
+def transform_editor_project(
+    payload: bytes,
+    new_working_image: bytes,
+    *,
+    source_width_px: int,
+    source_height_px: int,
+    rotation_deg: int,
+    crop_x_px: int,
+    crop_y_px: int,
+    crop_width_px: int,
+    crop_height_px: int,
+    new_target_width_mm: float,
+) -> EditorProjectTransformResult:
+    """Migrate a portable editor checkpoint across orthogonal rotation and/or pixel crop.
+
+    将便携编辑快照沿正交 90° 旋转与精确像素裁剪迁移到新的工作图网格，保证
+    迁移后的快照可通过 ``decode_editor_project`` 的全部绑定与足迹校验。
+    """
+    if isinstance(rotation_deg, bool) or rotation_deg not in _VALID_ROTATION_DEGREES:
+        raise ValueError("Rotation must be an orthogonal multiple of 90 degrees (0, 90, 180, 270)")
+    if (
+        isinstance(source_width_px, bool) or isinstance(source_height_px, bool)
+        or int(source_width_px) <= 0 or int(source_height_px) <= 0
+    ):
+        raise ValueError("Source image pixel dimensions must be positive integers")
+    source_width_px = int(source_width_px)
+    source_height_px = int(source_height_px)
+    swapped = rotation_deg in (90, 270)
+    geom_w = source_height_px if swapped else source_width_px
+    geom_h = source_width_px if swapped else source_height_px
+
+    if (
+        any(isinstance(v, bool) for v in (crop_x_px, crop_y_px, crop_width_px, crop_height_px))
+        or crop_x_px < 0 or crop_y_px < 0
+        or crop_width_px <= 0 or crop_height_px <= 0
+        or crop_x_px + crop_width_px > geom_w
+        or crop_y_px + crop_height_px > geom_h
+    ):
+        raise ValueError(
+            f"Crop rectangle ({crop_x_px}, {crop_y_px}, {crop_width_px}, {crop_height_px}) "
+            f"exceeds rotated image bounds ({geom_w}x{geom_h})"
+        )
+    if isinstance(new_target_width_mm, bool) or not math.isfinite(float(new_target_width_mm)) or float(new_target_width_mm) <= 0:
+        raise ValueError("Target physical width must be a positive finite number")
+    resolved_target_width_mm = float(new_target_width_mm)
+
+    try:
+        document = _read_checkpoint_document(payload)
+        binding = deepcopy(document["binding"])
+        _validate_codec(document["checkpoint"])
+        checkpoint = decode_session_value(document["checkpoint"])
+        if not isinstance(checkpoint, dict) or "preview_cache_arrays" not in checkpoint or "session_fields" not in checkpoint:
+            raise ValueError("Project edit asset is damaged or unsupported")
+        old_arrays = checkpoint["preview_cache_arrays"]
+        old_fields = checkpoint["session_fields"]
+        if not isinstance(old_arrays, dict) or not isinstance(old_arrays.get("mask_solid"), np.ndarray):
+            raise ValueError("Project edit asset is missing editable image/material data")
+        old_shape = tuple(int(dim) for dim in old_arrays["mask_solid"].shape[:2])
+        _validate_checkpoint(checkpoint, old_shape)
+    except (OSError, EOFError, zlib.error, UnicodeError, json.JSONDecodeError, KeyError, TypeError, RecursionError) as exc:
+        raise ValueError("Project edit asset is damaged or unsupported") from exc
+
+    new_target_w, new_target_h, new_mask_solid, resized_rgb = _resolve_raster_preview_grid(
+        new_working_image,
+        expected_size=(int(crop_width_px), int(crop_height_px)),
+        new_target_width_mm=resolved_target_width_mm,
+        modeling_mode=binding.get("modeling_mode"),
+        material_source=str(binding.get("material_source") or "lut"),
+    )
+    new_shape = (new_target_h, new_target_w)
+    src_y, src_x = _build_inverse_grid_map(
+        old_shape,
+        new_shape,
+        source_width_px=source_width_px,
+        source_height_px=source_height_px,
+        rotation_deg=int(rotation_deg),
+        crop_x_px=int(crop_x_px),
+        crop_y_px=int(crop_y_px),
+        crop_width_px=int(crop_width_px),
+        crop_height_px=int(crop_height_px),
+    )
+
+    # Remap preview_cache_arrays
+    new_arrays: dict[str, Any] = {}
+    mapped_old_solid = np.ascontiguousarray(old_arrays["mask_solid"][src_y, src_x], dtype=np.bool_)
+    for key, value in old_arrays.items():
+        if key in _METADATA_FIELDS:
+            new_arrays[key] = deepcopy(value)
+        elif key == "mask_solid":
+            new_arrays[key] = new_mask_solid
+        elif isinstance(value, np.ndarray):
+            new_arrays[key] = np.ascontiguousarray(value[src_y, src_x])
+        else:
+            new_arrays[key] = deepcopy(value)
+
+    # Remap session_fields
+    new_fields = deepcopy(old_fields)
+    for key in ("global_replacement_base_matched_rgb", "global_replacement_base_material_matrix"):
+        value = old_fields.get(key)
+        if isinstance(value, np.ndarray):
+            new_fields[key] = np.ascontiguousarray(value[src_y, src_x])
+    new_fields["gradient_region_id_map"] = None
+    new_fields["gradient_groups"] = None
+
+    base_channel_idx = int(binding.get("base_channel_idx") or 0)
+    _reconcile_alpha_edges(
+        new_arrays,
+        new_fields,
+        mapped_old_solid=mapped_old_solid,
+        new_mask_solid=new_mask_solid,
+        fallback_rgb=resized_rgb,
+        base_channel_idx=base_channel_idx,
+    )
+
+    # Remap editor_selection_mask
+    old_selection = old_fields.get("editor_selection_mask")
+    selection_retained = False
+    if isinstance(old_selection, np.ndarray):
+        mapped_selection = np.ascontiguousarray(old_selection[src_y, src_x] & new_mask_solid, dtype=np.bool_)
+        if np.any(mapped_selection):
+            new_fields["editor_selection_mask"] = mapped_selection
+            selection_retained = True
+        else:
+            new_fields["editor_selection_mask"] = None
+    else:
+        new_fields["editor_selection_mask"] = None
+
+    # Remap recipe_overrides and recipe_override_applied_masks
+    old_overrides = old_fields.get("recipe_overrides") or []
+    resolved_old_masks = resolve_recipe_override_masks(old_fields, old_overrides, old_shape)
+    in_crop_old_mask = _build_old_in_crop_mask(
+        old_shape,
+        source_width_px=source_width_px,
+        source_height_px=source_height_px,
+        rotation_deg=int(rotation_deg),
+        crop_x_px=int(crop_x_px),
+        crop_y_px=int(crop_y_px),
+        crop_width_px=int(crop_width_px),
+        crop_height_px=int(crop_height_px),
+    )
+
+    kept_overrides: list[dict[str, Any]] = []
+    new_applied_masks: dict[str, dict[str, object]] = {}
+    retained_recipe_overrides = 0
+    clipped_recipe_overrides = 0
+    pruned_recipe_overrides = 0
+
+    for item in old_overrides:
+        region_id = str(item.get("region_id") or "")
+        old_mask = resolved_old_masks[region_id]
+        mapped_mask = np.ascontiguousarray(old_mask[src_y, src_x] & new_mask_solid, dtype=np.bool_)
+        if not np.any(mapped_mask):
+            pruned_recipe_overrides += 1
+            continue
+        kept_overrides.append(deepcopy(item))
+        new_applied_masks[region_id] = pack_applied_region_mask(mapped_mask)
+        if in_crop_old_mask is not None and bool(np.any(old_mask & ~in_crop_old_mask)):
+            clipped_recipe_overrides += 1
+        else:
+            retained_recipe_overrides += 1
+
+    new_fields["recipe_overrides"] = kept_overrides
+    new_fields["recipe_override_count"] = len(kept_overrides)
+    new_fields["recipe_override_applied_masks"] = new_applied_masks
+
+    # Check whether local pixel diffs survived inside the transformed solid area
+    has_pixel_diff = False
+    if np.any(new_mask_solid):
+        orig_rgb = new_arrays.get("original_matched_rgb")
+        if isinstance(orig_rgb, np.ndarray) and bool(np.any(new_arrays["matched_rgb"][new_mask_solid] != orig_rgb[new_mask_solid])):
+            has_pixel_diff = True
+        if not has_pixel_diff:
+            orig_mat = new_arrays.get("original_material_matrix")
+            if isinstance(orig_mat, np.ndarray) and bool(np.any(new_arrays["material_matrix"][new_mask_solid] != orig_mat[new_mask_solid])):
+                has_pixel_diff = True
+
+    if not has_pixel_diff and int(new_fields.get("region_replacement_count") or 0) > 0:
+        new_fields["region_replacement_count"] = 0
+
+    has_surviving_edits = bool(
+        kept_overrides
+        or selection_retained
+        or has_pixel_diff
+        or new_fields.get("replacement_regions")
+        or new_fields.get("free_color_set")
+    )
+
+    new_binding = {
+        **binding,
+        "source_sha256": hashlib.sha256(new_working_image).hexdigest(),
+        "width": new_target_w,
+        "height": new_target_h,
+        "target_width_mm": resolved_target_width_mm,
+    }
+    new_checkpoint = {
+        "session_fields": new_fields,
+        "preview_cache_arrays": new_arrays,
+    }
+    _validate_checkpoint(new_checkpoint, new_shape)
+    transformed_payload = _serialize_checkpoint_document(new_binding, new_checkpoint)
+    return EditorProjectTransformResult(
+        payload=transformed_payload,
+        has_surviving_edits=has_surviving_edits,
+        retained_recipe_overrides=retained_recipe_overrides,
+        clipped_recipe_overrides=clipped_recipe_overrides,
+        pruned_recipe_overrides=pruned_recipe_overrides,
+        selection_retained=selection_retained,
+        width=new_target_w,
+        height=new_target_h,
+        target_width_mm=resolved_target_width_mm,
+    )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping
 from contextlib import contextmanager
 from copy import deepcopy
@@ -13,9 +14,14 @@ from typing import Any, NoReturn
 import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from pydantic import BaseModel
 from api.editor_project import (
-    EDITOR_PROJECT_MAX_BYTES, build_editor_project, decode_editor_project,
+    EDITOR_PROJECT_MAX_BYTES,
+    build_editor_project,
+    decode_editor_project,
+    transform_editor_project,
 )
+from core.errors import CoreValidationError
 from api.dependencies import get_file_registry, get_session_store
 from api.dynamic_material_response import dynamic_material_result_from_cache
 from api.editor_commit import (
@@ -2910,6 +2916,96 @@ def restore_editor_project(
         "editor_content_revision": revision,
     })
     return get_editor_commit_status(session_id, operation_id, store)
+
+
+class EditorProjectTransformResponse(BaseModel):
+    checkpoint_b64: str
+    filename: str
+    has_surviving_edits: bool
+    retained_recipe_overrides: int
+    clipped_recipe_overrides: int
+    pruned_recipe_overrides: int
+    selection_retained: bool
+    width: int
+    height: int
+    target_width_mm: float
+
+
+@router.post("/editor-project/transform", response_model=EditorProjectTransformResponse)
+def transform_editor_project_route(
+    checkpoint_file: UploadFile = File(...),
+    new_working_image: UploadFile = File(...),
+    source_width_px: int = Form(...),
+    source_height_px: int = Form(...),
+    rotation_deg: int = Form(0),
+    crop_x_px: int = Form(0),
+    crop_y_px: int = Form(0),
+    crop_width_px: int = Form(...),
+    crop_height_px: int = Form(...),
+    new_target_width_mm: float = Form(...),
+) -> EditorProjectTransformResponse:
+    """Migrate a portable editor checkpoint across orthogonal 90° rotation and/or pixel crop.
+
+    将便携编辑快照沿正交 90° 旋转与精确像素裁剪迁移到新的工作图网格。
+    """
+    try:
+        checkpoint_payload = checkpoint_file.file.read(EDITOR_PROJECT_MAX_BYTES + 1)
+    finally:
+        checkpoint_file.file.close()
+    try:
+        image_payload = new_working_image.file.read(EDITOR_PROJECT_MAX_BYTES + 1)
+    finally:
+        new_working_image.file.close()
+
+    if len(image_payload) > EDITOR_PROJECT_MAX_BYTES:
+        raise HTTPException(status_code=422, detail="Transformed working image exceeds size limit.")
+
+    try:
+        transformed = transform_editor_project(
+            checkpoint_payload,
+            image_payload,
+            source_width_px=source_width_px,
+            source_height_px=source_height_px,
+            rotation_deg=rotation_deg,
+            crop_x_px=crop_x_px,
+            crop_y_px=crop_y_px,
+            crop_width_px=crop_width_px,
+            crop_height_px=crop_height_px,
+            new_target_width_mm=new_target_width_mm,
+        )
+    except (CoreValidationError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    raw_name = os.path.basename(str(checkpoint_file.filename or "").replace("\\", "/")).strip()
+    filename = raw_name if raw_name and raw_name not in {".", ".."} else "editor-project.json.gz"
+    log.info(
+        "Project edits transformed",
+        extra={
+            "event": "converter_project_edits_transformed",
+            "rotation_deg": int(rotation_deg),
+            "crop_rect": [int(crop_x_px), int(crop_y_px), int(crop_width_px), int(crop_height_px)],
+            "width": transformed.width,
+            "height": transformed.height,
+            "has_surviving_edits": transformed.has_surviving_edits,
+            "retained_recipe_overrides": transformed.retained_recipe_overrides,
+            "clipped_recipe_overrides": transformed.clipped_recipe_overrides,
+            "pruned_recipe_overrides": transformed.pruned_recipe_overrides,
+            "selection_retained": transformed.selection_retained,
+            "asset_bytes": len(transformed.payload),
+        },
+    )
+    return EditorProjectTransformResponse(
+        checkpoint_b64=base64.b64encode(transformed.payload).decode("ascii"),
+        filename=filename,
+        has_surviving_edits=transformed.has_surviving_edits,
+        retained_recipe_overrides=transformed.retained_recipe_overrides,
+        clipped_recipe_overrides=transformed.clipped_recipe_overrides,
+        pruned_recipe_overrides=transformed.pruned_recipe_overrides,
+        selection_retained=transformed.selection_retained,
+        width=transformed.width,
+        height=transformed.height,
+        target_width_mm=transformed.target_width_mm,
+    )
 
 
 @router.get(
