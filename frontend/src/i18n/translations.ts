@@ -11125,6 +11125,66 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "当前生成模式无法使用锁定的 Z 计划。请关闭当前特殊模式，或在「堆叠」中恢复自动分层。",
     en: "This output mode cannot use the locked Z-plan. Turn off the special mode or reset to automatic layers in the Stack tab.",
   },
+  project_plate_no_placed_objects: {
+    zh: "当前打印盘上没有可导出的对象；请先将待放区中的对象放回打印盘后再导出。",
+    en: "No objects are placed on the build plate. Move at least one pending object onto the plate before exporting.",
+  },
+  project_plate_large_format_unsupported: {
+    zh: "对象「{names}」已启用大画幅分块；当前整盘导出不支持大画幅分块。请关闭大画幅后再整盘导出，或仅保留该对象并恢复自动分层后单独生成分块 ZIP。",
+    en: "Large-format tiling is enabled on \"{names}\". Whole-plate export does not support large-format tiling; turn off large-format mode or isolate this object with automatic layers to export a tiled ZIP.",
+  },
+  project_plate_model_surface_unsupported: {
+    zh: "对象「{names}」已启用模型覆面；整盘合包导出暂不支持模型覆面。请使用独立的「模型贴图」工作区，或仅保留该对象并恢复自动分层后导出。",
+    en: "Model-surface overlay is enabled on \"{names}\". Whole-plate export does not support model-surface overlay; use the dedicated Model Texture workspace or isolate this object with automatic layers.",
+  },
+  project_plate_separate_backing_output_unsupported: {
+    zh: "当前底板输出设为「导出为独立工程 (ZIP)」；整盘导出与锁定 Z 计划仅支持同工程合包输出。请将底板输出切换为「同工程」或恢复自动分层后单独导出。",
+    en: "Separate-project backing ZIP output is not supported with whole-plate export or a locked Z-plan. Switch backing output to Same Project or isolate the object with automatic layers.",
+  },
+  project_plate_color_card_unsupported: {
+    zh: "对象「{names}」使用了色卡建模模式；整盘合包导出与锁定 Z 计划暂不支持色卡模式。请切换建模模式，或仅保留该对象并恢复自动分层后单独导出色卡。",
+    en: "Color-card modeling mode is enabled on \"{names}\". Whole-plate export and locked Z-plans do not support color-card mode; change modeling mode or isolate this object with automatic layers.",
+  },
+  project_plate_batch_unsupported: {
+    zh: "当前处于批量模式且盘上有多个对象；请先退出批量模式后再整盘导出，或切换到单图批量流程。",
+    en: "Batch mode cannot run while multiple objects are placed on the build plate. Exit batch mode for whole-plate export.",
+  },
+  project_plate_z_features_unsupported: {
+    zh: "对象「{names}」启用了锁定 Z 计划暂不支持的几何特性（{features}）。请先关闭这些特性，或在「堆叠」中恢复自动分层后再导出。",
+    en: "Object(s) \"{names}\" use geometry features not yet supported by a locked Z-plan ({features}). Turn off those features or reset to automatic layers in the Stack tab.",
+  },
+  project_plate_z_feature_relief: {
+    zh: "浮雕",
+    en: "Relief",
+  },
+  project_plate_z_feature_cloisonne: {
+    zh: "掐丝",
+    en: "Cloisonne",
+  },
+  project_plate_z_feature_fridge_magnet: {
+    zh: "冰箱贴磁铁槽",
+    en: "Fridge Magnet",
+  },
+  project_plate_z_feature_coating: {
+    zh: "表面覆膜",
+    en: "Coating",
+  },
+  project_plate_z_feature_outline: {
+    zh: "外轮廓描边",
+    en: "Outline",
+  },
+  project_plate_z_feature_loop: {
+    zh: "挂件环",
+    en: "Hanging Loop",
+  },
+  project_plate_z_feature_separate_backing: {
+    zh: "分离底板",
+    en: "Separate Backing",
+  },
+  project_plate_z_feature_sparse_infill: {
+    zh: "底板非 100% 填充",
+    en: "Sparse Backing Infill",
+  },
   plate_z_plan_title: {
     zh: "共享整盘 Z 层计划",
     en: "Shared Plate Z-Layer Plan",

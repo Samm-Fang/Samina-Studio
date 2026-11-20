@@ -6,16 +6,18 @@ import {
   uploadHeightmap,
 } from "../api/converter";
 import { closeSession } from "../api/session";
-import type {
-  ColorReplacementItem,
-  ConvertGenerateRequest,
-  GenerateResponse,
-  PaletteEntry,
-  PlateObjectPlacementRequest,
+import {
+  ModelingMode,
+  type BackingOutput,
+  type ColorReplacementItem,
+  type ConvertGenerateRequest,
+  type GenerateResponse,
+  type PaletteEntry,
+  type PlateObjectPlacementRequest,
 } from "../api/types";
 import { buildFullRecipe, buildRecipeAssets } from "../recipe/exportRecipe";
 import { restoreConverterRecipe } from "../recipe/importRecipe";
-import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
+import { CONVERTER_ERROR_KEYS, DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import {
   buildGenerateParams,
   buildMissingAutoReliefHeightMap,
@@ -24,13 +26,20 @@ import {
 import { buildConversionSourceParams } from "../stores/converter/sources";
 import type { ConverterState } from "../stores/converter/types";
 import { useSettingsStore, type NozzleSize, type SettingsState } from "../stores/settingsStore";
+import {
+  buildCreativeDraftKey,
+  useCreativeDraftStore,
+  type CloisonneDraftSnapshot,
+  type PuzzleDraftSnapshot,
+  type ReliefDraftSnapshot,
+} from "../studio/creativeDraftStore";
 import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import { tRuntime } from "../i18n/runtime";
 import { fitsPlate } from "./document";
 import type { EditorInput, PlateEditorSnapshot } from "./editorBridge";
 import type { createProjectStore } from "./store";
-import type { ObjectDocument, TaskIdentity } from "./types";
+import type { ObjectDocument, PlatePlan, TaskIdentity } from "./types";
 
 export type ProjectStore = ReturnType<typeof createProjectStore>;
 
@@ -40,8 +49,120 @@ export interface PlateExportArtifact {
   preview3dUrl: string | null;
   warnings: string[];
   projectId: string;
+  projectEpoch: number;
   plateSignature: string;
   objectGenerations: Record<string, number>;
+}
+
+export type WorkbenchExportBlockReason =
+  | "empty_plate"
+  | "no_placed_objects"
+  | "puzzle"
+  | "large_format"
+  | "model_surface"
+  | "separate_backing_project"
+  | "color_card"
+  | "plate_batch_unsupported"
+  | "locked_z_output_unsupported"
+  | "locked_z_feature_unsupported";
+
+export type DedicatedSingleWorkflow =
+  | "standard"
+  | "puzzle"
+  | "large-format"
+  | "model-surface"
+  | "separate-backing-zip"
+  | "color-card";
+
+export interface WorkbenchExportLiveState {
+  batchMode: boolean;
+  puzzleEnabled: boolean;
+  largeFormatEnabled: boolean;
+  modelSurfaceEnabled: boolean;
+  separate_backing: boolean;
+  backingOutput: BackingOutput;
+  backing_infill_density_percent: number;
+  modeling_mode: ModelingMode;
+  enable_relief: boolean;
+  enable_cloisonne: boolean;
+  enable_fridge_magnet: boolean;
+  enable_coating: boolean;
+  enable_outline: boolean;
+  add_loop: boolean;
+}
+
+export interface WorkbenchExportPlanInput {
+  inWorkbench: boolean;
+  projectId: string | null;
+  objects: readonly ObjectDocument[];
+  plate: PlatePlan;
+  activeObjectId: string | null;
+  liveState: WorkbenchExportLiveState;
+  hasActiveImage: boolean;
+  sourceReady: boolean;
+  batchReady: boolean;
+  largeFormatModelSurfaceConflict: boolean;
+}
+
+export type WorkbenchExportPlan =
+  | {
+      kind: "plate";
+      placedObjectIds: string[];
+      usesLockedZPlan: boolean;
+      largeFormatZip: false;
+      canSubmit: boolean;
+      warningMessage: null;
+      message: null;
+    }
+  | {
+      kind: "dedicated-single";
+      workflow: DedicatedSingleWorkflow;
+      targetObjectId: string | null;
+      usesLockedZPlan: false;
+      largeFormatZip: boolean;
+      canSubmit: boolean;
+      warningMessage: null;
+      message: null;
+    }
+  | {
+      kind: "batch";
+      usesLockedZPlan: false;
+      largeFormatZip: false;
+      canSubmit: boolean;
+      warningMessage: null;
+      message: null;
+    }
+  | {
+      kind: "blocked";
+      reasonCode: WorkbenchExportBlockReason;
+      usesLockedZPlan: boolean;
+      largeFormatZip: false;
+      canSubmit: boolean;
+      warningMessage: string | null;
+      message: string | null;
+    };
+
+export interface EffectiveObjectExportFlags {
+  objectId: string;
+  name: string;
+  puzzleEnabled: boolean;
+  largeFormatEnabled: boolean;
+  modelSurfaceEnabled: boolean;
+  modelingMode: ModelingMode;
+  separateBacking: boolean;
+  backingOutput: BackingOutput;
+  backingInfillDensityPercent: number;
+  enableRelief: boolean;
+  enableCloisonne: boolean;
+  enableFridgeMagnet: boolean;
+  enableCoating: boolean;
+  enableOutline: boolean;
+  addLoop: boolean;
+}
+
+export interface PlateExportBlockingConflict {
+  reasonCode: Exclude<WorkbenchExportBlockReason, "empty_plate" | "no_placed_objects">;
+  message: string;
 }
 
 function createPlateOperationId(): string {
@@ -219,11 +340,10 @@ async function prepareObjectPlacementRequest(
     }
   }
 
-  if (
-    objectState.enable_relief &&
-    objectState.autoHeightMode === "use-heightmap" &&
-    restored.heightmapFile
-  ) {
+  if (objectState.enable_relief && objectState.autoHeightMode === "use-heightmap") {
+    if (!restored.heightmapFile) {
+      throw new Error(tRuntime(CONVERTER_ERROR_KEYS.heightmapUploadRequired));
+    }
     const hmResponse = await uploadHeightmap(
       restored.heightmapFile,
       previewResponse.session_id,
@@ -241,6 +361,13 @@ async function prepareObjectPlacementRequest(
         color_height_map: autoReliefMap,
       };
     }
+  }
+  if (objectState.enable_relief && Object.keys(objectState.color_height_map).length === 0) {
+    throw new Error(
+      objectState.autoHeightMode === "use-heightmap"
+        ? tRuntime(CONVERTER_ERROR_KEYS.heightmapUploadRequired)
+        : "请先设置颜色高度映射后再生成",
+    );
   }
 
   const mergedReplacements: ColorReplacementItem[] = [
@@ -278,6 +405,7 @@ async function prepareObjectPlacementRequest(
   const params: ConvertGenerateRequest = {
     ...generateParams,
     puzzle_enabled: Boolean(objectState.puzzleEnabled),
+    large_format_enabled: Boolean(objectState.largeFormatEnabled),
     ...(plateZBoundariesUm.length > 0
       ? { plate_z_boundaries_um: [...plateZBoundariesUm] }
       : {}),
@@ -296,7 +424,7 @@ async function prepareObjectPlacementRequest(
   };
 }
 
-function serializePlateSignature(snapshotOrDoc: {
+export function serializePlateSignature(snapshotOrDoc: {
   plate: PlateEditorSnapshot["document"]["plate"];
   objects: ObjectDocument[];
 }): string {
@@ -323,8 +451,8 @@ export function isPlateExportArtifactCurrent(
   project: ProjectStore,
 ): boolean {
   if (!artifact) return false;
-  const { document } = project.getState();
-  if (document.id !== artifact.projectId) {
+  const { document, projectEpoch } = project.getState();
+  if (document.id !== artifact.projectId || projectEpoch !== artifact.projectEpoch) {
     return false;
   }
   return serializePlateSignature(document) === artifact.plateSignature;
@@ -347,6 +475,562 @@ export function formatPlatePuzzleUnsupportedError(
     .replace("{names}", joined);
 }
 
+function hasPlateConfiguredSource(plate: PlatePlan): boolean {
+  const settings = plate.converterSettings;
+  if (!settings) return false;
+  const sourceVersion = settings.source?.source_version ?? "legacy";
+  if (sourceVersion === "material") {
+    return (settings.source?.selected_material_dir_names?.length ?? 0) > 0;
+  }
+  if (sourceVersion === "native") {
+    return (
+      Boolean(settings.source?.selected_native_brand_key) &&
+      (settings.source?.selected_native_db_names?.length ?? 0) > 0
+    );
+  }
+  return Boolean(settings.base?.lut?.name);
+}
+
+function resolveEffectiveObjectExportFlags(
+  object: ObjectDocument,
+  plate: PlatePlan,
+  projectId: string | null,
+  activeObjectId: string | null,
+  liveState: WorkbenchExportLiveState,
+): EffectiveObjectExportFlags {
+  const isActive = activeObjectId === object.id;
+  const draftEntries = isActive && projectId ? useCreativeDraftStore.getState().entries : null;
+  const puzzleDraft =
+    draftEntries && projectId
+      ? draftEntries[buildCreativeDraftKey(projectId, object.id, "puzzle")]
+      : undefined;
+  const reliefDraft =
+    draftEntries && projectId
+      ? draftEntries[buildCreativeDraftKey(projectId, object.id, "relief")]
+      : undefined;
+  const cloisonneDraft =
+    draftEntries && projectId
+      ? draftEntries[buildCreativeDraftKey(projectId, object.id, "cloisonne")]
+      : undefined;
+
+  const features = object.converterSettings?.features;
+  const localGeometry = object.converterSettings?.geometry;
+  const sharedGeometry = plate.converterSettings?.geometry;
+
+  const puzzleEnabled = isActive
+    ? puzzleDraft?.dirty
+      ? (puzzleDraft.confirmed as PuzzleDraftSnapshot).puzzleEnabled
+      : liveState.puzzleEnabled
+    : Boolean(features?.puzzle?.puzzle_enabled);
+
+  const enableRelief = isActive
+    ? reliefDraft?.dirty
+      ? (reliefDraft.confirmed as ReliefDraftSnapshot).enable_relief
+      : liveState.enable_relief
+    : Boolean(features?.relief?.enable_relief);
+
+  const enableCloisonne = isActive
+    ? cloisonneDraft?.dirty
+      ? (cloisonneDraft.confirmed as CloisonneDraftSnapshot).enable_cloisonne
+      : liveState.enable_cloisonne
+    : Boolean(features?.cloisonne?.enable_cloisonne);
+
+  const separateBacking =
+    activeObjectId !== null
+      ? liveState.separate_backing
+      : Boolean(sharedGeometry?.separate_backing);
+  const backingOutput: BackingOutput =
+    activeObjectId !== null
+      ? liveState.backingOutput
+      : (sharedGeometry?.backing_output ?? "same_project");
+  const backingInfillDensityPercent =
+    activeObjectId !== null
+      ? liveState.backing_infill_density_percent
+      : (sharedGeometry?.backing_infill_density_percent ?? 100);
+
+  return {
+    objectId: object.id,
+    name: object.name,
+    puzzleEnabled,
+    largeFormatEnabled: isActive
+      ? liveState.largeFormatEnabled
+      : Boolean(features?.large_format?.large_format_enabled),
+    modelSurfaceEnabled: isActive ? liveState.modelSurfaceEnabled : false,
+    modelingMode: isActive
+      ? liveState.modeling_mode
+      : ((object.converterSettings?.base?.modeling_mode as ModelingMode | undefined) ??
+          ModelingMode.HIGH_FIDELITY),
+    separateBacking,
+    backingOutput,
+    backingInfillDensityPercent,
+    enableRelief,
+    enableCloisonne,
+    enableFridgeMagnet: isActive
+      ? liveState.enable_fridge_magnet
+      : Boolean(features?.fridge_magnet?.enable_fridge_magnet),
+    enableCoating: isActive
+      ? liveState.enable_coating
+      : Boolean(features?.coating?.enable_coating),
+    enableOutline: isActive ? liveState.enable_outline : Boolean(object.outline.enabled),
+    addLoop: isActive ? liveState.add_loop : Boolean(localGeometry?.add_loop),
+  };
+}
+
+function effectiveFlagsFromSnapshotItem(
+  object: ObjectDocument,
+  input: EditorInput,
+): EffectiveObjectExportFlags {
+  const { recipe } = input;
+  return {
+    objectId: object.id,
+    name: object.name,
+    puzzleEnabled: Boolean(recipe.puzzle?.puzzle_enabled),
+    largeFormatEnabled: Boolean(recipe.large_format?.large_format_enabled),
+    modelSurfaceEnabled: false,
+    modelingMode:
+      (recipe.base?.modeling_mode as ModelingMode | undefined) ?? ModelingMode.HIGH_FIDELITY,
+    separateBacking: Boolean(recipe.geometry?.separate_backing),
+    backingOutput: recipe.geometry?.backing_output ?? "same_project",
+    backingInfillDensityPercent: recipe.geometry?.backing_infill_density_percent ?? 100,
+    enableRelief: Boolean(recipe.relief?.enable_relief),
+    enableCloisonne: Boolean(recipe.cloisonne?.enable_cloisonne),
+    enableFridgeMagnet: Boolean(recipe.fridge_magnet?.enable_fridge_magnet),
+    enableCoating: Boolean(recipe.coating?.enable_coating),
+    enableOutline: Boolean(recipe.outline?.enable_outline ?? object.outline.enabled),
+    addLoop: Boolean(recipe.geometry?.add_loop),
+  };
+}
+
+export function findPlateExportBlockingConflict(
+  objects: readonly EffectiveObjectExportFlags[],
+  usesLockedZPlan: boolean,
+): PlateExportBlockingConflict | null {
+  if (objects.length === 0) return null;
+
+  const puzzleNames = objects.filter((item) => item.puzzleEnabled).map((item) => item.name);
+  if (puzzleNames.length > 0) {
+    return {
+      reasonCode: "puzzle",
+      message: formatPlatePuzzleUnsupportedError(puzzleNames, usesLockedZPlan),
+    };
+  }
+
+  const largeFormatNames = objects
+    .filter((item) => item.largeFormatEnabled)
+    .map((item) => item.name);
+  if (largeFormatNames.length > 0) {
+    return {
+      reasonCode: "large_format",
+      message:
+        usesLockedZPlan && objects.length === 1
+          ? tRuntime("project_plate_z_output_unsupported")
+          : tRuntime("project_plate_large_format_unsupported").replace(
+              "{names}",
+              largeFormatNames.join(", "),
+            ),
+    };
+  }
+
+  const modelSurfaceNames = objects
+    .filter((item) => item.modelSurfaceEnabled)
+    .map((item) => item.name);
+  if (modelSurfaceNames.length > 0) {
+    return {
+      reasonCode: "model_surface",
+      message:
+        usesLockedZPlan && objects.length === 1
+          ? tRuntime("project_plate_z_output_unsupported")
+          : tRuntime("project_plate_model_surface_unsupported").replace(
+              "{names}",
+              modelSurfaceNames.join(", "),
+            ),
+    };
+  }
+
+  if (objects.some((item) => item.separateBacking && item.backingOutput === "separate_project")) {
+    return {
+      reasonCode: "separate_backing_project",
+      message: tRuntime("project_plate_separate_backing_output_unsupported"),
+    };
+  }
+
+  const colorCardNames = objects
+    .filter((item) => item.modelingMode === ModelingMode.COLOR_CARD)
+    .map((item) => item.name);
+  if (colorCardNames.length > 0) {
+    return {
+      reasonCode: "color_card",
+      message: tRuntime("project_plate_color_card_unsupported").replace(
+        "{names}",
+        colorCardNames.join(", "),
+      ),
+    };
+  }
+
+  if (usesLockedZPlan) {
+    const offendingNames: string[] = [];
+    const offendingFeatures = new Set<string>();
+    for (const item of objects) {
+      const features: string[] = [];
+      if (item.enableRelief) features.push(tRuntime("project_plate_z_feature_relief"));
+      if (item.enableCloisonne) features.push(tRuntime("project_plate_z_feature_cloisonne"));
+      if (item.enableFridgeMagnet) {
+        features.push(tRuntime("project_plate_z_feature_fridge_magnet"));
+      }
+      if (item.enableCoating) features.push(tRuntime("project_plate_z_feature_coating"));
+      if (item.enableOutline) features.push(tRuntime("project_plate_z_feature_outline"));
+      if (item.addLoop) features.push(tRuntime("project_plate_z_feature_loop"));
+      if (item.separateBacking) {
+        features.push(tRuntime("project_plate_z_feature_separate_backing"));
+      }
+      if (item.backingInfillDensityPercent !== 100) {
+        features.push(tRuntime("project_plate_z_feature_sparse_infill"));
+      }
+      if (features.length > 0) {
+        offendingNames.push(item.name);
+        for (const label of features) offendingFeatures.add(label);
+      }
+    }
+    if (offendingNames.length > 0) {
+      return {
+        reasonCode: "locked_z_feature_unsupported",
+        message: tRuntime("project_plate_z_features_unsupported")
+          .replace("{names}", offendingNames.join(", "))
+          .replace("{features}", Array.from(offendingFeatures).join(", ")),
+      };
+    }
+  }
+
+  return null;
+}
+
+function inferDedicatedSingleWorkflow(
+  flags: Pick<
+    EffectiveObjectExportFlags,
+    | "puzzleEnabled"
+    | "largeFormatEnabled"
+    | "modelSurfaceEnabled"
+    | "separateBacking"
+    | "backingOutput"
+    | "modelingMode"
+  >,
+): DedicatedSingleWorkflow | null {
+  if (flags.puzzleEnabled) return "puzzle";
+  if (flags.largeFormatEnabled) return "large-format";
+  if (flags.modelSurfaceEnabled) return "model-surface";
+  if (flags.separateBacking && flags.backingOutput === "separate_project") {
+    return "separate-backing-zip";
+  }
+  if (flags.modelingMode === ModelingMode.COLOR_CARD) return "color-card";
+  return null;
+}
+
+/**
+ * Pure unified workbench export planner shared by ActionBar and StudioWorkspacePage.
+ * Routes all regular 1..N placed-object exports (both Auto-Z and Locked-Z) through
+ * `/api/convert/generate-plate`, preserving dedicated single-object flows only for
+ * isolated Auto-Z special workflows and blocking incompatible combinations pre-flight.
+ */
+export function resolveWorkbenchExportPlan(
+  input: WorkbenchExportPlanInput,
+): WorkbenchExportPlan {
+  const {
+    inWorkbench,
+    projectId,
+    objects,
+    plate,
+    activeObjectId,
+    liveState,
+    hasActiveImage,
+    sourceReady,
+    batchReady,
+    largeFormatModelSurfaceConflict,
+  } = input;
+
+  // Legacy WidgetWorkspace (non-workbench ActionBar): preserve standalone behavior.
+  if (!inWorkbench) {
+    if (liveState.batchMode) {
+      return {
+        kind: "batch",
+        usesLockedZPlan: false,
+        largeFormatZip: false,
+        canSubmit: batchReady,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    const workflow =
+      inferDedicatedSingleWorkflow({
+        puzzleEnabled: liveState.puzzleEnabled,
+        largeFormatEnabled: liveState.largeFormatEnabled,
+        modelSurfaceEnabled: liveState.modelSurfaceEnabled,
+        separateBacking: liveState.separate_backing,
+        backingOutput: liveState.backingOutput,
+        modelingMode: liveState.modeling_mode,
+      }) ?? "standard";
+    const largeFormatZip =
+      liveState.largeFormatEnabled ||
+      (liveState.separate_backing && liveState.backingOutput === "separate_project");
+    return {
+      kind: "dedicated-single",
+      workflow,
+      targetObjectId: null,
+      usesLockedZPlan: false,
+      largeFormatZip,
+      canSubmit: hasActiveImage && sourceReady && !largeFormatModelSurfaceConflict,
+      warningMessage: null,
+      message: null,
+    };
+  }
+
+  const placedObjects = objects.filter((object) => object.placement === "plate");
+  const usesLockedZPlan = plate.zBoundariesUm.length > 0;
+
+  // Empty project (no imported objects yet)
+  if (objects.length === 0) {
+    if (liveState.batchMode) {
+      if (usesLockedZPlan) {
+        const msg = tRuntime("project_plate_z_output_unsupported");
+        return {
+          kind: "blocked",
+          reasonCode: "locked_z_output_unsupported",
+          usesLockedZPlan: true,
+          largeFormatZip: false,
+          canSubmit: true,
+          warningMessage: msg,
+          message: msg,
+        };
+      }
+      return {
+        kind: "batch",
+        usesLockedZPlan: false,
+        largeFormatZip: false,
+        canSubmit: batchReady,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    if (!hasActiveImage) {
+      return {
+        kind: "blocked",
+        reasonCode: "empty_plate",
+        usesLockedZPlan,
+        largeFormatZip: false,
+        canSubmit: false,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    const syntheticFlags: EffectiveObjectExportFlags = {
+      objectId: "__unadopted__",
+      name: "",
+      puzzleEnabled: liveState.puzzleEnabled,
+      largeFormatEnabled: liveState.largeFormatEnabled,
+      modelSurfaceEnabled: liveState.modelSurfaceEnabled,
+      modelingMode: liveState.modeling_mode,
+      separateBacking: liveState.separate_backing,
+      backingOutput: liveState.backingOutput,
+      backingInfillDensityPercent: liveState.backing_infill_density_percent,
+      enableRelief: liveState.enable_relief,
+      enableCloisonne: liveState.enable_cloisonne,
+      enableFridgeMagnet: liveState.enable_fridge_magnet,
+      enableCoating: liveState.enable_coating,
+      enableOutline: liveState.enable_outline,
+      addLoop: liveState.add_loop,
+    };
+    if (usesLockedZPlan) {
+      const conflict = findPlateExportBlockingConflict([syntheticFlags], true);
+      if (conflict) {
+        return {
+          kind: "blocked",
+          reasonCode: conflict.reasonCode,
+          usesLockedZPlan: true,
+          largeFormatZip: false,
+          canSubmit: true,
+          warningMessage: conflict.message,
+          message: conflict.message,
+        };
+      }
+      return {
+        kind: "plate",
+        placedObjectIds: [],
+        usesLockedZPlan: true,
+        largeFormatZip: false,
+        canSubmit: sourceReady,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    const dedicated = inferDedicatedSingleWorkflow(syntheticFlags);
+    if (dedicated) {
+      return {
+        kind: "dedicated-single",
+        workflow: dedicated,
+        targetObjectId: null,
+        usesLockedZPlan: false,
+        largeFormatZip:
+          dedicated === "large-format" || dedicated === "separate-backing-zip",
+        canSubmit: sourceReady && !largeFormatModelSurfaceConflict,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    return {
+      kind: "plate",
+      placedObjectIds: [],
+      usesLockedZPlan: false,
+      largeFormatZip: false,
+      canSubmit: sourceReady,
+      warningMessage: null,
+      message: null,
+    };
+  }
+
+  // Project has objects, but 0 are placed on the build plate (all pending):
+  // Never silently export a pending object.
+  if (placedObjects.length === 0) {
+    if (liveState.batchMode) {
+      if (usesLockedZPlan) {
+        const msg = tRuntime("project_plate_z_output_unsupported");
+        return {
+          kind: "blocked",
+          reasonCode: "locked_z_output_unsupported",
+          usesLockedZPlan: true,
+          largeFormatZip: false,
+          canSubmit: true,
+          warningMessage: msg,
+          message: msg,
+        };
+      }
+      return {
+        kind: "batch",
+        usesLockedZPlan: false,
+        largeFormatZip: false,
+        canSubmit: batchReady,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    const msg = tRuntime("project_plate_no_placed_objects");
+    return {
+      kind: "blocked",
+      reasonCode: "no_placed_objects",
+      usesLockedZPlan,
+      largeFormatZip: false,
+      canSubmit: true,
+      warningMessage: msg,
+      message: msg,
+    };
+  }
+
+  // >= 1 placed object(s) on plate.
+  if (liveState.batchMode) {
+    if (usesLockedZPlan) {
+      const msg = tRuntime("project_plate_z_output_unsupported");
+      return {
+        kind: "blocked",
+        reasonCode: "locked_z_output_unsupported",
+        usesLockedZPlan: true,
+        largeFormatZip: false,
+        canSubmit: true,
+        warningMessage: msg,
+        message: msg,
+      };
+    }
+    if (placedObjects.length > 1) {
+      const msg = tRuntime("project_plate_batch_unsupported");
+      return {
+        kind: "blocked",
+        reasonCode: "plate_batch_unsupported",
+        usesLockedZPlan: false,
+        largeFormatZip: false,
+        canSubmit: true,
+        warningMessage: msg,
+        message: msg,
+      };
+    }
+    return {
+      kind: "batch",
+      usesLockedZPlan: false,
+      largeFormatZip: false,
+      canSubmit: batchReady,
+      warningMessage: null,
+      message: null,
+    };
+  }
+
+  const effectivePlaced = placedObjects.map((object) =>
+    resolveEffectiveObjectExportFlags(object, plate, projectId, activeObjectId, liveState),
+  );
+  const plateSourceReady =
+    activeObjectId !== null ? sourceReady : sourceReady || hasPlateConfiguredSource(plate);
+
+  // Isolated single placed object in Auto-Z may stay on its dedicated special workflow
+  // ONLY when that placed object itself has the special workflow enabled.
+  if (placedObjects.length === 1 && !usesLockedZPlan) {
+    const only = effectivePlaced[0];
+    if (only.largeFormatEnabled && only.modelSurfaceEnabled) {
+      return {
+        kind: "dedicated-single",
+        workflow: "large-format",
+        targetObjectId: only.objectId,
+        usesLockedZPlan: false,
+        largeFormatZip: true,
+        canSubmit: false,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    const dedicated = inferDedicatedSingleWorkflow(only);
+    if (dedicated) {
+      return {
+        kind: "dedicated-single",
+        workflow: dedicated,
+        targetObjectId: only.objectId,
+        usesLockedZPlan: false,
+        largeFormatZip:
+          dedicated === "large-format" || dedicated === "separate-backing-zip",
+        canSubmit: plateSourceReady,
+        warningMessage: null,
+        message: null,
+      };
+    }
+    return {
+      kind: "plate",
+      placedObjectIds: [only.objectId],
+      usesLockedZPlan: false,
+      largeFormatZip: false,
+      canSubmit: plateSourceReady,
+      warningMessage: null,
+      message: null,
+    };
+  }
+
+  // Multi-object (>= 2 placed) OR Locked Z (1..N placed): must pass whole-plate preflight.
+  const conflict = findPlateExportBlockingConflict(effectivePlaced, usesLockedZPlan);
+  if (conflict) {
+    return {
+      kind: "blocked",
+      reasonCode: conflict.reasonCode,
+      usesLockedZPlan,
+      largeFormatZip: false,
+      canSubmit: true,
+      warningMessage: conflict.message,
+      message: conflict.message,
+    };
+  }
+
+  return {
+    kind: "plate",
+    placedObjectIds: placedObjects.map((object) => object.id),
+    usesLockedZPlan,
+    largeFormatZip: false,
+    canSubmit: plateSourceReady,
+    warningMessage: null,
+    message: null,
+  };
+}
+
 /**
  * Execute whole-plate multi-object generation from a confirmed PlateEditorSnapshot.
  * Each placed object runs in an isolated preview session that is always closed on exit.
@@ -356,7 +1040,7 @@ export async function executePlateExport(
   project: ProjectStore,
 ): Promise<{ response: GenerateResponse; artifact: PlateExportArtifact }> {
   if (snapshot.objects.length === 0) {
-    throw new Error("No objects are placed on the build plate");
+    throw new Error(tRuntime("project_plate_no_placed_objects"));
   }
 
   const resolvedObjects: Array<{
@@ -380,14 +1064,24 @@ export async function executePlateExport(
     });
   }
 
-  const puzzleConflictNames = findPlatePuzzleConflictNames(
-    resolvedObjects.map((entry) => entry.object),
+  const plateZBoundariesUm = snapshot.document.plate.zBoundariesUm;
+  const conflict = findPlateExportBlockingConflict(
+    resolvedObjects.map(({ object, input }) => effectiveFlagsFromSnapshotItem(object, input)),
+    plateZBoundariesUm.length > 0,
   );
-  if (puzzleConflictNames.length > 0) {
-    throw new Error(formatPlatePuzzleUnsupportedError(
-      puzzleConflictNames,
-      snapshot.document.plate.zBoundariesUm.length > 0,
-    ));
+  if (conflict) {
+    throw new Error(conflict.message);
+  }
+
+  // Pre-validate relief heightmap requirement before opening any preview sessions.
+  for (const { input } of resolvedObjects) {
+    if (
+      input.recipe.relief?.enable_relief &&
+      input.recipe.relief?.auto_height_mode === "use-heightmap" &&
+      !input.heightmapFile
+    ) {
+      throw new Error(tRuntime(CONVERTER_ERROR_KEYS.heightmapUploadRequired));
+    }
   }
 
   const activeTasks: TaskIdentity[] = [];
@@ -398,7 +1092,6 @@ export async function executePlateExport(
   const sessionIds: string[] = [];
   try {
     const placements: PlateObjectPlacementRequest[] = [];
-    const plateZBoundariesUm = snapshot.document.plate.zBoundariesUm;
     for (const { object, input } of resolvedObjects) {
       const placement = await prepareObjectPlacementRequest(
         object,
@@ -439,6 +1132,7 @@ export async function executePlateExport(
         null,
       warnings: response.warnings ?? [],
       projectId: snapshot.document.id,
+      projectEpoch: snapshot.projectEpoch,
       plateSignature: serializePlateSignature(snapshot.document),
       objectGenerations,
     };

@@ -1240,3 +1240,514 @@ def test_generate_plate_route_matches_explicit_override_layers_with_lut_default_
         },
     )
     assert response.status_code == 200, response.text
+
+
+def test_generate_plate_single_object_auto_z_preserves_transform_wipe_tower_and_ttl(
+    plate_route_harness,
+) -> None:
+    """Single on-plate PNG in Auto-Z preserves world transform, wipe tower, layer ranges, and TTL."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    registry = plate_route_harness["registry"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "single_autoz_lut.npz")
+
+    sid = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="single_png",
+        size_px=(16, 8),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=40.0,
+    )
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "plate_z_boundaries_um": None,
+            "objects": [
+                {
+                    "object_id": "single-1",
+                    "name": "Single Badge",
+                    "session_id": sid,
+                    "x_mm": 120.0,
+                    "y_mm": 95.0,
+                    "width_mm": 40.0,
+                    "height_mm": 35.0,
+                    "rotation_deg": 30.0,
+                    "params": _base_generate_params(
+                        40.0,
+                        enable_wipe_tower_auto_placement=True,
+                        enable_base_layer_height_modifier=True,
+                    ),
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    download_url = payload["download_url"]
+    file_id = download_url.rsplit("/", 1)[-1]
+
+    # Download survives closing the single source session.
+    entry = registry.get_entry(file_id)
+    assert entry is not None
+    assert entry["lifecycle"] == "ephemeral"
+    assert entry["session_id"] != sid
+    assert client.post("/api/session/close", json={"session_id": sid}).status_code == 200
+    assert store.get(sid) is None
+
+    dl = client.get(download_url)
+    assert dl.status_code == 200
+    out_3mf = tmp_path / "single-autoz.3mf"
+    out_3mf.write_bytes(dl.content)
+
+    objects, items, aabbs = _extract_merged_plate_world_aabbs(out_3mf)
+    assert len(objects) == 1
+    assert len(items) == 1
+    b_min, b_max = aabbs[0]
+    cos30 = float(np.cos(np.radians(30.0)))
+    sin30 = float(np.sin(np.radians(30.0)))
+    np.testing.assert_allclose(
+        b_max[:2] - b_min[:2],
+        [40.0 * cos30 + 35.0 * sin30, 40.0 * sin30 + 35.0 * cos30],
+        atol=0.15,
+    )
+    np.testing.assert_allclose((b_min[:2] + b_max[:2]) / 2.0, [120.0, 95.0], atol=0.15)
+    assert b_min[2] == pytest.approx(0.0, abs=1e-5)
+
+    with zipfile.ZipFile(out_3mf) as package:
+        lcr_root = ET.fromstring(package.read("Metadata/layer_config_ranges.xml"))
+        assert len(lcr_root.findall("./object")) == 1
+        wt_meta = json.loads(package.read("Metadata/lumina_wipe_tower_placement.json"))
+        assert wt_meta["placement_applied"] is True
+        assert wt_meta["requires_manual_adjustment"] is False
+
+
+def test_generate_plate_single_native_svg_auto_z_with_margins_stroke_and_unlocked_scale(
+    plate_route_harness,
+) -> None:
+    """Single native SVG in Auto-Z with viewBox margin + stroke preserves unlocked WxH & rotation."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "single_svg_lut.npz")
+
+    svg_path = tmp_path / "margin_stroke.svg"
+    svg_path.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40">'
+        '<rect x="10" y="5" width="60" height="30" fill="#ff0000" stroke="#0000ff" stroke-width="4"/>'
+        "</svg>",
+        encoding="utf-8",
+    )
+    sid = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="svg_margin_stroke",
+        size_px=(80, 40),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=40.0,
+    )
+    store.put(sid, "image_path", str(svg_path))
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "plate_z_boundaries_um": None,
+            "objects": [
+                {
+                    "object_id": "svg-1",
+                    "name": "SVG Margin Stroke",
+                    "session_id": sid,
+                    "x_mm": 135.0,
+                    "y_mm": 105.0,
+                    "width_mm": 40.0,
+                    "height_mm": 30.0,
+                    "rotation_deg": 90.0,
+                    "params": _base_generate_params(40.0, modeling_mode="vector"),
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    dl = client.get(response.json()["download_url"])
+    assert dl.status_code == 200
+    out_3mf = tmp_path / "single-svg-autoz.3mf"
+    out_3mf.write_bytes(dl.content)
+
+    _objects, items, aabbs = _extract_merged_plate_world_aabbs(out_3mf)
+    assert len(items) == 1
+    b_min, b_max = aabbs[0]
+    # Natural 60x30 rect inside 80x40 viewBox at 40mm -> 30x15 (+grid bleed), stretched 1.5x Y -> 30x22.5,
+    # then rotated 90 deg -> ~22.725 x 30.15 centered at (135, 105).
+    np.testing.assert_allclose(b_max[:2] - b_min[:2], [22.725, 30.15], atol=0.35)
+    np.testing.assert_allclose((b_min[:2] + b_max[:2]) / 2.0, [135.0, 105.0], atol=0.15)
+    assert b_min[2] == pytest.approx(0.0, abs=1e-5)
+
+
+def test_generate_plate_preserves_small_unlocked_height_delta_on_transparent_margin_png(
+    plate_route_harness,
+) -> None:
+    """Small unlocked height changes (>0.05 mm) on transparent-margin PNGs are not snapped away."""
+    from PIL import Image
+
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "small_delta_lut.npz")
+
+    # 40x20 RGBA canvas with centered 20x12 opaque rectangle -> natural 40x20, opaque 20x12.
+    img = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
+    for y in range(4, 16):
+        for x in range(10, 30):
+            img.putpixel((x, y), (255, 0, 0, 255))
+    img_path = tmp_path / "trans_small_delta_rgba.png"
+    img.save(img_path)
+
+    sid = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name="trans_small_delta",
+        size_px=(40, 20),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=40.0,
+    )
+    store.put(sid, "image_path", str(img_path))
+
+    # +0.35 mm (+1.75%) unlocked height edit — previously lost inside the 2% deadband.
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "plate_z_boundaries_um": None,
+            "objects": [
+                {
+                    "object_id": "delta-1",
+                    "name": "Small Delta PNG",
+                    "session_id": sid,
+                    "x_mm": 120.0,
+                    "y_mm": 95.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.35,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(40.0),
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    out_3mf = tmp_path / "small-delta.3mf"
+    out_3mf.write_bytes(client.get(response.json()["download_url"]).content)
+    _objects, _items, aabbs = _extract_merged_plate_world_aabbs(out_3mf)
+    b_min, b_max = aabbs[0]
+    expected_h = 12.0 * (20.35 / 20.0)
+    np.testing.assert_allclose(b_max[:2] - b_min[:2], [20.0, expected_h], atol=0.05)
+
+
+def test_generate_plate_dynamic_material_archive_layer_schedule_validation(
+    plate_route_harness, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dynamic material-archive plate schedule resolves material_max_layer_count & material_layer_height_mm."""
+    from api.routers.converter import generate as generate_router
+    from api.schemas.converter import ConvertGenerateRequest
+
+    req = ConvertGenerateRequest(lut_name="test", color_mode="4-Color (RYBW)", target_width_mm=20.0)
+    s_dyn8_stale = {
+        "material_source": "material_archive",
+        "selected_materials": ["White", "Red"],
+        "material_dynamic_layer_count_enabled": True,
+        "material_max_layer_count": 8,
+        "material_layer_count": 5,
+        "material_layer_height_mm": 0.08,
+        "preview_cache": {"material_matrix": np.zeros((4, 4, 8), dtype=np.int32)},
+    }
+    s_dyn8_clean = {
+        **s_dyn8_stale,
+        "material_layer_count": None,
+    }
+    s_dyn10_stale = {
+        **s_dyn8_stale,
+        "material_max_layer_count": 10,
+        "preview_cache": {"material_matrix": np.zeros((4, 4, 10), dtype=np.int32)},
+    }
+    s_dyn8_h010 = {
+        **s_dyn8_stale,
+        "material_layer_height_mm": 0.10,
+        "layer_height_mm": 0.08,
+    }
+
+    assert generate_router._resolve_plate_effective_layer_schedule(s_dyn8_stale, req) == (8, 0.08)
+    assert generate_router._resolve_plate_effective_layer_schedule(s_dyn8_clean, req) == (8, 0.08)
+    assert generate_router._resolve_plate_effective_layer_schedule(s_dyn10_stale, req) == (10, 0.08)
+    assert generate_router._resolve_plate_effective_layer_schedule(s_dyn8_h010, req) == (8, 0.10)
+
+    # Matching dynamic max=8 (despite stale material_layer_count=5 on one object) succeeds.
+    generate_router._validate_plate_shared_session_source(
+        [("dyn8-a", s_dyn8_stale, req), ("dyn8-b", s_dyn8_clean, req)]
+    )
+
+    # Mismatched dynamic max (8 vs 10) rejects with 422 before invoking any worker on the route.
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    pool = plate_route_harness["pool"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "dyn_conflict.npz")
+
+    sid1 = _seed_plate_object_session(
+        store, tmp_path, name="dyn8", size_px=(4, 4), color_rgb=(255, 0, 0),
+        lut_path=lut_path, target_width_mm=20.0,
+        material_source="material_archive", selected_materials=["White", "Red"],
+    )
+    sid2 = _seed_plate_object_session(
+        store, tmp_path, name="dyn10", size_px=(4, 4), color_rgb=(255, 0, 0),
+        lut_path=lut_path, target_width_mm=20.0,
+        material_source="material_archive", selected_materials=["White", "Red"],
+    )
+    for sid, max_layers in ((sid1, 8), (sid2, 10)):
+        store.put(sid, "material_dynamic_layer_count_enabled", True)
+        store.put(sid, "material_min_layer_count", 5)
+        store.put(sid, "material_max_layer_count", max_layers)
+        store.put(sid, "material_layer_count", 5)
+        store.put(sid, "material_layer_height_mm", 0.08)
+        cache = store.get(sid)["preview_cache"]
+        cache["matched_rgb"] = np.full((4, 4, 3), 255, dtype=np.uint8)
+        cache["mask_solid"] = np.ones((4, 4), dtype=bool)
+        cache["material_matrix"] = np.zeros((4, 4, max_layers), dtype=np.int32)
+
+    monkeypatch.setattr(generate_router, "require_material_selection", lambda *_a, **_kw: {"ready": True})
+    pool.submit_timed.reset_mock()
+    res = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "dyn-1",
+                    "name": "Dynamic 8",
+                    "session_id": sid1,
+                    "x_mm": 50.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0, color_layers=None),
+                },
+                {
+                    "object_id": "dyn-2",
+                    "name": "Dynamic 10",
+                    "session_id": sid2,
+                    "x_mm": 120.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 20.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0, color_layers=None),
+                },
+            ],
+        },
+    )
+    assert res.status_code == 422
+    assert "layer schedule" in res.json()["detail"]
+    pool.submit_timed.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("case_id", "plate_z", "param_overrides", "expected_fragment"),
+    [
+        ("large_format", None, {"large_format_enabled": True}, "Large Format"),
+        ("locked_z_relief", [0, 80, 160, 360, 560, 760], {"enable_relief": True}, "enable_relief"),
+        ("locked_z_cloisonne", [0, 80, 160, 360, 560, 760], {"enable_cloisonne": True}, "enable_cloisonne"),
+        ("locked_z_outline", [0, 80, 160, 360, 560, 760], {"enable_outline": True}, "enable_outline"),
+        ("locked_z_loop", [0, 80, 160, 360, 560, 760], {"add_loop": True}, "add_loop"),
+        ("locked_z_coating", [0, 80, 160, 360, 560, 760], {"enable_coating": True}, "enable_coating"),
+        ("locked_z_fridge", [0, 80, 160, 360, 560, 760], {"enable_fridge_magnet": True}, "enable_fridge_magnet"),
+        ("locked_z_sep_backing", [0, 80, 160, 360, 560, 760], {"separate_backing": True}, "separate_backing"),
+        ("locked_z_sparse_infill", [0, 80, 160, 360, 560, 760], {"backing_infill_density_percent": 15}, "solid backing"),
+        ("locked_z_wrong_spacer", [0, 80, 160, 360, 560, 760], {"spacer_thick": 1.20}, "Backing thickness"),
+        ("locked_z_device_max_lh", [0, 80, 160, 1160], {"spacer_thick": 1.00}, "device maximum"),
+    ],
+)
+def test_generate_plate_preflight_rejects_incompatible_options_before_workers(
+    plate_route_harness,
+    case_id: str,
+    plate_z: list[int] | None,
+    param_overrides: dict,
+    expected_fragment: str,
+) -> None:
+    """Incompatible plate / locked-Z options return deterministic 422 with zero worker calls."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    pool = plate_route_harness["pool"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / f"{case_id}_lut.npz")
+
+    sid = _seed_plate_object_session(
+        store, tmp_path, name=case_id, size_px=(8, 4), color_rgb=(255, 0, 0),
+        lut_path=lut_path, target_width_mm=20.0,
+    )
+    pool.submit_timed.reset_mock()
+    res = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "plate_z_boundaries_um": plate_z,
+            "objects": [
+                {
+                    "object_id": case_id,
+                    "name": case_id,
+                    "session_id": sid,
+                    "x_mm": 80.0,
+                    "y_mm": 80.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0, **param_overrides),
+                }
+            ],
+        },
+    )
+    assert res.status_code == 422, res.text
+    assert expected_fragment.lower() in str(res.json()["detail"]).lower()
+    pool.submit_timed.assert_not_called()
+
+
+def test_generate_plate_preflight_rejects_empty_oob_surface_and_lut_conflict_zero_workers(
+    plate_route_harness,
+) -> None:
+    """Empty items, rotated OOB, obj-2 model-surface, and obj-2 LUT mismatch all reject at 0 workers."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    pool = plate_route_harness["pool"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut1 = _write_test_rybw_lut(tmp_path / "pf_lut1.npz")
+    lut2 = _write_test_rybw_lut(tmp_path / "pf_lut2.npz")
+
+    sid_ok = _seed_plate_object_session(
+        store, tmp_path, name="pf_ok", size_px=(16, 8), color_rgb=(255, 0, 0), lut_path=lut1, target_width_mm=20.0,
+    )
+    sid_ms = _seed_plate_object_session(
+        store, tmp_path, name="pf_ms", size_px=(16, 8), color_rgb=(255, 0, 0), lut_path=lut1, target_width_mm=20.0,
+    )
+    store.put(sid_ms, "surface_overlay_enabled", True)
+    sid_lut2 = _seed_plate_object_session(
+        store, tmp_path, name="pf_lut2", size_px=(16, 8), color_rgb=(255, 0, 0), lut_path=lut2, target_width_mm=20.0,
+    )
+
+    # 1. Empty objects
+    pool.submit_timed.reset_mock()
+    res_empty = client.post(
+        "/api/convert/generate-plate",
+        json={"plate_width_mm": 350.0, "plate_depth_mm": 320.0, "objects": []},
+    )
+    assert res_empty.status_code == 422
+    pool.submit_timed.assert_not_called()
+
+    # 2. Out-of-bounds after unlocked stretch + 90-deg rotation
+    pool.submit_timed.reset_mock()
+    res_oob = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 100.0,
+            "plate_depth_mm": 100.0,
+            "objects": [
+                {
+                    "object_id": "oob-pf",
+                    "name": "OOB Preflight",
+                    "session_id": sid_ok,
+                    "x_mm": 80.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 50.0,
+                    "rotation_deg": 90.0,
+                    "params": _base_generate_params(20.0),
+                }
+            ],
+        },
+    )
+    assert res_oob.status_code == 422
+    assert "outside the build plate" in res_oob.json()["detail"]
+    pool.submit_timed.assert_not_called()
+
+    # 3. Model-surface overlay on object 2 must NOT run worker for object 1
+    pool.submit_timed.reset_mock()
+    res_ms = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "ms-1",
+                    "name": "Normal Obj",
+                    "session_id": sid_ok,
+                    "x_mm": 50.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+                {
+                    "object_id": "ms-2",
+                    "name": "Surface Obj",
+                    "session_id": sid_ms,
+                    "x_mm": 120.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+            ],
+        },
+    )
+    assert res_ms.status_code == 422
+    assert "model-surface" in res_ms.json()["detail"].lower()
+    pool.submit_timed.assert_not_called()
+
+    # 4. Mismatched LUT on object 2 must NOT run workers for object 1 or 2
+    pool.submit_timed.reset_mock()
+    res_lut = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "lut-1",
+                    "name": "LUT One",
+                    "session_id": sid_ok,
+                    "x_mm": 50.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+                {
+                    "object_id": "lut-2",
+                    "name": "LUT Two",
+                    "session_id": sid_lut2,
+                    "x_mm": 120.0,
+                    "y_mm": 50.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "rotation_deg": 0.0,
+                    "params": _base_generate_params(20.0),
+                },
+            ],
+        },
+    )
+    assert res_lut.status_code == 422
+    assert "LUT" in res_lut.json()["detail"]
+    pool.submit_timed.assert_not_called()

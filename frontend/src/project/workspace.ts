@@ -15,7 +15,13 @@ import { importProjectFiles, ProjectAssets } from "./importFiles";
 import { joinConverterSettings, splitConverterSettings } from "./converterSettings";
 import { applyConverterDevice, createConverterEditorPort, prepareConverterDevice } from "./converterPort";
 import { ProjectEditorBridge, type PlateEditorSnapshot } from "./editorBridge";
-import { executePlateExport, isPlateExportArtifactCurrent, type PlateExportArtifact } from "./plateExport";
+import {
+  executePlateExport,
+  isPlateExportArtifactCurrent,
+  serializePlateSignature,
+  type PlateExportArtifact,
+} from "./plateExport";
+import { registerGeneratedArtifactInvalidator } from "../stores/generatedArtifactInvalidation";
 import { decodeProjectArchive, encodeProjectArchive } from "./archive";
 import { createRecoveryStorage } from "./recovery";
 import type { RecoveryCheckpoint } from "./recovery";
@@ -32,10 +38,23 @@ export function createProjectWorkspace() {
   }));
   const assets = new ProjectAssets();
   const modelTexture = createModelTextureWorkspace(project, assets);
-  const port = createConverterEditorPort(() => ({
+  const rawPort = createConverterEditorPort(() => ({
     projectId: project.getState().document.id,
     objectId: project.getState().selectedObjectId,
   }));
+  let internalPortLoadDepth = 0;
+  const port: typeof rawPort = {
+    capture: rawPort.capture,
+    prepare: rawPort.prepare,
+    load(prepared) {
+      internalPortLoadDepth += 1;
+      try {
+        rawPort.load(prepared);
+      } finally {
+        internalPortLoadDepth -= 1;
+      }
+    },
+  };
   const bridge = new ProjectEditorBridge(project, assets, port);
   const ui = createStore<{
     busy: boolean;
@@ -55,16 +74,57 @@ export function createProjectWorkspace() {
   const recoveryStorage = createRecoveryStorage();
   let recoveryEnabled = false;
   let recoveryReady = false;
+  let artifactExternallyInvalidated = false;
 
-  project.subscribe(() => {
+  const unsubscribeArtifactInvalidator = registerGeneratedArtifactInvalidator(() => {
+    if (internalPortLoadDepth > 0) return;
     const currentExport = ui.getState().plateExport;
     if (!currentExport) return;
-    const isCurrent = isPlateExportArtifactCurrent(currentExport, project);
-    const nextStale = !isCurrent;
-    if (ui.getState().plateExportStale !== nextStale) {
-      ui.setState({ plateExportStale: nextStale });
-      if (nextStale && useConverterStore.getState().downloadUrl === currentExport.downloadUrl) {
-        useConverterStore.setState({ downloadUrl: null, threemfDiskPath: null });
+    artifactExternallyInvalidated = true;
+    if (!ui.getState().plateExportStale) {
+      ui.setState({ plateExportStale: true });
+    }
+  });
+
+  project.subscribe((next, previous) => {
+    const currentExport = ui.getState().plateExport;
+    if (currentExport) {
+      const isCurrent =
+        !artifactExternallyInvalidated && isPlateExportArtifactCurrent(currentExport, project);
+      const nextStale = !isCurrent;
+      if (ui.getState().plateExportStale !== nextStale) {
+        ui.setState({ plateExportStale: nextStale });
+        if (nextStale && useConverterStore.getState().downloadUrl === currentExport.downloadUrl) {
+          useConverterStore.setState({
+            downloadUrl: null,
+            threemfDiskPath: null,
+            generateWarnings: [],
+          });
+        }
+      }
+    }
+    if (next.document !== previous.document || next.projectEpoch !== previous.projectEpoch) {
+      const plateChanged =
+        next.document.id !== previous.document.id ||
+        next.projectEpoch !== previous.projectEpoch ||
+        serializePlateSignature(next.document) !== serializePlateSignature(previous.document);
+      if (plateChanged) {
+        const converterState = useConverterStore.getState();
+        const matchesCurrentArtifact = Boolean(
+          currentExport &&
+            !ui.getState().plateExportStale &&
+            converterState.downloadUrl === currentExport.downloadUrl,
+        );
+        if (
+          !matchesCurrentArtifact &&
+          (converterState.downloadUrl || converterState.threemfDiskPath)
+        ) {
+          useConverterStore.setState({
+            downloadUrl: null,
+            threemfDiskPath: null,
+            generateWarnings: [],
+          });
+        }
       }
     }
   });
@@ -325,10 +385,17 @@ export function createProjectWorkspace() {
     async exportPlate(): Promise<PlateExportArtifact | null> {
       let result: PlateExportArtifact | null = null;
       const success = await perform(async () => {
+        useConverterStore.setState({
+          error: null,
+          downloadUrl: null,
+          threemfDiskPath: null,
+          generateWarnings: [],
+        });
         await adoptCurrentEditor();
         const snapshot = await bridge.capturePlate();
         const { artifact } = await executePlateExport(snapshot, project);
         result = artifact;
+        artifactExternallyInvalidated = false;
         ui.setState({ plateExport: artifact, plateExportStale: false });
         useConverterStore.setState({
           downloadUrl: artifact.downloadUrl,
@@ -337,6 +404,9 @@ export function createProjectWorkspace() {
         });
       });
       return success ? result : null;
+    },
+    disposeRuntime() {
+      unsubscribeArtifactInvalidator();
     },
     save() {
       return perform(async () => {
@@ -371,7 +441,7 @@ export function getProjectWorkspace() {
   if (!workspace) {
     workspace = createProjectWorkspace();
     const cleanup = workspace.startRecovery();
-    import.meta.hot?.dispose(() => { cleanup(); workspace?.modelTexture.dispose(); });
+    import.meta.hot?.dispose(() => { cleanup(); workspace?.disposeRuntime(); workspace?.modelTexture.dispose(); });
   }
   return workspace;
 }

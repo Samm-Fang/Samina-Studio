@@ -2902,6 +2902,49 @@ async def convert_generate(
     )
 
 
+_LOCKED_Z_UNSUPPORTED_FEATURE_FLAGS: tuple[str, ...] = (
+    "enable_relief",
+    "enable_cloisonne",
+    "enable_fridge_magnet",
+    "enable_coating",
+    "enable_outline",
+    "add_loop",
+    "separate_backing",
+)
+
+
+def _validate_plate_placement_bounds(
+    *,
+    item: PlateObjectPlacement,
+    plate_width_mm: float,
+    plate_depth_mm: float,
+    tolerance_mm: float = 1e-4,
+) -> None:
+    """Reject rotated placement rectangles that extend past the build plate before workers run."""
+    radians = math.radians(float(item.rotation_deg) % 360.0)
+    abs_cos = abs(math.cos(radians))
+    abs_sin = abs(math.sin(radians))
+    half_x = 0.5 * (float(item.width_mm) * abs_cos + float(item.height_mm) * abs_sin)
+    half_y = 0.5 * (float(item.width_mm) * abs_sin + float(item.height_mm) * abs_cos)
+    w_min_x = float(item.x_mm) - half_x
+    w_max_x = float(item.x_mm) + half_x
+    w_min_y = float(item.y_mm) - half_y
+    w_max_y = float(item.y_mm) + half_y
+    if (
+        w_min_x < -tolerance_mm
+        or w_min_y < -tolerance_mm
+        or w_max_x > float(plate_width_mm) + tolerance_mm
+        or w_max_y > float(plate_depth_mm) + tolerance_mm
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Object '{item.name}' extends outside the build plate "
+                f"({plate_width_mm:g} × {plate_depth_mm:g} mm)."
+            ),
+        )
+
+
 def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple[int, ...] | None:
     """Ensure every object on the plate shares device, backing, and Z-plan settings."""
     first = body.objects[0].params
@@ -2940,6 +2983,15 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
                     "disable Puzzle on this object or export it individually."
                 ),
             )
+        if params.large_format_enabled:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Object '{item.name}' has Large Format enabled. "
+                    "Whole-plate layout export does not support Large Format tiled objects; "
+                    "disable Large Format or export it via the large-format workflow."
+                ),
+            )
         if params.backing_output != "same_project":
             raise HTTPException(
                 status_code=422,
@@ -2960,13 +3012,97 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
                 status_code=422,
                 detail=f"Object '{item.name}' plate_z_boundaries_um conflicts with the plate Z plan.",
             )
+        if effective_z is not None:
+            unsupported = [
+                flag_name
+                for flag_name in _LOCKED_Z_UNSUPPORTED_FEATURE_FLAGS
+                if bool(getattr(params, flag_name, False))
+            ]
+            if unsupported:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Object '{item.name}' uses feature(s) incompatible with a locked plate Z plan: "
+                        + ", ".join(unsupported)
+                    ),
+                )
+            if int(params.backing_infill_density_percent) != 100:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Object '{item.name}' uses sparse backing infill "
+                        f"({params.backing_infill_density_percent}%), which is incompatible with a locked plate Z plan; "
+                        "explicit plate Z export requires 100% solid backing."
+                    ),
+                )
         for key in shared_keys:
             if getattr(params, key) != getattr(first, key):
                 raise HTTPException(
                     status_code=422,
                     detail=f"Object '{item.name}' setting '{key}' conflicts with the shared plate configuration.",
                 )
+        _validate_plate_placement_bounds(
+            item=item,
+            plate_width_mm=body.plate_width_mm,
+            plate_depth_mm=body.plate_depth_mm,
+        )
     return effective_z
+
+
+def _extract_cache_material_matrix_depth(raw_cache: object) -> int | None:
+    """Return cached material_matrix layer depth without loading artifact arrays."""
+    if not isinstance(raw_cache, dict):
+        return None
+    mm_arr = raw_cache.get("material_matrix")
+    mm_shape = getattr(mm_arr, "shape", None)
+    if isinstance(mm_shape, tuple) and len(mm_shape) >= 3:
+        depth = int(mm_shape[2])
+        return depth if depth > 0 else None
+    fields = raw_cache.get("fields")
+    if isinstance(fields, dict):
+        mm_field = fields.get("material_matrix")
+        if isinstance(mm_field, dict):
+            field_shape = mm_field.get("shape")
+            if isinstance(field_shape, (list, tuple)) and len(field_shape) >= 3:
+                depth = int(field_shape[2])
+                return depth if depth > 0 else None
+    return None
+
+
+def _extract_lut_calibrated_layer_height_mm(
+    session_data: dict[str, object],
+) -> float | None:
+    """Return calibrated LUT layer_height_mm if present on session cache or LUT metadata."""
+    if str(session_data.get("material_source") or "lut") == "material_archive":
+        return None
+    raw_cache = session_data.get("preview_cache")
+    cache_meta = (
+        get_preview_cache_metadata(raw_cache)
+        if isinstance(raw_cache, dict)
+        else {}
+    )
+    lut_metadata = cache_meta.get("lut_metadata")
+    if lut_metadata is None:
+        lut_path = str(session_data.get("lut_path") or "").strip()
+        if lut_path and Path(lut_path).exists():
+            try:
+                _, _, lut_metadata = LUTManager.load_lut_with_metadata(lut_path)
+            except Exception:
+                lut_metadata = None
+    if lut_metadata is None:
+        return None
+    raw_h = (
+        lut_metadata.get("layer_height_mm")
+        if isinstance(lut_metadata, dict)
+        else getattr(lut_metadata, "layer_height_mm", None)
+    )
+    if raw_h is None:
+        return None
+    try:
+        value = float(raw_h)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) and value > 0.0 else None
 
 
 def _resolve_plate_effective_layer_schedule(
@@ -2976,15 +3112,17 @@ def _resolve_plate_effective_layer_schedule(
     """Resolve effective (color_layers, layer_height_mm) including LUT/pipeline defaults."""
     from config import PrinterConfig
 
+    material_source = str(session_data.get("material_source") or "lut")
     raw_cache = session_data.get("preview_cache")
     cache_meta = (
         get_preview_cache_metadata(raw_cache)
         if isinstance(raw_cache, dict)
         else {}
     )
+    mm_depth = _extract_cache_material_matrix_depth(raw_cache)
     lut_metadata = cache_meta.get("lut_metadata")
     stack_layers: int | None = None
-    if str(session_data.get("material_source") or "lut") != "material_archive":
+    if material_source != "material_archive":
         lut_path = str(session_data.get("lut_path") or "").strip()
         if lut_path and Path(lut_path).exists():
             try:
@@ -2998,42 +3136,56 @@ def _resolve_plate_effective_layer_schedule(
             except Exception:
                 pass
 
-    layers: int | None = req.color_layers
-    if layers is None:
-        raw_layers = session_data.get("color_layers")
-        if raw_layers is None and str(session_data.get("material_source") or "lut") == "material_archive":
+    layers: int | None = None
+    if material_source == "material_archive":
+        if bool(session_data.get("material_dynamic_layer_count_enabled", False)):
+            raw_layers: object | None = session_data.get("material_max_layer_count")
+            if raw_layers is None:
+                raw_layers = mm_depth
+            if raw_layers is None:
+                raw_layers = req.material_max_layer_count
+            if raw_layers is None:
+                raw_layers = 10
+        else:
             raw_layers = session_data.get("material_layer_count")
-        if raw_layers is None:
-            raw_layers = cache_meta.get("color_layers")
-        if raw_layers is None and stack_layers is not None:
-            raw_layers = stack_layers
-        if raw_layers is None and lut_metadata is not None:
-            raw_layers = (
-                lut_metadata.get("max_color_layers")
-                if isinstance(lut_metadata, dict)
-                else getattr(lut_metadata, "max_color_layers", None)
-            )
-        if raw_layers is None and isinstance(raw_cache, dict):
-            mm_arr = raw_cache.get("material_matrix")
-            mm_shape = getattr(mm_arr, "shape", None)
-            if isinstance(mm_shape, tuple) and len(mm_shape) >= 3:
-                raw_layers = int(mm_shape[2])
-            elif isinstance(raw_cache.get("fields"), dict):
-                mm_field = raw_cache["fields"].get("material_matrix")
-                if isinstance(mm_field, dict):
-                    field_shape = mm_field.get("shape")
-                    if isinstance(field_shape, (list, tuple)) and len(field_shape) >= 3:
-                        raw_layers = int(field_shape[2])
+            if raw_layers is None:
+                raw_layers = mm_depth
+            if raw_layers is None:
+                raw_layers = req.color_layers
+            if raw_layers is None:
+                raw_layers = session_data.get("color_layers")
+            if raw_layers is None:
+                raw_layers = cache_meta.get("color_layers")
         if raw_layers is not None:
             layers = int(raw_layers)  # type: ignore[arg-type]
-        elif str(session_data.get("material_source") or "lut") != "material_archive":
-            layers = int(PrinterConfig.COLOR_LAYERS)
+    else:
+        layers = req.color_layers
+        if layers is None:
+            raw_layers = session_data.get("color_layers")
+            if raw_layers is None:
+                raw_layers = cache_meta.get("color_layers")
+            if raw_layers is None and stack_layers is not None:
+                raw_layers = stack_layers
+            if raw_layers is None and lut_metadata is not None:
+                raw_layers = (
+                    lut_metadata.get("max_color_layers")
+                    if isinstance(lut_metadata, dict)
+                    else getattr(lut_metadata, "max_color_layers", None)
+                )
+            if raw_layers is None:
+                raw_layers = mm_depth
+            if raw_layers is not None:
+                layers = int(raw_layers)  # type: ignore[arg-type]
+            else:
+                layers = int(PrinterConfig.COLOR_LAYERS)
 
-    layer_h: float | None = req.layer_height_mm
-    if layer_h is None:
-        raw_h = session_data.get("layer_height_mm")
-        if raw_h is None and str(session_data.get("material_source") or "lut") == "material_archive":
-            raw_h = session_data.get("material_layer_height_mm")
+    layer_h: float | None = None
+    if material_source == "material_archive":
+        raw_h: object | None = session_data.get("material_layer_height_mm")
+        if raw_h is None:
+            raw_h = req.layer_height_mm
+        if raw_h is None:
+            raw_h = session_data.get("layer_height_mm")
         if raw_h is None:
             raw_h = cache_meta.get("layer_height_mm")
         if raw_h is None and lut_metadata is not None:
@@ -3042,11 +3194,185 @@ def _resolve_plate_effective_layer_schedule(
                 if isinstance(lut_metadata, dict)
                 else getattr(lut_metadata, "layer_height_mm", None)
             )
-        if raw_h is not None:
-            layer_h = float(raw_h)  # type: ignore[arg-type]
-        else:
-            layer_h = 0.08
+        layer_h = float(raw_h) if raw_h is not None else 0.08  # type: ignore[arg-type]
+    else:
+        layer_h = req.layer_height_mm
+        if layer_h is None:
+            raw_h = session_data.get("layer_height_mm")
+            if raw_h is None:
+                raw_h = cache_meta.get("layer_height_mm")
+            if raw_h is None and lut_metadata is not None:
+                raw_h = (
+                    lut_metadata.get("layer_height_mm")
+                    if isinstance(lut_metadata, dict)
+                    else getattr(lut_metadata, "layer_height_mm", None)
+                )
+            if raw_h is not None:
+                layer_h = float(raw_h)  # type: ignore[arg-type]
+            else:
+                layer_h = 0.08
     return layers, layer_h
+
+
+def _validate_plate_locked_z_preflight(
+    sessions: list[tuple[str, dict[str, object], ConvertGenerateRequest]],
+    effective_z: tuple[int, ...],
+    *,
+    first_params: ConvertGenerateRequest,
+) -> None:
+    """Validate explicit locked plate Z boundaries against device limits and every object before workers run."""
+    from config import normalize_slicer_software_id
+    from core.plate_z_plan import (
+        PlateZPlanError,
+        plate_z_layer_ranges,
+        resolve_flat_plate_z_plan,
+        resolve_plate_optical_height,
+    )
+    from utils.bambu_3mf_writer import load_export_project_settings
+    from utils.fatcat_metadata import read_project_layout
+
+    try:
+        project_settings = load_export_project_settings(
+            printer_id=first_params.printer_id,
+            slicer=first_params.slicer,
+            nozzle_size=first_params.nozzle_size,
+            device_profile_id=first_params.device_profile_id,
+            custom_3mf_template_id=first_params.custom_3mf_template_id,
+        )
+        project_layout = read_project_layout(
+            project_settings,
+            slicer_id=normalize_slicer_software_id(first_params.slicer),
+        )
+        plate_z_layer_ranges(
+            effective_z,
+            min_layer_height_mm=project_layout["min_layer_height"],
+            max_layer_height_mm=project_layout["max_layer_height"],
+        )
+        for _obj_name, session_data, req in sessions:
+            optical_layers, effective_layer_h = _resolve_plate_effective_layer_schedule(
+                session_data, req
+            )
+            calibrated_h = _extract_lut_calibrated_layer_height_mm(session_data)
+            optical_height = resolve_plate_optical_height(
+                req.layer_height_mm if req.layer_height_mm is not None else effective_layer_h,
+                calibrated_h,
+            )
+            face = (
+                "up"
+                if "5-Color Extended" in req.color_mode.value
+                else (
+                    "double"
+                    if req.structure_mode == StructureMode.DOUBLE_SIDED
+                    else "down"
+                )
+            )
+            if optical_layers is not None:
+                resolve_flat_plate_z_plan(
+                    effective_z,
+                    optical_layers=optical_layers,
+                    optical_layer_height_mm=optical_height,
+                    backing_thickness_mm=req.spacer_thick,
+                    face=face,
+                )
+    except (PlateZPlanError, CoreValidationError, NativeMaterialSelectionError) as exc:
+        raise to_http_exception(exc, "plate Z plan") from exc
+
+
+def _validate_plate_sessions_preflight(
+    *,
+    body: PlateGenerateRequest,
+    effective_z: tuple[int, ...] | None,
+    first_params: ConvertGenerateRequest,
+    store: SessionStore,
+) -> None:
+    """Validate all plate object sessions, shared palette/schedule, and locked Z before any worker starts."""
+    preflight_sessions: list[tuple[str, dict[str, object], ConvertGenerateRequest]] = []
+    for item in body.objects:
+        item_request = (
+            item.params.model_copy(update={"plate_z_boundaries_um": effective_z})
+            if effective_z is not None
+            else item.params
+        )
+        session_data, _committed_rev, _selection_rev = _capture_generation_snapshot(
+            store,
+            item.session_id,
+            requested_revision=item_request.editor_content_revision,
+            requested_selection_revision=item_request.selection_revision,
+            revision_mismatch_detail=(
+                "Visible content changed before generation started "
+                "(editor content revision mismatch); "
+                "refresh the editor state and try again."
+            ),
+        )
+        if _should_use_model_surface_overlay(session_data):
+            raise HTTPException(
+                status_code=422,
+                detail="Whole-plate layout export does not support model-surface overlay sessions.",
+            )
+        _require_preview_cache_for_generate(session_data)
+        validate_export_device_selection(
+            printer_id=item_request.printer_id,
+            slicer=item_request.slicer,
+            nozzle_size=item_request.nozzle_size,
+            device_profile_id=item_request.device_profile_id,
+            build_plate_id=item_request.build_plate_id,
+            custom_3mf_template_id=item_request.custom_3mf_template_id,
+            supports_custom_template=True,
+        )
+        _validate_native_vector_relief_compatibility(item_request)
+        require_material_selection(item_request, session_data)
+
+        image_path: str | None = session_data.get("image_path")  # type: ignore[assignment]
+        lut_path: str | None = session_data.get("lut_path")  # type: ignore[assignment]
+        session_material_source = str(session_data.get("material_source") or "lut")
+        if not image_path or not os.path.exists(image_path):
+            raise HTTPException(status_code=409, detail=SOURCE_IMAGE_UNAVAILABLE_DETAIL)
+        _validate_svg_hole_compensation(
+            enabled=item_request.svg_hole_compensation_enabled,
+            image_path=image_path,
+            modeling_mode=item_request.modeling_mode,
+        )
+        if session_material_source != "material_archive":
+            if not lut_path or not os.path.exists(lut_path):
+                raise HTTPException(status_code=409, detail=LUT_DATA_UNAVAILABLE_DETAIL)
+
+        core_modeling_mode = CoreModelingMode(item_request.modeling_mode.value)
+        dynamic_material_settings = _resolve_session_dynamic_material_settings(
+            session_data=session_data,
+            request=item_request,
+            material_source=session_material_source,
+            native_svg_vector=(
+                core_modeling_mode == CoreModelingMode.COLOR_CARD
+                or (
+                    core_modeling_mode == CoreModelingMode.VECTOR
+                    and str(image_path).lower().endswith(".svg")
+                )
+            ),
+        )
+        if core_modeling_mode == CoreModelingMode.COLOR_CARD and dynamic_material_settings[0]:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Dynamic material layer count does not support generated "
+                    "color-card SVGs. Use a native uploaded SVG instead."
+                ),
+            )
+        if (
+            session_material_source == "material_archive"
+            and dynamic_material_settings[0]
+        ):
+            _validate_unique_dynamic_material_selection(
+                session_data.get("selected_materials") or []
+            )
+        preflight_sessions.append((item.name, session_data, item_request))
+
+    _validate_plate_shared_session_source(preflight_sessions)
+    if effective_z is not None:
+        _validate_plate_locked_z_preflight(
+            preflight_sessions,
+            effective_z,
+            first_params=first_params,
+        )
 
 
 def _validate_plate_shared_session_source(
@@ -3168,8 +3494,8 @@ def _resolve_plate_object_scales(
         return req_w / src_w, req_h / src_h
 
     if (
-        abs(req_w - natural_w) <= max(0.25, 0.02 * natural_w)
-        and abs(req_h - natural_h) <= max(0.25, 0.02 * natural_h)
+        abs(req_w - natural_w) <= 0.05
+        and abs(req_h - natural_h) <= 0.05
     ):
         return 1.0, 1.0
     return req_w / natural_w, req_h / natural_h
@@ -3188,6 +3514,13 @@ async def convert_generate_plate(
     first_params = body.objects[0].params
     if effective_z is not None:
         first_params = first_params.model_copy(update={"plate_z_boundaries_um": effective_z})
+
+    _validate_plate_sessions_preflight(
+        body=body,
+        effective_z=effective_z,
+        first_params=first_params,
+        store=store,
+    )
 
     metadata_target = select_metadata_target(
         slicer=first_params.slicer,

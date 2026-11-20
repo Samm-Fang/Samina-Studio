@@ -20,10 +20,8 @@ import {
   MODEL_SURFACE_RECIPE_EXPORT_UNAVAILABLE_ERROR,
 } from "../../recipe/importFlow"
 import { getProjectWorkspace } from "../../project/workspace"
-import {
-  findPlatePuzzleConflictNames,
-  formatPlatePuzzleUnsupportedError,
-} from "../../project/plateExport"
+import { resolveWorkbenchExportPlan } from "../../project/plateExport"
+import { useCreativeDraftStore } from "../../studio/creativeDraftStore"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 const EXPORT_NO_IMAGE_MESSAGE = "No image file loaded"
@@ -81,11 +79,15 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const { t } = useI18n()
   const workspace = useWorkspaceMode()
   const projectWorkspace = getProjectWorkspace()
+  const projectId = useStore(projectWorkspace.project, (s) => s.document.id)
   const projectObjects = useStore(projectWorkspace.project, (s) => s.document.objects)
-  const zBoundariesUm = useStore(projectWorkspace.project, (s) => s.document.plate.zBoundariesUm)
+  const projectPlate = useStore(projectWorkspace.project, (s) => s.document.plate)
+  const selectedObjectId = useStore(projectWorkspace.project, (s) => s.selectedObjectId)
   const plateExport = useStore(projectWorkspace.ui, (s) => s.plateExport)
   const plateExportStale = useStore(projectWorkspace.ui, (s) => s.plateExportStale)
   const projectBusy = useStore(projectWorkspace.ui, (s) => s.busy)
+  // Subscribe to creative draft changes so confirmed vs unapplied tool flags re-evaluate immediately.
+  useCreativeDraftStore((s) => s.entries)
   const [zoomedLayerIdx, setZoomedLayerIdx] = useState<number | null>(null)
   const fetchedLayerSourceRef = useRef<string | null>(null)
 
@@ -122,6 +124,15 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const downloadUrl = useConverterStore((s) => s.downloadUrl)
   const backingOutput = useConverterStore((s) => s.backingOutput)
   const separatedBacking = useConverterStore((s) => s.separate_backing)
+  const backingInfillDensityPercent = useConverterStore((s) => s.backing_infill_density_percent)
+  const modelingMode = useConverterStore((s) => s.modeling_mode)
+  const puzzleEnabled = useConverterStore((s) => s.puzzleEnabled)
+  const enableRelief = useConverterStore((s) => s.enable_relief)
+  const enableCloisonne = useConverterStore((s) => s.enable_cloisonne)
+  const enableFridgeMagnet = useConverterStore((s) => s.enable_fridge_magnet)
+  const enableCoating = useConverterStore((s) => s.enable_coating)
+  const enableOutline = useConverterStore((s) => s.enable_outline)
+  const addLoop = useConverterStore((s) => s.add_loop)
   const generateWarnings = useConverterStore((s) => s.generateWarnings)
   const sessionId = useConverterStore((s) => s.sessionId)
   const largeFormatEnabled = useConverterStore((s) => s.largeFormatEnabled)
@@ -176,20 +187,60 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportNotice, setExportNotice] = useState<string | null>(null)
 
-  const placedObjects = outputContainer
-    ? projectObjects.filter((object) => object.placement === "plate")
-    : []
-  const usesLockedZPlan = placedObjects.length > 0 && zBoundariesUm.length > 0
-  const usesPlateLayout = usesLockedZPlan ||
-    (placedObjects.length > 1 && !batchMode && !largeFormatEnabled && !modelSurfaceEnabled)
-  const reusablePlateOutput = !plateExportStale && plateExport && downloadUrl === plateExport.downloadUrl
-  const outputDownloadUrl = usesPlateLayout && !reusablePlateOutput ? null : downloadUrl
-  const outputDiskPath = usesPlateLayout && !reusablePlateOutput ? null : threemfDiskPath
   const canSubmit = !!imageFile && sourceSelection.isReady
   const largeFormatModelSurfaceConflict = largeFormatEnabled && modelSurfaceEnabled
-  // Retained downloads remain available when the current modes cannot generate.
-  const canSubmitSlicerOutput = canSubmit && (!largeFormatModelSurfaceConflict || !!downloadUrl)
   const canBatchSubmit = batchFiles.length > 0 && sourceSelection.isReady
+  const activeObjectId = projectWorkspace.bridge.activeObjectId ?? selectedObjectId
+  const exportPlan = resolveWorkbenchExportPlan({
+    inWorkbench: Boolean(outputContainer),
+    projectId,
+    objects: projectObjects,
+    plate: projectPlate,
+    activeObjectId,
+    liveState: {
+      batchMode,
+      puzzleEnabled,
+      largeFormatEnabled,
+      modelSurfaceEnabled,
+      separate_backing: separatedBacking,
+      backingOutput,
+      backing_infill_density_percent: backingInfillDensityPercent,
+      modeling_mode: modelingMode,
+      enable_relief: enableRelief,
+      enable_cloisonne: enableCloisonne,
+      enable_fridge_magnet: enableFridgeMagnet,
+      enable_coating: enableCoating,
+      enable_outline: enableOutline,
+      add_loop: addLoop,
+    },
+    hasActiveImage: !!imageFile,
+    sourceReady: sourceSelection.isReady,
+    batchReady: canBatchSubmit,
+    largeFormatModelSurfaceConflict,
+  })
+  const reusablePlateOutput = Boolean(
+    !plateExportStale && plateExport && downloadUrl === plateExport.downloadUrl,
+  )
+  const dedicatedTargetMatchesActive =
+    exportPlan.kind !== "dedicated-single" ||
+    !exportPlan.targetObjectId ||
+    activeObjectId === exportPlan.targetObjectId
+  const outputDownloadUrl =
+    exportPlan.kind === "blocked"
+      ? null
+      : exportPlan.kind === "plate"
+        ? (reusablePlateOutput ? downloadUrl : null)
+        : (dedicatedTargetMatchesActive ? downloadUrl : null)
+  const outputDiskPath =
+    exportPlan.kind === "blocked"
+      ? null
+      : exportPlan.kind === "plate"
+        ? (reusablePlateOutput ? threemfDiskPath : null)
+        : (dedicatedTargetMatchesActive ? threemfDiskPath : null)
+  // Retained downloads remain available when the current modes cannot generate.
+  const retainedDownloadAllowed =
+    exportPlan.kind === "dedicated-single" && Boolean(outputDownloadUrl || outputDiskPath)
+  const canSubmitSlicerOutput = exportPlan.canSubmit || retainedDownloadAllowed
   const singleSourceHintKey =
     sourceVersion === "material"
       ? "action_select_material_hint"
@@ -473,25 +524,36 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
         )}
 
       {(() => {
-        const puzzleConflicts = usesPlateLayout ? findPlatePuzzleConflictNames(placedObjects) : []
         const output = <div data-tutorial="print-output" className="flex flex-col gap-2">
-        {puzzleConflicts.length > 0 && (
-          <StatusBanner tone="warning" data-testid="action-bar-plate-puzzle-warning">
-            {formatPlatePuzzleUnsupportedError(puzzleConflicts, usesLockedZPlan)}
+        {exportPlan.kind === "blocked" && exportPlan.warningMessage && (
+          <StatusBanner
+            tone="warning"
+            data-testid={
+              exportPlan.reasonCode === "puzzle"
+                ? "action-bar-plate-puzzle-warning"
+                : "action-bar-plate-export-warning"
+            }
+          >
+            {exportPlan.warningMessage}
           </StatusBanner>
         )}
         <SlicerSelector
           threemfDiskPath={outputDiskPath}
           downloadUrl={outputDownloadUrl}
-          canSubmit={!nativeMaterialSelectionLoading && (!outputContainer || !projectBusy) && (batchMode && !usesLockedZPlan ? canBatchSubmit && !batchLoading : canSubmitSlicerOutput && !isLoading && !replacePreviewLoading && contentCommitStatus !== "unknown")}
-          largeFormat={!usesPlateLayout && !batchMode && (largeFormatEnabled || (separatedBacking && backingOutput === "separate_project"))}
+          canSubmit={!nativeMaterialSelectionLoading && (!outputContainer || !projectBusy) && (exportPlan.kind === "batch" ? canSubmitSlicerOutput && !batchLoading : canSubmitSlicerOutput && !isLoading && !replacePreviewLoading && contentCommitStatus !== "unknown")}
+          largeFormat={exportPlan.largeFormatZip}
           onAutoGenerate={async () => {
-            if (usesPlateLayout) {
+            if (exportPlan.kind === "blocked") {
+              useConverterStore.setState({
+                error: exportPlan.message,
+                downloadUrl: null,
+                threemfDiskPath: null,
+                generateWarnings: [],
+              })
+              return null
+            }
+            if (exportPlan.kind === "plate") {
               useConverterStore.setState({ error: null, downloadUrl: null, threemfDiskPath: null })
-              if (usesLockedZPlan && (batchMode || largeFormatEnabled || modelSurfaceEnabled)) {
-                useConverterStore.setState({ error: t("project_plate_z_output_unsupported") })
-                return null
-              }
               const artifact = await projectWorkspace.exportPlate()
               if (!artifact) {
                 const workspaceError = projectWorkspace.ui.getState().error
@@ -502,10 +564,23 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
               }
               return artifact.downloadUrl ?? artifact.threemfDiskPath ?? null
             }
-            if (batchMode) {
+            if (exportPlan.kind === "batch") {
               await submitBatch()
               const state = useConverterStore.getState()
               return state.downloadUrl ?? state.threemfDiskPath ?? null
+            }
+            if (
+              exportPlan.targetObjectId &&
+              projectWorkspace.bridge.activeObjectId !== exportPlan.targetObjectId
+            ) {
+              const activated = await projectWorkspace.activate(exportPlan.targetObjectId)
+              if (!activated) {
+                const workspaceError = projectWorkspace.ui.getState().error
+                if (workspaceError) {
+                  useConverterStore.setState({ error: workspaceError })
+                }
+                return null
+              }
             }
             await submitFullPipeline()
             const state = useConverterStore.getState()

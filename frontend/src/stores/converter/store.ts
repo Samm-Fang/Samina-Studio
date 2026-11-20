@@ -3422,7 +3422,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         downloadUrl: null,
       })),
     setUseLutConstrained: (enabled: boolean) =>
-      set({ use_lut_constrained: enabled }),
+      set({
+        use_lut_constrained: enabled,
+        threemfDiskPath: null,
+        downloadUrl: null,
+      }),
     setAutoDynamicRange: (enabled: boolean) =>
       set({
         auto_dynamic_range: enabled,
@@ -3436,7 +3440,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         downloadUrl: null,
       }),
     setSeparateBacking: (enabled: boolean) =>
-      set({ separate_backing: enabled }),
+      set({
+        separate_backing: enabled,
+        threemfDiskPath: null,
+        downloadUrl: null,
+      }),
     setBackingOutput: (backingOutput) => {
       invalidateGeneratedArtifacts({ preservePreviews: true });
       set({ backingOutput, threemfDiskPath: null, downloadUrl: null });
