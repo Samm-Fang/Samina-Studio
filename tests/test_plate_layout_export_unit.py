@@ -1751,3 +1751,769 @@ def test_generate_plate_preflight_rejects_empty_oob_surface_and_lut_conflict_zer
     assert res_lut.status_code == 422
     assert "LUT" in res_lut.json()["detail"]
     pool.submit_timed.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Step 2 (P10): Shared-slot alignment, preset readback & preflight enforcement
+# ---------------------------------------------------------------------------
+
+
+def _write_test_keyed_json_rybw_lut(path: Path) -> str:
+    payload = {
+        "color_mode": "4-Color (RYBW)",
+        "layer_order": "Bottom2Top",
+        "palette": [
+            {"color": "White", "material": "PLA", "hex": "#FFFFFF"},
+            {"color": "Red", "material": "PLA", "hex": "#FF0000"},
+            {"color": "Yellow", "material": "PLA", "hex": "#FFFF00"},
+            {"color": "Blue", "material": "PLA", "hex": "#0000FF"},
+        ],
+        "entries": [
+            {"rgb": [255, 255, 255], "stack": [0, 0]},
+            {"rgb": [255, 0, 0], "stack": [1, 1]},
+            {"rgb": [255, 255, 0], "stack": [2, 2]},
+            {"rgb": [0, 0, 255], "stack": [3, 3]},
+        ],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return str(path)
+
+
+def _write_test_material_archive(root: Path) -> list[str]:
+    specs = [
+        ("test_white_pla", "Test White", "PLA", [250, 250, 250], [0.96, 0.96, 0.96], [1.2, 1.2, 1.2]),
+        ("test_red_pla", "Test Red", "PLA", [220, 30, 30], [0.85, 0.04, 0.04], [4.5, 4.5, 4.5]),
+        ("test_yellow_pla", "Test Yellow", "PLA", [245, 225, 20], [0.92, 0.85, 0.05], [3.5, 3.5, 3.5]),
+        ("test_blue_pla", "Test Blue", "PLA", [20, 60, 220], [0.04, 0.12, 0.85], [4.5, 4.5, 4.5]),
+    ]
+    dir_names: list[str] = []
+    for dir_name, display_name, mat_type, rgb, e_vals, k_vals in specs:
+        mat_dir = root / dir_name
+        mat_dir.mkdir(parents=True, exist_ok=True)
+        (mat_dir / "stage_A_parameters.json").write_text(
+            json.dumps(
+                {
+                    "parameters": {
+                        "channels": [{"E": e_vals, "k": k_vals}],
+                        "substrates": [{"substrate_id": "white", "C0": [1.0, 1.0, 1.0]}],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (mat_dir / "material.json").write_text(
+            json.dumps(
+                {
+                    "name": display_name,
+                    "brand": "TestBrand",
+                    "material_type": mat_type,
+                    "color_name": display_name,
+                    "display_color": "#{:02X}{:02X}{:02X}".format(*rgb),
+                    "material_summary": {"estimated_rgb": rgb},
+                }
+            ),
+            encoding="utf-8",
+        )
+        dir_names.append(dir_name)
+    return dir_names
+
+
+def _seed_disjoint_png_and_svg(
+    store,
+    tmp_path: Path,
+    *,
+    prefix: str,
+    lut_path: str,
+    material_source: str = "lut",
+    selected_materials: list[str] | None = None,
+) -> tuple[str, str]:
+    from PIL import Image
+
+    png_path = tmp_path / f"{prefix}_red.png"
+    Image.new("RGB", (8, 4), (255, 0, 0)).save(png_path)
+    svg_path = tmp_path / f"{prefix}_blue.svg"
+    svg_path.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40">'
+        '<path fill="#0000ff" d="M0 0H80V40H0Z"/></svg>',
+        encoding="utf-8",
+    )
+    sid_png = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name=f"{prefix}_red",
+        size_px=(8, 4),
+        color_rgb=(255, 0, 0),
+        lut_path=lut_path,
+        target_width_mm=40.0,
+        material_source=material_source,
+        selected_materials=selected_materials,
+    )
+    store.put(sid_png, "image_path", str(png_path))
+
+    sid_svg = _seed_plate_object_session(
+        store,
+        tmp_path,
+        name=f"{prefix}_blue",
+        size_px=(8, 4),
+        color_rgb=(0, 0, 255),
+        lut_path=lut_path,
+        target_width_mm=40.0,
+        material_source=material_source,
+        selected_materials=selected_materials,
+    )
+    store.put(sid_svg, "image_path", str(svg_path))
+    if material_source == "material_archive":
+        for sid, ch_idx, rgb in ((sid_png, 1, (220, 30, 30)), (sid_svg, 3, (20, 60, 220))):
+            store.put(sid, "material_layer_count", 3)
+            store.put(sid, "material_layer_height_mm", 0.08)
+            store.put(sid, "material_backing_material_index", 0)
+            cache = store.get(sid)["preview_cache"]
+            cache["matched_rgb"] = np.full((4, 8, 3), rgb, dtype=np.uint8)
+            cache["mask_solid"] = np.ones((4, 8), dtype=bool)
+            cache["material_matrix"] = np.full((4, 8, 3), ch_idx, dtype=np.int32)
+    return sid_png, sid_svg
+
+
+@pytest.mark.parametrize("source_kind", ["npy", "npz", "json", "material_archive"])
+def test_disjoint_color_png_and_svg_share_canonical_slots_without_duplication(
+    plate_route_harness,
+    monkeypatch: pytest.MonkeyPatch,
+    source_kind: str,
+) -> None:
+    """Disjoint-color PNG (#ff0000) + SVG (#0000ff) keep exact source slot count across all sources."""
+    import config
+    from core import material_lut_provider, material_lut_synthesis
+
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+
+    material_source = "lut"
+    selected_materials: list[str] | None = None
+    color_layers: int | None = 2
+    if source_kind == "npy":
+        lut_path = str(Path(__file__).resolve().parents[1] / "lut-preset/bambulab/bambulab_pla_basic_rybw.npy")
+        color_layers = None
+    elif source_kind == "npz":
+        lut_path = _write_test_rybw_lut(tmp_path / "disjoint_rybw.npz")
+    elif source_kind == "json":
+        lut_path = _write_test_keyed_json_rybw_lut(tmp_path / "disjoint_rybw.json")
+    else:
+        mat_root = tmp_path / "materials_archive"
+        selected_materials = _write_test_material_archive(mat_root)
+        monkeypatch.setattr(config, "MATERIALS_DIR", str(mat_root))
+        monkeypatch.setattr(material_lut_provider, "MATERIALS_DIR", str(mat_root))
+        monkeypatch.setattr(material_lut_synthesis, "MATERIALS_DIR", str(mat_root))
+        lut_path = ""
+        material_source = "material_archive"
+        color_layers = 3
+
+    sid_png, sid_svg = _seed_disjoint_png_and_svg(
+        store,
+        tmp_path,
+        prefix=source_kind,
+        lut_path=lut_path,
+        material_source=material_source,
+        selected_materials=selected_materials,
+    )
+    extra_params: dict = {}
+    if material_source == "material_archive":
+        extra_params = {
+            "lut_name": "__material_archive__",
+            "material_source": "material_archive",
+            "selected_materials": selected_materials,
+            "material_layer_count": 3,
+            "material_layer_height_mm": 0.08,
+        }
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "obj-png",
+                    "name": "red.png",
+                    "session_id": sid_png,
+                    "x_mm": 80.0,
+                    "y_mm": 55.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(
+                        40.0,
+                        modeling_mode="high-fidelity",
+                        color_layers=color_layers,
+                        **extra_params,
+                    ),
+                },
+                {
+                    "object_id": "obj-svg",
+                    "name": "blue.svg",
+                    "session_id": sid_svg,
+                    "x_mm": 175.0,
+                    "y_mm": 55.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(
+                        40.0,
+                        modeling_mode="vector",
+                        color_layers=color_layers,
+                        **extra_params,
+                    ),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    dl = client.get(response.json()["download_url"])
+    assert dl.status_code == 200
+    pkg_path = tmp_path / f"disjoint_{source_kind}.3mf"
+    pkg_path.write_bytes(dl.content)
+
+    with zipfile.ZipFile(pkg_path) as package:
+        project_settings = json.loads(package.read("Metadata/project_settings.config"))
+        model_root = ET.fromstring(package.read("Metadata/model_settings.config"))
+
+    assert len(project_settings["filament_colour"]) == 4
+    slot_maps = [
+        json.loads(obj.find('./metadata[@key="lumina_merged_slots_json"]').attrib["value"])
+        for obj in model_root.findall("./object")
+    ]
+    assert len(slot_maps) == 2
+    assert slot_maps[0] == slot_maps[1]
+    assert len(slot_maps[0]) == 4
+    assert all(not str(slot["slot_name"]).startswith("Slot ") for slot in slot_maps[0])
+
+
+def test_generate_plate_propagates_switched_presets_02_nozzle_orca_and_survives_session_close(
+    plate_route_harness,
+) -> None:
+    """Switched OrcaSlicer + A1 mini + 0.2mm nozzle + plate + filament profiles + infill + wipe tower read back cleanly."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "orca_a1m_02.npz")
+
+    sid_png, sid_svg = _seed_disjoint_png_and_svg(
+        store, tmp_path, prefix="orca02", lut_path=lut_path,
+    )
+    explicit_profiles = {
+        "White": "Bambu PLA Matte @BBL A1M 0.2 nozzle",
+        "Red": "Bambu PLA Matte @BBL A1M 0.2 nozzle",
+        "Yellow": "Bambu PLA Matte @BBL A1M 0.2 nozzle",
+        "Blue": "Bambu PLA Matte @BBL A1M 0.2 nozzle",
+    }
+    shared_overrides = dict(
+        printer_id="bambu-a1-mini",
+        slicer="OrcaSlicer",
+        nozzle_size="0.2",
+        device_profile_id="OrcaSlicer:bbl:bambu-lab-a1-mini:0.2",
+        build_plate_id="smooth-high-temp-plate",
+        native_filament_profiles=explicit_profiles,
+        spacer_thick=4.0,
+        enable_base_layer_height_modifier=False,
+        enable_wipe_tower_auto_placement=True,
+        backing_infill_density_percent=25,
+    )
+
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 180.0,
+            "plate_depth_mm": 180.0,
+            "objects": [
+                {
+                    "object_id": "orca-png",
+                    "name": "orca_red.png",
+                    "session_id": sid_png,
+                    "x_mm": 50.0,
+                    "y_mm": 55.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="high-fidelity", **shared_overrides),
+                },
+                {
+                    "object_id": "orca-svg",
+                    "name": "orca_blue.svg",
+                    "session_id": sid_svg,
+                    "x_mm": 120.0,
+                    "y_mm": 55.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="vector", **shared_overrides),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    download_url = response.json()["download_url"]
+
+    # Close both source sessions and confirm the final download survives via its independent TTL.
+    for sid in (sid_png, sid_svg):
+        assert client.post("/api/session/close", json={"session_id": sid}).status_code == 200
+    dl = client.get(download_url)
+    assert dl.status_code == 200
+
+    pkg_path = tmp_path / "orca_a1m_02_plate.3mf"
+    pkg_path.write_bytes(dl.content)
+    with zipfile.ZipFile(pkg_path) as package:
+        names = set(package.namelist())
+        project_settings = json.loads(package.read("Metadata/project_settings.config"))
+        model_xml = package.read("Metadata/model_settings.config").decode("utf-8")
+        tower_meta = json.loads(package.read("Metadata/lumina_wipe_tower_placement.json"))
+        plate_json = (
+            json.loads(package.read("Metadata/plate_1.json"))
+            if "Metadata/plate_1.json" in names
+            else None
+        )
+
+    assert "A1 mini" in project_settings["printer_settings_id"]
+    assert project_settings["nozzle_diameter"] == ["0.2"]
+    assert project_settings["line_width"] == "0.22"
+    assert project_settings["initial_layer_line_width"] == "0.22"
+    assert project_settings["filament_settings_id"] == [
+        "Bambu PLA Matte @BBL A1M 0.2 nozzle",
+    ] * 4
+    assert "High Temp" in project_settings["curr_bed_type"]
+    assert project_settings["sparse_infill_density"] == "25%"
+    if plate_json is not None:
+        assert plate_json["nozzle_diameter"] == pytest.approx(0.2)
+        assert "High Temp" in plate_json["bed_type"]
+    assert "High Temp" in model_xml
+    assert "Metadata/layer_config_ranges.xml" in names
+    with zipfile.ZipFile(pkg_path) as package:
+        ranges_root = ET.fromstring(package.read("Metadata/layer_config_ranges.xml"))
+    # enable_base_layer_height_modifier=False -> no coarse backing layer_height override (stays at 0.08mm fine),
+    # while sparse backing infill (25%) emits protected 100% viewing-surface ranges.
+    lh_opts = [
+        float(opt.text)
+        for opt in ranges_root.findall(".//option[@opt_key='layer_height']")
+        if opt.text is not None
+    ]
+    assert all(val == pytest.approx(0.08) for val in lh_opts)
+    infill_opts = [
+        opt.text for opt in ranges_root.findall(".//option[@opt_key='sparse_infill_density']")
+    ]
+    assert infill_opts and all(val == "100%" for val in infill_opts)
+    assert tower_meta["enabled"] is True
+
+
+def test_generate_plate_non_008_layer_height_mixed_png_and_svg_succeeds_and_reads_back(
+    plate_route_harness,
+) -> None:
+    """Mixed PNG + SVG with layer_height_mm=0.10 unifies process settings instead of 500."""
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "lh_010.npz")
+
+    sid_png, sid_svg = _seed_disjoint_png_and_svg(
+        store, tmp_path, prefix="lh010", lut_path=lut_path,
+    )
+    response = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "lh-png",
+                    "name": "lh_red.png",
+                    "session_id": sid_png,
+                    "x_mm": 80.0,
+                    "y_mm": 60.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="high-fidelity", layer_height_mm=0.10),
+                },
+                {
+                    "object_id": "lh-svg",
+                    "name": "lh_blue.svg",
+                    "session_id": sid_svg,
+                    "x_mm": 175.0,
+                    "y_mm": 60.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="vector", layer_height_mm=0.10),
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    pkg_path = tmp_path / "lh_010_plate.3mf"
+    pkg_path.write_bytes(client.get(response.json()["download_url"]).content)
+    with zipfile.ZipFile(pkg_path) as package:
+        names = set(package.namelist())
+        project_settings = json.loads(package.read("Metadata/project_settings.config"))
+        plate_json = (
+            json.loads(package.read("Metadata/plate_1.json"))
+            if "Metadata/plate_1.json" in names
+            else None
+        )
+
+    assert float(project_settings["layer_height"]) == pytest.approx(0.10)
+    assert float(project_settings["initial_layer_print_height"]) == pytest.approx(0.10)
+    if plate_json is not None:
+        assert float(plate_json["layer_height"]) == pytest.approx(0.10)
+
+
+def test_generate_plate_prusaslicer_and_custom_3mf_template_readback(
+    plate_route_harness,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whole-plate export propagates both PrusaSlicer and custom_3mf_template_id presets."""
+    from core import custom_3mf_templates
+
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "slicer_tpl.npz")
+
+    # 1) PrusaSlicer whole-plate export with core 3MF layout readback.
+    sid_p1, sid_p2 = _seed_disjoint_png_and_svg(
+        store, tmp_path, prefix="prusa", lut_path=lut_path,
+    )
+    prusa_overrides = dict(
+        printer_id="prusa-core-one-mmu3",
+        slicer="PrusaSlicer",
+        nozzle_size="0.4",
+        device_profile_id="PrusaSlicer:prusa-coreone-mmu3-32bit:0.4",
+        build_plate_id="prusa-sheet:satin",
+    )
+    res_prusa = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 250.0,
+            "plate_depth_mm": 220.0,
+            "objects": [
+                {
+                    "object_id": "p-1",
+                    "name": "prusa_red.png",
+                    "session_id": sid_p1,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="high-fidelity", **prusa_overrides),
+                },
+                {
+                    "object_id": "p-2",
+                    "name": "prusa_blue.svg",
+                    "session_id": sid_p2,
+                    "x_mm": 150.0,
+                    "y_mm": 60.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="vector", **prusa_overrides),
+                },
+            ],
+        },
+    )
+    assert res_prusa.status_code == 200, res_prusa.text
+    prusa_3mf = tmp_path / "prusa_plate.3mf"
+    prusa_3mf.write_bytes(client.get(res_prusa.json()["download_url"]).content)
+    with zipfile.ZipFile(prusa_3mf) as package:
+        names = set(package.namelist())
+        assert "3D/3dmodel.model" in names
+        assert "Metadata/PrusaSlicer3_project.json" in names
+        prusa_cfg = package.read("Metadata/PrusaSlicer3_project.json").decode("utf-8")
+        assert "CORE One" in prusa_cfg
+        main_root = ET.fromstring(package.read("3D/3dmodel.model"))
+        ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+        assert len(main_root.findall("./m:build/m:item", ns)) == 2
+
+    # 2) Custom 3MF template export propagates template settings & build plate.
+    tpl_root = tmp_path / "custom_templates"
+    monkeypatch.setattr(custom_3mf_templates, "_root", lambda: tpl_root)
+
+    # Create a real BambuStudio H2D 3MF, patch a custom wall_speed & smooth-pei plate, and import it.
+    mesh = trimesh.creation.box(extents=(10, 10, 1))
+    mesh.metadata["bambu_material_name"] = "White"
+    scene = trimesh.Scene()
+    scene.add_geometry(mesh, geom_name="White")
+    raw_tpl_path = tmp_path / "seed_template.3mf"
+    export_scene_with_slicer_metadata(
+        scene=scene,
+        output_path=str(raw_tpl_path),
+        slot_names=["White"],
+        preview_colors={"White": (255, 255, 255, 255)},
+        project_slot_names=["White", "Red", "Yellow", "Blue"],
+        settings={"outer_wall_speed": "123"},
+        color_mode="4-Color (RYBW)",
+        printer_id="bambu-h2d",
+        slicer="BambuStudio",
+        nozzle_size="0.4",
+        device_profile_id="BambuStudio:bbl:bambu-lab-h2d:0.4",
+        build_plate_id="smooth-pei-plate",
+        enable_wipe_tower_auto_placement=False,
+    )
+    imported_meta = custom_3mf_templates.import_template(
+        raw_tpl_path.read_bytes(),
+        "Custom H2D Template",
+        slicer_hint="BambuStudio",
+    )
+    template_id = imported_meta["id"]
+
+    sid_t1, sid_t2 = _seed_disjoint_png_and_svg(
+        store, tmp_path, prefix="tpl", lut_path=lut_path,
+    )
+    tpl_overrides = dict(
+        printer_id="bambu-h2d",
+        slicer="BambuStudio",
+        nozzle_size="0.4",
+        device_profile_id="BambuStudio:bbl:bambu-lab-h2d:0.4",
+        build_plate_id=None,
+        custom_3mf_template_id=template_id,
+    )
+    res_tpl = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "t-1",
+                    "name": "tpl_red.png",
+                    "session_id": sid_t1,
+                    "x_mm": 80.0,
+                    "y_mm": 60.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="high-fidelity", **tpl_overrides),
+                },
+                {
+                    "object_id": "t-2",
+                    "name": "tpl_blue.svg",
+                    "session_id": sid_t2,
+                    "x_mm": 175.0,
+                    "y_mm": 60.0,
+                    "width_mm": 40.0,
+                    "height_mm": 20.0,
+                    "params": _base_generate_params(40.0, modeling_mode="vector", **tpl_overrides),
+                },
+            ],
+        },
+    )
+    assert res_tpl.status_code == 200, res_tpl.text
+    tpl_3mf = tmp_path / "tpl_plate.3mf"
+    tpl_3mf.write_bytes(client.get(res_tpl.json()["download_url"]).content)
+    with zipfile.ZipFile(tpl_3mf) as package:
+        names = set(package.namelist())
+        tpl_ps = json.loads(package.read("Metadata/project_settings.config"))
+        tpl_plate_json = (
+            json.loads(package.read("Metadata/plate_1.json"))
+            if "Metadata/plate_1.json" in names
+            else None
+        )
+
+    outer_wall_speed = tpl_ps["outer_wall_speed"]
+    if isinstance(outer_wall_speed, list):
+        assert outer_wall_speed and all(str(v) == "123" for v in outer_wall_speed)
+    else:
+        assert str(outer_wall_speed) == "123"
+    assert "High Temp" in tpl_ps["curr_bed_type"] or "Smooth" in tpl_ps["curr_bed_type"]
+    if tpl_plate_json is not None:
+        assert "High Temp" in tpl_plate_json["bed_type"] or "Smooth" in tpl_plate_json["bed_type"]
+
+
+def test_generate_plate_preflight_rejects_preset_conflicts_oversized_bed_and_abs_plate_422(
+    plate_route_harness,
+) -> None:
+    """Device mismatch, oversized plate, shared infill/profile conflict, and ABS+Supertack return 422 at 0 workers."""
+    from config import LUTMetadata, PaletteEntry
+    from utils.lut_manager import LUTManager
+
+    client = plate_route_harness["client"]
+    store = plate_route_harness["store"]
+    pool = plate_route_harness["pool"]
+    tmp_path: Path = plate_route_harness["tmp_path"]
+    lut_pla = _write_test_rybw_lut(tmp_path / "pf_pla.npz")
+
+    # Build an ABS-typed LUT to trigger real FatCat native_material_selection_required on Supertack plate.
+    lut_abs_path = tmp_path / "pf_abs.npz"
+    LUTManager.save_npz_with_metadata(
+        str(lut_abs_path),
+        np.asarray([[255, 255, 255], [255, 0, 0], [255, 255, 0], [0, 0, 255]], dtype=np.uint8),
+        np.asarray([[0, 0], [1, 1], [2, 2], [3, 3]], dtype=np.int32),
+        LUTMetadata(
+            color_mode="4-Color (RYBW)",
+            palette=[PaletteEntry(color=c, material="ABS") for c in ("White", "Red", "Yellow", "Blue")],
+        ),
+    )
+
+    sid_pla1 = _seed_plate_object_session(
+        store, tmp_path, name="pf_pla1", size_px=(8, 4), color_rgb=(255, 0, 0), lut_path=lut_pla, target_width_mm=20.0,
+    )
+    sid_pla2 = _seed_plate_object_session(
+        store, tmp_path, name="pf_pla2", size_px=(8, 4), color_rgb=(0, 0, 255), lut_path=lut_pla, target_width_mm=20.0,
+    )
+    sid_abs = _seed_plate_object_session(
+        store, tmp_path, name="pf_abs", size_px=(8, 4), color_rgb=(255, 0, 0), lut_path=str(lut_abs_path), target_width_mm=20.0,
+    )
+
+    # 1) Mismatched device_profile_id vs printer_id -> 422 (NOT 500), 0 workers
+    pool.submit_timed.reset_mock()
+    res_mismatch = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 180.0,
+            "plate_depth_mm": 180.0,
+            "objects": [
+                {
+                    "object_id": "d-1",
+                    "name": "Device Mismatch",
+                    "session_id": sid_pla1,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "params": _base_generate_params(
+                        20.0,
+                        printer_id="bambu-a1-mini",
+                        device_profile_id="BambuStudio:bbl:bambu-lab-h2d:0.4",
+                    ),
+                }
+            ],
+        },
+    )
+    assert res_mismatch.status_code == 422, res_mismatch.text
+    pool.submit_timed.assert_not_called()
+
+    # 2) Oversized plate (256x256) for bambu-a1-mini (180x180) -> 422, 0 workers
+    pool.submit_timed.reset_mock()
+    res_bed = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 256.0,
+            "plate_depth_mm": 256.0,
+            "objects": [
+                {
+                    "object_id": "b-1",
+                    "name": "Oversized Bed",
+                    "session_id": sid_pla1,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "params": _base_generate_params(20.0, printer_id="bambu-a1-mini"),
+                }
+            ],
+        },
+    )
+    assert res_bed.status_code == 422, res_bed.text
+    assert "exceed the selected printer bed" in res_bed.json()["detail"]
+    pool.submit_timed.assert_not_called()
+
+    # 3) Conflicting backing_infill_density_percent across objects -> 422, 0 workers
+    pool.submit_timed.reset_mock()
+    res_infill = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "i-1",
+                    "name": "Infill A",
+                    "session_id": sid_pla1,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "params": _base_generate_params(20.0, backing_infill_density_percent=100),
+                },
+                {
+                    "object_id": "i-2",
+                    "name": "Infill B",
+                    "session_id": sid_pla2,
+                    "x_mm": 120.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "params": _base_generate_params(20.0, backing_infill_density_percent=25),
+                },
+            ],
+        },
+    )
+    assert res_infill.status_code == 422, res_infill.text
+    assert "backing_infill_density_percent" in res_infill.json()["detail"]
+    pool.submit_timed.assert_not_called()
+
+    # 4) Conflicting native_filament_profiles across objects -> 422, 0 workers
+    pool.submit_timed.reset_mock()
+    res_prof = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "p-1",
+                    "name": "Profile A",
+                    "session_id": sid_pla1,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "params": _base_generate_params(
+                        20.0, native_filament_profiles={"Red": "Bambu PLA Basic @BBL H2D"},
+                    ),
+                },
+                {
+                    "object_id": "p-2",
+                    "name": "Profile B",
+                    "session_id": sid_pla2,
+                    "x_mm": 120.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "params": _base_generate_params(
+                        20.0, native_filament_profiles={"Red": "Bambu PLA Matte @BBL H2D"},
+                    ),
+                },
+            ],
+        },
+    )
+    assert res_prof.status_code == 422, res_prof.text
+    assert "native_filament_profiles" in res_prof.json()["detail"]
+    pool.submit_timed.assert_not_called()
+
+    # 5) ABS on Supertack Plate -> structured 422 native_material_selection_required, 0 workers
+    pool.submit_timed.reset_mock()
+    res_abs = client.post(
+        "/api/convert/generate-plate",
+        json={
+            "plate_width_mm": 350.0,
+            "plate_depth_mm": 320.0,
+            "objects": [
+                {
+                    "object_id": "abs-1",
+                    "name": "ABS On Supertack",
+                    "session_id": sid_abs,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "params": _base_generate_params(
+                        20.0,
+                        printer_id="bambu-h2d",
+                        slicer="BambuStudio",
+                        nozzle_size="0.4",
+                        device_profile_id="BambuStudio:bbl:bambu-lab-h2d:0.4",
+                        build_plate_id="supertack-plate",
+                    ),
+                }
+            ],
+        },
+    )
+    assert res_abs.status_code == 422, res_abs.text
+    detail = res_abs.json()["detail"]
+    assert isinstance(detail, dict)
+    assert detail["error"] == "native_material_selection_required"
+    assert detail["material_selection"]["ready"] is False
+    assert any(
+        issue["code"] == "native_material_plate_incompatible"
+        for issue in detail["material_selection"]["issues"]
+    )
+    pool.submit_timed.assert_not_called()

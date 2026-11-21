@@ -1,10 +1,47 @@
 import type { ConverterRecipe } from "../recipe/types";
+import type { ConverterState } from "../stores/converter/types";
+import type { SettingsState } from "../stores/settingsStore";
 import type { WorkshopRecipeSource } from "../workshop/types";
-import { joinConverterSettings, splitConverterSettings } from "./converterSettings";
+import {
+  joinConverterSettings,
+  splitConverterSettings,
+  type PlateConverterSettings,
+} from "./converterSettings";
 import type { createProjectStore } from "./store";
 import { freezeTree } from "./store";
 import { ProjectAssets } from "./importFiles";
 import type { ObjectDocument, ProjectDocument } from "./types";
+
+export type PlateExportRuntimeSettings = Pick<
+  SettingsState,
+  | "printerModel"
+  | "slicerSoftware"
+  | "nozzleSize"
+  | "deviceProfileId"
+  | "buildPlateId"
+  | "custom3mfTemplateId"
+  | "svgPixelsPerMm"
+  | "materialDeltaE00Tolerance"
+  | "enableBaseLayerHeightModifier"
+  | "enableWipeTowerAutoPlacement"
+  | "enableSolverCacheGridSelection"
+  | "solverCacheGridResolution"
+  | "enableSmoothVectorPreview"
+  | "theme"
+>;
+
+export type PlateExportCatalogSnapshot = Pick<
+  ConverterState,
+  | "lutListFull"
+  | "legacyCatalogGroups"
+  | "nativeBrandGroups"
+  | "bedSizes"
+>;
+
+export interface PlateExportRuntimeContext {
+  settings: PlateExportRuntimeSettings;
+  catalog: PlateExportCatalogSnapshot;
+}
 
 export interface CapturedEditor {
   recipe: ConverterRecipe;
@@ -31,6 +68,10 @@ export interface EditorPort<Prepared> {
   /** Decode and validate without changing the currently displayed editor. */
   prepare: (input: EditorInput) => Promise<Prepared>;
   load: (prepared: Prepared) => void;
+  /** Capture shared plate-level converter settings when no object is actively bound. */
+  capturePlateSettings?: () => PlateConverterSettings;
+  /** Freeze runtime export settings and catalogs once when capturing a whole-plate snapshot. */
+  captureRuntimeContext?: () => PlateExportRuntimeContext;
 }
 
 export interface PlateEditorSnapshot {
@@ -38,6 +79,7 @@ export interface PlateEditorSnapshot {
   projectEpoch: number;
   document: ProjectDocument;
   objects: { objectId: string; generation: number; input: EditorInput }[];
+  runtimeContext?: PlateExportRuntimeContext;
 }
 
 /** Serial adapter around the existing confirmed editor checkpoint protocol. */
@@ -81,7 +123,22 @@ export class ProjectEditorBridge<Prepared> {
   }
 
   private async captureActive(): Promise<(() => boolean) | null> {
-    if (this.activeId === null) return null;
+    if (this.activeId === null) {
+      const plateSettings = this.port.capturePlateSettings?.();
+      if (plateSettings) {
+        const before = this.store.getState();
+        if (
+          JSON.stringify(plateSettings) !==
+          JSON.stringify(before.document.plate.converterSettings)
+        ) {
+          this.store.getState().execute({
+            type: "set-plate",
+            plate: { ...before.document.plate, converterSettings: plateSettings },
+          });
+        }
+      }
+      return null;
+    }
     const before = this.store.getState();
     const object = before.document.objects.find(item => item.id === this.activeId);
     if (!object) throw new Error("Active editor object no longer exists");
@@ -141,6 +198,9 @@ export class ProjectEditorBridge<Prepared> {
       if (objects.length === 0) throw new Error("The plate has no objects to generate");
       // Resolve and retain File objects now: opening another project can replace
       // the asset map while a generation is still reading this snapshot.
+      const runtimeContext = this.port.captureRuntimeContext
+        ? structuredClone(this.port.captureRuntimeContext())
+        : undefined;
       return freezeTree({
         id: crypto.randomUUID(), projectEpoch: state.projectEpoch, document: state.document,
         objects: objects.map(object => ({
@@ -148,6 +208,7 @@ export class ProjectEditorBridge<Prepared> {
           input: { ...this.input(state.document, object.id),
             workshopSource: structuredClone(object.converterSettings?.workshopSource ?? null) },
         })),
+        ...(runtimeContext ? { runtimeContext } : {}),
       });
     } finally { this.busy = false; }
   }

@@ -8,6 +8,7 @@ import type {
   BedSizeItem,
   ColorMode,
   ColorReplacementItem,
+  ConvertGenerateRequest,
   DynamicMaterialRecipe,
   ExportMaterialSelection,
   FridgeMagnetItem,
@@ -156,7 +157,7 @@ export interface NativeFilamentProfileScope {
   nozzle_size: string;
 }
 
-export type NativeMaterialSelectionAction = "edit" | "generate" | "batch";
+export type NativeMaterialSelectionAction = "edit" | "generate" | "batch" | "plate";
 
 // ========== State Interface ==========
 
@@ -881,6 +882,12 @@ export interface ConverterActions {
   submitPreview: () => Promise<void>;
   submitGenerate: () => Promise<string | null>;
   openNativeMaterialSelection: () => Promise<void>;
+  presentPlateNativeMaterialSelection: (
+    selection: ExportMaterialSelection,
+    params: ConvertGenerateRequest,
+    onApply: () => Promise<void>,
+    isCurrent?: () => boolean,
+  ) => void;
   refreshNativeMaterialSelection: (
     profiles: Record<string, string>,
     buildPlateId: string,

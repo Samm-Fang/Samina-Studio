@@ -174,6 +174,7 @@ export function createGenerationActions(
   | "submitGenerate"
   | "submitBatch"
   | "openNativeMaterialSelection"
+  | "presentPlateNativeMaterialSelection"
   | "refreshNativeMaterialSelection"
   | "applyNativeMaterialSelection"
   | "cancelNativeMaterialSelection"
@@ -186,6 +187,7 @@ export function createGenerationActions(
     params: ConvertGenerateRequest | BatchConvertParams;
     refreshSequence: number;
     isCurrent: () => boolean;
+    onApply?: () => Promise<void>;
   } | null = null;
 
   function showMaterialSelection(
@@ -334,6 +336,44 @@ export function createGenerationActions(
         if (_generateRequestSequence === sequence) set({ nativeMaterialSelectionLoading: false });
       }
     },
+    presentPlateNativeMaterialSelection: (selection, params, onApply, isCurrent) => {
+      const settings = useSettingsStore.getState();
+      const identity = captureGeneratedArtifactIdentity(
+        settings.deviceProfileId,
+        settings.buildPlateId,
+      );
+      const sequence = ++_generateRequestSequence;
+      const checkCurrent = (): boolean => {
+        const currentSettings = useSettingsStore.getState();
+        return (
+          sequence === _generateRequestSequence &&
+          isGeneratedArtifactIdentityCurrent(
+            identity,
+            currentSettings.deviceProfileId,
+            currentSettings.buildPlateId,
+          ) &&
+          (isCurrent ? isCurrent() : true)
+        );
+      };
+      pendingMaterialSelection = {
+        action: "plate",
+        response: selection,
+        sessionId: null,
+        params,
+        refreshSequence: 0,
+        isCurrent: checkCurrent,
+        onApply,
+      };
+      set({
+        nativeMaterialSelection: selection,
+        nativeMaterialSelectionAction: "plate",
+        nativeMaterialSelectionLoading: false,
+        nativeMaterialSelectionError: null,
+        isGenerating: false,
+        batchLoading: false,
+        error: null,
+      });
+    },
     refreshNativeMaterialSelection: async (profiles, buildPlateId) => {
       const pending = pendingMaterialSelection;
       if (!pending || _get().nativeMaterialSelection !== pending.response) return;
@@ -434,6 +474,8 @@ export function createGenerationActions(
         await _get().submitBatch();
       } else if (pending.action === "generate") {
         await _get().submitGenerate();
+      } else if (pending.action === "plate") {
+        await pending.onApply?.();
       }
     },
     submitGenerate: async () => {

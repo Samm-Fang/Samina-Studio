@@ -1,3 +1,4 @@
+import { apiErrorToVisibleMessage } from "../api/client";
 import {
   convertGeneratePlate,
   convertPreview,
@@ -11,13 +12,15 @@ import {
   type BackingOutput,
   type ColorReplacementItem,
   type ConvertGenerateRequest,
+  type ExportMaterialSelection,
   type GenerateResponse,
   type PaletteEntry,
   type PlateObjectPlacementRequest,
 } from "../api/types";
 import { buildFullRecipe, buildRecipeAssets } from "../recipe/exportRecipe";
 import { restoreConverterRecipe } from "../recipe/importRecipe";
-import { CONVERTER_ERROR_KEYS, DEFAULT_STATE, useConverterStore } from "../stores/converter";
+import { CONVERTER_ERROR_KEYS, DEFAULT_STATE } from "../stores/converter";
+import { materialSelectionFromExportError } from "../stores/converter/nativeMaterialSelection";
 import {
   buildGenerateParams,
   buildMissingAutoReliefHeightMap,
@@ -25,7 +28,7 @@ import {
 } from "../stores/converter/requests";
 import { buildConversionSourceParams } from "../stores/converter/sources";
 import type { ConverterState } from "../stores/converter/types";
-import { useSettingsStore, type NozzleSize, type SettingsState } from "../stores/settingsStore";
+import { DEFAULT_SETTINGS, type NozzleSize } from "../stores/settingsStore";
 import {
   buildCreativeDraftKey,
   useCreativeDraftStore,
@@ -37,7 +40,12 @@ import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import { tRuntime } from "../i18n/runtime";
 import { fitsPlate } from "./document";
-import type { EditorInput, PlateEditorSnapshot } from "./editorBridge";
+import type {
+  EditorInput,
+  PlateEditorSnapshot,
+  PlateExportRuntimeContext,
+  PlateExportRuntimeSettings,
+} from "./editorBridge";
 import type { createProjectStore } from "./store";
 import type { ObjectDocument, PlatePlan, TaskIdentity } from "./types";
 
@@ -53,6 +61,18 @@ export interface PlateExportArtifact {
   plateSignature: string;
   objectGenerations: Record<string, number>;
 }
+
+export type PlateExportExecutionResult =
+  | {
+      status: "ok";
+      response: GenerateResponse;
+      artifact: PlateExportArtifact;
+    }
+  | {
+      status: "material_selection_required";
+      selection: ExportMaterialSelection;
+      params: ConvertGenerateRequest;
+    };
 
 export type WorkbenchExportBlockReason =
   | "empty_plate"
@@ -200,43 +220,78 @@ function normalizePreviewPalette(palette: PaletteEntry[] | undefined): PaletteEn
   }));
 }
 
+function resolveSnapshotRuntimeContext(
+  snapshot: PlateEditorSnapshot,
+): PlateExportRuntimeContext {
+  if (snapshot.runtimeContext) {
+    return snapshot.runtimeContext;
+  }
+  return {
+    settings: {
+      printerModel: DEFAULT_SETTINGS.printerModel,
+      slicerSoftware: DEFAULT_SETTINGS.slicerSoftware,
+      nozzleSize: DEFAULT_SETTINGS.nozzleSize,
+      deviceProfileId: DEFAULT_SETTINGS.deviceProfileId,
+      buildPlateId: DEFAULT_SETTINGS.buildPlateId,
+      custom3mfTemplateId: DEFAULT_SETTINGS.custom3mfTemplateId,
+      svgPixelsPerMm: DEFAULT_SETTINGS.svgPixelsPerMm,
+      materialDeltaE00Tolerance: DEFAULT_SETTINGS.materialDeltaE00Tolerance,
+      enableBaseLayerHeightModifier: DEFAULT_SETTINGS.enableBaseLayerHeightModifier,
+      enableWipeTowerAutoPlacement: DEFAULT_SETTINGS.enableWipeTowerAutoPlacement,
+      enableSolverCacheGridSelection: DEFAULT_SETTINGS.enableSolverCacheGridSelection,
+      solverCacheGridResolution: DEFAULT_SETTINGS.solverCacheGridResolution,
+      enableSmoothVectorPreview: DEFAULT_SETTINGS.enableSmoothVectorPreview,
+      theme: DEFAULT_SETTINGS.theme,
+    },
+    catalog: {
+      lutListFull: [],
+      legacyCatalogGroups: [],
+      nativeBrandGroups: [],
+      bedSizes: [],
+    },
+  };
+}
+
 function buildObjectRequestSettings(
   input: EditorInput,
-  baseSettings: SettingsState,
-): SettingsState {
+  frozenSettings: PlateExportRuntimeSettings,
+): PlateExportRuntimeSettings {
   const { recipe } = input;
   return {
-    ...baseSettings,
-    printerModel: recipe.device.printer_id || baseSettings.printerModel,
-    slicerSoftware: recipe.device.slicer || baseSettings.slicerSoftware,
-    nozzleSize: (recipe.device.nozzle_size as NozzleSize) || baseSettings.nozzleSize,
-    deviceProfileId: recipe.device.device_profile_id ?? baseSettings.deviceProfileId,
-    buildPlateId: recipe.device.build_plate_id ?? baseSettings.buildPlateId,
-    custom3mfTemplateId: recipe.device.custom_3mf_template_id ?? baseSettings.custom3mfTemplateId,
+    ...frozenSettings,
+    printerModel: recipe.device.printer_id || frozenSettings.printerModel,
+    slicerSoftware: recipe.device.slicer || frozenSettings.slicerSoftware,
+    nozzleSize: (recipe.device.nozzle_size as NozzleSize) || frozenSettings.nozzleSize,
+    deviceProfileId: recipe.device.device_profile_id ?? "",
+    buildPlateId: recipe.device.build_plate_id ?? "",
+    custom3mfTemplateId: recipe.device.custom_3mf_template_id ?? null,
     svgPixelsPerMm:
       typeof recipe.base.svg_pixels_per_mm === "number"
         ? recipe.base.svg_pixels_per_mm
-        : baseSettings.svgPixelsPerMm,
+        : frozenSettings.svgPixelsPerMm,
+    materialDeltaE00Tolerance:
+      typeof recipe.source?.material_delta_e00_tolerance === "number"
+        ? recipe.source.material_delta_e00_tolerance
+        : frozenSettings.materialDeltaE00Tolerance,
     enableBaseLayerHeightModifier:
       typeof recipe.device.enable_base_layer_height_modifier === "boolean"
         ? recipe.device.enable_base_layer_height_modifier
-        : baseSettings.enableBaseLayerHeightModifier,
+        : frozenSettings.enableBaseLayerHeightModifier,
     enableWipeTowerAutoPlacement:
       typeof recipe.device.enable_wipe_tower_auto_placement === "boolean"
         ? recipe.device.enable_wipe_tower_auto_placement
-        : baseSettings.enableWipeTowerAutoPlacement,
+        : frozenSettings.enableWipeTowerAutoPlacement,
   };
 }
 
 async function prepareObjectPlacementRequest(
   object: ObjectDocument,
   input: EditorInput,
+  runtimeContext: PlateExportRuntimeContext,
   plateZBoundariesUm: number[],
   sessionIds: string[],
 ): Promise<PlateObjectPlacementRequest> {
-  const baseConverterState = useConverterStore.getState();
-  const baseSettings = useSettingsStore.getState();
-  const requestSettings = buildObjectRequestSettings(input, baseSettings);
+  const requestSettings = buildObjectRequestSettings(input, runtimeContext.settings);
 
   const assets = await buildRecipeAssets(input.workingFile, input.heightmapFile, input.editorFile);
   const fullRecipe = await buildFullRecipe(
@@ -249,15 +304,16 @@ async function prepareObjectPlacementRequest(
     assets,
     input.workshopSource,
   );
-  const restored = restoreConverterRecipe(fullRecipe, baseConverterState.lutListFull);
+  const lutListFull = [...runtimeContext.catalog.lutListFull];
+  const restored = restoreConverterRecipe(fullRecipe, lutListFull);
 
   let objectState: ConverterState = {
     ...DEFAULT_STATE,
     ...restored.state,
-    lutListFull: baseConverterState.lutListFull,
-    legacyCatalogGroups: baseConverterState.legacyCatalogGroups,
-    nativeBrandGroups: baseConverterState.nativeBrandGroups,
-    bedSizes: baseConverterState.bedSizes,
+    lutListFull,
+    legacyCatalogGroups: [...runtimeContext.catalog.legacyCatalogGroups],
+    nativeBrandGroups: [...runtimeContext.catalog.nativeBrandGroups],
+    bedSizes: [...runtimeContext.catalog.bedSizes],
     imageFile: restored.assetFile,
     heightmapFile: restored.heightmapFile,
     target_width_mm: object.transform.widthMm,
@@ -1038,11 +1094,12 @@ export function resolveWorkbenchExportPlan(
 export async function executePlateExport(
   snapshot: PlateEditorSnapshot,
   project: ProjectStore,
-): Promise<{ response: GenerateResponse; artifact: PlateExportArtifact }> {
+): Promise<PlateExportExecutionResult> {
   if (snapshot.objects.length === 0) {
     throw new Error(tRuntime("project_plate_no_placed_objects"));
   }
 
+  const runtimeContext = resolveSnapshotRuntimeContext(snapshot);
   const resolvedObjects: Array<{
     object: ObjectDocument;
     generation: number;
@@ -1090,12 +1147,13 @@ export async function executePlateExport(
   }
 
   const sessionIds: string[] = [];
+  const placements: PlateObjectPlacementRequest[] = [];
   try {
-    const placements: PlateObjectPlacementRequest[] = [];
     for (const { object, input } of resolvedObjects) {
       const placement = await prepareObjectPlacementRequest(
         object,
         input,
+        runtimeContext,
         plateZBoundariesUm,
         sessionIds,
       );
@@ -1137,9 +1195,30 @@ export async function executePlateExport(
       objectGenerations,
     };
 
-    return { response, artifact };
+    return { status: "ok", response, artifact };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const materialSelection = materialSelectionFromExportError(error);
+    if (materialSelection && placements.length > 0) {
+      const combinedRecipeOverrides = placements.flatMap(
+        (item) => item.params.recipe_overrides ?? [],
+      );
+      const preflightParams: ConvertGenerateRequest = {
+        ...placements[0].params,
+        enable_coating: placements.some((item) => Boolean(item.params.enable_coating)),
+        ...(combinedRecipeOverrides.length > 0
+          ? { recipe_overrides: combinedRecipeOverrides }
+          : {}),
+      };
+      for (const task of activeTasks) {
+        project.getState().failTask(task, tRuntime("native_material_dialog_title"));
+      }
+      return {
+        status: "material_selection_required",
+        selection: materialSelection,
+        params: preflightParams,
+      };
+    }
+    const message = apiErrorToVisibleMessage(error, tRuntime("project_operation_failed"));
     for (const task of activeTasks) {
       project.getState().failTask(task, message);
     }

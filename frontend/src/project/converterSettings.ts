@@ -1,4 +1,7 @@
 import type { ConverterRecipe, ConverterRecipeSource } from "../recipe/types";
+import type { ConverterState } from "../stores/converter/types";
+import { scopedNativeFilamentProfiles } from "../stores/converter/nativeMaterialSelection";
+import type { SettingsState } from "../stores/settingsStore";
 import type { WorkshopRecipeSource } from "../workshop/types";
 import type { ObjectDocument, PlatePlan } from "./types";
 
@@ -62,4 +65,55 @@ export function joinConverterSettings(object: ObjectDocument, plate: PlatePlan):
     ...(shared.source && local.source ? { source: { ...shared.source, ...local.source } } : {}),
     device: shared.device,
   });
+}
+
+export function syncPlatePresetSettings(
+  currentPlate: PlateConverterSettings | undefined,
+  settings: Pick<
+    SettingsState,
+    | "printerModel"
+    | "slicerSoftware"
+    | "nozzleSize"
+    | "deviceProfileId"
+    | "buildPlateId"
+    | "custom3mfTemplateId"
+    | "materialDeltaE00Tolerance"
+    | "enableBaseLayerHeightModifier"
+    | "enableWipeTowerAutoPlacement"
+  >,
+  converterState: Pick<
+    ConverterState,
+    "native_filament_profiles" | "nativeFilamentProfileScope"
+  >,
+): PlateConverterSettings | undefined {
+  if (!currentPlate) return undefined;
+  const nativeFilamentProfiles = scopedNativeFilamentProfiles(
+    converterState,
+    settings,
+  );
+  const nextDevice: ConverterRecipe["device"] = {
+    printer_id: settings.printerModel,
+    slicer: settings.slicerSoftware,
+    nozzle_size: settings.nozzleSize,
+    device_profile_id: settings.deviceProfileId,
+    custom_3mf_template_id: settings.custom3mfTemplateId,
+    ...(nativeFilamentProfiles
+      ? { native_filament_profiles: nativeFilamentProfiles }
+      : {}),
+    ...(settings.buildPlateId ? { build_plate_id: settings.buildPlateId } : {}),
+    enable_base_layer_height_modifier: settings.enableBaseLayerHeightModifier,
+    enable_wipe_tower_auto_placement: settings.enableWipeTowerAutoPlacement,
+  };
+  const nextSource =
+    currentPlate.source && currentPlate.source.source_version === "material"
+      ? {
+          ...currentPlate.source,
+          material_delta_e00_tolerance: settings.materialDeltaE00Tolerance,
+        }
+      : currentPlate.source;
+  return {
+    ...currentPlate,
+    ...(nextSource ? { source: nextSource } : {}),
+    device: nextDevice,
+  };
 }

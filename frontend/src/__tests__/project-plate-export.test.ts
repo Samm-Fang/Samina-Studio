@@ -14,7 +14,9 @@ import { useSlicerStore } from "../stores/slicerStore";
 import { createProjectWorkspace, getProjectWorkspace } from "../project/workspace";
 import { I18nProvider } from "../i18n/context";
 import ActionBar from "../components/sections/ActionBar";
+import NativeMaterialSelectionDialog from "../components/ui/NativeMaterialSelectionDialog";
 import { translations } from "../i18n/translations";
+import { nativeFilamentProfileScope } from "../stores/converter/nativeMaterialSelection";
 
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
@@ -870,6 +872,442 @@ describe("project whole-plate multi-object export", () => {
       expect(plateGenerate).not.toHaveBeenCalled();
     } finally {
       outputHost.remove();
+    }
+  });
+
+  it("syncs switched plate presets and native filament profiles even when activeObjectId is null and marks plateExportStale", async () => {
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "sess-deselected-presets",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    const generatePlate = vi.spyOn(converterApi, "convertGeneratePlate").mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      download_url: "/api/files/presets-v1.3mf",
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(await workspace.importFiles([createSvgFile("plate-preset.svg")])).toBe(true);
+      const firstArtifact = await workspace.exportPlate();
+      expect(firstArtifact).not.toBeNull();
+      expect(workspace.ui.getState().plateExportStale).toBe(false);
+
+      // Deselect so activeObjectId === null before switching presets.
+      expect(await workspace.deselect()).toBe(true);
+      expect(workspace.bridge.activeObjectId).toBeNull();
+
+      useSettingsStore.getState().setPrinterModel("bambu-a1-mini");
+      useSettingsStore.getState().setSlicerSoftware("OrcaSlicer");
+      useSettingsStore.getState().setNozzleSize("0.2");
+      useSettingsStore.getState().setDeviceProfileId("OrcaSlicer:bbl:bambu-lab-a1-mini:0.2");
+      useSettingsStore.getState().setBuildPlateForMachine("machine:a1-mini", "smooth-pei");
+      useSettingsStore.getState().setCustom3mfTemplateId("tpl-custom-1");
+      useSettingsStore.getState().setEnableBaseLayerHeightModifier(false);
+      useSettingsStore.getState().setEnableWipeTowerAutoPlacement(false);
+      useConverterStore.setState({
+        native_filament_profiles: { Red: "Bambu PLA Basic @BBL A1M 0.2" },
+        nativeFilamentProfileScope: nativeFilamentProfileScope(useSettingsStore.getState()),
+      });
+
+      expect(workspace.ui.getState().plateExportStale).toBe(true);
+      expect(workspace.project.getState().document.plate.converterSettings?.device).toMatchObject({
+        printer_id: "bambu-a1-mini",
+        slicer: "OrcaSlicer",
+        nozzle_size: "0.2",
+        device_profile_id: "OrcaSlicer:bbl:bambu-lab-a1-mini:0.2",
+        build_plate_id: "smooth-pei",
+        custom_3mf_template_id: "tpl-custom-1",
+        enable_base_layer_height_modifier: false,
+        enable_wipe_tower_auto_placement: false,
+        native_filament_profiles: { Red: "Bambu PLA Basic @BBL A1M 0.2" },
+      });
+
+      generatePlate.mockClear();
+      const secondArtifact = await workspace.exportPlate();
+      expect(secondArtifact).not.toBeNull();
+      expect(generatePlate).toHaveBeenCalledOnce();
+      expect(generatePlate.mock.calls[0][0].objects[0].params).toMatchObject({
+        printer_id: "bambu-a1-mini",
+        slicer: "OrcaSlicer",
+        nozzle_size: "0.2",
+        device_profile_id: "OrcaSlicer:bbl:bambu-lab-a1-mini:0.2",
+        build_plate_id: "smooth-pei",
+        custom_3mf_template_id: "tpl-custom-1",
+        enable_base_layer_height_modifier: false,
+        enable_wipe_tower_auto_placement: false,
+        native_filament_profiles: { Red: "Bambu PLA Basic @BBL A1M 0.2" },
+      });
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("isolates in-flight per-object preview and generate requests from mid-export global store mutations", async () => {
+    useSettingsStore.setState({
+      ...DEFAULT_SETTINGS,
+      language: "zh",
+      printerModel: "bambu-h2d",
+      slicerSoftware: "BambuStudio",
+      nozzleSize: "0.4",
+      deviceProfileId: "BambuStudio:bbl:bambu-lab-h2d:0.4",
+      buildPlateId: "",
+      custom3mfTemplateId: null,
+      materialDeltaE00Tolerance: 1.2,
+      enableSolverCacheGridSelection: true,
+      solverCacheGridResolution: 256,
+    });
+    useConverterStore.setState({
+      ...DEFAULT_STATE,
+      source_version: "material",
+      selectedMaterialDirNames: ["mat-white", "mat-red"],
+      materialLayerCount: 5,
+      materialDynamicLayerCountEnabled: true,
+      materialMinLayerCount: 3,
+      materialMaxLayerCount: 5,
+      native_filament_profiles: { "mat-red": "Bambu PLA Basic @BBL H2D" },
+      nativeFilamentProfileScope: nativeFilamentProfileScope(useSettingsStore.getState()),
+    });
+
+    const previewParamsSeen: Array<Parameters<typeof converterApi.convertPreview>[1]> = [];
+    vi.spyOn(converterApi, "convertPreview").mockImplementation(async (_file, params) => {
+      previewParamsSeen.push(params);
+      if (previewParamsSeen.length === 1) {
+        // Mutate global stores mid-export BEFORE object 2 is prepared.
+        useSettingsStore.setState({
+          printerModel: "bambu-a1-mini",
+          slicerSoftware: "OrcaSlicer",
+          nozzleSize: "0.2",
+          deviceProfileId: "OrcaSlicer:bbl:bambu-lab-a1-mini:0.2",
+          buildPlateId: "leaked-build-plate",
+          custom3mfTemplateId: "leaked-template-id",
+          materialDeltaE00Tolerance: 4.5,
+          enableSolverCacheGridSelection: true,
+          solverCacheGridResolution: 1024,
+        });
+        useConverterStore.setState({
+          native_filament_profiles: { "mat-red": "Leaked Profile" },
+          nativeFilamentProfileScope: nativeFilamentProfileScope(useSettingsStore.getState()),
+        });
+      }
+      return {
+        session_id: `sess-frozen-${previewParamsSeen.length}`,
+        status: "ok",
+        message: "ok",
+        preview_url: "/api/files/preview.png",
+        preview_glb_url: null,
+        palette: [],
+        dimensions: { width: 100, height: 50 },
+        warnings: [],
+      };
+    });
+    const generatePlate = vi.spyOn(converterApi, "convertGeneratePlate").mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      download_url: "/api/files/frozen-plate.3mf",
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(
+        await workspace.importFiles([createSvgFile("obj-a.svg"), createSvgFile("obj-b.svg")]),
+      ).toBe(true);
+
+      const artifact = await workspace.exportPlate();
+      expect(artifact).not.toBeNull();
+      expect(previewParamsSeen).toHaveLength(2);
+      for (const params of previewParamsSeen) {
+        expect(params.material_delta_e00_tolerance).toBe(1.2);
+        expect(params.material_grid_resolution).toBe(256);
+      }
+      expect(generatePlate).toHaveBeenCalledOnce();
+      const req = generatePlate.mock.calls[0][0];
+      expect(req.objects).toHaveLength(2);
+      for (const item of req.objects) {
+        expect(item.params).toMatchObject({
+          printer_id: "bambu-h2d",
+          slicer: "BambuStudio",
+          nozzle_size: "0.4",
+          device_profile_id: "BambuStudio:bbl:bambu-lab-h2d:0.4",
+          build_plate_id: "",
+          custom_3mf_template_id: null,
+          material_delta_e00_tolerance: 1.2,
+          material_grid_resolution: 256,
+          native_filament_profiles: { "mat-red": "Bambu PLA Basic @BBL H2D" },
+        });
+      }
+      expect(workspace.ui.getState().plateExportStale).toBe(true);
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("syncs document.plate widthMm and heightMm when switching printers and marks plateExportStale", async () => {
+    useConverterStore.setState({
+      bedSizes: [
+        {
+          label: "Bambu Lab H2D (350×320 mm)",
+          width_mm: 350,
+          height_mm: 320,
+          is_default: false,
+          printer_id: "bambu-h2d",
+        },
+        {
+          label: "Bambu Lab A1 mini (180×180 mm)",
+          width_mm: 180,
+          height_mm: 180,
+          is_default: false,
+          printer_id: "bambu-a1-mini",
+        },
+      ],
+      bed_label: "Bambu Lab H2D (350×320 mm)",
+    });
+    useSettingsStore.setState({
+      ...DEFAULT_SETTINGS,
+      language: "zh",
+      printerModel: "bambu-h2d",
+    });
+
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "sess-bed-sync",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    const generatePlate = vi.spyOn(converterApi, "convertGeneratePlate").mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      download_url: "/api/files/bed-sync.3mf",
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(workspace.project.getState().document.plate.widthMm).toBe(350);
+      expect(workspace.project.getState().document.plate.heightMm).toBe(320);
+
+      expect(await workspace.importFiles([createSvgFile("small.svg")])).toBe(true);
+      const firstId = workspace.project.getState().document.objects[0].id;
+      expect(await workspace.transformObject(firstId, { xMm: 60, yMm: 60, widthMm: 40 })).toBe(true);
+      expect(await workspace.exportPlate()).not.toBeNull();
+      expect(generatePlate.mock.calls[0][0]).toMatchObject({
+        plate_width_mm: 350,
+        plate_depth_mm: 320,
+      });
+      expect(workspace.ui.getState().plateExportStale).toBe(false);
+
+      useSettingsStore.getState().setPrinterModel("bambu-a1-mini");
+      expect(workspace.project.getState().document.plate.widthMm).toBe(180);
+      expect(workspace.project.getState().document.plate.heightMm).toBe(180);
+      expect(workspace.ui.getState().plateExportStale).toBe(true);
+
+      expect(await workspace.exportPlate()).not.toBeNull();
+      expect(generatePlate.mock.calls[1][0]).toMatchObject({
+        plate_width_mm: 180,
+        plate_depth_mm: 180,
+      });
+
+      useSettingsStore.getState().setPrinterModel("bambu-h2d");
+      expect(workspace.project.getState().document.plate.widthMm).toBe(350);
+      expect(workspace.project.getState().document.plate.heightMm).toBe(320);
+      expect(workspace.ui.getState().plateExportStale).toBe(true);
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("opens NativeMaterialSelectionDialog on 422 native_material_selection_required, persists choices, and retries exportPlate", async () => {
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "sess-mat-preflight",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    const closeSessionSpy = vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+
+    const blockedSelection = {
+      ready: false,
+      slicer_id: "BambuStudio",
+      machine_uid: "bbl:h2d",
+      nozzle_uid: "0.4",
+      device_profile_id: "BambuStudio:bbl:bambu-lab-h2d:0.4",
+      machine_profile_id: "machine:bambu-h2d",
+      build_plate_uid: "uid-cool",
+      materials: [
+        {
+          name: "Bambu ABS",
+          material_type: "ABS",
+          selected_profile_name: null,
+          profiles: [
+            {
+              name: "Bambu ABS @BBL H2D",
+              vendor: "Bambu Lab",
+              material_type: "ABS",
+              available: true,
+              supported_build_plate_uids: ["uid-pei"],
+            },
+          ],
+        },
+      ],
+      build_plates: [
+        { id: "cool-plate", name: "Cool Plate", build_plate_uid: "uid-cool", compatible: false },
+        { id: "textured-pei", name: "Textured PEI Plate", build_plate_uid: "uid-pei", compatible: true },
+      ],
+      issues: [{ code: "native_material_issue_plate_incompatible", material_index: 0 }],
+    };
+
+    const resolvedSelection = {
+      ...blockedSelection,
+      ready: true,
+      build_plate_uid: "uid-pei",
+      materials: [
+        {
+          ...blockedSelection.materials[0],
+          selected_profile_name: "Bambu ABS @BBL H2D",
+        },
+      ],
+      issues: [],
+    };
+
+    const refreshSpy = vi
+      .spyOn(converterApi, "fetchExportMaterialSelection")
+      .mockResolvedValue(resolvedSelection);
+
+    const materialSelectionError = Object.assign(new Error("Request failed with status code 422"), {
+      response: {
+        status: 422,
+        data: {
+          detail: {
+            error: "native_material_selection_required",
+            material_selection: blockedSelection,
+          },
+        },
+      },
+    });
+    const generatePlate = vi
+      .spyOn(converterApi, "convertGeneratePlate")
+      .mockRejectedValueOnce(materialSelectionError)
+      .mockResolvedValueOnce({
+        status: "ok",
+        message: "ok",
+        download_url: "/api/files/retried-plate.3mf",
+      });
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(await workspace.importFiles([createSvgFile("abs-plate.svg")])).toBe(true);
+      expect(await workspace.deselect()).toBe(true);
+
+      render(
+        createElement(I18nProvider, null, createElement(NativeMaterialSelectionDialog)),
+      );
+
+      const firstAttempt = await workspace.exportPlate();
+      expect(firstAttempt).toBeNull();
+      expect(workspace.ui.getState().error).toBeNull();
+      expect(closeSessionSpy).toHaveBeenCalledWith("sess-mat-preflight");
+      expect(useConverterStore.getState().nativeMaterialSelectionAction).toBe("plate");
+
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toBeInTheDocument();
+
+      // Switch to compatible build plate inside the dialog -> triggers stateless preflight refresh.
+      const plateCombobox = screen.getByRole("combobox", {
+        name: translations.native_material_build_plate.zh,
+      });
+      await act(async () => {
+        fireEvent.click(plateCombobox);
+      });
+      const peiOption = await screen.findByRole("option", { name: "Textured PEI Plate" });
+      await act(async () => {
+        fireEvent.mouseDown(peiOption);
+        fireEvent.click(peiOption);
+      });
+      await waitFor(() => expect(refreshSpy).toHaveBeenCalledWith(null, expect.objectContaining({
+        build_plate_id: "textured-pei",
+      })));
+
+      const applyButton = screen.getByRole("button", {
+        name: translations.native_material_apply.zh,
+      });
+      await waitFor(() => expect(applyButton).toBeEnabled());
+
+      await act(async () => {
+        fireEvent.click(applyButton);
+      });
+
+      await waitFor(() => expect(generatePlate).toHaveBeenCalledTimes(2));
+      expect(useSettingsStore.getState().buildPlateId).toBe("textured-pei");
+      expect(useConverterStore.getState().native_filament_profiles).toEqual({
+        "Bambu ABS": "Bambu ABS @BBL H2D",
+      });
+      expect(workspace.project.getState().document.plate.converterSettings?.device).toMatchObject({
+        build_plate_id: "textured-pei",
+        native_filament_profiles: { "Bambu ABS": "Bambu ABS @BBL H2D" },
+      });
+      expect(generatePlate.mock.calls[1][0].objects[0].params).toMatchObject({
+        build_plate_id: "textured-pei",
+        native_filament_profiles: { "Bambu ABS": "Bambu ABS @BBL H2D" },
+      });
+      await waitFor(() =>
+        expect(useConverterStore.getState().downloadUrl).toBe("/api/files/retried-plate.3mf"),
+      );
+      expect(workspace.ui.getState().plateExport?.downloadUrl).toBe("/api/files/retried-plate.3mf");
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("surfaces actionable backend 422 preset conflict details instead of raw Axios status text", async () => {
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "sess-422-conflict",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+    const conflictError = Object.assign(new Error("Request failed with status code 422"), {
+      response: {
+        status: 422,
+        data: {
+          detail: "Device profile 'OrcaSlicer:bbl:h2d:0.4' does not match printer 'bambu-a1-mini'",
+        },
+      },
+    });
+    vi.spyOn(converterApi, "convertGeneratePlate").mockRejectedValueOnce(conflictError);
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(await workspace.importFiles([createSvgFile("conflict.svg")])).toBe(true);
+      const result = await workspace.exportPlate();
+      expect(result).toBeNull();
+      expect(useConverterStore.getState().nativeMaterialSelection).toBeNull();
+      expect(workspace.ui.getState().error).toBe(
+        "Device profile 'OrcaSlicer:bbl:h2d:0.4' does not match printer 'bambu-a1-mini'",
+      );
+      expect(workspace.ui.getState().error).not.toContain("Request failed with status code 422");
+    } finally {
+      workspace.disposeRuntime();
     }
   });
 });

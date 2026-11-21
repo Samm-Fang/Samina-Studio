@@ -1,20 +1,40 @@
 import { createStore } from "zustand/vanilla";
+import { apiErrorToVisibleMessage } from "../api/client";
 import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
-import { useSettingsStore } from "../stores/settingsStore";
+import type { ConverterState } from "../stores/converter/types";
+import { DEFAULT_SETTINGS, useSettingsStore, type SettingsState } from "../stores/settingsStore";
 import { exportConverterRecipe } from "../recipe/exportRecipe";
 import { restoreConverterParameters } from "../recipe/importRecipe";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
 import { saveGeneratedFile } from "../utils/saveGeneratedFile";
 import { tRuntime } from "../i18n/runtime";
-import { ModelingMode } from "../api/types";
+import {
+  ModelingMode,
+  type ConvertGenerateRequest,
+  type ExportMaterialSelection,
+} from "../api/types";
 import type { ObjectDocument, ObjectTransform, ProjectDocument } from "./types";
 import { arrangeCommand, transformCommand } from "./layout";
 import { applyProjectCommand, createProject } from "./document";
 import { createProjectStore, hasUnsavedChanges } from "./store";
 import { importProjectFiles, ProjectAssets } from "./importFiles";
-import { joinConverterSettings, splitConverterSettings } from "./converterSettings";
-import { applyConverterDevice, createConverterEditorPort, prepareConverterDevice } from "./converterPort";
-import { ProjectEditorBridge, type PlateEditorSnapshot } from "./editorBridge";
+import {
+  joinConverterSettings,
+  splitConverterSettings,
+  syncPlatePresetSettings,
+} from "./converterSettings";
+import {
+  applyConverterDevice,
+  createConverterEditorPort,
+  prepareConverterDevice,
+  type PreparedConverterObject,
+} from "./converterPort";
+import {
+  ProjectEditorBridge,
+  type EditorPort,
+  type PlateEditorSnapshot,
+  type PlateExportRuntimeContext,
+} from "./editorBridge";
 import {
   executePlateExport,
   isPlateExportArtifactCurrent,
@@ -27,12 +47,124 @@ import { createRecoveryStorage } from "./recovery";
 import type { RecoveryCheckpoint } from "./recovery";
 import { createModelTextureWorkspace } from "../modelTexture/workspace";
 
+function parseBedLabelDimensions(
+  label: string,
+): { widthMm: number; heightMm: number } | null {
+  const match = label.match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*mm/i);
+  if (!match) return null;
+  const widthMm = Number(match[1]);
+  const heightMm = Number(match[2]);
+  if (!Number.isFinite(widthMm) || !Number.isFinite(heightMm) || widthMm <= 0 || heightMm <= 0) {
+    return null;
+  }
+  return { widthMm, heightMm };
+}
+
+function resolvePlateBedDimensions(
+  converterState: Pick<ConverterState, "bedSizes" | "bed_label">,
+  settings: Pick<SettingsState, "printerModel" | "lastBedLabel">,
+  preferPrinter: boolean,
+): { widthMm: number; heightMm: number } | null {
+  const byPrinter = settings.printerModel
+    ? converterState.bedSizes.find((item) => item.printer_id === settings.printerModel)
+    : undefined;
+  const byLabel = converterState.bedSizes.find(
+    (item) => item.label === converterState.bed_label,
+  );
+  const matched = preferPrinter ? (byPrinter ?? byLabel) : (byLabel ?? byPrinter);
+  if (matched && matched.width_mm > 0 && matched.height_mm > 0) {
+    return { widthMm: matched.width_mm, heightMm: matched.height_mm };
+  }
+  const parsedConverterLabel = parseBedLabelDimensions(converterState.bed_label);
+  const parsedSettingsLabel = parseBedLabelDimensions(settings.lastBedLabel);
+  if (
+    preferPrinter &&
+    parsedSettingsLabel &&
+    settings.lastBedLabel !== DEFAULT_SETTINGS.lastBedLabel
+  ) {
+    return parsedSettingsLabel;
+  }
+  return parsedConverterLabel ?? parsedSettingsLabel;
+}
+
+function capturePlateRuntimeContext(): PlateExportRuntimeContext {
+  const converter = useConverterStore.getState();
+  const settings = useSettingsStore.getState();
+  return {
+    settings: {
+      printerModel: settings.printerModel,
+      slicerSoftware: settings.slicerSoftware,
+      nozzleSize: settings.nozzleSize,
+      deviceProfileId: settings.deviceProfileId,
+      buildPlateId: settings.buildPlateId,
+      custom3mfTemplateId: settings.custom3mfTemplateId,
+      svgPixelsPerMm: settings.svgPixelsPerMm,
+      materialDeltaE00Tolerance: settings.materialDeltaE00Tolerance,
+      enableBaseLayerHeightModifier: settings.enableBaseLayerHeightModifier,
+      enableWipeTowerAutoPlacement: settings.enableWipeTowerAutoPlacement,
+      enableSolverCacheGridSelection: settings.enableSolverCacheGridSelection,
+      solverCacheGridResolution: settings.solverCacheGridResolution,
+      enableSmoothVectorPreview: settings.enableSmoothVectorPreview,
+      theme: settings.theme,
+    },
+    catalog: {
+      lutListFull: converter.lutListFull,
+      legacyCatalogGroups: converter.legacyCatalogGroups,
+      nativeBrandGroups: converter.nativeBrandGroups,
+      bedSizes: converter.bedSizes,
+    },
+  };
+}
+
+function capturePlatePresetKey(
+  converter: ConverterState,
+  settings: SettingsState,
+): string {
+  return JSON.stringify({
+    printerModel: settings.printerModel,
+    slicerSoftware: settings.slicerSoftware,
+    nozzleSize: settings.nozzleSize,
+    deviceProfileId: settings.deviceProfileId,
+    buildPlateId: settings.buildPlateId,
+    custom3mfTemplateId: settings.custom3mfTemplateId,
+    enableBaseLayerHeightModifier: settings.enableBaseLayerHeightModifier,
+    enableWipeTowerAutoPlacement: settings.enableWipeTowerAutoPlacement,
+    materialDeltaE00Tolerance: settings.materialDeltaE00Tolerance,
+    enableSolverCacheGridSelection: settings.enableSolverCacheGridSelection,
+    solverCacheGridResolution: settings.solverCacheGridResolution,
+    source_version: converter.source_version,
+    lut_name: converter.lut_name,
+    lut_names: converter.lut_names,
+    color_mode: converter.color_mode,
+    selectedNativeBrandKey: converter.selectedNativeBrandKey,
+    selectedNativeDbNames: converter.selectedNativeDbNames,
+    color_layers: converter.color_layers,
+    layer_height_mm: converter.layer_height_mm,
+    selectedMaterialDirNames: converter.selectedMaterialDirNames,
+    materialLayerCount: converter.materialLayerCount,
+    materialLayerHeightMm: converter.materialLayerHeightMm,
+    materialBackingMaterialDirName: converter.materialBackingMaterialDirName,
+    materialDynamicLayerCountEnabled: converter.materialDynamicLayerCountEnabled,
+    materialMinLayerCount: converter.materialMinLayerCount,
+    materialMaxLayerCount: converter.materialMaxLayerCount,
+    spacer_thick: converter.spacer_thick,
+    base_spacer_thick: converter.base_spacer_thick,
+    backing_infill_density_percent: converter.backing_infill_density_percent,
+    structure_mode: converter.structure_mode,
+    separate_backing: converter.separate_backing,
+    backingOutput: converter.backingOutput,
+    native_filament_profiles: converter.native_filament_profiles,
+    nativeFilamentProfileScope: converter.nativeFilamentProfileScope,
+  });
+}
+
 export function createProjectWorkspace() {
   const state = useConverterStore.getState();
-  const parts = splitConverterSettings(exportConverterRecipe(state, useSettingsStore.getState()));
-  const bed = state.bedSizes.find(item => item.label === state.bed_label);
+  const initialSettings = useSettingsStore.getState();
+  const parts = splitConverterSettings(exportConverterRecipe(state, initialSettings));
+  const bed = resolvePlateBedDimensions(state, initialSettings, true);
   const project = createProjectStore(createProject(crypto.randomUUID(), tRuntime("project_untitled"), {
-    widthMm: bed?.width_mm ?? 256, heightMm: bed?.height_mm ?? 256,
+    widthMm: bed?.widthMm ?? 256, heightMm: bed?.heightMm ?? 256,
     materialSlots: [], recipeLibraryVersion: null, zBoundariesUm: [], stackingDirection: "bottom-to-top",
     presets: { device: null, material: null, process: null }, converterSettings: parts.plate,
   }));
@@ -43,7 +175,7 @@ export function createProjectWorkspace() {
     objectId: project.getState().selectedObjectId,
   }));
   let internalPortLoadDepth = 0;
-  const port: typeof rawPort = {
+  const port: EditorPort<PreparedConverterObject> = {
     capture: rawPort.capture,
     prepare: rawPort.prepare,
     load(prepared) {
@@ -54,6 +186,11 @@ export function createProjectWorkspace() {
         internalPortLoadDepth -= 1;
       }
     },
+    capturePlateSettings: () =>
+      splitConverterSettings(
+        exportConverterRecipe(useConverterStore.getState(), useSettingsStore.getState()),
+      ).plate,
+    captureRuntimeContext: capturePlateRuntimeContext,
   };
   const bridge = new ProjectEditorBridge(project, assets, port);
   const ui = createStore<{
@@ -75,18 +212,118 @@ export function createProjectWorkspace() {
   let recoveryEnabled = false;
   let recoveryReady = false;
   let artifactExternallyInvalidated = false;
+  let lastPlatePresetKey = capturePlatePresetKey(state, initialSettings);
 
-  const unsubscribeArtifactInvalidator = registerGeneratedArtifactInvalidator(() => {
-    if (internalPortLoadDepth > 0) return;
+  function markPlateExportStaleFromPresetChange(): void {
     const currentExport = ui.getState().plateExport;
     if (!currentExport) return;
     artifactExternallyInvalidated = true;
     if (!ui.getState().plateExportStale) {
       ui.setState({ plateExportStale: true });
     }
+    if (useConverterStore.getState().downloadUrl === currentExport.downloadUrl) {
+      useConverterStore.setState({
+        downloadUrl: null,
+        threemfDiskPath: null,
+        generateWarnings: [],
+      });
+    }
+  }
+
+  function syncPlateBedSize(preferPrinter: boolean): void {
+    if (internalPortLoadDepth > 0) return;
+    const nextBed = resolvePlateBedDimensions(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+      preferPrinter,
+    );
+    if (!nextBed) return;
+    const currentPlate = project.getState().document.plate;
+    if (
+      currentPlate.widthMm === nextBed.widthMm &&
+      currentPlate.heightMm === nextBed.heightMm
+    ) {
+      return;
+    }
+    project.getState().execute({
+      type: "set-plate",
+      plate: {
+        ...currentPlate,
+        widthMm: nextBed.widthMm,
+        heightMm: nextBed.heightMm,
+      },
+    });
+  }
+
+  function syncPlatePresetsToDocument(): void {
+    if (internalPortLoadDepth > 0) return;
+    const currentPlate = project.getState().document.plate;
+    const syncedSettings = syncPlatePresetSettings(
+      currentPlate.converterSettings,
+      useSettingsStore.getState(),
+      useConverterStore.getState(),
+    );
+    if (!syncedSettings) return;
+    if (JSON.stringify(syncedSettings) === JSON.stringify(currentPlate.converterSettings)) {
+      return;
+    }
+    project.getState().execute({
+      type: "set-plate",
+      plate: {
+        ...currentPlate,
+        converterSettings: syncedSettings,
+      },
+    });
+  }
+
+  const unsubscribeArtifactInvalidator = registerGeneratedArtifactInvalidator(() => {
+    if (internalPortLoadDepth > 0) return;
+    markPlateExportStaleFromPresetChange();
   });
 
-  project.subscribe((next, previous) => {
+  const unsubscribeSettings = useSettingsStore.subscribe((next, previous) => {
+    const nextKey = capturePlatePresetKey(useConverterStore.getState(), next);
+    if (internalPortLoadDepth > 0) {
+      lastPlatePresetKey = nextKey;
+      return;
+    }
+    if (
+      next.printerModel !== previous.printerModel ||
+      next.lastBedLabel !== previous.lastBedLabel
+    ) {
+      syncPlateBedSize(true);
+    }
+    if (nextKey !== lastPlatePresetKey) {
+      lastPlatePresetKey = nextKey;
+      syncPlatePresetsToDocument();
+      markPlateExportStaleFromPresetChange();
+    }
+  });
+
+  const unsubscribeConverter = useConverterStore.subscribe((next, previous) => {
+    const nextKey = capturePlatePresetKey(next, useSettingsStore.getState());
+    if (internalPortLoadDepth > 0) {
+      lastPlatePresetKey = nextKey;
+      return;
+    }
+    if (next.bed_label !== previous.bed_label) {
+      syncPlateBedSize(false);
+    } else if (next.bedSizes !== previous.bedSizes) {
+      syncPlateBedSize(true);
+    }
+    if (nextKey !== lastPlatePresetKey) {
+      lastPlatePresetKey = nextKey;
+      if (
+        next.native_filament_profiles !== previous.native_filament_profiles ||
+        next.nativeFilamentProfileScope !== previous.nativeFilamentProfileScope
+      ) {
+        syncPlatePresetsToDocument();
+      }
+      markPlateExportStaleFromPresetChange();
+    }
+  });
+
+  const unsubscribeProject = project.subscribe((next, previous) => {
     const currentExport = ui.getState().plateExport;
     if (currentExport) {
       const isCurrent =
@@ -108,7 +345,11 @@ export function createProjectWorkspace() {
         next.document.id !== previous.document.id ||
         next.projectEpoch !== previous.projectEpoch ||
         serializePlateSignature(next.document) !== serializePlateSignature(previous.document);
-      if (plateChanged) {
+      const ownsDownloads =
+        next.document.objects.length > 0 ||
+        previous.document.objects.length > 0 ||
+        Boolean(currentExport);
+      if (plateChanged && ownsDownloads) {
         const converterState = useConverterStore.getState();
         const matchesCurrentArtifact = Boolean(
           currentExport &&
@@ -146,7 +387,12 @@ export function createProjectWorkspace() {
       catch (error) { ui.setState({ error: `${tRuntime("project_recovery_failed")}: ${String(error)}` }); }
       return true;
     }
-    catch (error) { ui.setState({ error: error instanceof Error ? error.message : tRuntime("project_operation_failed") }); return false; }
+    catch (error) {
+      ui.setState({
+        error: apiErrorToVisibleMessage(error, tRuntime("project_operation_failed")),
+      });
+      return false;
+    }
     finally { ui.setState({ busy: false }); }
   }
 
@@ -203,6 +449,7 @@ export function createProjectWorkspace() {
           (useConverterStore.getState() !== editorBefore || useSettingsStore.getState() !== settingsBefore))) {
       throw new Error("Editor changed while restoring the project");
     }
+    internalPortLoadDepth += 1;
     try {
       if (prepared) port.load(prepared);
       else {
@@ -217,6 +464,12 @@ export function createProjectWorkspace() {
         useConverterStore.setState(editorBefore);
       }
       throw error;
+    } finally {
+      lastPlatePresetKey = capturePlatePresetKey(
+        useConverterStore.getState(),
+        useSettingsStore.getState(),
+      );
+      internalPortLoadDepth -= 1;
     }
     commit();
     bridge.clearBinding();
@@ -318,7 +571,23 @@ export function createProjectWorkspace() {
     deselect() {
       return perform(async () => {
         await bridge.flush();
-        useConverterStore.getState().setImageFile(null);
+        const prevContext = useConverterStore.getState().conversionParameterContext;
+        internalPortLoadDepth += 1;
+        try {
+          if (prevContext === "project") {
+            useConverterStore.setState({ conversionParameterContext: "restoring" });
+          }
+          useConverterStore.getState().setImageFile(null);
+          if (prevContext === "project") {
+            useConverterStore.setState({ conversionParameterContext: "project" });
+          }
+        } finally {
+          lastPlatePresetKey = capturePlatePresetKey(
+            useConverterStore.getState(),
+            useSettingsStore.getState(),
+          );
+          internalPortLoadDepth -= 1;
+        }
         bridge.clearBinding();
       });
     },
@@ -384,6 +653,12 @@ export function createProjectWorkspace() {
     },
     async exportPlate(): Promise<PlateExportArtifact | null> {
       let result: PlateExportArtifact | null = null;
+      let pendingSelection: {
+        selection: ExportMaterialSelection;
+        params: ConvertGenerateRequest;
+        projectId: string;
+        projectEpoch: number;
+      } | null = null;
       const success = await perform(async () => {
         useConverterStore.setState({
           error: null,
@@ -393,20 +668,77 @@ export function createProjectWorkspace() {
         });
         await adoptCurrentEditor();
         const snapshot = await bridge.capturePlate();
-        const { artifact } = await executePlateExport(snapshot, project);
+        const presetKeyAtCapture = capturePlatePresetKey(
+          useConverterStore.getState(),
+          useSettingsStore.getState(),
+        );
+        const execution = await executePlateExport(snapshot, project);
+        if (execution.status === "material_selection_required") {
+          pendingSelection = {
+            selection: execution.selection,
+            params: execution.params,
+            projectId: snapshot.document.id,
+            projectEpoch: snapshot.projectEpoch,
+          };
+          return false;
+        }
+        const { artifact } = execution;
         result = artifact;
-        artifactExternallyInvalidated = false;
-        ui.setState({ plateExport: artifact, plateExportStale: false });
-        useConverterStore.setState({
-          downloadUrl: artifact.downloadUrl,
-          threemfDiskPath: artifact.threemfDiskPath,
-          generateWarnings: artifact.warnings,
-        });
+        const currentPresetKey = capturePlatePresetKey(
+          useConverterStore.getState(),
+          useSettingsStore.getState(),
+        );
+        lastPlatePresetKey = currentPresetKey;
+        const stillCurrent =
+          currentPresetKey === presetKeyAtCapture &&
+          isPlateExportArtifactCurrent(artifact, project);
+        artifactExternallyInvalidated = !stillCurrent;
+        ui.setState({ plateExport: artifact, plateExportStale: !stillCurrent });
+        if (stillCurrent) {
+          useConverterStore.setState({
+            downloadUrl: artifact.downloadUrl,
+            threemfDiskPath: artifact.threemfDiskPath,
+            generateWarnings: artifact.warnings,
+          });
+        }
       });
+      if (pendingSelection) {
+        const currentSelection = pendingSelection as {
+          selection: ExportMaterialSelection;
+          params: ConvertGenerateRequest;
+          projectId: string;
+          projectEpoch: number;
+        };
+        useConverterStore.getState().presentPlateNativeMaterialSelection(
+          currentSelection.selection,
+          currentSelection.params,
+          async () => {
+            syncPlatePresetsToDocument();
+            const retryArtifact = await workspace.exportPlate();
+            if (!retryArtifact) {
+              const retryError = ui.getState().error;
+              if (retryError) {
+                useConverterStore.setState({ error: retryError });
+              }
+            }
+          },
+          () => {
+            const currentState = project.getState();
+            return (
+              currentState.document.id === currentSelection.projectId &&
+              currentState.projectEpoch === currentSelection.projectEpoch
+            );
+          },
+        );
+        return null;
+      }
       return success ? result : null;
     },
     disposeRuntime() {
       unsubscribeArtifactInvalidator();
+      unsubscribeSettings();
+      unsubscribeConverter();
+      unsubscribeProject();
     },
     save() {
       return perform(async () => {

@@ -67,6 +67,25 @@ def _should_mirror_single_sided_export(ctx: dict, structure_mode: str) -> bool:
     return face_orientation != "up"
 
 
+def _resolve_export_layer_height_mm(ctx: dict) -> float:
+    """Resolve effective layer height for raster 3MF process settings."""
+    fallback = float(PrinterConfig.LAYER_HEIGHT)
+    raw = ctx.get("layer_height_mm")
+    if raw is None:
+        lut_metadata = ctx.get("lut_metadata")
+        if isinstance(lut_metadata, dict):
+            raw = lut_metadata.get("layer_height_mm")
+        elif lut_metadata is not None:
+            raw = getattr(lut_metadata, "layer_height_mm", None)
+    try:
+        value = float(raw) if raw is not None else fallback
+    except (TypeError, ValueError):
+        return fallback
+    if not np.isfinite(value) or value <= 0.0:
+        return fallback
+    return value
+
+
 def run(ctx: dict) -> dict:
     """Apply coordinate transforms and export scene to 3MF file.
     应用坐标变换并导出场景为 3MF 文件。
@@ -164,9 +183,10 @@ def run(ctx: dict) -> dict:
         return ctx
 
     # Geometry-driven values; shared product defaults belong to the writer.
+    effective_layer_h_str = f"{_resolve_export_layer_height_mm(ctx):g}"
     print_settings = {
-        "layer_height": "0.08",
-        "initial_layer_height": "0.08",
+        "layer_height": effective_layer_h_str,
+        "initial_layer_height": effective_layer_h_str,
     }
     explicit_z_options = {}
     if ctx.get("plate_z_boundaries_um") is not None:

@@ -2966,9 +2966,11 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
         "build_plate_id",
         "custom_3mf_template_id",
         "spacer_thick",
+        "backing_infill_density_percent",
         "structure_mode",
         "separate_backing",
         "backing_output",
+        "native_filament_profiles",
         "enable_base_layer_height_modifier",
         "enable_wipe_tower_auto_placement",
     )
@@ -3036,7 +3038,12 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
                     ),
                 )
         for key in shared_keys:
-            if getattr(params, key) != getattr(first, key):
+            item_val = getattr(params, key)
+            first_val = getattr(first, key)
+            if key == "native_filament_profiles":
+                item_val = dict(item_val or {})
+                first_val = dict(first_val or {})
+            if item_val != first_val:
                 raise HTTPException(
                     status_code=422,
                     detail=f"Object '{item.name}' setting '{key}' conflicts with the shared plate configuration.",
@@ -3047,6 +3054,88 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
             plate_depth_mm=body.plate_depth_mm,
         )
     return effective_z
+
+
+def _validate_plate_device_bed_bounds(
+    body: PlateGenerateRequest,
+    params: ConvertGenerateRequest,
+) -> None:
+    """Reject declared plate dimensions that exceed the selected printer's physical bed."""
+    from config import get_printer_profile
+
+    try:
+        profile = get_printer_profile(params.printer_id)
+    except (KeyError, ValueError):
+        return
+    bed_w = float(getattr(profile, "bed_width", 0.0) or 0.0)
+    bed_d = float(getattr(profile, "bed_depth", 0.0) or 0.0)
+    if bed_w <= 0.0 or bed_d <= 0.0:
+        return
+    tolerance_mm = 1e-4
+    if float(body.plate_width_mm) > bed_w + tolerance_mm or float(body.plate_depth_mm) > bed_d + tolerance_mm:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Plate dimensions ({body.plate_width_mm:g} × {body.plate_depth_mm:g} mm) "
+                f"exceed the selected printer bed ({bed_w:g} × {bed_d:g} mm) "
+                f"for '{params.printer_id}'."
+            ),
+        )
+
+
+def _resolve_plate_metadata_target(params: ConvertGenerateRequest) -> MetadataTarget:
+    """Resolve FatCat metadata target for built-in devices or saved custom 3MF templates."""
+    from dataclasses import replace as dc_replace
+    from config import normalize_slicer_software_id
+    from utils.fatcat_metadata import (
+        read_project_layout,
+        resolve_template_build_plate,
+        select_user_template_metadata_target,
+    )
+
+    try:
+        if params.custom_3mf_template_id:
+            from core.custom_3mf_templates import load_template
+
+            template = load_template(params.custom_3mf_template_id)
+            target = select_user_template_metadata_target(
+                slicer=params.slicer,
+                build_plate_id=params.build_plate_id,
+            )
+            if not params.build_plate_id:
+                template_plate = resolve_template_build_plate(
+                    slicer_id=target.slicer_id,
+                    default_build_plate_uid=target.build_plate_uid,
+                    model_plate_value=template.get("_lumina_template_plate_value"),
+                    sidecar_bed_value=template.get("_lumina_template_sidecar_bed"),
+                    project_bed_value=read_project_layout(
+                        template,
+                        slicer_id=normalize_slicer_software_id(params.slicer),
+                    )["bed_type"],
+                )
+                if template_plate is not None:
+                    target = dc_replace(
+                        target,
+                        build_plate_uid=template_plate["build_plate_uid"],
+                    )
+            return target
+        return select_metadata_target(
+            slicer=params.slicer,
+            printer_id=params.printer_id,
+            nozzle_size=params.nozzle_size,
+            device_profile_id=params.device_profile_id,
+            build_plate_id=params.build_plate_id,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Custom 3MF template was not found. Select or import a template again.",
+        ) from exc
+    except (ValueError, CoreValidationError) as exc:
+        raise to_http_exception(
+            exc if isinstance(exc, CoreValidationError) else CoreValidationError(str(exc)),
+            "plate metadata target",
+        ) from exc
 
 
 def _extract_cache_material_matrix_depth(raw_cache: object) -> int | None:
@@ -3310,17 +3399,7 @@ def _validate_plate_sessions_preflight(
                 detail="Whole-plate layout export does not support model-surface overlay sessions.",
             )
         _require_preview_cache_for_generate(session_data)
-        validate_export_device_selection(
-            printer_id=item_request.printer_id,
-            slicer=item_request.slicer,
-            nozzle_size=item_request.nozzle_size,
-            device_profile_id=item_request.device_profile_id,
-            build_plate_id=item_request.build_plate_id,
-            custom_3mf_template_id=item_request.custom_3mf_template_id,
-            supports_custom_template=True,
-        )
         _validate_native_vector_relief_compatibility(item_request)
-        require_material_selection(item_request, session_data)
 
         image_path: str | None = session_data.get("image_path")  # type: ignore[assignment]
         lut_path: str | None = session_data.get("lut_path")  # type: ignore[assignment]
@@ -3367,12 +3446,52 @@ def _validate_plate_sessions_preflight(
         preflight_sessions.append((item.name, session_data, item_request))
 
     _validate_plate_shared_session_source(preflight_sessions)
+    _require_plate_union_material_selection(preflight_sessions, first_params)
     if effective_z is not None:
         _validate_plate_locked_z_preflight(
             preflight_sessions,
             effective_z,
             first_params=first_params,
         )
+
+
+def _require_plate_union_material_selection(
+    sessions: list[tuple[str, dict[str, object], ConvertGenerateRequest]],
+    first_params: ConvertGenerateRequest,
+) -> None:
+    """Validate native filament/plate choices across the union of all plate objects."""
+    if not sessions:
+        return
+    base_session = dict(sessions[0][1])
+    any_coating = any(bool(req.enable_coating) for _, _, req in sessions)
+    coating_material = next(
+        (
+            req.coating_material
+            for _, _, req in sessions
+            if req.enable_coating and req.coating_material is not None
+        ),
+        first_params.coating_material,
+    )
+    union_overrides: list[dict[str, object]] = []
+    seen_override_keys: set[str] = set()
+    for _obj_name, session_data, req in sessions:
+        resolved = _resolve_recipe_overrides(dict(session_data), req) or []
+        for override in resolved:
+            key = json.dumps(override, sort_keys=True, default=str)
+            if key not in seen_override_keys:
+                seen_override_keys.add(key)
+                union_overrides.append(override)
+
+    union_request = first_params.model_copy(
+        update={
+            "enable_coating": any_coating,
+            "coating_material": coating_material,
+            "recipe_overrides": None,
+        }
+    )
+    if union_overrides:
+        base_session["recipe_overrides"] = union_overrides
+    require_material_selection(union_request, base_session)
 
 
 def _validate_plate_shared_session_source(
@@ -3419,21 +3538,113 @@ def _validate_plate_shared_session_source(
             )
 
 
+_GENERIC_SLOT_NAME_RE = re.compile(r"^Slot\s+\d+$", re.IGNORECASE)
+
+
+def _is_generic_slot_name(name: str) -> bool:
+    return bool(_GENERIC_SLOT_NAME_RE.match(name.strip()))
+
+
+def _resolve_plate_canonical_base_slot_names(
+    session_data: dict[str, object],
+    params: ConvertGenerateRequest,
+) -> list[str]:
+    """Resolve the authoritative ordered base palette slot names for a plate's shared source."""
+    from config import ColorSystem
+    from core.material_lut_provider import load_materials
+    from core.material_lut_synthesis import build_material_slot_names
+    from core.pipeline.preview_color_utils import build_palette_preview_colors
+
+    material_source = str(session_data.get("material_source") or "lut")
+    if material_source == "material_archive":
+        selected_materials = list(session_data.get("selected_materials") or [])  # type: ignore[arg-type]
+        if not selected_materials:
+            return []
+        try:
+            materials = load_materials(selected_materials)
+            return list(build_material_slot_names(materials))
+        except Exception:
+            return []
+
+    raw_cache = session_data.get("preview_cache")
+    cache_meta = (
+        get_preview_cache_metadata(raw_cache)
+        if isinstance(raw_cache, dict)
+        else {}
+    )
+    lut_metadata = cache_meta.get("lut_metadata")
+    if lut_metadata is None:
+        lut_path = str(session_data.get("lut_path") or "").strip()
+        if lut_path and Path(lut_path).exists():
+            try:
+                _, _, lut_metadata = LUTManager.load_lut_with_metadata(lut_path)
+            except Exception:
+                lut_metadata = None
+    colour_config = ColorSystem.get(str(params.color_mode.value))
+    palette = getattr(lut_metadata, "palette", None) or []
+    if palette:
+        names, _ = build_palette_preview_colors(palette, colour_config)
+        return list(names)
+    return list(colour_config["slots"])
+
+
 def _align_plate_material_slots(
     raw_slots_per_object: list[list[dict[str, object]]],
+    *,
+    canonical_base_names: list[str] | None = None,
+    preserve_template_slots: bool = False,
 ) -> list[tuple[WriterMaterialSlot, ...]]:
-    """Assign consistent global slot IDs across plate objects while keeping source_slot_index."""
-    global_slots_by_key: dict[tuple[str, str, str], int] = {}
+    """Assign consistent global slot IDs across plate objects while keeping source_slot_index.
+
+    Anchors shared base-palette slots by canonical palette index so unused-slot
+    ``"Slot N"`` fallbacks from disjoint color subsets never split shared filaments,
+    while deduplicating extra slots (coating, virtual materials, extra template slots).
+    """
+    base_names = list(canonical_base_names or [])
+    known_name_by_pos: dict[tuple[int, str, str], str] = {}
+    for raw_slots in raw_slots_per_object:
+        for s in raw_slots:
+            source_idx = int(s["slot_id"])  # type: ignore[arg-type]
+            slot_name = str(s["slot_name"])
+            preview_color = str(s["preview_color"]).upper()
+            material_id = str(s["material_id"])
+            pos_key = (source_idx, material_id, preview_color)
+            if not _is_generic_slot_name(slot_name) and pos_key not in known_name_by_pos:
+                known_name_by_pos[pos_key] = slot_name
+
+    global_slots_by_key: dict[tuple[object, ...], int] = {}
     aligned: list[tuple[WriterMaterialSlot, ...]] = []
     for raw_slots in raw_slots_per_object:
         item_slots: list[WriterMaterialSlot] = []
         seen_ids: set[int] = set()
         for s in raw_slots:
             source_idx = int(s["slot_id"])  # type: ignore[arg-type]
-            slot_name = str(s["slot_name"])
+            raw_name = str(s["slot_name"])
             preview_color = str(s["preview_color"])
+            color_upper = preview_color.upper()
             material_id = str(s["material_id"])
-            key = (slot_name, material_id, preview_color.upper())
+            pos_key = (source_idx, material_id, color_upper)
+
+            if 0 <= source_idx < len(base_names):
+                if preserve_template_slots:
+                    resolved_name = (
+                        known_name_by_pos.get(pos_key)
+                        or (raw_name if not _is_generic_slot_name(raw_name) else base_names[source_idx])
+                    )
+                else:
+                    resolved_name = base_names[source_idx]
+                key: tuple[object, ...] = ("base", source_idx, material_id, color_upper)
+            else:
+                resolved_name = (
+                    raw_name
+                    if not _is_generic_slot_name(raw_name)
+                    else known_name_by_pos.get(pos_key, raw_name)
+                )
+                if not _is_generic_slot_name(resolved_name):
+                    key = ("extra", resolved_name, material_id, color_upper)
+                else:
+                    key = ("extra_idx", source_idx, material_id, color_upper)
+
             global_id = global_slots_by_key.get(key)
             if global_id is None:
                 global_id = len(global_slots_by_key)
@@ -3444,7 +3655,7 @@ def _align_plate_material_slots(
             item_slots.append(
                 WriterMaterialSlot(
                     slot_id=global_id,
-                    slot_name=slot_name,
+                    slot_name=resolved_name,
                     preview_color=preview_color,
                     material_id=material_id,
                     source_slot_index=source_idx,
@@ -3515,19 +3726,23 @@ async def convert_generate_plate(
     if effective_z is not None:
         first_params = first_params.model_copy(update={"plate_z_boundaries_um": effective_z})
 
+    validate_export_device_selection(
+        printer_id=first_params.printer_id,
+        slicer=first_params.slicer,
+        nozzle_size=first_params.nozzle_size,
+        device_profile_id=first_params.device_profile_id,
+        build_plate_id=first_params.build_plate_id,
+        custom_3mf_template_id=first_params.custom_3mf_template_id,
+        supports_custom_template=True,
+    )
+    _validate_plate_device_bed_bounds(body, first_params)
+    metadata_target = _resolve_plate_metadata_target(first_params)
+
     _validate_plate_sessions_preflight(
         body=body,
         effective_z=effective_z,
         first_params=first_params,
         store=store,
-    )
-
-    metadata_target = select_metadata_target(
-        slicer=first_params.slicer,
-        printer_id=first_params.printer_id,
-        nozzle_size=first_params.nozzle_size,
-        device_profile_id=first_params.device_profile_id,
-        build_plate_id=first_params.build_plate_id,
     )
 
     generated_items: list[dict[str, object]] = []
@@ -3643,7 +3858,15 @@ async def convert_generate_plate(
             build_transforms.append(transform_12)
             bounds_per_object.append(bounds_xyz)
 
-        aligned_slots = _align_plate_material_slots(raw_slots_per_object)
+        canonical_base_names = _resolve_plate_canonical_base_slot_names(
+            generated_items[0]["generated"]["session_data"],  # type: ignore[index,arg-type]
+            first_params,
+        )
+        aligned_slots = _align_plate_material_slots(
+            raw_slots_per_object,
+            canonical_base_names=canonical_base_names,
+            preserve_template_slots=bool(first_params.custom_3mf_template_id),
+        )
         merged_items = [
             MergedItem(
                 source_filename=entry["placement"].name,  # type: ignore[union-attr]
@@ -3676,6 +3899,8 @@ async def convert_generate_plate(
             )
         except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
             raise to_http_exception(exc, "plate 3MF layout") from exc
+        except ValueError as exc:
+            raise to_http_exception(CoreValidationError(str(exc)), "plate 3MF layout") from exc
         except MergedWriteError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

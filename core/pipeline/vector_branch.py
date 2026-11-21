@@ -373,13 +373,9 @@ def _log_vector_preview_timings(
 
 
 def _resolve_vector_line_width_mm(nozzle_size: object) -> str:
-    normalized = normalize_nozzle_size(nozzle_size) or "0.4"
-    try:
-        nozzle_mm = float(normalized)
-    except (TypeError, ValueError):
-        nozzle_mm = 0.4
-    line_width = 0.22 if nozzle_mm <= 0.25 else 0.42
-    return f"{line_width:.2f}"
+    from core.machine_process_overlay import resolve_lumina_line_width_mm
+
+    return resolve_lumina_line_width_mm(nozzle_size)
 
 
 def _coerce_finite_float(value: object, default: float) -> float:

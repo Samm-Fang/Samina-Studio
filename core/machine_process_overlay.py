@@ -45,6 +45,16 @@ def _format_mm(value: float) -> str:
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
+def resolve_lumina_line_width_mm(nozzle_size: object) -> str:
+    """Return the canonical Lumina line width (nozzle + 0.02 mm) for raster and vector exports."""
+    nozzle = format_native_nozzle_size(nozzle_size) or "0.4"
+    try:
+        nozzle_mm = float(nozzle)
+    except (TypeError, ValueError):
+        nozzle_mm = 0.4
+    return _format_mm(nozzle_mm + 0.02)
+
+
 def merge_lumina_process_settings(
     defaults: dict[str, Any],
     requested: dict[str, Any] | None,
@@ -108,10 +118,8 @@ def build_lumina_process_settings(
     """
 
     requested = dict(settings or {})
-    nozzle = format_native_nozzle_size(nozzle_size) or "0.4"
-    nozzle_mm = float(nozzle)
-    line_width = _format_mm(nozzle_mm + 0.02)
-    initial_line_width = "0.25" if nozzle_mm <= 0.25 else line_width
+    line_width = resolve_lumina_line_width_mm(nozzle_size)
+    initial_line_width = line_width
     result = {key: str(value) for key, value in PROTECTED_LUMINA_PROCESS_SETTINGS.items()}
     if slicer_id == "PrusaSlicer":
         # Product default: Prusa has no automatic-brim enum.
