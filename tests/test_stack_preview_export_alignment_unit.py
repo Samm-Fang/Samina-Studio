@@ -877,3 +877,493 @@ def test_clear_recipe_override_atomically_reverts_recipe_layer_images_and_3mf(
         assert clear_noop.status_code == 200
         assert clear_noop.json()["cleared_count"] == 0
         assert clear_noop.json()["override_count"] == 0
+
+
+def test_clear_recipe_override_replays_chained_replace_color_preserves_none_pins_and_prunes_virtuals() -> None:
+    """#46 P1 #1 + P2 #10: replay /replace-color chained remaps, avoid pinning None, prune virtuals."""
+    client, store, _registry = _make_client()
+
+    orig_a_rgb = np.asarray([200, 10, 10], dtype=np.uint8)  # #C80A0A -> #0A0AC8 -> #10B020
+    mid_b_hex = "#0A0AC8"
+    final_c_rgb = np.asarray([16, 176, 32], dtype=np.uint8)
+    final_c_hex = "#10B020"
+
+    orig_stack = [1, 1, 0, 0, 0]
+    synced_stack = [3, 3, 2, 0, 0]
+    override_stack = [4, 4, 4, 4, 4]  # uses virtual slot 4
+
+    matrix = np.zeros((4, 4, 5), dtype=np.int32)
+    matrix[:, :] = orig_stack
+    rgb = np.zeros((4, 4, 3), dtype=np.uint8)
+    rgb[:, :] = orig_a_rgb
+    mask_all = np.ones((4, 4), dtype=bool)
+
+    lut_meta = LUTMetadata(
+        color_mode="4-Color",
+        layer_order="Top2Bottom",
+        base_channel_idx=0,
+        layer_height_mm=0.08,
+        palette=[
+            PaletteEntry(color="White", material="PLA", hex_color="#FAFAFA"),
+            PaletteEntry(color="Cyan", material="PLA", hex_color="#00B7EB"),
+            PaletteEntry(color="Magenta", material="PLA", hex_color="#E6007E"),
+            PaletteEntry(color="Yellow", material="PLA", hex_color="#FFD400"),
+        ],
+    )
+    sid = _seed_session(
+        store,
+        material_matrix=matrix,
+        matched_rgb=rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={"r-chain": mask_all},
+        layer_height_mm=0.08,
+        backing_color_id=0,
+        lut_metadata=lut_meta,
+    )
+    # Explicitly leave session_data["color_layers"] & ["layer_height_mm"] unset (None)
+    # and seed chained /replace-color records using selected_color/replacement_color.
+    store.put(sid, "color_layers", None)
+    store.put(sid, "layer_height_mm", None)
+    store.put(
+        sid,
+        "replacement_regions",
+        [
+            {"selected_color": "#C80A0A", "replacement_color": mid_b_hex},
+            {"selected_color": mid_b_hex, "replacement_color": final_c_hex},
+        ],
+    )
+
+    captured_sync_overrides: list[list[dict]] = []
+
+    def _fake_sync(session_data, cache, prev_rgb, upd_rgb):
+        captured_sync_overrides.append(list(session_data.get("recipe_overrides") or []))
+        hit = np.all(upd_rgb == final_c_rgb, axis=-1)
+        mat = np.asarray(cache["material_matrix"]).copy()
+        mat[hit] = synced_stack
+        cache["material_matrix"] = mat
+
+    with (
+        patch(
+            "api.routers.converter.replace._resolve_recipe_source_metadata",
+            return_value=(lut_meta, None, None),
+        ),
+        patch(
+            "api.routers.converter.replace.predict_recipe_color",
+            side_effect=ValueError("No predictive runtime"),
+        ),
+        patch(
+            "api.routers.converter.replace._sync_material_matrix_after_rgb_change",
+            side_effect=_fake_sync,
+        ),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        resp_apply = client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid,
+                "region_ids": ["r-chain"],
+                "recipe": override_stack,
+                "layer_order": "Top2Bottom",
+                "color_layers": 5,
+                "layer_height_mm": 0.08,
+                "virtual_materials": [{"name": "Virtual Glow", "hex": "#FF8800"}],
+            },
+        )
+        assert resp_apply.status_code == 200, resp_apply.text
+        cache_after_apply = store.get(sid)["preview_cache"]
+        assert len(cache_after_apply["slot_names"]) == 5
+
+        resp_clear = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid, "region_ids": ["r-chain"]},
+        )
+        assert resp_clear.status_code == 200, resp_clear.text
+        body = resp_clear.json()
+        # Must NOT pin previously-None auto/default values.
+        assert body["color_layers"] is None
+        assert body["layer_height_mm"] is None
+        assert body["cleared_count"] == 1
+        assert body["override_count"] == 0
+        # Sync received post-clear empty recipe_overrides and matched chained A->B->C.
+        assert captured_sync_overrides == [[]]
+        cache_after_clear = store.get(sid)["preview_cache"]
+        np.testing.assert_array_equal(cache_after_clear["matched_rgb"][0, 0], final_c_rgb)
+        np.testing.assert_array_equal(cache_after_clear["material_matrix"][0, 0], synced_stack)
+        # Orphaned virtual slot 4 pruned from slot_names, preview_colors, and color_conf.
+        assert len(cache_after_clear["slot_names"]) == 4
+        assert 4 not in cache_after_clear["preview_colors"]
+        assert len(cache_after_clear["color_conf"]["slots"]) == 4
+        assert 4 not in cache_after_clear["color_conf"]["preview"]
+
+
+def test_clear_recipe_override_fixed_mode_depth_growth_and_dynamic_mode_sync() -> None:
+    """#46 P1 #1: Fixed-mode depth reconciliation avoids 422; Dynamic mode persists updated solver info."""
+    client, store, _registry = _make_client()
+
+    # 1) Fixed mode: region-b grew depth to 6; clearing region-a triggers global sync returning depth 4.
+    matrix = np.zeros((4, 8, 4), dtype=np.int32)
+    matrix[:, :4] = [1, 0, 0, 0]
+    matrix[:, 4:] = [2, 0, 0, 0]
+    rgb = np.zeros((4, 8, 3), dtype=np.uint8)
+    rgb[:, :4] = [200, 10, 10]
+    rgb[:, 4:] = [10, 200, 10]
+    mask_a = np.zeros((4, 8), dtype=bool)
+    mask_a[:, :4] = True
+    mask_b = np.zeros((4, 8), dtype=bool)
+    mask_b[:, 4:] = True
+
+    lut_meta = LUTMetadata(
+        color_mode="4-Color",
+        layer_order="Top2Bottom",
+        base_channel_idx=0,
+        layer_height_mm=0.08,
+        palette=[
+            PaletteEntry(color="White", material="PLA", hex_color="#FAFAFA"),
+            PaletteEntry(color="Cyan", material="PLA", hex_color="#00B7EB"),
+            PaletteEntry(color="Magenta", material="PLA", hex_color="#E6007E"),
+            PaletteEntry(color="Yellow", material="PLA", hex_color="#FFD400"),
+        ],
+    )
+    sid_fixed = _seed_session(
+        store,
+        material_matrix=matrix,
+        matched_rgb=rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={"ra": mask_a, "rb": mask_b},
+        layer_height_mm=0.08,
+        backing_color_id=0,
+        lut_metadata=lut_meta,
+    )
+    store.put(
+        sid_fixed,
+        "replacement_regions",
+        [{"selected_color": "#C80A0A", "replacement_color": "#112233"}],
+    )
+
+    def _fixed_sync_shrinks(_session_data, cache, _prev_rgb, upd_rgb):
+        # Mimic Fixed-mode material sync resizing matrix back to base 4 layers.
+        shrunk = np.asarray(cache["material_matrix"])[:, :, :4].copy()
+        hit = np.all(upd_rgb == np.asarray([17, 34, 51], dtype=np.uint8), axis=-1)
+        shrunk[hit] = [3, 2, 1, 0]
+        cache["material_matrix"] = shrunk
+
+    with (
+        patch(
+            "api.routers.converter.replace._resolve_recipe_source_metadata",
+            return_value=(lut_meta, None, None),
+        ),
+        patch(
+            "api.routers.converter.replace.predict_recipe_color",
+            side_effect=ValueError("No predictive runtime"),
+        ),
+        patch(
+            "api.routers.converter.replace._sync_material_matrix_after_rgb_change",
+            side_effect=_fixed_sync_shrinks,
+        ),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        assert client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid_fixed,
+                "region_ids": ["rb"],
+                "recipe": [2, 2, 1, 1, 0, 0],
+                "layer_order": "Top2Bottom",
+                "color_layers": 6,
+                "layer_height_mm": 0.08,
+            },
+        ).status_code == 200
+        assert client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid_fixed,
+                "region_ids": ["ra"],
+                "recipe": [1, 1, 1, 1, 0, 0],
+                "layer_order": "Top2Bottom",
+                "color_layers": 6,
+                "layer_height_mm": 0.08,
+            },
+        ).status_code == 200
+        res_clear = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid_fixed, "region_ids": ["ra"]},
+        )
+        assert res_clear.status_code == 200, res_clear.text
+        final_mat = store.get(sid_fixed)["preview_cache"]["material_matrix"]
+        assert final_mat.shape == (4, 8, 6)
+        # Cleared region-a got synced 4-layer stack padded with base channel 0 to 6 layers.
+        np.testing.assert_array_equal(final_mat[0, 0], [3, 2, 1, 0, 0, 0])
+        # Remaining deeper region-b stayed untouched at 6 layers.
+        np.testing.assert_array_equal(final_mat[0, 6], [2, 2, 1, 1, 0, 0])
+
+    # 2) Dynamic mode: verify updated material_dynamic_layer_info & material_solver_info persist.
+    sid_dyn = _seed_session(
+        store,
+        material_matrix=matrix,
+        matched_rgb=rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={"ra": mask_a},
+        layer_height_mm=0.08,
+        backing_color_id=0,
+        lut_metadata=lut_meta,
+    )
+    store.put(sid_dyn, "material_dynamic_layer_count_enabled", True)
+    store.put(sid_dyn, "material_max_layer_count", 4)
+    store.put(
+        sid_dyn,
+        "replacement_regions",
+        [{"selected_color": "#C80A0A", "replacement_color": "#112233"}],
+    )
+    dyn_cache = store.get(sid_dyn)["preview_cache"]
+    dyn_cache["quantized_image"] = rgb.copy()
+    dyn_cache["original_quantized_image"] = rgb.copy()
+    dyn_cache["material_dynamic_layer_info"] = {"enabled": True, "benefit_curve": [], "colors": []}
+    dyn_cache["material_solver_info"] = {"version": "old"}
+
+    seen_dyn_overrides: list[list[dict]] = []
+
+    def _dyn_sync(session_data, cache, _prev_rgb, _upd_rgb):
+        seen_dyn_overrides.append(list(session_data.get("recipe_overrides") or []))
+        cache["material_dynamic_layer_info"] = {
+            "enabled": True,
+            "benefit_curve": [
+                {
+                    "max_effective_layer_count": 5,
+                    "weighted_mean_delta_e00": 0.1,
+                    "marginal_delta_e00_reduction": 0.0,
+                }
+            ],
+            "colors": [],
+            "benefit_curve_scope": "all_printable_pixels",
+            "benefit_curve_pixel_count": 32,
+        }
+        cache["material_solver_info"] = {"version": "updated-after-clear"}
+
+    store.put(
+        sid_dyn,
+        "recipe_overrides",
+        [{"region_id": "ra", "recipe": [1, 1, 0, 0], "layer_order": "Top2Bottom"}],
+    )
+    store.put(sid_dyn, "recipe_override_count", 1)
+    with (
+        patch(
+            "api.routers.converter.replace._sync_material_matrix_after_rgb_change",
+            side_effect=_dyn_sync,
+        ),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        res_dyn = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid_dyn, "region_ids": ["ra"]},
+        )
+        assert res_dyn.status_code == 200, res_dyn.text
+        assert seen_dyn_overrides == [[]]
+        saved = store.get(sid_dyn)["preview_cache"]
+        assert saved["material_solver_info"] == {"version": "updated-after-clear"}
+        assert saved["material_dynamic_layer_info"]["benefit_curve_scope"] == "all_printable_pixels"
+
+
+def test_auto_z_non_008_raster_auxiliary_meshes_and_cloisonne_variable_layers() -> None:
+    """#46 P1 #2: s08 aux meshes use effective Auto-Z layer_height_mm; cloisonne uses material_matrix.shape[2]."""
+    from types import SimpleNamespace
+    from core.pipeline import s08_auxiliary_meshes as s08
+
+    layer_h = 0.12
+    h, w = 10, 10
+    mat = np.zeros((h, w, 4), dtype=np.int32)
+    mat[:, :, 0] = 1
+    mask_solid = np.ones((h, w), dtype=bool)
+    rgb = np.full((h, w, 3), 200, dtype=np.uint8)
+
+    ctx: dict[str, object] = {
+        "modeling_mode": ModelingMode.HIGH_FIDELITY,
+        "material_matrix": mat,
+        "mask_solid": mask_solid,
+        "matched_rgb": rgb,
+        "spacer_thick": 0.36,  # 3 layers @ 0.12mm
+        "structure_mode": "Double-sided",
+        "color_mode": "4-Color",
+        "backing_color_id": 0,
+        "layer_height_mm": layer_h,
+        "pixel_scale": 0.5,
+        "target_h": h,
+        "target_w": w,
+        "slot_names": SLOTS_4C,
+        "preview_colors": dict(PREVIEW_COLORS_4C),
+        "enable_coating": True,
+        "coating_height_mm": 0.24,  # 2 layers @ 0.12mm
+        "resolved_coating_material": SimpleNamespace(name="Clear PLA", rgb=[200, 200, 200]),
+        "enable_outline": True,
+        "outline_width": 1.0,
+        "add_loop": True,
+        "loop_info": {
+            "width_mm": 4.0,
+            "length_mm": 4.0,
+            "hole_dia_mm": 1.5,
+            "attach_x_mm": 2.5,
+            "attach_y_mm": 5.0,
+            "angle_deg": 0.0,
+            "color_id": 0,
+        },
+    }
+    s06.run(ctx)
+    s07.run(ctx)
+    s08.run(ctx)
+
+    total_layers = int(ctx["total_layers"])
+    expected_body_h = total_layers * layer_h
+    scene = ctx["scene"]
+
+    outline_mesh = scene.geometry["Outline"]
+    assert float(outline_mesh.bounds[0][2]) == pytest.approx(0.0, abs=1e-6)
+    assert float(outline_mesh.bounds[1][2]) == pytest.approx(expected_body_h, abs=1e-6)
+
+    loop_mesh = scene.geometry["Keychain_Loop"]
+    loop_height = float(loop_mesh.bounds[1][2] - loop_mesh.bounds[0][2])
+    assert loop_height == pytest.approx(expected_body_h, abs=1e-6)
+
+    coating_mesh = scene.geometry["Coating"]
+    assert float(coating_mesh.bounds[0][2]) == pytest.approx(-0.24, abs=1e-6)
+    assert float(coating_mesh.bounds[1][2]) == pytest.approx(expected_body_h + 0.24, abs=1e-6)
+    # Double-sided top coating must sit strictly above the body, never embedded inside it.
+    top_coating_verts_z = coating_mesh.vertices[coating_mesh.vertices[:, 2] > 0.01, 2]
+    assert float(top_coating_verts_z.min()) == pytest.approx(expected_body_h, abs=1e-6)
+
+    # Cloisonne must support <5 (3 layers) and >5 (7 layers) without IndexError or truncation.
+    wire_mask = np.zeros((4, 4), dtype=bool)
+    wire_mask[1:3, 1:3] = True
+    for n_opt in (3, 7):
+        mm = np.zeros((4, 4, n_opt), dtype=np.int32)
+        for idx in range(n_opt):
+            mm[:, :, idx] = idx % 4
+        full_mat, meta = s06._build_cloisonne_voxel_matrix(
+            mm,
+            np.ones((4, 4), dtype=bool),
+            wire_mask,
+            spacer_thick=0.36,
+            wire_height_mm=0.24,
+            backing_color_id=0,
+            layer_height_mm=layer_h,
+        )
+        # 3 backing + n_opt optical + 2 wire
+        assert full_mat.shape[0] == 3 + n_opt + 2
+        assert meta["is_cloisonne"] is True
+
+
+def test_5color_extended_top_air_layer_preserves_print_recipe_depth_and_transparent_layer_image() -> None:
+    """#46 P1 #4: 5-Color Extended base-1024 (-1 top air) keeps full print_recipe depth & alpha=0."""
+    client, store, registry = _make_client()
+
+    # Base-1024 pixel: top optical layer (index 0) is -1 air, followed by 5 solid layers.
+    stack_6 = [-1, 1, 2, 3, 4, 0]
+    matrix = np.zeros((4, 4, 6), dtype=np.int32)
+    matrix[:, :] = stack_6
+    rgb = np.full((4, 4, 3), 120, dtype=np.uint8)
+    mask_all = np.ones((4, 4), dtype=bool)
+
+    sid = _seed_session(
+        store,
+        material_matrix=matrix,
+        matched_rgb=rgb,
+        slot_names=SLOTS_5C,
+        preview_colors=PREVIEW_COLORS_5C,
+        region_masks={"r-air": mask_all},
+        layer_height_mm=0.08,
+        backing_color_id=0,
+    )
+
+    rr = client.post(
+        "/api/convert/region-recipe",
+        json={"session_id": sid, "region_ids": ["r-air"], "layer_order": "Top2Bottom"},
+    )
+    assert rr.status_code == 200, rr.text
+    entry = rr.json()["recipes"][0]
+    # Backwards-compatible recipe strips -1 air, while print_recipe_top_to_bottom preserves full depth 6.
+    assert entry["recipe"] == [1, 2, 3, 4, 0]
+    assert entry["color_layers"] == 5
+    assert entry["print_recipe_top_to_bottom"] == stack_6
+    assert len(entry["print_recipe_top_to_bottom"]) == 6
+
+    li = client.get(f"/api/convert/layer-images/{sid}")
+    assert li.status_code == 200, li.text
+    layers = li.json()["layers"]
+    assert len(layers) == 6
+    # Layer 0 (-1 air on mask_solid) MUST be transparent (alpha == 0), NOT opaque Slot 0 White!
+    png_l0 = _decode_registered_png(registry, layers[0]["url"])
+    assert int(png_l0[1, 1, 3]) == 0
+    # Layer 1 (slot 1 Cyan) MUST be opaque with Cyan RGB.
+    png_l1 = _decode_registered_png(registry, layers[1]["url"])
+    assert int(png_l1[1, 1, 3]) == 255
+    np.testing.assert_array_equal(
+        png_l1[1, 1, :3],
+        np.asarray(PREVIEW_COLORS_5C[1][:3], dtype=np.uint8),
+    )
+
+
+def test_material_archive_ignores_lingering_5color_extended_in_s06_and_vector_branch() -> None:
+    """#46 P1 #6: Material Archive resolves face-down (or double) even with lingering 5-Color Extended."""
+    from core.pipeline import vector_branch as vb
+
+    h, w = 4, 4
+    mat = np.zeros((h, w, 5), dtype=np.int32)
+    mat[:, :, 0] = 1
+    mask_solid = np.ones((h, w), dtype=bool)
+    rgb = np.full((h, w, 3), 180, dtype=np.uint8)
+
+    for structure_mode, expected_face in (("Single-sided", "down"), ("Double-sided", "double")):
+        ctx: dict[str, object] = {
+            "material_source": "material_archive",
+            "material_matrix": mat,
+            "mask_solid": mask_solid,
+            "matched_rgb": rgb,
+            "spacer_thick": 0.40,
+            "structure_mode": structure_mode,
+            "color_mode": "5-Color Extended",
+            "backing_color_id": 0,
+            "layer_height_mm": 0.08,
+            "pixel_scale": 0.5,
+            "target_h": h,
+            "target_w": w,
+            "slot_names": SLOTS_4C,
+        }
+        s06.run(ctx)
+        assert ctx["bambu_face_orientation"] == expected_face
+
+        vec_ctx: dict[str, object] = {
+            "material_source": "material_archive",
+            "color_mode": "5-Color Extended",
+            "structure_mode": structure_mode,
+        }
+        vb._update_bambu_base_layer_ctx_for_vector(
+            vec_ctx,
+            color_mode="5-Color Extended",
+            structure_mode=structure_mode,
+            num_layers=5,
+            thickness_mm=0.40,
+            layer_height_mm=0.08,
+        )
+        assert vec_ctx["bambu_face_orientation"] == expected_face
+
+    # Locked-Z explicit plan under material_archive + lingering 5-Color Extended must use face="down".
+    locked_ctx: dict[str, object] = {
+        "material_source": "material_archive",
+        "material_matrix": mat,
+        "mask_solid": mask_solid,
+        "matched_rgb": rgb,
+        "spacer_thick": 0.40,
+        "structure_mode": "Single-sided",
+        "color_mode": "5-Color Extended",
+        "backing_color_id": 0,
+        "layer_height_mm": 0.08,
+        "plate_z_boundaries_um": [0, 80, 160, 240, 320, 400, 600, 800],
+        "pixel_scale": 0.5,
+        "target_h": h,
+        "target_w": w,
+        "slot_names": SLOTS_4C,
+    }
+    s06.run(locked_ctx)
+    assert locked_ctx["bambu_face_orientation"] == "down"
+    assert locked_ctx["resolved_plate_z_plan"].face == "down"

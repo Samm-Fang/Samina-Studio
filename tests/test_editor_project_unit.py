@@ -556,18 +556,19 @@ def test_transform_editor_project_orthogonal_rotations_preserve_exact_masks_and_
 ) -> None:
     from api.editor_project import build_editor_project, decode_editor_project, transform_editor_project
 
-    # Asymmetric 6x4 RGBA image (pixel_scale=0.1 -> 6x4 preview grid at 0.6mm)
-    src_img = Image.new("RGBA", (6, 4), (200, 30, 40, 255))
+    # Asymmetric 7x5 RGBA image (pixel_scale=0.1 -> 7x5 preview grid at 0.7mm,
+    # rotated 90/270 -> 5x7 at 0.5mm >= MIN_TARGET_WIDTH_MM)
+    src_img = Image.new("RGBA", (7, 5), (200, 30, 40, 255))
     src_img.putpixel((0, 0), (10, 20, 30, 255))
     src_path = tmp_path / "asym.png"
     src_img.save(src_path)
 
-    source = _session_from_raster(src_path, target_width_mm=0.6)
-    override_mask = np.zeros((4, 6), dtype=bool)
+    source = _session_from_raster(src_path, target_width_mm=0.7)
+    override_mask = np.zeros((5, 7), dtype=bool)
     override_mask[0, 1] = True
     override_mask[1, 0] = True
-    selection_mask = np.zeros((4, 6), dtype=bool)
-    selection_mask[3, 5] = True
+    selection_mask = np.zeros((5, 7), dtype=bool)
+    selection_mask[4, 6] = True
 
     source["preview_cache"]["matched_rgb"][override_mask] = [20, 210, 40]
     source["preview_cache"]["material_matrix"][override_mask] = [1, 0, 1]
@@ -582,14 +583,14 @@ def test_transform_editor_project_orthogonal_rotations_preserve_exact_masks_and_
     source["editor_selection_revision"] = 4
     source["global_replacement_base_matched_rgb"] = source["preview_cache"]["original_matched_rgb"].copy()
     source["global_replacement_base_material_matrix"] = source["preview_cache"]["original_material_matrix"].copy()
-    source["gradient_region_id_map"] = np.arange(24, dtype=np.int32).reshape(4, 6)
+    source["gradient_region_id_map"] = np.arange(35, dtype=np.int32).reshape(5, 7)
     source["gradient_groups"] = [{"group_id": 1}]
 
     exported = build_editor_project(source)
 
     swapped = rotation_deg in (90, 270)
-    geom_w, geom_h = (4, 6) if swapped else (6, 4)
-    new_width_mm = 0.4 if swapped else 0.6
+    geom_w, geom_h = (5, 7) if swapped else (7, 5)
+    new_width_mm = 0.5 if swapped else 0.7
     rot_img = _render_transformed_pil_image(
         src_img, rotation_deg=rotation_deg, crop_x=0, crop_y=0, crop_w=geom_w, crop_h=geom_h,
     )
@@ -599,8 +600,8 @@ def test_transform_editor_project_orthogonal_rotations_preserve_exact_masks_and_
     result = transform_editor_project(
         exported,
         rot_path.read_bytes(),
-        source_width_px=6,
-        source_height_px=4,
+        source_width_px=7,
+        source_height_px=5,
         rotation_deg=rotation_deg,
         crop_x_px=0,
         crop_y_px=0,
@@ -736,7 +737,7 @@ def test_transform_editor_project_crop_retains_clips_and_prunes_recipe_overrides
         crop_y_px=0,
         crop_width_px=3,
         crop_height_px=3,
-        new_target_width_mm=0.3,
+        new_target_width_mm=0.5,
     )
     assert empty_result.has_surviving_edits is False
     assert empty_result.retained_recipe_overrides == 0
@@ -745,7 +746,7 @@ def test_transform_editor_project_crop_retains_clips_and_prunes_recipe_overrides
     assert empty_result.selection_retained is False
     restored_empty = decode_editor_project(
         empty_result.payload,
-        _session_from_raster(empty_path, target_width_mm=0.3),
+        _session_from_raster(empty_path, target_width_mm=0.5),
     )
     assert restored_empty["session_fields"]["recipe_overrides"] == []
     assert restored_empty["session_fields"]["region_replacement_count"] == 0
@@ -1160,3 +1161,63 @@ def test_end_to_end_edit_export_transform_restore_and_generate(
         store.close(orig_sid)
         store.close(fresh_sid)
         client.close()
+
+
+def test_transform_editor_project_rejects_width_below_min_target_width_mm(tmp_path: Path) -> None:
+    """#45 P2 #4: transform_editor_project enforces new_target_width_mm >= MIN_TARGET_WIDTH_MM (0.5)."""
+    from api.editor_project import build_editor_project, transform_editor_project
+    from api.schemas.converter import MIN_TARGET_WIDTH_MM
+
+    src_img = Image.new("RGBA", (10, 10), (180, 60, 40, 255))
+    src_path = tmp_path / "min_width_src.png"
+    src_img.save(src_path)
+
+    source = _session_from_raster(src_path, target_width_mm=2.0)
+    exported = build_editor_project(source)
+
+    cropped_img = _render_transformed_pil_image(
+        src_img, rotation_deg=0, crop_x=0, crop_y=0, crop_w=2, crop_h=2,
+    )
+    cropped_path = tmp_path / "tiny_crop.png"
+    cropped_img.save(cropped_path)
+
+    with pytest.raises(ValueError, match=f">= {MIN_TARGET_WIDTH_MM:g} mm"):
+        transform_editor_project(
+            exported,
+            cropped_path.read_bytes(),
+            source_width_px=10,
+            source_height_px=10,
+            rotation_deg=0,
+            crop_x_px=0,
+            crop_y_px=0,
+            crop_width_px=2,
+            crop_height_px=2,
+            new_target_width_mm=0.3,
+        )
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api.routers.converter.replace import router as replace_router
+
+    app = FastAPI()
+    app.include_router(replace_router, prefix="/api/convert")
+    client = TestClient(app)
+    resp = client.post(
+        "/api/convert/editor-project/transform",
+        files={
+            "checkpoint": ("ckpt.json.gz", exported, "application/gzip"),
+            "working_image": ("tiny.png", cropped_path.read_bytes(), "image/png"),
+        },
+        data={
+            "source_width_px": "10",
+            "source_height_px": "10",
+            "rotation_deg": "0",
+            "crop_x_px": "0",
+            "crop_y_px": "0",
+            "crop_width_px": "2",
+            "crop_height_px": "2",
+            "new_target_width_mm": "0.3",
+        },
+    )
+    assert resp.status_code == 422, resp.text
+    client.close()

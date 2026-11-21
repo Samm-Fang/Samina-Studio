@@ -6172,6 +6172,29 @@ def apply_recipe_override(
     )
 
 
+def _sample_region_print_stack_top2bottom(
+    material_matrix: np.ndarray,
+    region_mask: np.ndarray,
+) -> list[int] | None:
+    """Sample the full Top2Bottom optical print stack (preserving ``-1`` air layers).
+
+    Returns ``None`` when the mask is empty, shape-mismatched, or contains no
+    solid layers (all ``< 0``).
+    """
+    if material_matrix.ndim != 3:
+        return None
+    mask_arr = np.asarray(region_mask, dtype=bool)
+    if mask_arr.shape != material_matrix.shape[:2]:
+        return None
+    ys, xs = np.where(mask_arr)
+    if ys.size == 0:
+        return None
+    stack = [int(v) for v in material_matrix[int(ys[0]), int(xs[0]), :].tolist()]
+    if not any(v >= 0 for v in stack):
+        return None
+    return stack
+
+
 def _sample_region_recipe_top2bottom(
     material_matrix: np.ndarray,
     region_mask: np.ndarray,
@@ -6198,19 +6221,11 @@ def _sample_region_recipe_top2bottom(
         Recipe list or ``None`` when the mask is empty / shape mismatched /
         stack contains no solid layers.
     """
-    if material_matrix.ndim != 3:
+    raw_stack = _sample_region_print_stack_top2bottom(material_matrix, region_mask)
+    if raw_stack is None:
         return None
-    mask_arr = np.asarray(region_mask, dtype=bool)
-    if mask_arr.shape != material_matrix.shape[:2]:
-        return None
-    ys, xs = np.where(mask_arr)
-    if ys.size == 0:
-        return None
-    stack = material_matrix[int(ys[0]), int(xs[0]), :]
-    recipe = [int(v) for v in stack.tolist() if int(v) >= 0]
-    if not recipe:
-        return None
-    return recipe
+    recipe = [v for v in raw_stack if v >= 0]
+    return recipe or None
 
 
 def _resolve_session_backing_channel_idx(
@@ -6338,6 +6353,156 @@ def _entry_required_layer_depth(entry: dict, fallback_layers: int) -> int:
     if isinstance(raw_recipe, list) and raw_recipe:
         return len(raw_recipe)
     return fallback_layers
+
+
+def _predict_override_replay_rgb(
+    session_data: dict,
+    cache: dict,
+    entry: dict[str, object],
+    recipe_t2b: list[int],
+) -> np.ndarray:
+    """Predict preview RGB when replaying an overlapping override entry."""
+    top_ch = recipe_t2b[0] if recipe_t2b else 0
+    layer_height_mm = float(
+        entry.get("layer_height_mm")
+        or cache.get("layer_height_mm")
+        or session_data.get("material_layer_height_mm")
+        or getattr(cache.get("lut_metadata"), "layer_height_mm", None)
+        or 0.08
+    )
+    if str(session_data.get("material_source") or "lut") == "material_archive":
+        selected_materials = session_data.get("selected_materials") or []
+        if isinstance(selected_materials, list) and selected_materials and recipe_t2b:
+            try:
+                materials = load_multiple_materials(selected_materials)
+                if all(0 <= int(ch) < len(materials) for ch in recipe_t2b):
+                    recipe_b2t = convert_recipe_between_orders(
+                        recipe_t2b, "Top2Bottom", "Bottom2Top"
+                    )
+                    substrate = str(
+                        cache.get("material_substrate")
+                        or session_data.get("material_substrate")
+                        or "white"
+                    )
+                    predicted = predict_material_recipe_srgb(
+                        np.asarray(recipe_b2t, dtype=np.int32),
+                        materials,
+                        layer_height_mm=layer_height_mm,
+                        substrate=substrate,
+                    )
+                    if predicted.shape == (3,):
+                        return np.asarray(predicted, dtype=np.uint8)
+            except (FileNotFoundError, ValueError, TypeError, OSError):
+                pass
+    else:
+        lut_metadata = cache.get("lut_metadata")
+        if lut_metadata is not None and recipe_t2b:
+            try:
+                prediction = predict_recipe_color(
+                    lut_metadata,
+                    recipe=recipe_t2b,
+                    layer_height_mm=layer_height_mm,
+                    color_layers=len(recipe_t2b),
+                    layer_order="Top2Bottom",
+                )
+                predicted = np.asarray(prediction.get("rgb", []), dtype=np.uint8)
+                if predicted.shape == (3,):
+                    return predicted
+            except (ValueError, TypeError, OSError):
+                pass
+
+    fallback_rgb = _cache_preview_rgb(cache, top_ch)
+    if fallback_rgb is not None:
+        return fallback_rgb
+    return np.asarray((128, 128, 128), dtype=np.uint8)
+
+
+def _prune_orphaned_virtual_slots_from_cache(
+    session_data: dict,
+    cache: dict,
+    updated_matrix: np.ndarray,
+    remaining_entries: list[dict[str, object]],
+) -> None:
+    """Trim trailing virtual material slots no longer referenced by matrix or overrides."""
+    from config import ColorSystem
+
+    material_source = str(session_data.get("material_source") or "lut")
+    base_palette_len = 0
+    if material_source == "material_archive":
+        selected_materials = session_data.get("selected_materials") or []
+        if isinstance(selected_materials, list):
+            base_palette_len = len(selected_materials)
+    else:
+        lut_metadata = cache.get("lut_metadata")
+        palette = getattr(lut_metadata, "palette", None) if lut_metadata is not None else None
+        if isinstance(palette, (list, tuple)) and len(palette) > 0:
+            base_palette_len = len(palette)
+        else:
+            color_mode = str(session_data.get("color_mode") or "")
+            if color_mode:
+                try:
+                    base_palette_len = len(ColorSystem.get(color_mode)["slots"])
+                except (KeyError, ValueError, TypeError):
+                    base_palette_len = 0
+    if base_palette_len <= 0:
+        return
+
+    highest_used_idx = int(updated_matrix.max()) if updated_matrix.size > 0 else -1
+    for entry in remaining_entries:
+        for key in ("recipe", "print_recipe_top_to_bottom", "actual_recipe_top_to_bottom"):
+            raw = entry.get(key)
+            if isinstance(raw, list):
+                for val in raw:
+                    try:
+                        idx = int(val)
+                        if idx > highest_used_idx:
+                            highest_used_idx = idx
+                    except (TypeError, ValueError):
+                        continue
+
+    keep_len = max(base_palette_len, highest_used_idx + 1)
+
+    slot_names_src = cache.get("slot_names")
+    if isinstance(slot_names_src, (list, tuple)) and len(slot_names_src) > keep_len:
+        cache["slot_names"] = list(slot_names_src)[:keep_len]
+
+    preview_colors_src = cache.get("preview_colors")
+    if isinstance(preview_colors_src, dict):
+        stale_keys = [
+            k for k in preview_colors_src.keys()
+            if isinstance(k, int) and k >= keep_len
+        ]
+        if stale_keys:
+            trimmed_preview = dict(preview_colors_src)
+            for k in stale_keys:
+                trimmed_preview.pop(k, None)
+            cache["preview_colors"] = trimmed_preview
+
+    color_conf_src = cache.get("color_conf")
+    if isinstance(color_conf_src, dict):
+        conf_slots_src = color_conf_src.get("slots")
+        conf_preview_src = color_conf_src.get("preview")
+        needs_slot_trim = (
+            isinstance(conf_slots_src, (list, tuple)) and len(conf_slots_src) > keep_len
+        )
+        stale_conf_preview = (
+            [
+                k for k in conf_preview_src.keys()
+                if isinstance(k, int) and k >= keep_len
+            ]
+            if isinstance(conf_preview_src, dict)
+            else []
+        )
+        if needs_slot_trim or stale_conf_preview:
+            new_conf = dict(color_conf_src)
+            if needs_slot_trim and isinstance(conf_slots_src, (list, tuple)):
+                new_conf["slots"] = list(conf_slots_src)[:keep_len]
+            if stale_conf_preview and isinstance(conf_preview_src, dict):
+                new_conf_preview = dict(conf_preview_src)
+                for k in stale_conf_preview:
+                    new_conf_preview.pop(k, None)
+                new_conf["preview"] = new_conf_preview
+            cache["color_conf"] = new_conf
 
 
 @router.post("/clear-recipe-override", response_model=RecipeOverrideClearResponse)
@@ -6471,6 +6636,20 @@ def clear_recipe_override(
         base_channel_idx = _resolve_session_backing_channel_idx(session_data, cache)
         cleared_count = len(cleared_entries)
 
+        applied_override_masks = session_data.get(RECIPE_OVERRIDE_APPLIED_MASKS_KEY)
+        applied_override_masks = (
+            dict(applied_override_masks)
+            if isinstance(applied_override_masks, dict)
+            else {}
+        )
+        remaining_id_set = {
+            str(entry.get("region_id") or "") for entry in remaining_entries
+        }
+        for cleared_entry in cleared_entries:
+            rid = str(cleared_entry.get("region_id") or "")
+            if rid and rid not in remaining_id_set:
+                applied_override_masks.pop(rid, None)
+
         if cleared_count > 0:
             original_rgb = session_data.get("original_matched_rgb")
             if original_rgb is None:
@@ -6554,7 +6733,21 @@ def clear_recipe_override(
                     remaining_masks.append((entry, effective_remaining))
                     remaining_union |= effective_remaining
 
+            dynamic_resynced = False
             if np.any(cleared_mask):
+                original_quantized = session_data.get("original_quantized_image")
+                if original_quantized is None:
+                    original_quantized = cache.get("original_quantized_image")
+                current_quantized = cache.get("quantized_image")
+                if (
+                    isinstance(original_quantized, np.ndarray)
+                    and isinstance(current_quantized, np.ndarray)
+                    and original_quantized.shape == current_quantized.shape
+                ):
+                    updated_quantized = current_quantized.copy()
+                    updated_quantized[cleared_mask] = original_quantized[cleared_mask]
+                    cache["quantized_image"] = updated_quantized
+
                 restored_rgb = original_rgb_arr[..., :3].copy()
                 restored_matrix = base_matrix_full.copy()
 
@@ -6565,9 +6758,16 @@ def clear_recipe_override(
                     before_global_rgb = restored_rgb.copy()
                     for rep in active_replacements:
                         src_hex = str(
-                            rep.get("matched_hex") or rep.get("quantized_hex") or ""
+                            rep.get("selected_color")
+                            or rep.get("matched_hex")
+                            or rep.get("quantized_hex")
+                            or ""
                         ).strip().lstrip("#")
-                        dst_hex = str(rep.get("replacement_hex") or "").strip().lstrip("#")
+                        dst_hex = str(
+                            rep.get("replacement_color")
+                            or rep.get("replacement_hex")
+                            or ""
+                        ).strip().lstrip("#")
                         if len(src_hex) != 6 or len(dst_hex) != 6:
                             continue
                         try:
@@ -6590,21 +6790,74 @@ def clear_recipe_override(
                         except ValueError:
                             continue
                         hit = cleared_mask & np.all(
-                            before_global_rgb == src_rgb, axis=-1
+                            restored_rgb == src_rgb, axis=-1
                         )
                         if np.any(hit):
                             restored_rgb[hit] = dst_rgb
                     if not np.array_equal(before_global_rgb[cleared_mask], restored_rgb[cleared_mask]):
+                        # Pass post-clear overrides & masks via a shallow copy so
+                        # Dynamic mode solves with the remaining overrides while
+                        # preserving rollback on error.
+                        sync_session_data = dict(session_data)
+                        sync_session_data["recipe_overrides"] = remaining_entries
+                        sync_session_data["recipe_override_count"] = len(remaining_entries)
+                        sync_session_data[RECIPE_OVERRIDE_APPLIED_MASKS_KEY] = applied_override_masks
                         temp_cache = dict(cache)
                         temp_cache["matched_rgb"] = restored_rgb
                         temp_cache["material_matrix"] = restored_matrix
                         _sync_material_matrix_after_rgb_change(
-                            session_data,
+                            sync_session_data,
                             temp_cache,
                             before_global_rgb,
                             restored_rgb,
                         )
                         restored_matrix = np.asarray(temp_cache["material_matrix"])
+                        if bool(session_data.get("material_dynamic_layer_count_enabled", False)):
+                            if isinstance(temp_cache.get("material_dynamic_layer_info"), dict):
+                                cache["material_dynamic_layer_info"] = temp_cache["material_dynamic_layer_info"]
+                            if temp_cache.get("material_solver_info") is not None:
+                                cache["material_solver_info"] = temp_cache["material_solver_info"]
+                            if isinstance(temp_cache.get("quantized_image"), np.ndarray):
+                                cache["quantized_image"] = temp_cache["quantized_image"]
+                            dynamic_resynced = True
+
+                        # Fixed-mode material sync may resize restored_matrix back
+                        # to the base layer count even when a remaining override
+                        # requires deeper layers; reconcile depths before writing.
+                        synced_layers = int(restored_matrix.shape[2])
+                        if synced_layers < required_layers:
+                            pad_depth = required_layers - synced_layers
+                            restored_matrix = _ensure_material_matrix_signed_capacity(
+                                restored_matrix,
+                                -1,
+                                base_channel_idx,
+                            )
+                            sync_pad = np.full(
+                                (height, width, pad_depth),
+                                -1,
+                                dtype=restored_matrix.dtype,
+                            )
+                            sync_pad[mask_solid_arr] = base_channel_idx
+                            restored_matrix = np.concatenate(
+                                [restored_matrix, sync_pad], axis=2
+                            )
+                        elif synced_layers > required_layers:
+                            pad_depth = synced_layers - required_layers
+                            updated_matrix = _ensure_material_matrix_signed_capacity(
+                                updated_matrix,
+                                -1,
+                                base_channel_idx,
+                            )
+                            upd_pad = np.full(
+                                (height, width, pad_depth),
+                                -1,
+                                dtype=updated_matrix.dtype,
+                            )
+                            upd_pad[mask_solid_arr] = base_channel_idx
+                            updated_matrix = np.concatenate(
+                                [updated_matrix, upd_pad], axis=2
+                            )
+                            required_layers = synced_layers
 
                 updated_rgb[cleared_mask] = restored_rgb[cleared_mask]
                 updated_matrix = _ensure_material_matrix_signed_capacity(
@@ -6612,19 +6865,6 @@ def clear_recipe_override(
                     restored_matrix,
                 )
                 updated_matrix[cleared_mask] = restored_matrix[cleared_mask]
-
-                original_quantized = session_data.get("original_quantized_image")
-                if original_quantized is None:
-                    original_quantized = cache.get("original_quantized_image")
-                current_quantized = cache.get("quantized_image")
-                if (
-                    isinstance(original_quantized, np.ndarray)
-                    and isinstance(current_quantized, np.ndarray)
-                    and original_quantized.shape == current_quantized.shape
-                ):
-                    updated_quantized = current_quantized.copy()
-                    updated_quantized[cleared_mask] = original_quantized[cleared_mask]
-                    cache["quantized_image"] = updated_quantized
 
                 # Re-apply any remaining overrides whose mask overlapped the cleared region.
                 for entry, rem_mask in remaining_masks:
@@ -6641,22 +6881,21 @@ def clear_recipe_override(
                     updated_matrix[overlap] = np.asarray(
                         recipe_t2b, dtype=updated_matrix.dtype
                     )
-                    top_ch = recipe_t2b[0] if recipe_t2b else 0
                     non_overlap = rem_mask & (~cleared_mask)
                     if np.any(non_overlap):
                         ys_o, xs_o = np.where(non_overlap)
                         replay_rgb = updated_rgb[int(ys_o[0]), int(xs_o[0])]
                     else:
-                        fallback_rgb = _cache_preview_rgb(cache, top_ch)
-                        replay_rgb = (
-                            fallback_rgb
-                            if fallback_rgb is not None
-                            else np.asarray((128, 128, 128), dtype=np.uint8)
+                        replay_rgb = _predict_override_replay_rgb(
+                            session_data, cache, entry, recipe_t2b
                         )
                     updated_rgb[overlap] = replay_rgb
 
             # Update dynamic material benefit curve metadata if present.
-            if bool(session_data.get("material_dynamic_layer_count_enabled", False)):
+            if (
+                bool(session_data.get("material_dynamic_layer_count_enabled", False))
+                and not dynamic_resynced
+            ):
                 original_dynamic_info = cache.get("original_material_dynamic_layer_info")
                 if not remaining_entries and not _current_replacement_regions(session_data) and isinstance(original_dynamic_info, dict):
                     cache["material_dynamic_layer_info"] = deepcopy(original_dynamic_info)
@@ -6693,22 +6932,14 @@ def clear_recipe_override(
                 updated_match_info = dict(cache["lut_match_info"])
                 updated_match_info["override"] = False
                 cache["lut_match_info"] = updated_match_info
+            _prune_orphaned_virtual_slots_from_cache(
+                session_data,
+                cache,
+                updated_matrix,
+                remaining_entries,
+            )
             if cache.get("color_conf") is not None:
                 cache["color_palette"] = extract_color_palette(cache)
-
-        applied_override_masks = session_data.get(RECIPE_OVERRIDE_APPLIED_MASKS_KEY)
-        applied_override_masks = (
-            dict(applied_override_masks)
-            if isinstance(applied_override_masks, dict)
-            else {}
-        )
-        remaining_id_set = {
-            str(entry.get("region_id") or "") for entry in remaining_entries
-        }
-        for cleared_entry in cleared_entries:
-            rid = str(cleared_entry.get("region_id") or "")
-            if rid and rid not in remaining_id_set:
-                applied_override_masks.pop(rid, None)
 
         preview_bytes = _render_styled_preview_bytes(updated_rgb, cache)
         preview_id = registry.register_bytes(
@@ -6730,7 +6961,11 @@ def clear_recipe_override(
                 "lut_metadata",
                 "lut_match_info",
                 "color_palette",
+                "slot_names",
+                "preview_colors",
+                "color_conf",
                 "material_dynamic_layer_info",
+                "material_solver_info",
             },
         )
         cache_published = True
@@ -6840,11 +7075,15 @@ def clear_recipe_override(
     finally:
         cache_context.__exit__(*sys.exc_info())
 
-    resolved_layer_height = float(
-        cache.get("layer_height_mm")
-        or session_data.get("material_layer_height_mm")
-        or getattr(cache.get("lut_metadata"), "layer_height_mm", None)
-        or 0.08
+    response_color_layers = (
+        int(session_data["color_layers"])
+        if session_data.get("color_layers") is not None
+        else None
+    )
+    response_layer_height = (
+        float(session_data["layer_height_mm"])
+        if session_data.get("layer_height_mm") is not None
+        else None
     )
     log.info(
         "clear-recipe-override completed",
@@ -6863,8 +7102,8 @@ def clear_recipe_override(
         cleared_count=cleared_count,
         override_count=len(remaining_entries),
         recipe_overrides=remaining_entries,
-        color_layers=int(updated_matrix.shape[2]),
-        layer_height_mm=resolved_layer_height,
+        color_layers=response_color_layers,
+        layer_height_mm=response_layer_height,
         **dynamic_material_result_from_cache(cache).model_dump(
             exclude={"operation_id", "editor_content_revision"}
         ),
@@ -6946,8 +7185,10 @@ def region_recipe(
         # crashing on ``recipe[0]``.
         # material_matrix 恒为 Top2Bottom 存储，调用方要 Bottom2Top 时才反
         # 序；空样本退化为空 recipe，让前端能安全回退到默认配方。
-        sampled_print_t2b = _sample_region_recipe_top2bottom(material_matrix, region_mask)
-        if sampled_print_t2b is None:
+        sampled_raw_print_t2b = _sample_region_print_stack_top2bottom(
+            material_matrix, region_mask
+        )
+        if sampled_raw_print_t2b is None:
             if dynamic_enabled:
                 raise HTTPException(
                     status_code=409,
@@ -6970,17 +7211,22 @@ def region_recipe(
                 )
             )
             continue
-        print_recipe_t2b = list(sampled_print_t2b)
+        # Preserve full optical depth (including ``-1`` top air sentinels on
+        # 5-Color Extended base-1024 pixels) in ``print_recipe_top_to_bottom``
+        # while keeping ``recipe`` stripped of negative sentinels for dropdown
+        # compatibility.
+        print_recipe_t2b = list(sampled_raw_print_t2b)
+        solid_t2b = [v for v in sampled_raw_print_t2b if v >= 0]
         if dynamic_enabled:
             actual_t2b = _resolve_dynamic_region_actual_recipe(
                 session_data=session_data,
                 cache=cache,
                 region_id=region_id,
-                print_recipe_top_to_bottom=sampled_print_t2b,
+                print_recipe_top_to_bottom=solid_t2b,
             )
             padding_layer_count = max(0, len(print_recipe_t2b) - len(actual_t2b))
         else:
-            actual_t2b = list(sampled_print_t2b)
+            actual_t2b = list(solid_t2b)
             padding_layer_count = 0
         recipe_out = convert_recipe_between_orders(actual_t2b, "Top2Bottom", target_order)
         entries.append(

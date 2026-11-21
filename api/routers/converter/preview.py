@@ -2265,18 +2265,28 @@ def get_layer_images(
 
     def _build_layer_array(layer_idx: int) -> np.ndarray:
         layer = material_matrix[:, :, layer_idx]
-        # np.clip + fancy indexing: out-of-range ids fall back to slot 0 (body grey).
+        # Pixels inside mask_solid with negative air sentinels (e.g. 5-Color
+        # Extended base-1024 top air layer = -1) print no filament on this
+        # slice and must render transparent (alpha=0) rather than clamping to
+        # opaque slot 0 (E1). Keep RGB at neutral body-grey (220, 220, 220)
+        # for backward compatibility with RGB-only callers on empty palettes.
+        air_mask = mask_solid & (layer < 0)
+        # np.clip + fancy indexing: out-of-range positive ids fall back to slot 0 (body grey).
         layer_clipped = np.clip(layer, 0, max_mat_id)
         layer_rgb = palette_arr[layer_clipped]
-        # Build RGBA: solid shapes get alpha=255, non-solid (background) gets alpha=0.
+        # Build RGBA: solid filament pixels get alpha=255, air and non-solid get alpha=0.
         # This lets the frontend render a checkerboard under transparent areas.
         # RGB for non-solid is kept at (240, 240, 240) for backward compat with
         # tests that convert("RGB") and assert on the non-solid marker value.
-        # 构建 RGBA：有形状区域 alpha=255，非形状区域 alpha=0（真正透明）。
-        # 非形状区域 RGB 保持 (240,240,240) 兼容直接取 RGB 的下游。
+        # 构建 RGBA：有实体耗材区域 alpha=255，空气层与非实体区域 alpha=0（真正透明）。
         layer_img = np.zeros((h, w, 4), dtype=np.uint8)
         layer_img[..., :3] = layer_rgb
         layer_img[..., 3] = 255
+        # Solid-silhouette air pixels (layer < 0): neutral grey RGB, alpha=0
+        layer_img[air_mask, 0] = 220
+        layer_img[air_mask, 1] = 220
+        layer_img[air_mask, 2] = 220
+        layer_img[air_mask, 3] = 0
         # Non-solid pixels: keep a light-grey RGB (backward compat) but set alpha=0
         layer_img[non_solid_mask, 0] = 240
         layer_img[non_solid_mask, 1] = 240

@@ -32,6 +32,7 @@ from core.pipeline.preview_color_utils import (
     build_material_preview_warning_extra,
     resolve_material_preview,
 )
+from core.pipeline.s06_voxel_building import _resolve_voxel_layer_height_mm
 
 S08_HANDLED_ERRORS = (
     ValueError,
@@ -94,12 +95,27 @@ def _dilate_mask_with_outline_padding(
     return dilated_mask > 0, pad
 
 
+def _resolve_aux_layer_height_mm(ctx: dict) -> float:
+    """Resolve effective Auto-Z layer height (mm) for raster auxiliary meshes."""
+    if ctx.get("resolved_plate_z_plan") is None:
+        raw_unit = ctx.get("voxel_z_unit_mm")
+        if raw_unit is not None:
+            try:
+                unit_val = float(raw_unit)
+                if np.isfinite(unit_val) and unit_val > 0:
+                    return unit_val
+            except (TypeError, ValueError):
+                pass
+    return _resolve_voxel_layer_height_mm(ctx)
+
+
 def _generate_outline_mesh(
     mask_solid: np.ndarray,
     pixel_scale: float,
     outline_width_mm: float,
     outline_thickness_mm: float,
     target_h: int,
+    layer_height_mm: float = PrinterConfig.LAYER_HEIGHT,
 ) -> trimesh.Trimesh | None:
     """Generate a ring-shaped outline mesh around the outer contour of the model.
     生成模型外轮廓的环形描边网格。
@@ -123,8 +139,13 @@ def _generate_outline_mesh(
     # Convert outline width from mm to pixels
     outline_width_px = max(1, int(round(outline_width_mm / pixel_scale)))
 
-    # Convert thickness from mm to layers
-    outline_layers = max(1, int(round(outline_thickness_mm / PrinterConfig.LAYER_HEIGHT)))
+    # Convert thickness from mm to layers using effective Auto-Z layer height
+    effective_layer_h = (
+        float(layer_height_mm)
+        if np.isfinite(float(layer_height_mm)) and float(layer_height_mm) > 0
+        else float(PrinterConfig.LAYER_HEIGHT)
+    )
+    outline_layers = max(1, int(round(outline_thickness_mm / effective_layer_h)))
 
     _log.debug(
         f"Width: {outline_width_mm}mm = {outline_width_px}px, "
@@ -172,7 +193,7 @@ def _generate_outline_mesh(
     transform = np.eye(4)
     transform[0, 0] = float(pixel_scale)
     transform[1, 1] = float(pixel_scale)
-    transform[2, 2] = float(PrinterConfig.LAYER_HEIGHT)
+    transform[2, 2] = float(effective_layer_h)
     transform[0, 3] = -float(pad) * float(pixel_scale)
     transform[1, 3] = -float(pad) * float(pixel_scale)
     mesh.apply_transform(transform)
@@ -364,6 +385,7 @@ def run(ctx: dict) -> dict:
     target_w = ctx.get("target_w", mask_solid.shape[1])
     pixel_scale = ctx["pixel_scale"]
     total_layers = ctx["total_layers"]
+    effective_layer_h = _resolve_aux_layer_height_mm(ctx)
     preview_colors = ctx["preview_colors"]
     transform = ctx["transform"]
     mesher = ctx["mesher"]
@@ -537,7 +559,7 @@ def run(ctx: dict) -> dict:
         )
         loop_preview_color_added = False
         try:
-            loop_thickness = total_layers * PrinterConfig.LAYER_HEIGHT
+            loop_thickness = total_layers * effective_layer_h
             loop_mesh = create_keychain_loop(
                 width_mm=loop_info["width_mm"],
                 length_mm=loop_info["length_mm"],
@@ -583,7 +605,7 @@ def run(ctx: dict) -> dict:
     if enable_coating:
         _s08_t_coating = time.perf_counter()
         try:
-            coating_layers = max(1, int(round(coating_height_mm / PrinterConfig.LAYER_HEIGHT)))
+            coating_layers = max(1, int(round(coating_height_mm / effective_layer_h)))
             _log.debug(f"Generating coating: height={coating_height_mm}mm ({coating_layers} layers), bottom side")
             coating_pad_px = 0
             if boundary_geometry is not None:
@@ -627,11 +649,11 @@ def run(ctx: dict) -> dict:
                 coat_transform = np.eye(4)
                 coat_transform[0, 0] = pixel_scale
                 coat_transform[1, 1] = pixel_scale
-                coat_transform[2, 2] = PrinterConfig.LAYER_HEIGHT
+                coat_transform[2, 2] = effective_layer_h
                 coat_transform[0, 3] = -coating_pad_px * pixel_scale
                 coat_transform[1, 3] = -coating_pad_px * pixel_scale
                 # Shift down so coating sits below the model (Z < 0)
-                coat_transform[2, 3] = -coating_layers * PrinterConfig.LAYER_HEIGHT
+                coat_transform[2, 3] = -coating_layers * effective_layer_h
                 coating_mesh.apply_transform(coat_transform)
                 if is_double_sided:
                     top_coating_mesh = coating_mesh.copy()
@@ -643,7 +665,7 @@ def run(ctx: dict) -> dict:
                         [
                             0.0,
                             0.0,
-                            (total_layers + coating_layers) * PrinterConfig.LAYER_HEIGHT,
+                            (total_layers + coating_layers) * effective_layer_h,
                         ]
                     )
                     coating_sources = [coating_mesh, top_coating_mesh]
@@ -670,7 +692,7 @@ def run(ctx: dict) -> dict:
     if enable_outline:
         _s08_t_outline = time.perf_counter()
         try:
-            outline_thickness_mm = total_layers * PrinterConfig.LAYER_HEIGHT
+            outline_thickness_mm = total_layers * effective_layer_h
             outline_z_offset = 0.0
             # Coating owns the negative-Z interval; the outline starts at its
             # upper surface, so different materials never occupy that volume.
@@ -680,7 +702,7 @@ def run(ctx: dict) -> dict:
                 f"thickness={outline_thickness_mm}mm (z_offset={outline_z_offset}mm)"
             )
             if boundary_geometry is not None:
-                outline_layers = max(1, int(round(outline_thickness_mm / PrinterConfig.LAYER_HEIGHT)))
+                outline_layers = max(1, int(round(outline_thickness_mm / effective_layer_h)))
                 outline_mesh = _generate_boundary_fill_mesh(
                     mesher=mesher,
                     boundary_geometry=boundary_outline_geometry,
@@ -696,6 +718,7 @@ def run(ctx: dict) -> dict:
                     outline_width_mm=outline_width,
                     outline_thickness_mm=outline_thickness_mm,
                     target_h=target_h,
+                    layer_height_mm=effective_layer_h,
                 )
 
             if outline_mesh is not None:
@@ -703,7 +726,7 @@ def run(ctx: dict) -> dict:
                     outline_transform = np.eye(4)
                     outline_transform[0, 0] = pixel_scale
                     outline_transform[1, 1] = pixel_scale
-                    outline_transform[2, 2] = PrinterConfig.LAYER_HEIGHT
+                    outline_transform[2, 2] = effective_layer_h
                     outline_mesh.apply_transform(outline_transform)
                 # Shift outline down if coating is enabled
                 if outline_z_offset != 0.0:

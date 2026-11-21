@@ -23,6 +23,7 @@ from api.replacement_history import (
     REPLACEMENT_CACHE_METADATA_FIELDS, REPLACEMENT_SESSION_FIELDS,
     snapshot_replacement_state,
 )
+from api.schemas.converter import MIN_TARGET_WIDTH_MM
 from api.selection_state import pack_applied_region_mask, resolve_recipe_override_masks
 from api.session_value_codec import decode_session_value, encode_session_value
 from config import ModelingMode, PrinterConfig, SVG_PIXELS_PER_MM_DEFAULT
@@ -526,8 +527,14 @@ def transform_editor_project(
             f"Crop rectangle ({crop_x_px}, {crop_y_px}, {crop_width_px}, {crop_height_px}) "
             f"exceeds rotated image bounds ({geom_w}x{geom_h})"
         )
-    if isinstance(new_target_width_mm, bool) or not math.isfinite(float(new_target_width_mm)) or float(new_target_width_mm) <= 0:
-        raise ValueError("Target physical width must be a positive finite number")
+    if (
+        isinstance(new_target_width_mm, bool)
+        or not math.isfinite(float(new_target_width_mm))
+        or float(new_target_width_mm) < MIN_TARGET_WIDTH_MM
+    ):
+        raise ValueError(
+            f"Target physical width must be a finite number >= {MIN_TARGET_WIDTH_MM:g} mm"
+        )
     resolved_target_width_mm = float(new_target_width_mm)
 
     try:

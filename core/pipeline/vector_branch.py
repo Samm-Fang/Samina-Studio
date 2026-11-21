@@ -801,7 +801,7 @@ def _resolve_vector_outline_z_span(
         else ctx.get("color_mode", "")
     )
     is_double = "双面" in structure_mode_text or "Double" in structure_mode_text
-    is_5color = "5-Color Extended" in color_mode_text
+    is_5color = _is_effective_5color_extended(ctx, color_mode_text)
 
     # build_mesh places 5-Color optical layers above the backing even when
     # structure_mode says double; the current double helper overlaps that
@@ -815,6 +815,13 @@ def _resolve_vector_outline_z_span(
     if not np.isfinite(z_max) or z_max <= z_min:
         z_max = z_min + backing_height_mm
     return float(z_min), float(z_max)
+
+
+def _is_effective_5color_extended(ctx: dict, color_mode: object) -> bool:
+    """Return True only when LUT 5-Color Extended face-up mode applies."""
+    if str(ctx.get("material_source") or "lut") == "material_archive":
+        return False
+    return "5-Color Extended" in str(color_mode or "")
 
 
 def _resolve_vector_outline_export_size_mm(
@@ -887,7 +894,7 @@ def _apply_vector_outline_export_transform(
     )
     color_mode_text = str(color_mode_source or "")
     is_single_sided = "单面" in structure_mode_text or "Single" in structure_mode_text
-    is_5color = "5-Color Extended" in color_mode_text
+    is_5color = _is_effective_5color_extended(ctx, color_mode_text)
     if is_single_sided and not is_5color:
         mirror_x = np.eye(4)
         mirror_x[0, 0] = -1.0
@@ -1048,7 +1055,7 @@ def _update_bambu_base_layer_ctx_for_vector(
     structure_mode_text = str(structure_mode or "")
     color_mode_text = str(color_mode or "")
     is_double = "\u53cc\u9762" in structure_mode_text or "Double" in structure_mode_text
-    is_5color = "5-Color Extended" in color_mode_text
+    is_5color = _is_effective_5color_extended(ctx, color_mode_text)
 
     if is_double:
         face_orientation = "double"
@@ -2177,8 +2184,15 @@ def _run_vector_branch(ctx: dict) -> dict:
                 raise PlateZPlanError("Explicit plate Z plan does not yet support SVG wire, loops or separate backing.")
             if ctx.get("backing_output", "same_project") != "same_project":
                 raise PlateZPlanError("Explicit plate Z plan cannot split backing into another project.")
-            face = ("up" if "5-Color Extended" in vec_processor.color_mode else
-                    "double" if "双面" in structure_mode or "Double" in structure_mode else "down")
+            face = (
+                "up"
+                if _is_effective_5color_extended(ctx, vec_processor.color_mode)
+                else (
+                    "double"
+                    if "双面" in structure_mode or "Double" in structure_mode
+                    else "down"
+                )
+            )
             ctx["resolved_plate_z_plan"] = resolve_flat_plate_z_plan(
                 ctx["plate_z_boundaries_um"], optical_layers=analysis.num_layers,
                 optical_layer_height_mm=resolve_plate_optical_height(

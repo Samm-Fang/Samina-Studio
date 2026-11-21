@@ -2517,3 +2517,170 @@ def test_generate_plate_preflight_rejects_preset_conflicts_oversized_bed_and_abs
         for issue in detail["material_selection"]["issues"]
     )
     pool.submit_timed.assert_not_called()
+
+
+def test_generate_plate_prusaslicer_8t_mixed_coating_does_not_exceed_native_capacity(
+    tmp_path: Path,
+) -> None:
+    """#46 P1 #3: PrusaSlicer 8-toolhead merge omits unused trailing slots so coating stays <= 8."""
+    import trimesh
+    from api.routers.converter.generate import (
+        _align_plate_material_slots,
+        _read_layout_source_used_slot_indices,
+    )
+    from utils.fatcat_metadata import select_metadata_target
+    from utils.merged_bambu_3mf_writer import (
+        MergedBambu3MFWriter,
+        MergedItem,
+        build_centered_layout_transform,
+        read_layout_source_bounds_and_slots,
+    )
+    from utils.slicer_3mf_writer import Slicer3MFWriter
+
+    def _write_prusa_8t_3mf(path: Path, *, with_coating: bool) -> None:
+        writer = Slicer3MFWriter(
+            str(path),
+            slicer="PrusaSlicer",
+            printer_id="prusa-core-one-indx-8t",
+            nozzle_size="0.4",
+            device_profile_id="PrusaSlicer:prusa-coreone-indx-8t:0.4",
+        )
+        colors = [
+            ("White", [255, 255, 255]),
+            ("Red", [193, 46, 31]),
+            ("Yellow", [244, 238, 42]),
+            ("Blue", [10, 41, 137]),
+        ]
+        for idx, (name, rgb) in enumerate(colors):
+            mesh = trimesh.creation.box((10.0, 10.0, 0.4))
+            mesh.apply_translation([idx * 12.0, 0.0, 0.2])
+            mesh.metadata["name"] = name
+            writer.add_mesh(mesh, name=name, color_rgb=rgb)
+        if with_coating:
+            coat = trimesh.creation.box((46.0, 10.0, 0.16))
+            coat.apply_translation([18.0, 0.0, -0.08])
+            coat.metadata["name"] = "Coating"
+            coat.metadata["bambu_material_name"] = "Clear PLA"
+            writer.add_mesh(coat, name="Coating", color_rgb=[200, 200, 200])
+        writer.export()
+
+    src_plain = tmp_path / "obj_plain.3mf"
+    src_coat = tmp_path / "obj_coat.3mf"
+    merged_out = tmp_path / "merged_8t.3mf"
+    _write_prusa_8t_3mf(src_plain, with_coating=False)
+    _write_prusa_8t_3mf(src_coat, with_coating=True)
+
+    target = select_metadata_target(
+        slicer="PrusaSlicer",
+        printer_id="prusa-core-one-indx-8t",
+        device_profile_id="PrusaSlicer:prusa-coreone-indx-8t:0.4",
+        nozzle_size="0.4",
+        build_plate_id=None,
+    )
+    bounds1, raw1 = read_layout_source_bounds_and_slots(src_plain, metadata_target=target)
+    bounds2, raw2 = read_layout_source_bounds_and_slots(src_coat, metadata_target=target)
+    used1 = _read_layout_source_used_slot_indices(src_plain, metadata_target=target)
+    used2 = _read_layout_source_used_slot_indices(src_coat, metadata_target=target)
+    assert len(raw1) == 8 and len(raw2) == 8
+    assert used1 == {0, 1, 2, 3}
+    assert used2 == {0, 1, 2, 3, 4}
+
+    aligned = _align_plate_material_slots(
+        [raw1, raw2],
+        canonical_base_names=["White", "Red", "Yellow", "Blue"],
+        used_slot_indices_per_object=[used1, used2],
+    )
+    assert [s.slot_id for s in aligned[0]] == [0, 1, 2, 3]
+    assert [s.slot_id for s in aligned[1]] == [0, 1, 2, 3, 4]
+
+    t1 = build_centered_layout_transform(
+        min_x=bounds1[0], max_x=bounds1[1], min_y=bounds1[2], max_y=bounds1[3], min_z=bounds1[4],
+        x_mm=60.0, y_mm=100.0,
+    )
+    t2 = build_centered_layout_transform(
+        min_x=bounds2[0], max_x=bounds2[1], min_y=bounds2[2], max_y=bounds2[3], min_z=bounds2[4],
+        x_mm=150.0, y_mm=100.0,
+    )
+    MergedBambu3MFWriter().write_layout(
+        [
+            MergedItem("Plain", src_plain, aligned[0], 0.0, 0.0),
+            MergedItem("Coated", src_coat, aligned[1], 0.0, 0.0),
+        ],
+        merged_out,
+        build_transforms=[t1, t2],
+        overview_png_bytes=None,
+        metadata_target=target,
+        printer_id="prusa-core-one-indx-8t",
+        nozzle_size="0.4",
+        device_profile_id="PrusaSlicer:prusa-coreone-indx-8t:0.4",
+        build_plate_id=None,
+        enable_wipe_tower_auto_placement=True,
+    )
+    assert merged_out.exists()
+
+
+def test_generate_plate_preflight_checks_all_coating_materials_and_material_archive_locked_z_face() -> None:
+    """#46 P2 #8 + P1 #6: union preflight validates every distinct coating_material & Material Archive Locked-Z uses face=down."""
+    from unittest.mock import patch
+    from api.routers.converter.generate import (
+        _require_plate_union_material_selection,
+        _validate_plate_locked_z_preflight,
+    )
+    from api.schemas.converter import (
+        CoatingMaterialReference,
+        ColorMode,
+        ConvertGenerateRequest,
+        StructureMode,
+    )
+
+    coat_a = CoatingMaterialReference(source="palette", key="Clear PLA")
+    coat_b = CoatingMaterialReference(source="palette", key="Clear PETG")
+    req_coat_a = ConvertGenerateRequest(
+        lut_name="example",
+        enable_coating=True,
+        coating_material=coat_a,
+    )
+    req_coat_b = ConvertGenerateRequest(
+        lut_name="example",
+        enable_coating=True,
+        coating_material=coat_b,
+    )
+    seen_coatings: list[object] = []
+
+    def _capture_require(req, _session):
+        seen_coatings.append(req.coating_material)
+
+    with patch(
+        "api.routers.converter.generate.require_material_selection",
+        side_effect=_capture_require,
+    ):
+        _require_plate_union_material_selection(
+            [
+                ("Obj A", {"material_source": "lut"}, req_coat_a),
+                ("Obj B", {"material_source": "lut"}, req_coat_b),
+            ],
+            req_coat_a,
+        )
+    assert seen_coatings == [coat_a, coat_b]
+
+    # Material Archive with lingering color_mode=5-Color Extended must validate Locked-Z with face="down"
+    # (optical layers 0..400um at 80um, coarse backing 400..800um at 200um).
+    ma_req = ConvertGenerateRequest(
+        lut_name="example",
+        color_mode=ColorMode.FIVE_COLOR_EXT,
+        structure_mode=StructureMode.SINGLE_SIDED,
+        spacer_thick=0.40,
+        layer_height_mm=0.08,
+    )
+    ma_session: dict[str, object] = {
+        "material_source": "material_archive",
+        "material_layer_count": 5,
+        "material_layer_height_mm": 0.08,
+    }
+    # Face-down boundaries [0, 80, 160, 240, 320, 400, 600, 800] succeed ONLY when face="down"
+    # (face="up" expects coarse backing first, then 5 fine optical layers, so it would raise 422).
+    _validate_plate_locked_z_preflight(
+        [("MA Obj", ma_session, ma_req)],
+        (0, 80, 160, 240, 320, 400, 600, 800),
+        first_params=ma_req,
+    )

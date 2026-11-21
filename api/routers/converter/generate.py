@@ -3355,9 +3355,14 @@ def _validate_plate_locked_z_preflight(
                 req.layer_height_mm if req.layer_height_mm is not None else effective_layer_h,
                 calibrated_h,
             )
+            session_material_source = str(session_data.get("material_source") or "lut")
+            is_effective_5color = (
+                session_material_source != "material_archive"
+                and "5-Color Extended" in req.color_mode.value
+            )
             face = (
                 "up"
-                if "5-Color Extended" in req.color_mode.value
+                if is_effective_5color
                 else (
                     "double"
                     if req.structure_mode == StructureMode.DOUBLE_SIDED
@@ -3472,15 +3477,19 @@ def _require_plate_union_material_selection(
     if not sessions:
         return
     base_session = dict(sessions[0][1])
-    any_coating = any(bool(req.enable_coating) for _, _, req in sessions)
-    coating_material = next(
-        (
-            req.coating_material
-            for _, _, req in sessions
-            if req.enable_coating and req.coating_material is not None
-        ),
-        first_params.coating_material,
-    )
+    coating_materials: list[object] = []
+    seen_coating_keys: set[str] = set()
+    for _obj_name, _session_data, req in sessions:
+        if bool(req.enable_coating):
+            mat = req.coating_material
+            mat_key = json.dumps(
+                mat.model_dump() if hasattr(mat, "model_dump") else mat,
+                sort_keys=True,
+                default=str,
+            )
+            if mat_key not in seen_coating_keys:
+                seen_coating_keys.add(mat_key)
+                coating_materials.append(mat)
     union_overrides: list[dict[str, object]] = []
     seen_override_keys: set[str] = set()
     for _obj_name, session_data, req in sessions:
@@ -3491,16 +3500,28 @@ def _require_plate_union_material_selection(
                 seen_override_keys.add(key)
                 union_overrides.append(override)
 
-    union_request = first_params.model_copy(
-        update={
-            "enable_coating": any_coating,
-            "coating_material": coating_material,
-            "recipe_overrides": None,
-        }
-    )
     if union_overrides:
         base_session["recipe_overrides"] = union_overrides
-    require_material_selection(union_request, base_session)
+    if not coating_materials:
+        union_request = first_params.model_copy(
+            update={
+                "enable_coating": False,
+                "coating_material": first_params.coating_material,
+                "recipe_overrides": None,
+            }
+        )
+        require_material_selection(union_request, base_session)
+        return
+
+    for coating_material in coating_materials:
+        union_request = first_params.model_copy(
+            update={
+                "enable_coating": True,
+                "coating_material": coating_material,
+                "recipe_overrides": None,
+            }
+        )
+        require_material_selection(union_request, base_session)
 
 
 def _validate_plate_shared_session_source(
@@ -3597,23 +3618,60 @@ def _resolve_plate_canonical_base_slot_names(
     return list(colour_config["slots"])
 
 
+def _read_layout_source_used_slot_indices(
+    source_3mf_path: str | Path,
+    *,
+    metadata_target: MetadataTarget | None = None,
+) -> set[int] | None:
+    """Read actually-used 0-based source slot indices from a generated 3MF."""
+    import zipfile
+    from utils.fatcat_metadata import _read_source_metadata_parts
+
+    try:
+        with zipfile.ZipFile(source_3mf_path, "r") as zf:
+            source_metadata, _parts = _read_source_metadata_parts(
+                zf, target=metadata_target
+            )
+    except Exception:
+        return None
+    raw_used = source_metadata.get("used_slot_indices")
+    if raw_used is None:
+        return None
+    return {int(index) for index in raw_used}
+
+
 def _align_plate_material_slots(
     raw_slots_per_object: list[list[dict[str, object]]],
     *,
     canonical_base_names: list[str] | None = None,
     preserve_template_slots: bool = False,
+    used_slot_indices_per_object: list[set[int] | None] | None = None,
 ) -> list[tuple[WriterMaterialSlot, ...]]:
     """Assign consistent global slot IDs across plate objects while keeping source_slot_index.
 
     Anchors shared base-palette slots by canonical palette index so unused-slot
     ``"Slot N"`` fallbacks from disjoint color subsets never split shared filaments,
-    while deduplicating extra slots (coating, virtual materials, extra template slots).
+    while deduplicating active extra slots (coating, virtual materials) and omitting
+    unused trailing native-capacity / template placeholder slots so they never
+    collide with active slots or push fixed-toolhead machines past capacity.
     """
     base_names = list(canonical_base_names or [])
     known_name_by_pos: dict[tuple[int, str, str], str] = {}
-    for raw_slots in raw_slots_per_object:
+    for obj_idx, raw_slots in enumerate(raw_slots_per_object):
+        used_set = (
+            used_slot_indices_per_object[obj_idx]
+            if used_slot_indices_per_object is not None
+            and obj_idx < len(used_slot_indices_per_object)
+            else None
+        )
         for s in raw_slots:
             source_idx = int(s["slot_id"])  # type: ignore[arg-type]
+            if (
+                source_idx >= len(base_names)
+                and used_set is not None
+                and source_idx not in used_set
+            ):
+                continue
             slot_name = str(s["slot_name"])
             preview_color = str(s["preview_color"]).upper()
             material_id = str(s["material_id"])
@@ -3623,11 +3681,25 @@ def _align_plate_material_slots(
 
     global_slots_by_key: dict[tuple[object, ...], int] = {}
     aligned: list[tuple[WriterMaterialSlot, ...]] = []
-    for raw_slots in raw_slots_per_object:
+    for obj_idx, raw_slots in enumerate(raw_slots_per_object):
+        used_set = (
+            used_slot_indices_per_object[obj_idx]
+            if used_slot_indices_per_object is not None
+            and obj_idx < len(used_slot_indices_per_object)
+            else None
+        )
         item_slots: list[WriterMaterialSlot] = []
         seen_ids: set[int] = set()
+        extra_key_occurrences: dict[tuple[object, ...], int] = {}
         for s in raw_slots:
             source_idx = int(s["slot_id"])  # type: ignore[arg-type]
+            if (
+                source_idx >= len(base_names)
+                and used_set is not None
+                and source_idx not in used_set
+            ):
+                # Omit unused trailing native-capacity / template placeholder slots.
+                continue
             raw_name = str(s["slot_name"])
             preview_color = str(s["preview_color"])
             color_upper = preview_color.upper()
@@ -3650,9 +3722,12 @@ def _align_plate_material_slots(
                     else known_name_by_pos.get(pos_key, raw_name)
                 )
                 if not _is_generic_slot_name(resolved_name):
-                    key = ("extra", resolved_name, material_id, color_upper)
+                    base_extra_key: tuple[object, ...] = ("extra", resolved_name, material_id, color_upper)
                 else:
-                    key = ("extra_idx", source_idx, material_id, color_upper)
+                    base_extra_key = ("extra_idx", source_idx, material_id, color_upper)
+                occurrence = extra_key_occurrences.get(base_extra_key, 0)
+                extra_key_occurrences[base_extra_key] = occurrence + 1
+                key = base_extra_key if occurrence == 0 else (*base_extra_key, occurrence)
 
             global_id = global_slots_by_key.get(key)
             if global_id is None:
@@ -3668,6 +3743,23 @@ def _align_plate_material_slots(
                     preview_color=preview_color,
                     material_id=material_id,
                     source_slot_index=source_idx,
+                )
+            )
+        if not item_slots and raw_slots:
+            first = raw_slots[0]
+            first_idx = int(first["slot_id"])  # type: ignore[arg-type]
+            first_name = str(first["slot_name"])
+            first_color = str(first["preview_color"])
+            first_mat = str(first["material_id"])
+            fallback_key = ("fallback", first_idx, first_mat, first_color.upper())
+            fallback_id = global_slots_by_key.setdefault(fallback_key, len(global_slots_by_key))
+            item_slots.append(
+                WriterMaterialSlot(
+                    slot_id=fallback_id,
+                    slot_name=first_name,
+                    preview_color=first_color,
+                    material_id=first_mat,
+                    source_slot_index=first_idx,
                 )
             )
         aligned.append(tuple(item_slots))
@@ -3801,6 +3893,7 @@ async def convert_generate_plate(
         )
 
         raw_slots_per_object: list[list[dict[str, object]]] = []
+        used_slot_indices_per_object: list[set[int] | None] = []
         build_transforms: list[tuple[float, ...]] = []
         bounds_per_object: list[tuple[float, float, float, float, float, float]] = []
         tolerance_mm = 1e-4
@@ -3811,6 +3904,9 @@ async def convert_generate_plate(
             threemf_path = str(entry["threemf_path"])
             try:
                 bounds_xyz, raw_slots = read_layout_source_bounds_and_slots(
+                    threemf_path, metadata_target=metadata_target
+                )
+                used_slot_indices = _read_layout_source_used_slot_indices(
                     threemf_path, metadata_target=metadata_target
                 )
                 min_x, max_x, min_y, max_y, min_z, max_z = bounds_xyz
@@ -3864,6 +3960,7 @@ async def convert_generate_plate(
                 )
 
             raw_slots_per_object.append(raw_slots)
+            used_slot_indices_per_object.append(used_slot_indices)
             build_transforms.append(transform_12)
             bounds_per_object.append(bounds_xyz)
 
@@ -3875,6 +3972,7 @@ async def convert_generate_plate(
             raw_slots_per_object,
             canonical_base_names=canonical_base_names,
             preserve_template_slots=bool(first_params.custom_3mf_template_id),
+            used_slot_indices_per_object=used_slot_indices_per_object,
         )
         merged_items = [
             MergedItem(

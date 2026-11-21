@@ -38,6 +38,17 @@ def _resolve_voxel_layer_height_mm(ctx: dict) -> float:
     return value
 
 
+def _is_effective_5color_extended(ctx: dict, color_mode: object) -> bool:
+    """Return True only when 5-Color Extended face-up mode actually applies.
+
+    Material Archive builds never use LUT 5-Color Extended face-up semantics,
+    even if a lingering UI ``color_mode`` still reads ``"5-Color Extended"``.
+    """
+    if str(ctx.get("material_source") or "lut") == "material_archive":
+        return False
+    return "5-Color Extended" in str(color_mode or "")
+
+
 def _update_bambu_base_layer_ctx_from_voxels(
     ctx: dict,
     *,
@@ -86,7 +97,7 @@ def _update_bambu_base_layer_ctx_from_voxels(
     structure_mode_text = str(structure_mode or "")
     color_mode_text = str(color_mode or "")
     is_double = "双面" in structure_mode_text or "Double" in structure_mode_text
-    is_5color = "5-Color Extended" in color_mode_text
+    is_5color = _is_effective_5color_extended(ctx, color_mode_text)
 
     if face_orientation_override in {"up", "down", "double"}:
         face_orientation = face_orientation_override
@@ -771,7 +782,7 @@ def _build_cloisonne_voxel_matrix(
             backing_metadata: dict with 'backing_color_id', 'backing_z_range', 'is_cloisonne'.
     """
     target_h, target_w = material_matrix.shape[:2]
-    OPTICAL = PrinterConfig.COLOR_LAYERS  # 5
+    OPTICAL = int(material_matrix.shape[2])
 
     layer_h = float(layer_height_mm) if layer_height_mm > 0 else float(PrinterConfig.LAYER_HEIGHT)
     spacer_layers = max(1, int(round(spacer_thick / layer_h)))
@@ -903,7 +914,11 @@ def run(ctx: dict) -> dict:
             ctx.get("layer_height_mm"), getattr(lut_metadata, "layer_height_mm", None),
         )
         is_double = "双面" in structure_mode or "Double" in structure_mode
-        face = "up" if "5-Color Extended" in color_mode else ("double" if is_double else "down")
+        face = (
+            "up"
+            if _is_effective_5color_extended(ctx, color_mode)
+            else ("double" if is_double else "down")
+        )
         explicit_plan = resolve_flat_plate_z_plan(
             ctx["plate_z_boundaries_um"], optical_layers=material_matrix.shape[2],
             optical_layer_height_mm=optical_height,
@@ -933,7 +948,7 @@ def run(ctx: dict) -> dict:
 
     try:
         # ========== 5-Color Extended: force single-sided face-up ==========
-        if "5-Color Extended" in color_mode:
+        if _is_effective_5color_extended(ctx, color_mode):
             _log.debug(f"5-Color Extended: forcing single-sided face-up")
             structure_mode = "单面"
             if enable_relief:
