@@ -445,3 +445,60 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - `pytest` 复跑修复后整盘 Layout、Z 计划、原生 SVG 和单对象生成，合计 423 通过。另独立对照 `test_converter_generate_integration_unit.py`，原 `main` 与合并候选均以相同错误失败两项。TypeScript、改动文件 ESLint 错误检查、Vite 生产构建与 `git diff --check` 退出 0。
 - 全量 Vitest 首轮 4,056 通过、4 失败，四项均为真实回环 XHR 或 HTTP 重试。`run_vitest.py` 将两个相关文件在允许本机回环连接的环境中重跑，48 项全部通过，覆盖首轮的全部失败。两轮原始报告分别为 `.scratch/topaz-frontend-full.json`、`.scratch/topaz-frontend-loopback.json`。
 - 用独立 Edge 在本机 `4178` / `8018` 重开交接的 `mixed_plate.samina.json` 并生成新 3MF。首次从零重放在等待 LUT 选择器时超时，随后从保存的项目重跑成功，两个源会话关闭均返 200，产物仍可下载且 SHA-256 一致。新 3MF 为 32,725 字节，SHA-256 `75e54e61475971d8a198746494f7278e1abce2272dce6349a7a3c362db3b4f70`，对象尺寸、中心和旋转与原项目一致，同用 White 1、Red 2、Yellow 3，蓝色槽保留且未使用。Bambu Studio 02.09.01.70 切片退出 0，G-code 实读 11 层、总高 1.60 mm，层边界一致，`result.json` 记录换料 3 次，旧样例为 7 次。证据保留在独立合并检出的 `.scratch/topaz-e2e/`，本轮服务已清理。未做实体打印。
+
+## 2026-11-20–2026-11-22：第二轮五步交付、第三波独立复审加固与双样例实切验收
+
+基于 `main`（`5575bc62`）创建主题分支 **`Samm-Fang/feat/studio-unified-export-transactions`**，采用 Swarm 分波调度（Wave 1 并行复现与定契约 → Wave 2 按步实现与验证提交 → Wave 3 4 名未写对应代码的独立审查员并行复审与定向加固 → Step 5 在最终集成代码 HEAD `2805b6b111f35fce4bfa9d264bf08541e1d7fba8` 上重跑全套回归、双样例桌面工作台 E2E 及 Bambu Studio 切片）。未触及或清理 `.agents/` 等未跟踪协作者文件。
+
+### 1. 本轮提交清单与修复前后对照证据
+
+1. **`a6bca04e` — `feat(plate-export): unify workbench single and multi-object export routing and preflight`（Step 1，P04/P10）**
+   - **修复前复现（`5575bc62`）**：单盘上对象在自动分层（`zBoundariesUm.length === 0`）下绕过 `/api/convert/generate-plate` 直接走 `/api/convert/generate`，丢弃盘上 `(x, y)`、旋转角与解锁高度；待排对象被选中时误导出待排对象；取消选中时导出按钮禁用；多件 + 活动大画幅静默丢弃其余对象；前端新增 7 项回归失败（4 passed / 7 failed），后端 0-worker 预检/动态层计划/小幅度解锁高差 14 项回归失败。
+   - **实现与修复后**：新增 `resolveWorkbenchExportPlan` 统一 `ActionBar.tsx` 与 `StudioWorkspacePage.tsx` 路由（单/多件自动 Z 与锁定 Z 均走 `generate-plate`，仅单件自动 Z 且显式专用模式保留拼图/大画幅/覆面/独立背板/色卡/批处理流程；0 盘上对象与不兼容组合零预览会话预检拦截），补齐 `projectEpoch` 与全路径旧下载失效；后端 `convert_generate_plate` 增加 Phase 0 零 worker 422 预检（含 `large_format_enabled`、旋转包围盒越界、全会话共享源与锁定 Z 冲突）、修复动态耗材层计划解析并收紧非等比缩放死区至 `<= 0.05 mm`。修复后前端 52/52 passed，后端 190/190 passed。
+
+2. **`c7adc929` — `feat(plate-presets): resolve frozen presets, shared PNG/SVG slots, and 3MF readback parity`（Step 2，P10）**
+   - **修复前复现（`a6bca04e`）**：同源异色 PNG（红）+ SVG（蓝）因 FatCat 未使用槽命名 `"Slot N"` 拆槽为 7/9/11 槽；混排 PNG+SVG 在 `0.2`/`0.25mm` 喷嘴或非 `0.08mm` 层高下触发 HTTP 500 冲突；自定义 3MF 模板盘与默认盘不一致或设备参数冲突返回 HTTP 500；前端异步循环内读可变 `useSettingsStore` 泄漏全局设置且未同步 `plate.widthMm`/`heightMm`、未接入整盘 422 `native_material_selection_required` 选材弹窗（新增 5 项前端回归 5 failed）。
+   - **实现与修复后**：前端 `editorBridge`/`plateExport`/`workspace`/`converterSettings` 冻结完整预设快照、同步设备床尺寸与无选中态预设切换，并在 `generationActions.ts` 新增 `"plate"` 原生耗材选材重试流；后端统一 `core/machine_process_overlay.py::resolve_lumina_line_width_mm` 与 `s09_export_3mf.py::_resolve_export_layer_height_mm`，在 `_align_plate_material_slots` 按规范源调色板锚定共享槽位，补齐自定义模板目标解析、设备床预检与跨对象并集耗材预检。修复后同源异色 PNG+SVG 跨 NPY/NPZ/JSON/耗材档案均精确合并为源调色板槽数，OrcaSlicer/PrusaSlicer/BambuStudio 切换预设与 3MF 读回一致，源会话关闭后仍可下载（后端 140/140 passed，前端 62/62 passed）。
+
+3. **`40a3306b` + `51f77dee` — Step 3 裁剪与 90° 旋转的原子工作图与遮罩迁移事务（P02/P05）**
+   - **修复前复现（`5575bc62`）**：`ImageEditorWorkspacePage.handleApplyToObject` 先调用 `setImageFile` 清空会话再 `flush`，导致所有局部颜色/配方遮罩被静默清空（`editorCheckpointAssetId: null`），90° 旋转未互换宽高、裁剪未按比例缩放物理尺寸，亮度/翻转等不可靠映射操作无应用前确认提示，且带 `colorEdits` 时先改实时 store 再抛错导致状态分裂。
+   - **实现与修复后**：后端 `api/editor_project.py` 新增 `transform_editor_project` 及 `POST /api/convert/editor-project/transform`，精确按 P03/预览网格公式重映射全部空间矩阵、`mask_solid`（处理 1px 截断漂移与 alpha 边缘一致性）与 `recipe_override_applied_masks`（完整保留/部分裁切/完全裁除统计）；前端 `imageEditorProcessor.ts`、`workspace.ts::applyImageEdit` 与 `ImageEditorWorkspacePage.tsx` 实现单步可撤销原子事务，保留原资产 `source.sha256` 不可变，纯裁剪/90° 旋转自动迁移遮罩与物理宽高，色阶/色调/翻转等不可靠映射在应用前弹窗明确提示（取消零改动，确认单步可撤销清理），并覆盖撤销/重做/切对象/`.samina.json` 保存重开往返（后端 29/29 passed，前端 57/57 passed）。
+
+4. **`bb3379c7` + `fe21a98e` — Step 4 堆叠、预览与导出物理 Z 及归属对齐（P09）**
+   - **修复前复现（`5575bc62`）**：`ObjectStackTab` 在默认朝下与双面模式下物理 Z 方向与 3MF 倒置、忽略 `plate.zBoundariesUm`、漏掉动态耗材补层；清除手动配方覆盖仅改前端 Zustand 未同步后端 `material_matrix`；`/api/convert/layer-images` 将 Z 切片误命名为材料槽名 `slots[layer_idx]`；异步 `previewGlbUrl` 刷新误失效 `layerImages` 并关闭分层浮窗；光栅自动 Z 硬编码 `0.08mm` 忽略 `layer_height_mm`。
+   - **实现与修复后**：新增共享物理 Z 切片模型 `frontend/src/project/physicalStackPlan.ts`（统一朝下/朝上/双面/锁定 Z/动态补层与 `E{n}` 挤出机标签），对齐 `ObjectStackTab`、`PreviewHoverInspector`、`LayerMaskViewerDialog` 与 `ActionBar` 的 `(projectId, projectEpoch, objectId, workingImageRevision, editorContentRevision, plateZBoundariesUm)` 归属键；后端修复 `/layer-images` 切片命名与元数据，`/region-recipe` 增加 `print_recipe_top_to_bottom`/`actual_layer_count`/`padding_layer_count`/`backing_channel_idx`，新增 `POST /api/convert/clear-recipe-override` 原子回退，并在 `s06_voxel_building.py`/`s09_export_3mf.py`/`generate.py` 对齐非 0.08mm 层高与耗材底板索引（后端 130/130 passed，前端 119/119 passed）。
+
+5. **`3676f682` + `2805b6b1` — Wave 3 独立复审定向加固**
+   - 四名未写对应代码的独立审查员（`rev-async-state`、`rev-mask-persistence`、`rev-3mf-materials`、`rev-ui-entries`）审查 `5575bc62..fe21a98e` 后，全部 P0/P1 及主要 P2 发现已闭环修复并补齐回归：
+     - **后端（`3676f682`）**：修复 `clear_recipe_override` 兼容 `/replace-color` 的 `selected_color`/`replacement_color` 与链式替换、动态/固定模式重算同步及孤儿虚拟槽清理；`s08_auxiliary_meshes.py`（挂环/描边/双面涂层）接入 `effective_layer_h` 及掐丝层数改读 `material_matrix.shape[2]`；`_align_plate_material_slots` 过滤未用原生容量占位槽（修复 PrusaSlicer 8 喷头混涂超槽）；5 色扩展 `-1` 顶层空气在 `print_recipe_top_to_bottom` 保真并在 `/layer-images` 渲染透明；耗材档案忽略残留 `5-Color Extended` 保持 PNG/SVG 朝向一致；全盘并集校验多对象不同 `coating_material`；`transform_editor_project` 校验 `new_target_width_mm >= 0.5`。
+     - **前端（`2805b6b1`）**：根治 `ActionBar`/`ColorPreview2D` `/layer-images` 失败无限重试风暴（P0）；修复 `exportPlate()` 在途实时对象编辑被旧 `downloadUrl` 回写覆盖及 422 选材弹窗漂移竞态（P0/P1）；`fetchLayerImages` 成功写回路径增加 `_layerImagesFetchSequence` 校验；挂起在途后台 `set-plate` 同步并合并 `applyNativeMaterialSelection` 撤销步；补齐描边/挂环/浮雕/掐丝 setter 的旧产物失效与 `clear_recipe_override` 回执校验；修复未收编独立图片绕过图像编辑确认/迁移与 `applyImageEdit` 拒绝前误推进历史的问题；`PreviewHoverInspector` 32+ 层自适应紧凑列宽不裁切；`physicalStackPlan.ts` 自动 Z 背板厚度按后端相同规则量化并与 `-1` 空气层对齐。
+
+### 2. 同一最终代码 HEAD（`2805b6b111f35fce4bfa9d264bf08541e1d7fba8`）回归与构建验证
+
+报告路径：`.scratch/round2-qa-final/regression-report.md`、`.scratch/round2-qa-final/vitest-final.json`。
+
+- `git diff --check 5575bc62..HEAD`：退出 `0`；全部 16 个改动 `.py` 文件 `ast.parse` 零语法错误。
+- **后端 Round 2 定向 14 文件**（`test_plate_layout_export_unit`、`test_plate_z_{plan,pipeline,vector}_unit`、`test_editor_{project,commit}_unit`、`test_stack_preview_export_alignment_unit`、`test_converter_recipe_override_unit`、`test_converter_replace_layer_sync_unit`、`test_converter_vector_export_unit`、`test_merged_transform_bounds_unit`、`test_api_errors_unit`、`test_structured_logging_unit`、`test_logger_unit`）：**`347 passed, 0 failed`**（1 `StarletteDeprecationWarning`，95.60s）。
+- **后端 smoke**（`pytest tests -m smoke -q`）：**`176 passed, 8326 deselected`**（45.57s）。
+- **日志质量**（`scripts/log_quality_check.py --mode fast`）：**`RESULT: PASS`**（15 INFO, 0 WARN/ERR）。
+- **前端构建与静态检查**（`frontend/` 下）：`tsc -b --pretty false` 退出 `0`；`vite build` 退出 `0`（2207 modules，10.02s）；`eslint.js` 覆盖本轮全部 28 个改动/新增 `.ts`/`.tsx` 文件退出 `0`（**0 errors**，仅未改动行 `ColorPreview2D.tsx:1798` 保留 1 条既有 warning）。
+- **前端 Vitest（定向 11 文件 + smoke 10 套件，去重 20 文件 / 72 suites）**：**`364 passed, 0 failed`**（`success: true`）。
+
+### 3. Step 5 真实桌面工作台双样例 E2E 与 Bambu Studio 02.09.01.70 实切验收（HEAD `2805b6b1`）
+
+执行命令：`.venv\Scripts\python.exe .scratch\round2-e2e\run_all_round2_e2e.py`（Edge 无头 `1440×900`，FastAPI `:8000` + Vite `:4174`，结束后自动终止服务树并核实双端口均无残留监听）。总览报告：`.scratch/round2-e2e/out/round2_e2e_summary.json`（`"all_passed": true`）。
+
+1. **样例 1 — 单对象切换自动 Z 与锁定 Z**（`.scratch/round2-e2e/out/sample1/sample1_e2e_report.json`）：
+   - 导入 `.scratch/round2-e2e/fixtures/sample1_asymmetric_badge.png`（`320×200` 四色非对称图），设置盘上中心 `(95, 115)`、解锁非等比 `45 × 35 mm`、旋转 `30°`。
+   - **自动 Z 导出**：通过正常底部导出按钮生成 `sample1_auto_z.3mf`（`29,782` 字节，SHA-256 `e3fc4bed09a53c23a45c8c214063afe46587c03d318ac52f1839978581a8382d`），确认走 `/api/convert/generate-plate`（0 次旧单件 `/api/convert/generate`）；3MF 读回 `object_count=1`、中心 `[95.0, 115.0]`、旋转 `30.0°`、缩放尺寸 `[45.0, 35.0]`、`Bambu Lab H2D`/`Lumina`/4 槽、5 处非对称 UV 射线探测颜色区分正确；Bambu Studio 02.09.01.70 切片返回 `0`（`"Success."`，11 层，`max_z=1.60 mm`，`Z_HEIGHT=[0.08, 0.16, 0.24, 0.32, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6]`，9/9 项通过）。
+   - **锁定 Z 导出与旧下载失效**：在「堆叠」页签锁定混合步长 Z 计划 `0, 80, 160, 240, 320, 400, 560, 720, 880, 1120, 1360, 1600 µm`，确认旧自动 Z 下载按钮立即退回「生成」态；重新导出 `sample1_locked_z.3mf`（`30,177` 字节，SHA-256 `c517e29580957dbf4a0e84757ab8d06a5d9a1e10ca266da21cf6f4e05b6dd902`）并保存 `sample1_project.samina.json`（`35,369` 字节）；Bambu Studio 切片返回 `0`，11 层精确匹配混合层高 `Z_HEIGHT=[0.08, 0.16, 0.24, 0.32, 0.4, 0.56, 0.72, 0.88, 1.12, 1.36, 1.6]`（15/15 项通过）。关闭两个临时源会话（均 `200 OK`）后，自动 Z 与锁定 Z 两份下载 URL 均仍返回 `HTTP 200` 且 SHA-256 完全一致。
+
+2. **样例 2 — PNG/SVG 混排全生命周期**（`.scratch/round2-e2e/out/sample2/sample2_e2e_report.json`）：
+   - 同项目导入 `sample2_mixed_raster.png`（L 形带缺口）、`sample2_mixed_vector.svg`（倒 L 形带缺口）与第 3 件 `sample1_asymmetric_badge.png`（移入待排 `待排 1`）；对 PNG 设 `(75, 110)`、`50×36 mm`、旋转 `25°`，对 SVG 设 `(170, 110)`、`48×32 mm`、旋转 `45° -> 15°` 并验证项目撤销（回到 `45°`）与重做（回到 `15°`）；对 PNG 左下蓝区局部改色至 `#FFD400`；锁定混合步长 Z 计划 `0..1600 µm` 并抓取「堆叠」页签 11 层 B2T 序列（`#1 E3 Yellow [观赏面/打印床 Z=0] 0.00–0.08` → `#2–#4 E1 White` → `#5 E2 Red 0.32–0.40` → `底板 E1 White` ×6）。
+   - 保存 `sample2_mixed.samina.json`（`203,733` 字节），全新浏览器上下文冷重开核对 2 件在盘 + 1 件待排、全部变换与锁定 Z 计划完整恢复；从正常入口导出 `sample2_mixed.3mf`（`36,518` 字节，SHA-256 `492d89a9e92c83a816f41d1f992f4179eb53aff0fef5207bb765eb811571ed75`），关闭两临时源会话后下载仍返回 `200 OK` 且 SHA-256 一致。
+   - **3MF 读回与 Bambu Studio 切片（21/21 项全绿）**：精确 2 件在盘对象（待排已排除）、局部中心经 12 项矩阵变换精确落点 `[75.0, 110.0]` 与 `[170.0, 110.0]`、旋转 `25.0°` / `15.0°`、缩放尺寸 `50×36` / `48×32 mm`、PNG/SVG 共享精确 **4 个材料槽**（零拆槽）、PNG 局部改色区 3MF 垂直射线 B2T 挤出机序列 `[3, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1]` 与工作台「堆叠」页签 11 层逐层一致、PNG/SVG 缺口处 `void_slices=11/11`；Bambu Studio 02.09.01.70 切片返回 `0`（`"Success."`），11 层 `max_z=1.60 mm`，`Z_HEIGHT=[0.08, 0.16, 0.24, 0.32, 0.4, 0.56, 0.72, 0.88, 1.12, 1.36, 1.6]`，`filament_change_times=7`。
+
+### 4. 边界、未测项与 AI 协助披露
+
+- **未测/已知边界**：未执行实体硬件 3D 打印；未运行全量 4,000+ Vitest 及全量 8,500+ 后端集成测试（以本轮受影响全套定向 + smoke 套件和双样例真实 E2E + Bambu Studio 切片作为验证证据）；第三波审查留下的 3 项非阻塞 P2 细节（`_resolve_plate_object_scales` `<=3%` 透明边缘 `tight_to_canvas` 拉伸、悬停取色同 hex 碰撞、`applyImageEdit` 旋转后贴边预警提示）记录在案供后续迭代评估。
+- **AI 协助说明**：本轮开发、独立复审、回归执行与 E2E 验收由 Antigravity（协调器使用 Gemini 4 Neon，Swarm 核心架构/实现/审查 worker 使用 Gemini 4 Neon High/XHigh，外围 UI 审查/回归/E2E 准备使用 Gemini 4 Hydrogen High/Medium；末段因主额度剩余 15%，终轮回归执行 `qa-regression-runner` 与 E2E 封装 `e2e-prep` 切换至 Gemini 4 Argon Medium/High 完成）协助完成，所有测试统计、3MF 读回及 Bambu Studio 切片结果均来自本机真实命令输出。分支 `Samm-Fang/feat/studio-unified-export-transactions` 已就绪，交付 Topaz 独立复审并合并 `main`。
