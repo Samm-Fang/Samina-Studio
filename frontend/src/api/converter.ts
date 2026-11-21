@@ -1,4 +1,5 @@
 import apiClient, { type ApiRequestOptions } from "./client";
+import { base64ToFile } from "../recipe/utils";
 import type {
   ConvertPreviewRequest,
   ConvertGenerateRequest,
@@ -909,6 +910,88 @@ export async function restoreEditorProject(
     `/convert/editor-project/${encodeURIComponent(sessionId)}/restore`, form, { timeout: 60_000 },
   );
   return response.data;
+}
+
+export interface EditorProjectTransformParams {
+  checkpointFile: File;
+  newWorkingImage: File;
+  sourceWidthPx: number;
+  sourceHeightPx: number;
+  rotationDeg: 0 | 90 | 180 | 270;
+  cropXPx: number;
+  cropYPx: number;
+  cropWidthPx: number;
+  cropHeightPx: number;
+  newTargetWidthMm: number;
+}
+
+export interface EditorProjectTransformResult {
+  checkpointFile: File | null;
+  hasSurvivingEdits: boolean;
+  retainedRecipeOverrides: number;
+  clippedRecipeOverrides: number;
+  prunedRecipeOverrides: number;
+  selectionRetained: boolean;
+  width: number;
+  height: number;
+  targetWidthMm: number;
+}
+
+interface EditorProjectTransformApiResponse {
+  checkpoint_b64: string;
+  filename: string;
+  has_surviving_edits: boolean;
+  retained_recipe_overrides: number;
+  clipped_recipe_overrides: number;
+  pruned_recipe_overrides: number;
+  selection_retained: boolean;
+  width: number;
+  height: number;
+  target_width_mm: number;
+}
+
+/** Migrate a portable editor checkpoint across orthogonal 90° rotation and/or pixel crop. */
+export async function transformEditorProject(
+  params: EditorProjectTransformParams,
+): Promise<EditorProjectTransformResult> {
+  const form = new FormData();
+  form.append("checkpoint_file", params.checkpointFile);
+  form.append("new_working_image", params.newWorkingImage);
+  form.append("source_width_px", String(params.sourceWidthPx));
+  form.append("source_height_px", String(params.sourceHeightPx));
+  form.append("rotation_deg", String(params.rotationDeg));
+  form.append("crop_x_px", String(params.cropXPx));
+  form.append("crop_y_px", String(params.cropYPx));
+  form.append("crop_width_px", String(params.cropWidthPx));
+  form.append("crop_height_px", String(params.cropHeightPx));
+  form.append("new_target_width_mm", String(params.newTargetWidthMm));
+
+  const response = await apiClient.post<EditorProjectTransformApiResponse>(
+    "/convert/editor-project/transform",
+    form,
+    { timeout: 60_000 },
+  );
+  const data = response.data;
+  const checkpointFile =
+    data.has_surviving_edits && data.checkpoint_b64
+      ? base64ToFile(
+          data.checkpoint_b64,
+          data.filename || "editor-project.json.gz",
+          "application/gzip",
+        )
+      : null;
+
+  return {
+    checkpointFile,
+    hasSurvivingEdits: Boolean(data.has_surviving_edits),
+    retainedRecipeOverrides: Number(data.retained_recipe_overrides ?? 0),
+    clippedRecipeOverrides: Number(data.clipped_recipe_overrides ?? 0),
+    prunedRecipeOverrides: Number(data.pruned_recipe_overrides ?? 0),
+    selectionRetained: Boolean(data.selection_retained),
+    width: Number(data.width),
+    height: Number(data.height),
+    targetWidthMm: Number(data.target_width_mm),
+  };
 }
 
 /** Read the server-side confirmation for one editor operation. */

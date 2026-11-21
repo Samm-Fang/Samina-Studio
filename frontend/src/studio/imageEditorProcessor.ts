@@ -174,6 +174,98 @@ export function hasImageEditAdjustments(adjustments: ImageEditAdjustments): bool
   return !areImageEditAdjustmentsEqual(adjustments, DEFAULT_IMAGE_EDIT_ADJUSTMENTS);
 }
 
+export type ImageEditMaskImpact = "none" | "migrate" | "confirm-clear";
+
+export function hasToneOrColorAdjustments(
+  adjustments: Pick<
+    ImageEditAdjustments,
+    | "gamma"
+    | "brightness"
+    | "contrast"
+    | "highlights"
+    | "shadows"
+    | "saturation"
+    | "hueDeg"
+    | "temperature"
+    | "tint"
+  >,
+): boolean {
+  return (
+    adjustments.gamma !== 1.0 ||
+    adjustments.brightness !== 0 ||
+    adjustments.contrast !== 0 ||
+    adjustments.highlights !== 0 ||
+    adjustments.shadows !== 0 ||
+    adjustments.saturation !== 0 ||
+    adjustments.hueDeg !== 0 ||
+    adjustments.temperature !== 0 ||
+    adjustments.tint !== 0
+  );
+}
+
+/**
+ * Classify how a pending image-editor draft affects existing local color/recipe masks.
+ *
+ * - `"none"`: object has no local color/recipe edits or masks.
+ * - `"migrate"`: local edits exist AND the draft consists exclusively of orthogonal
+ *   90°/180°/270° rotation and/or exact crop (no tone/color changes, no flips).
+ * - `"confirm-clear"`: local edits exist AND at least one unmappable adjustment
+ *   (tone/color/flip) is active; requires explicit user confirmation before clearing.
+ */
+export function classifyImageEditMaskImpact(
+  adjustments: ImageEditAdjustments,
+  hasLocalEdits: boolean,
+): ImageEditMaskImpact {
+  if (!hasLocalEdits) return "none";
+  const adj = normalizeImageEditAdjustments(adjustments);
+  if (hasToneOrColorAdjustments(adj) || adj.flipHorizontal || adj.flipVertical) {
+    return "confirm-clear";
+  }
+  return "migrate";
+}
+
+export interface TransformedObjectDimensions {
+  widthMm: number;
+  heightMm: number;
+  geomWidthPx: number;
+  geomHeightPx: number;
+  cropXPx: number;
+  cropYPx: number;
+  outputWidthPx: number;
+  outputHeightPx: number;
+}
+
+/**
+ * Compute updated physical object dimensions (mm) after orthogonal rotation and/or crop.
+ * Swaps width/height on 90°/270° rotation and scales physical bounds proportionally to the
+ * cropped pixel span so pixel-to-mm scale is preserved without silent stretching (plan.md §8.4).
+ */
+export function computeTransformedObjectDimensions(
+  currentDimensions: { widthMm: number; heightMm: number },
+  sourceWidthPx: number,
+  sourceHeightPx: number,
+  adjustments: Pick<ImageEditAdjustments, "rotationDeg" | "crop">,
+): TransformedObjectDimensions {
+  const resolved = resolveOutputDimensions(sourceWidthPx, sourceHeightPx, adjustments);
+  const swapped = adjustments.rotationDeg === 90 || adjustments.rotationDeg === 270;
+  const rotWidthMm = swapped ? currentDimensions.heightMm : currentDimensions.widthMm;
+  const rotHeightMm = swapped ? currentDimensions.widthMm : currentDimensions.heightMm;
+  const scaleX = resolved.width / Math.max(1, resolved.geomWidth);
+  const scaleY = resolved.height / Math.max(1, resolved.geomHeight);
+  const widthMm = Math.max(0.1, Number((rotWidthMm * scaleX).toFixed(4)));
+  const heightMm = Math.max(0.1, Number((rotHeightMm * scaleY).toFixed(4)));
+  return {
+    widthMm,
+    heightMm,
+    geomWidthPx: resolved.geomWidth,
+    geomHeightPx: resolved.geomHeight,
+    cropXPx: resolved.cropX,
+    cropYPx: resolved.cropY,
+    outputWidthPx: resolved.width,
+    outputHeightPx: resolved.height,
+  };
+}
+
 export function resolveOutputDimensions(
   width: number,
   height: number,
@@ -523,6 +615,57 @@ function buildBitmapCopyFilename(sourceName: string): string {
   return `${stripped}-bitmap.png`;
 }
 
+export interface RenderedEditedImageResult {
+  file: File;
+  sourceWidthPx: number;
+  sourceHeightPx: number;
+  geomWidthPx: number;
+  geomHeightPx: number;
+  cropXPx: number;
+  cropYPx: number;
+  outputWidthPx: number;
+  outputHeightPx: number;
+}
+
+/**
+ * Render adjusted working image into a new PNG `File` at full source resolution,
+ * return exact pixel geometry for downstream mask migration, and preserve the
+ * immutable original source origin via `rememberDerivedImageSource`.
+ */
+export async function renderEditedImageWithMetadata(
+  sourceFile: File,
+  adjustments: ImageEditAdjustments,
+  immutableOriginalFile?: File | null,
+): Promise<RenderedEditedImageResult> {
+  if (isSvgImageFile(sourceFile)) {
+    throw new Error("SVG vector files must not be silently overwritten with pixel edits");
+  }
+  const normalized = normalizeImageEditAdjustments(adjustments);
+  const decoded = await decodeImageFileToRgba(sourceFile);
+  const resolved = resolveOutputDimensions(decoded.width, decoded.height, normalized);
+  const processed = applyImageAdjustmentsToRgba(decoded.data, decoded.width, decoded.height, normalized);
+  const blob = await encodeRgbaToPngBlob(processed.data, processed.width, processed.height);
+  const editedFile = new File([blob], buildEditedFilename(sourceFile.name), {
+    type: "image/png",
+    lastModified: Date.now(),
+  });
+  rememberDerivedImageSource(
+    editedFile,
+    immutableOriginalFile ?? resolveSourceFile(sourceFile) ?? sourceFile,
+  );
+  return {
+    file: editedFile,
+    sourceWidthPx: decoded.width,
+    sourceHeightPx: decoded.height,
+    geomWidthPx: resolved.geomWidth,
+    geomHeightPx: resolved.geomHeight,
+    cropXPx: resolved.cropX,
+    cropYPx: resolved.cropY,
+    outputWidthPx: processed.width,
+    outputHeightPx: processed.height,
+  };
+}
+
 /**
  * Render adjusted working image into a new PNG `File` at full source resolution
  * and link it to the original source file via `rememberDerivedImageSource`.
@@ -531,18 +674,151 @@ export async function renderEditedImageFile(
   sourceFile: File,
   adjustments: ImageEditAdjustments,
 ): Promise<File> {
-  if (isSvgImageFile(sourceFile)) {
-    throw new Error("SVG vector files must not be silently overwritten with pixel edits");
+  const rendered = await renderEditedImageWithMetadata(sourceFile, adjustments);
+  return rendered.file;
+}
+
+export interface TransformedMaskAssetResult {
+  file: File | null;
+  status: "retained" | "clipped" | "pruned";
+}
+
+function isJsonMaskFile(file: File): boolean {
+  return file.type === "application/json" || /\.json$/i.test(file.name);
+}
+
+function isRasterMaskFile(file: File): boolean {
+  return (
+    file.type.startsWith("image/") && !isSvgImageFile(file)
+  ) || /\.(png|webp|bmp|jpe?g)$/i.test(file.name);
+}
+
+function countActiveMaskRgbaPixels(data: Uint8ClampedArray, hasTransparentBg: boolean): number {
+  let active = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    if (a === 0) continue;
+    if (hasTransparentBg || data[i] > 0 || data[i + 1] > 0 || data[i + 2] > 0) {
+      active += 1;
+    }
   }
-  const decoded = await decodeImageFileToRgba(sourceFile);
-  const processed = applyImageAdjustmentsToRgba(decoded.data, decoded.width, decoded.height, adjustments);
-  const blob = await encodeRgbaToPngBlob(processed.data, processed.width, processed.height);
-  const editedFile = new File([blob], buildEditedFilename(sourceFile.name), {
-    type: "image/png",
-    lastModified: Date.now(),
-  });
-  rememberDerivedImageSource(editedFile, resolveSourceFile(sourceFile) ?? sourceFile);
-  return editedFile;
+  return active;
+}
+
+/**
+ * Migrate a persisted `LocalColorEdit.maskAssetId` asset across orthogonal 90° rotation
+ * and/or exact crop without interpolation. Returns `status: "pruned"` with `file: null`
+ * when the mask falls completely outside the crop rectangle.
+ */
+export async function transformMaskAssetFile(
+  maskFile: File,
+  adjustments: Pick<ImageEditAdjustments, "rotationDeg" | "crop">,
+): Promise<TransformedMaskAssetResult> {
+  const geomAdjustments: ImageEditAdjustments = {
+    ...createDefaultImageEditAdjustments(),
+    rotationDeg: normalizeRotationDeg(adjustments.rotationDeg),
+    crop: normalizeCropRect(adjustments.crop),
+  };
+
+  if (isJsonMaskFile(maskFile)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await maskFile.text());
+    } catch {
+      throw new Error(`Unable to migrate local color mask: invalid JSON (${maskFile.name})`);
+    }
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !Number.isInteger((parsed as { width?: unknown }).width) ||
+      !Number.isInteger((parsed as { height?: unknown }).height) ||
+      !Array.isArray((parsed as { data?: unknown }).data)
+    ) {
+      throw new Error(`Unable to migrate local color mask: unsupported JSON mask schema (${maskFile.name})`);
+    }
+    const { width, height, data } = parsed as { width: number; height: number; data: unknown[] };
+    if (width <= 0 || height <= 0 || data.length !== width * height) {
+      throw new Error(`Unable to migrate local color mask: invalid JSON mask dimensions (${maskFile.name})`);
+    }
+    const resolved = resolveOutputDimensions(width, height, geomAdjustments);
+    const nextData: number[] = new Array(resolved.width * resolved.height);
+    let originalActive = 0;
+    for (let i = 0; i < data.length; i++) {
+      if (data[i]) originalActive += 1;
+    }
+    let survivingActive = 0;
+    for (let oy = 0; oy < resolved.height; oy++) {
+      const gy = resolved.cropY + oy;
+      for (let ox = 0; ox < resolved.width; ox++) {
+        const gx = resolved.cropX + ox;
+        let sx = gx;
+        let sy = gy;
+        if (geomAdjustments.rotationDeg === 90) {
+          sx = gy;
+          sy = height - 1 - gx;
+        } else if (geomAdjustments.rotationDeg === 180) {
+          sx = width - 1 - gx;
+          sy = height - 1 - gy;
+        } else if (geomAdjustments.rotationDeg === 270) {
+          sx = width - 1 - gy;
+          sy = gx;
+        }
+        const active = data[sy * width + sx] ? 1 : 0;
+        nextData[oy * resolved.width + ox] = active;
+        survivingActive += active;
+      }
+    }
+    if (survivingActive === 0) {
+      return { file: null, status: "pruned" };
+    }
+    const nextPayload = JSON.stringify({
+      ...(parsed as Record<string, unknown>),
+      width: resolved.width,
+      height: resolved.height,
+      data: nextData,
+    });
+    const nextFile = new File([nextPayload], maskFile.name, {
+      type: "application/json",
+      lastModified: Date.now(),
+    });
+    return {
+      file: nextFile,
+      status: survivingActive < originalActive ? "clipped" : "retained",
+    };
+  }
+
+  if (isRasterMaskFile(maskFile)) {
+    const decoded = await decodeImageFileToRgba(maskFile);
+    let hasTransparentBg = false;
+    for (let i = 3; i < decoded.data.length; i += 4) {
+      if (decoded.data[i] === 0) {
+        hasTransparentBg = true;
+        break;
+      }
+    }
+    const originalActive = countActiveMaskRgbaPixels(decoded.data, hasTransparentBg);
+    const transformed = applyImageAdjustmentsToRgba(
+      decoded.data,
+      decoded.width,
+      decoded.height,
+      geomAdjustments,
+    );
+    const survivingActive = countActiveMaskRgbaPixels(transformed.data, hasTransparentBg);
+    if (survivingActive === 0) {
+      return { file: null, status: "pruned" };
+    }
+    const blob = await encodeRgbaToPngBlob(transformed.data, transformed.width, transformed.height);
+    const nextFile = new File([blob], maskFile.name, {
+      type: "image/png",
+      lastModified: Date.now(),
+    });
+    return {
+      file: nextFile,
+      status: survivingActive < originalActive ? "clipped" : "retained",
+    };
+  }
+
+  throw new Error(`Unable to migrate local color mask: unsupported mask format (${maskFile.name})`);
 }
 
 /** Parse intrinsic SVG dimensions from viewBox or width/height attributes. */
@@ -668,7 +944,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
       }));
       return;
     }
-    if (!existing.dirty && existing.past.length === 0 && existing.future.length === 0 && existing.baseAssetId !== baseAssetId) {
+    if (existing.baseAssetId !== baseAssetId) {
       set(state => ({
         drafts: { ...state.drafts, [key]: createEmptyDraft(baseAssetId) },
       }));

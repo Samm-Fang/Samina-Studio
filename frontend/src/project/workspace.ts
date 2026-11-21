@@ -1,10 +1,12 @@
 import { createStore } from "zustand/vanilla";
 import { apiErrorToVisibleMessage } from "../api/client";
+import { transformEditorProject } from "../api/converter";
 import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
 import type { ConverterState } from "../stores/converter/types";
 import { DEFAULT_SETTINGS, useSettingsStore, type SettingsState } from "../stores/settingsStore";
 import { exportConverterRecipe } from "../recipe/exportRecipe";
 import { restoreConverterParameters } from "../recipe/importRecipe";
+import { isSvgImageFile } from "../utils/imageRotation";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
 import { saveGeneratedFile } from "../utils/saveGeneratedFile";
 import { tRuntime } from "../i18n/runtime";
@@ -13,7 +15,22 @@ import {
   type ConvertGenerateRequest,
   type ExportMaterialSelection,
 } from "../api/types";
-import type { ObjectDocument, ObjectTransform, ProjectDocument } from "./types";
+import {
+  classifyImageEditMaskImpact,
+  computeTransformedObjectDimensions,
+  normalizeImageEditAdjustments,
+  renderEditedImageWithMetadata,
+  transformMaskAssetFile,
+  type ImageEditAdjustments,
+  type ImageEditMaskImpact,
+} from "../studio/imageEditorProcessor";
+import type {
+  LocalColorEdit,
+  ObjectDocument,
+  ObjectTransform,
+  ProjectCommand,
+  ProjectDocument,
+} from "./types";
 import { arrangeCommand, transformCommand } from "./layout";
 import { applyProjectCommand, createProject } from "./document";
 import { createProjectStore, hasUnsavedChanges } from "./store";
@@ -158,6 +175,36 @@ function capturePlatePresetKey(
   });
 }
 
+export interface ApplyImageEditOptions {
+  adjustments: ImageEditAdjustments;
+  /** Default `"reject"` blocks unmappable edits without mutating state; `"clear"` clears them atomically after user confirmation. */
+  unmappablePolicy?: "reject" | "clear";
+  /** Optional override for backend checkpoint migration (defaults to `transformEditorProject`). */
+  transformCheckpoint?: typeof transformEditorProject;
+}
+
+export interface ImageEditMaskMigrationSummary {
+  impact: ImageEditMaskImpact;
+  hadLocalEdits: boolean;
+  clearedLocalEdits: boolean;
+  hasSurvivingEdits: boolean;
+  retainedRecipeOverrides: number;
+  clippedRecipeOverrides: number;
+  prunedRecipeOverrides: number;
+  selectionRetained: boolean;
+  migratedColorEdits: number;
+  prunedColorEdits: number;
+}
+
+export interface ApplyImageEditResult {
+  objectId: string;
+  workingAssetId: string;
+  revision: number;
+  widthMm: number;
+  heightMm: number;
+  migration: ImageEditMaskMigrationSummary;
+}
+
 export function createProjectWorkspace() {
   const state = useConverterStore.getState();
   const initialSettings = useSettingsStore.getState();
@@ -176,7 +223,40 @@ export function createProjectWorkspace() {
   }));
   let internalPortLoadDepth = 0;
   const port: EditorPort<PreparedConverterObject> = {
-    capture: rawPort.capture,
+    async capture() {
+      const captured = await rawPort.capture();
+      const converter = useConverterStore.getState();
+      const activeId = bridge.activeObjectId;
+      if (
+        activeId &&
+        !converter.sessionId &&
+        converter.pendingEditorProject &&
+        (captured.recipe.color_ops.recipe_overrides?.length ?? 0) === 0
+      ) {
+        const activeObject = project
+          .getState()
+          .document.objects.find((item) => item.id === activeId);
+        const persistedOverrides =
+          activeObject?.converterSettings?.features.color_ops.recipe_overrides;
+        if (
+          activeObject?.editorCheckpointAssetId &&
+          persistedOverrides &&
+          persistedOverrides.length > 0
+        ) {
+          return {
+            ...captured,
+            recipe: {
+              ...captured.recipe,
+              color_ops: {
+                ...captured.recipe.color_ops,
+                recipe_overrides: structuredClone(persistedOverrides),
+              },
+            },
+          };
+        }
+      }
+      return captured;
+    },
     prepare: rawPort.prepare,
     load(prepared) {
       internalPortLoadDepth += 1;
@@ -608,6 +688,185 @@ export function createProjectWorkspace() {
           await loadDocument(target, assets, () => project.getState().execute(command));
         } else project.getState().execute(command);
       });
+    },
+    async applyImageEdit(
+      objectId: string,
+      options: ApplyImageEditOptions,
+    ): Promise<ApplyImageEditResult | null> {
+      let result: ApplyImageEditResult | null = null;
+      const success = await perform(async () => {
+        if (!project.getState().document.objects.some(item => item.id === objectId)) {
+          throw new Error("Object no longer exists");
+        }
+        if (bridge.activeObjectId !== objectId) {
+          await bridge.activate(objectId);
+        }
+        await bridge.flush();
+
+        const current = project.getState().document;
+        const object = current.objects.find(item => item.id === objectId);
+        if (!object) throw new Error("Object no longer exists");
+        const source = current.sources.find(item => item.id === object.sourceId);
+        if (!source) throw new Error("Missing object source");
+        const workingFile = assets.get(object.workingImage.assetId);
+        if (source.kind === "svg" || isSvgImageFile(workingFile)) {
+          throw new Error("SVG vector files must not be silently overwritten with pixel edits");
+        }
+
+        const converterState = useConverterStore.getState();
+        const hasLiveSpatialEdits =
+          converterState.regionReplacementCount > 0 ||
+          converterState.recipe_overrides.length > 0 ||
+          (converterState.selectionDocument?.selected_pixel_count ?? 0) > 0 ||
+          converterState.pendingEditorProject !== null;
+        const hadLocalEdits = Boolean(
+          object.editorCheckpointAssetId ||
+            object.colorEdits.length > 0 ||
+            hasLiveSpatialEdits,
+        );
+
+        const normalizedAdjustments = normalizeImageEditAdjustments(options.adjustments);
+        const impact = classifyImageEditMaskImpact(normalizedAdjustments, hadLocalEdits);
+        if (impact === "confirm-clear" && options.unmappablePolicy !== "clear") {
+          throw new Error(tRuntime("image_editor_unmappable_requires_confirm"));
+        }
+
+        const originalFile = assets.get(source.sha256);
+        const rendered = await renderEditedImageWithMetadata(
+          workingFile,
+          normalizedAdjustments,
+          originalFile,
+        );
+        const dims = computeTransformedObjectDimensions(
+          { widthMm: object.transform.widthMm, heightMm: object.transform.heightMm },
+          rendered.sourceWidthPx,
+          rendered.sourceHeightPx,
+          normalizedAdjustments,
+        );
+
+        const nextRevision = object.workingImage.revision + 1;
+        let nextCheckpointId: string | null = object.editorCheckpointAssetId;
+        let nextColorEdits: LocalColorEdit[] = object.colorEdits;
+        const nextConverterSettings = object.converterSettings
+          ? structuredClone(object.converterSettings)
+          : undefined;
+
+        const migration: ImageEditMaskMigrationSummary = {
+          impact,
+          hadLocalEdits,
+          clearedLocalEdits: false,
+          hasSurvivingEdits: false,
+          retainedRecipeOverrides: 0,
+          clippedRecipeOverrides: 0,
+          prunedRecipeOverrides: 0,
+          selectionRetained: false,
+          migratedColorEdits: 0,
+          prunedColorEdits: 0,
+        };
+
+        if (impact === "migrate") {
+          // Spatial recipe overrides are carried authoritatively inside the migrated
+          // checkpoint until the next preview restores them (`importRecipe.ts` clears
+          // live `recipe_overrides` on load); clearing the mirror here prevents the next
+          // `bridge.flush()` (e.g. before Undo) from recording a phantom history step.
+          if (nextConverterSettings) {
+            nextConverterSettings.features.color_ops.recipe_overrides = [];
+          }
+          if (object.editorCheckpointAssetId) {
+            const checkpointFile = assets.get(object.editorCheckpointAssetId);
+            const transformFn = options.transformCheckpoint ?? transformEditorProject;
+            const transformed = await transformFn({
+              checkpointFile,
+              newWorkingImage: rendered.file,
+              sourceWidthPx: rendered.sourceWidthPx,
+              sourceHeightPx: rendered.sourceHeightPx,
+              rotationDeg: normalizedAdjustments.rotationDeg,
+              cropXPx: rendered.cropXPx,
+              cropYPx: rendered.cropYPx,
+              cropWidthPx: rendered.outputWidthPx,
+              cropHeightPx: rendered.outputHeightPx,
+              newTargetWidthMm: dims.widthMm,
+            });
+            migration.retainedRecipeOverrides = transformed.retainedRecipeOverrides;
+            migration.clippedRecipeOverrides = transformed.clippedRecipeOverrides;
+            migration.prunedRecipeOverrides = transformed.prunedRecipeOverrides;
+            migration.selectionRetained = transformed.selectionRetained;
+            if (transformed.hasSurvivingEdits && transformed.checkpointFile) {
+              nextCheckpointId = await assets.add(transformed.checkpointFile);
+              migration.hasSurvivingEdits = true;
+            } else {
+              nextCheckpointId = null;
+            }
+          } else {
+            nextCheckpointId = null;
+          }
+
+          if (object.colorEdits.length > 0) {
+            const migratedEdits: LocalColorEdit[] = [];
+            for (const edit of object.colorEdits) {
+              if (edit.coordinateSpace !== "working-pixels") {
+                throw new Error("Only working-pixel color masks can be migrated by raster edits");
+              }
+              const maskFile = assets.get(edit.maskAssetId);
+              const migratedMask = await transformMaskAssetFile(maskFile, normalizedAdjustments);
+              if (!migratedMask.file) {
+                migration.prunedColorEdits += 1;
+                continue;
+              }
+              const nextMaskAssetId = await assets.add(migratedMask.file);
+              migratedEdits.push({
+                ...edit,
+                maskAssetId: nextMaskAssetId,
+                sourceRevision: nextRevision,
+              });
+              migration.migratedColorEdits += 1;
+              migration.hasSurvivingEdits = true;
+            }
+            nextColorEdits = migratedEdits;
+          }
+        } else if (impact === "confirm-clear") {
+          nextCheckpointId = null;
+          nextColorEdits = [];
+          migration.clearedLocalEdits = true;
+          migration.hasSurvivingEdits = false;
+          if (nextConverterSettings) {
+            nextConverterSettings.features.color_ops.recipe_overrides = [];
+            nextConverterSettings.features.color_ops.replacement_regions = [];
+            nextConverterSettings.features.color_ops.free_color_set = [];
+          }
+        } else {
+          nextCheckpointId = null;
+          nextColorEdits = [];
+        }
+
+        const workingAssetId = await assets.add(rendered.file);
+        const command: ProjectCommand = {
+          type: "edit-object",
+          objectId,
+          changes: {
+            workingImage: { assetId: workingAssetId, revision: nextRevision },
+            transform: {
+              ...object.transform,
+              widthMm: dims.widthMm,
+              heightMm: dims.heightMm,
+            },
+            editorCheckpointAssetId: nextCheckpointId,
+            colorEdits: nextColorEdits,
+            ...(nextConverterSettings ? { converterSettings: nextConverterSettings } : {}),
+          },
+        };
+        const target = applyProjectCommand(current, command);
+        await loadDocument(target, assets, () => project.getState().execute(command));
+        result = {
+          objectId,
+          workingAssetId,
+          revision: nextRevision,
+          widthMm: dims.widthMm,
+          heightMm: dims.heightMm,
+          migration,
+        };
+      });
+      return success ? result : null;
     },
     arrange({ gapMm }: { gapMm: number }) {
       return perform(async () => {

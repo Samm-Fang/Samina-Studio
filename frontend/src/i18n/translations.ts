@@ -11221,4 +11221,72 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "恢复自动",
     en: "Reset to Auto",
   },
+  image_editor_unmappable_requires_confirm: {
+    zh: "当前图像调整无法自动映射已有的局部改色或配方掩码，请先确认清除后再应用。",
+    en: "Current image adjustments cannot automatically map existing local color or recipe masks; confirm clearing them before applying.",
+  },
+  image_editor_unmappable_dialog_title: {
+    zh: "无法自动迁移局部改色与配方掩码",
+    en: "Local Color & Recipe Masks Cannot Be Mapped",
+  },
+  image_editor_unmappable_dialog_body: {
+    zh: "检测到当前草稿包含无法可靠映射局部掩码的操作（{reasons}）。继续应用将更新工作图并清除本对象现有的局部改色、自定义配方覆盖与局部掩码；原始素材文件保持不变，且可通过项目撤销（Undo）完整恢复应用前的图像与局部编辑。",
+    en: "This draft includes adjustments that cannot reliably map existing local masks ({reasons}). Continuing will update the working image and clear this object's local color replacements, custom recipe overrides, and local masks. The original source asset stays untouched, and Project Undo restores both the previous image and its local edits.",
+  },
+  image_editor_unmappable_reason_tone_color: {
+    zh: "明暗/色彩像素调整",
+    en: "light/color pixel adjustments",
+  },
+  image_editor_unmappable_reason_flip: {
+    zh: "水平或垂直翻转",
+    en: "horizontal or vertical flip",
+  },
+  image_editor_unmappable_affected_summary: {
+    zh: "受影响的局部编辑：{details}",
+    en: "Affected local edits: {details}",
+  },
+  image_editor_unmappable_count_recipes: {
+    zh: "{count} 项自定义配方覆盖",
+    en: "{count} custom recipe override(s)",
+  },
+  image_editor_unmappable_count_regions: {
+    zh: "{count} 处局部区域改色",
+    en: "{count} local region color replacement(s)",
+  },
+  image_editor_unmappable_count_masks: {
+    zh: "{count} 个局部颜色掩码",
+    en: "{count} local color mask(s)",
+  },
+  image_editor_unmappable_count_checkpoint: {
+    zh: "已保存的局部编辑快照",
+    en: "saved local editor checkpoint",
+  },
+  image_editor_unmappable_count_selection: {
+    zh: "当前活动选区",
+    en: "active selection mask",
+  },
+  image_editor_unmappable_cancel: {
+    zh: "取消并保留原局部编辑",
+    en: "Cancel & Keep Local Edits",
+  },
+  image_editor_unmappable_confirm_clear: {
+    zh: "清除局部编辑并应用",
+    en: "Clear Local Edits & Apply",
+  },
+  image_editor_apply_cleared_local_edits: {
+    zh: "已应用图像编辑并清除无法映射的局部改色/配方掩码（可通过项目撤销恢复）",
+    en: "Applied image edits and cleared unmappable local color/recipe masks (reversible via Project Undo)",
+  },
+  image_editor_apply_migrated_simple: {
+    zh: "已应用图像编辑并同步迁移局部改色/配方掩码",
+    en: "Applied image edits and migrated local color/recipe masks",
+  },
+  image_editor_apply_migrated_counts: {
+    zh: "已应用图像编辑并迁移局部掩码（保留 {retained} 项 · 裁切 {clipped} 项 · 移出裁剪区 {pruned} 项）",
+    en: "Applied image edits and migrated local masks (retained {retained}, clipped {clipped}, pruned {pruned})",
+  },
+  image_editor_apply_migrated_all_pruned: {
+    zh: "已应用图像编辑；裁剪区域外共有 {pruned} 项局部配方/掩码已自动移出",
+    en: "Applied image edits; {pruned} local recipe/mask item(s) outside the crop region were pruned",
+  },
 };
