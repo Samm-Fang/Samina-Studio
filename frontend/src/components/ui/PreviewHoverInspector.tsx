@@ -5,6 +5,15 @@ import { MAGNIFIER_SIZE_PX } from "./previewHoverInspectorUtils"
 import { getHoverInspectorLayout } from "./previewHoverInspectorUtils"
 import { formatDisplayLayerLabelParts } from "../../utils/layerLabels"
 
+export interface EnrichedHoverLayerColorSample extends HoverLayerColorSample {
+  zRangeLabel?: string | null
+  physicalSliceIndex?: number | null
+  isViewingSurface?: boolean
+  isBuildPlate?: boolean
+  materialName?: string | null
+  extruderIndex?: number | null
+}
+
 interface PreviewHoverInspectorProps {
   dataTestId: string
   style: CSSProperties
@@ -12,7 +21,7 @@ interface PreviewHoverInspectorProps {
   pixelX: number
   pixelY: number
   surfaceHex: string | null
-  hoverLayerColors: HoverLayerColorSample[]
+  hoverLayerColors: EnrichedHoverLayerColorSample[]
   layerImagesLoading: boolean
   showMagnifier?: boolean
   showLayerDetails?: boolean
@@ -110,9 +119,25 @@ export default function PreviewHoverInspector({
               >
                 {hoverLayerColors.map((layer) => {
                   const layerLabel = formatDisplayLayerLabelParts(layer.displayIndex - 1, t, lang)
+                  const viewingCue =
+                    layer.isViewingSurface === false
+                      ? null
+                      : layerLabel.viewerSuffix
+                  const metaSuffixParts: string[] = []
+                  if (layer.zRangeLabel) {
+                    metaSuffixParts.push(layer.zRangeLabel)
+                  }
+                  if (layer.isBuildPlate) {
+                    metaSuffixParts.push(t("stack_build_plate_badge"))
+                  }
+                  const extruderMaterialLabel =
+                    layer.materialName && layer.extruderIndex
+                      ? `E${layer.extruderIndex} ${layer.materialName}`
+                      : layer.materialName ?? null
                   return (
                     <li
                       key={`${layer.displayIndex}-${layer.layerName}`}
+                      data-testid={`hover-layer-row-${layer.displayIndex}`}
                       className={
                         layerLayout.isCompactGrid
                           ? "flex min-w-0 items-start justify-between gap-1"
@@ -121,24 +146,43 @@ export default function PreviewHoverInspector({
                     >
                       <span className="min-w-0 leading-tight">
                         <span className="block">{layerLabel.label}</span>
-                        {layerLabel.viewerSuffix && (
+                        {viewingCue && (
                           <span
                             className="block text-[9px] font-normal leading-tight"
                             style={{ color: "var(--surface-text-muted)" }}
                           >
-                            {layerLabel.viewerSuffix}
+                            {viewingCue}
+                          </span>
+                        )}
+                        {metaSuffixParts.length > 0 && (
+                          <span
+                            className="block font-mono text-[9px] font-normal leading-tight tabular-nums"
+                            style={{ color: "var(--surface-text-muted)" }}
+                          >
+                            {metaSuffixParts.join(" · ")}
                           </span>
                         )}
                       </span>
-                      <span className="inline-flex items-center gap-1.5 font-mono">
-                        <span
-                          className="h-2.5 w-2.5 rounded border"
-                          style={{
-                            borderColor: "var(--surface-outline)",
-                            backgroundColor: layer.colorHex ? `#${layer.colorHex}` : "transparent",
-                          }}
-                        />
-                        {layer.colorHex ? `#${layer.colorHex}` : t("viewer_hover_transparent")}
+                      <span className="inline-flex min-w-0 flex-col items-end font-mono leading-tight">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded border"
+                            style={{
+                              borderColor: "var(--surface-outline)",
+                              backgroundColor: layer.colorHex ? `#${layer.colorHex}` : "transparent",
+                            }}
+                          />
+                          {layer.colorHex ? `#${layer.colorHex}` : t("viewer_hover_transparent")}
+                        </span>
+                        {extruderMaterialLabel && (
+                          <span
+                            className="max-w-[110px] truncate font-sans text-[9px]"
+                            style={{ color: "var(--surface-text-muted)" }}
+                            title={extruderMaterialLabel}
+                          >
+                            {extruderMaterialLabel}
+                          </span>
+                        )}
                       </span>
                     </li>
                   )

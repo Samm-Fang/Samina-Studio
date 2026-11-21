@@ -8,6 +8,7 @@ import {
 import {
   applyRecipeOverride as apiApplyRecipeOverride,
   autoDetectColors as apiAutoDetectColors,
+  clearRecipeOverride as apiClearRecipeOverride,
   cleanupSessionFiles as apiCleanupSessionFiles,
   convertPreview as apiConvertPreview,
   convertPuzzleLayoutPreview as apiConvertPuzzleLayoutPreview,
@@ -3299,6 +3300,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           mode === ColorModeEnum.FIVE_COLOR_EXT
             ? false
             : state.enable_relief,
+        ...INVALIDATE_LAYER_IMAGES_AFTER_REPLACE,
         threemfDiskPath: null,
         downloadUrl: null,
       })),
@@ -3331,12 +3333,14 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       set({
         color_layers:
           layers == null ? null : clampValue(Math.round(layers), 1, 20),
+        ...INVALIDATE_LAYER_IMAGES_AFTER_REPLACE,
         threemfDiskPath: null,
         downloadUrl: null,
       }),
     setLayerHeightMm: (height: number | null) =>
       set({
         layer_height_mm: height == null ? null : clampValue(height, 0.04, 0.2),
+        ...INVALIDATE_LAYER_IMAGES_AFTER_REPLACE,
         threemfDiskPath: null,
         downloadUrl: null,
       }),
@@ -4552,16 +4556,114 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       });
     },
 
-    clearRecipeOverrides: (regionIds?: string[]) => {
-      if (!regionIds || regionIds.length === 0) {
-        set({ recipe_overrides: [] });
+    clearRecipeOverrides: async (regionIds?: string[]) => {
+      const normalizedIds = (regionIds ?? []).filter(Boolean);
+      const initialState = _get();
+      const sessionId = initialState.sessionId;
+      if (!sessionId) {
+        if (normalizedIds.length === 0) {
+          set({ recipe_overrides: [] });
+          return;
+        }
+        set((state) => ({
+          recipe_overrides: state.recipe_overrides.filter(
+            (item) => !normalizedIds.includes(item.region_id),
+          ),
+        }));
         return;
       }
-      set((state) => ({
-        recipe_overrides: state.recipe_overrides.filter(
-          (item) => !regionIds.includes(item.region_id),
-        ),
-      }));
+
+      const pendingSelection = waitForSelectionMutation(sessionId);
+      if (pendingSelection && !(await pendingSelection)) return;
+      const contentReservation = acquireContentCommitTurn(sessionId);
+      if (
+        !contentReservation.readyImmediately &&
+        !(await contentReservation.ready)
+      ) {
+        releaseContentCommit(contentReservation, false);
+        return;
+      }
+      const state = _get();
+      if (state.sessionId !== sessionId) {
+        releaseContentCommit(contentReservation, false);
+        return;
+      }
+
+      const previewCommit = captureReplacementPreviewCommit(
+        state,
+        contentReservation,
+      );
+      attachContentCommitRollback(previewCommit, {
+        adjustmentHistory: [...state.adjustmentHistory],
+        adjustmentRedoHistory: [...state.adjustmentRedoHistory],
+      });
+      set({
+        replacePreviewLoading: true,
+        error: null,
+        adjustmentHistory: [
+          ...state.adjustmentHistory,
+          createAdjustmentSnapshot(state),
+        ],
+        adjustmentRedoHistory: [],
+      });
+      try {
+        const response = await apiClearRecipeOverride({
+          session_id: sessionId,
+          region_ids: normalizedIds.length > 0 ? normalizedIds : null,
+          operation_id: previewCommit.operationId,
+        });
+        if (!isCurrentReplacementPreviewCommit(_get(), previewCommit)) return;
+        const normalizedPreviewUrl =
+          normalizeResourceUrl(response.preview_url) ?? response.preview_url;
+        set((current) => ({
+          replacePreviewLoading: false,
+          previewImageUrl: normalizedPreviewUrl,
+          previewBaseImageUrl: normalizedPreviewUrl,
+          previewGlbUrl: response.preview_glb_url
+            ? normalizeResourceUrl(response.preview_glb_url)
+            : current.previewGlbUrl,
+          ...INVALIDATE_LAYER_IMAGES_AFTER_REPLACE,
+          ...dynamicMaterialResultState(response),
+          ...historyFlagsFromResponse(response),
+          recipe_overrides:
+            response.recipe_overrides !== undefined
+              ? cloneRecipeOverrides(response.recipe_overrides)
+              : normalizedIds.length === 0
+                ? []
+                : current.recipe_overrides.filter(
+                    (item) => !normalizedIds.includes(item.region_id),
+                  ),
+          ...(typeof response.color_layers === "number"
+            ? { color_layers: response.color_layers }
+            : {}),
+          ...(typeof response.layer_height_mm === "number"
+            ? { layer_height_mm: response.layer_height_mm }
+            : {}),
+          ...selectionUpdatesFromResponse(
+            current,
+            sessionId,
+            response.selection,
+          ),
+        }));
+        if (!response.selection) void _get().hydrateSelectionDocument();
+        _get()._pollAsyncGlb();
+      } catch (err) {
+        const settlement = await settleReplacementPreviewError(
+          _get(),
+          previewCommit,
+          _get,
+          (partial) => set(partial),
+          err,
+          "清除手动配方覆盖失败",
+        );
+        if (!settlement.active || settlement.committed || settlement.unknown) return;
+        set({
+          adjustmentHistory: state.adjustmentHistory,
+          adjustmentRedoHistory: state.adjustmentRedoHistory,
+          replacePreviewLoading: false,
+          error: visibleConverterError(err, "清除手动配方覆盖失败"),
+        });
+      }
     },
 
     pushCustomRecipeHistory: (item: RecipeHistoryItem) => {

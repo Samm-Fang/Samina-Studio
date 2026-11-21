@@ -23,11 +23,19 @@ type InspectorTab = typeof INSPECTOR_TABS[number]["id"];
 export default function ObjectInspector({ onObjectContainer }: { onObjectContainer: (element: HTMLDivElement | null) => void }) {
   const { t } = useI18n();
   const workspace = getProjectWorkspace();
+  const projectId = useStore(workspace.project, state => state.document.id);
+  const projectEpoch = useStore(workspace.project, state => state.projectEpoch);
+  const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
   const current = useStore(workspace.project, state => state.document.objects.find(object => object.id === state.selectedObjectId));
   const objectCount = useStore(workspace.project, state => state.document.objects.length);
   const busy = useStore(workspace.ui, state => state.busy);
   const imageFile = useConverterStore(state => state.imageFile);
   const previewImageUrl = useConverterStore(state => state.previewImageUrl);
+  const sessionId = useConverterStore(state => state.sessionId);
+  const activeObjectOwnedPreviewUrl =
+    (selectedObjectId !== null || imageFile !== null) && sessionId
+      ? previewImageUrl
+      : null;
   const [tab, setTab] = useState<InspectorTab>("object");
   const [outputContainer, setOutputContainer] = useState<HTMLDivElement | null>(null);
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -59,9 +67,11 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
         </div>
         <div role="tabpanel" id={`${id}-outline-panel`} aria-labelledby={`${id}-outline-tab`} hidden={tab !== "outline"} tabIndex={0} className="studio-tab-panel"><OutlineSettings /></div>
         <div role="tabpanel" id={`${id}-advanced-panel`} aria-labelledby={`${id}-advanced-tab`} hidden={tab !== "advanced"} tabIndex={0} className="studio-tab-panel"><AdvancedSettings /></div>
-        <div role="tabpanel" id={`${id}-stack-panel`} aria-labelledby={`${id}-stack-tab`} hidden={tab !== "stack"} tabIndex={0} className="studio-tab-panel"><ObjectStackTab /></div>
+        <div role="tabpanel" id={`${id}-stack-panel`} aria-labelledby={`${id}-stack-tab`} hidden={tab !== "stack"} tabIndex={0} className="studio-tab-panel">
+          <ObjectStackTab key={`${projectId}:${projectEpoch}:${selectedObjectId ?? "none"}`} />
+        </div>
         <div role="tabpanel" id={`${id}-preview-panel`} aria-labelledby={`${id}-preview-tab`} hidden={tab !== "preview"} tabIndex={0} className="studio-tab-panel">
-          {previewImageUrl && <div className="studio-preview-image"><img src={previewImageUrl} alt={current?.name ?? imageFile?.name ?? t("action_preview")} /></div>}
+          {activeObjectOwnedPreviewUrl && <div className="studio-preview-image"><img src={activeObjectOwnedPreviewUrl} alt={current?.name ?? imageFile?.name ?? t("action_preview")} /></div>}
           <ActionBar outputContainer={outputContainer} />
         </div>
       </div>

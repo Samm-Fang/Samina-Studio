@@ -19,10 +19,14 @@ import {
   setBoundedCacheValue,
 } from "./previewHoverInspectorUtils"
 
-interface LayerMaskViewerDialogLayer {
+export interface LayerMaskViewerDialogLayer {
   layer_index: number
   name: string
   url: string
+  zRangeLabel?: string | null
+  physicalSliceLabel?: string | null
+  isViewingSurface?: boolean
+  isBuildPlate?: boolean
 }
 
 interface LayerMaskViewerDialogProps {
@@ -249,6 +253,13 @@ export default function LayerMaskViewerDialog({
   const currentIndex = activeIndex
   const totalLayers = layers.length
   const dialogTitle = `${t("action_layer_nth")}${currentIndex + 1}${t("action_layer_unit")}`
+  const defaultEnglishLayerName = `Layer ${currentIndex + 1}`
+  const customSubtitle =
+    activeLayer.name &&
+    activeLayer.name.trim().toLowerCase() !== defaultEnglishLayerName.toLowerCase() &&
+    activeLayer.name.trim() !== dialogTitle.trim()
+      ? activeLayer.name
+      : null
   const canGoPrev = currentIndex > 0
   const canGoNext = currentIndex < totalLayers - 1
   const dialogWidthClass = isCompact
@@ -293,13 +304,48 @@ export default function LayerMaskViewerDialog({
               >
                 {dialogTitle}
               </span>
-              {!isCompact && activeLayer.name ? (
+              {activeLayer.isViewingSurface && (
+                <span
+                  data-testid="layer-mask-viewing-badge"
+                  className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                  style={{
+                    background:
+                      "color-mix(in srgb, var(--surface-text-muted) 14%, transparent)",
+                    color: "var(--surface-text)",
+                  }}
+                >
+                  {t("stack_viewing_face_badge")}
+                </span>
+              )}
+              {activeLayer.isBuildPlate && (
+                <span
+                  data-testid="layer-mask-bed-badge"
+                  className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                  style={{
+                    background:
+                      "color-mix(in srgb, var(--surface-text-muted) 12%, transparent)",
+                    color: "var(--surface-text-muted)",
+                  }}
+                >
+                  {t("stack_build_plate_badge")}
+                </span>
+              )}
+              {activeLayer.zRangeLabel && (
+                <span
+                  data-testid="layer-mask-z-range"
+                  className="shrink-0 font-mono text-xs tabular-nums"
+                  style={{ color: "var(--surface-text-muted)" }}
+                >
+                  {activeLayer.zRangeLabel}
+                </span>
+              )}
+              {!isCompact && customSubtitle ? (
                 <span
                   className="truncate text-sm"
                   style={{ color: "var(--surface-text-muted)" }}
-                  title={activeLayer.name}
+                  title={customSubtitle}
                 >
-                  {activeLayer.name}
+                  {customSubtitle}
                 </span>
               ) : null}
             </div>

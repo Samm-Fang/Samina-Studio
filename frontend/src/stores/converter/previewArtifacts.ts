@@ -2,7 +2,9 @@ import {
   fetchLayerImages as apiFetchLayerImages,
   getGlbStatus as apiGetGlbStatus,
   rebuildVectorPreviewRenderer as apiRebuildVectorPreviewRenderer,
+  type LayerImagePaletteEntry,
 } from "../../api/converter";
+import { stripLayerImagesOwnerSuffix } from "../../project/physicalStackPlan";
 import { postClientLog, summarizeErrorForLog } from "../../utils/clientLog";
 import { normalizeResourceUrl } from "../../utils/resourceUrl";
 import { resolveVectorPreviewRenderer } from "../../utils/vectorPreviewRenderer";
@@ -11,20 +13,100 @@ import type { ConverterActions, ConverterState } from "./types";
 
 const DEFAULT_PUZZLE_LAYOUT_SEED = 0;
 
+export interface LayerImagesMetadata {
+  sessionId: string;
+  layerOrder: string;
+  totalLayers: number;
+  layerHeightMm: number | null;
+  palette: LayerImagePaletteEntry[];
+  previewColors: Record<string, number[]>;
+  editorContentRevision: number | null;
+}
+
+const LAYER_IMAGES_METADATA_LIMIT = 16;
+const _layerImagesMetadataByKey = new Map<string, LayerImagesMetadata>();
+let _layerImagesFetchSequence = 0;
+
+function rememberLayerImagesMetadata(
+  sourceKey: string,
+  metadata: LayerImagesMetadata,
+): void {
+  if (_layerImagesMetadataByKey.has(sourceKey)) {
+    _layerImagesMetadataByKey.delete(sourceKey);
+  }
+  _layerImagesMetadataByKey.set(sourceKey, metadata);
+  while (_layerImagesMetadataByKey.size > LAYER_IMAGES_METADATA_LIMIT) {
+    const oldest = _layerImagesMetadataByKey.keys().next().value;
+    if (typeof oldest !== "string") break;
+    _layerImagesMetadataByKey.delete(oldest);
+  }
+}
+
+export function getLayerImagesMetadata(
+  sourceKey: string | null | undefined,
+): LayerImagesMetadata | null {
+  if (!sourceKey) return null;
+  return _layerImagesMetadataByKey.get(sourceKey) ?? null;
+}
+
+export type LayerImagesSourceKeyState = Pick<
+  ConverterState,
+  "sessionId" | "previewBaseImageUrl" | "previewImageUrl"
+> &
+  Partial<
+    Pick<
+      ConverterState,
+      | "previewGlbUrl"
+      | "selectionDocument"
+      | "regionReplacementCount"
+      | "source_version"
+      | "color_mode"
+      | "color_layers"
+      | "layer_height_mm"
+      | "materialLayerCount"
+      | "materialLayerHeightMm"
+      | "materialDynamicLayerCountEnabled"
+      | "materialMaxLayerCount"
+      | "materialBackingMaterialDirName"
+      | "selectedLutInfo"
+    >
+  >;
+
 export function buildLayerImagesSourceKey(
-  state: Pick<
-    ConverterState,
-    "sessionId" | "previewGlbUrl" | "previewBaseImageUrl" | "previewImageUrl"
-  >,
+  state: LayerImagesSourceKeyState,
 ): string | null {
   if (!state.sessionId) {
     return null;
   }
 
+  const isMaterial = state.source_version === "material";
+  const effectiveLayers = isMaterial
+    ? state.materialDynamicLayerCountEnabled
+      ? (state.materialMaxLayerCount ?? "")
+      : (state.materialLayerCount ?? "")
+    : (state.color_layers ?? state.selectedLutInfo?.max_color_layers ?? "");
+  const effectiveHeightMm = isMaterial
+    ? (state.materialLayerHeightMm ?? "")
+    : (state.layer_height_mm ?? state.selectedLutInfo?.layer_height_mm ?? "");
+  const effectiveHeightUm =
+    typeof effectiveHeightMm === "number" && Number.isFinite(effectiveHeightMm) && effectiveHeightMm > 0
+      ? Math.round(effectiveHeightMm * 1000)
+      : "";
+
+  // Intentionally omits previewGlbUrl: async segmented-GLB rebuilds do not
+  // alter material_matrix or per-layer PNGs, so GLB arrival must not trigger
+  // redundant /layer-images fetches or close LayerMaskViewerDialog.
   return [
     state.sessionId,
-    state.previewGlbUrl ?? "",
     state.previewBaseImageUrl ?? state.previewImageUrl ?? "",
+    state.selectionDocument?.editor_content_revision ?? "",
+    state.selectionDocument?.content_revision ?? "",
+    state.regionReplacementCount ?? "",
+    state.source_version ?? "",
+    state.color_mode ?? "",
+    effectiveLayers,
+    effectiveHeightUm,
+    isMaterial ? (state.materialBackingMaterialDirName ?? "") : "",
   ].join("|");
 }
 
@@ -298,10 +380,11 @@ export function createDerivedPreviewActions(
     // --- 分层预览 ---
     fetchLayerImages: async (previewSourceKey) => {
       const currentState = _get();
-      const requestedSourceKey =
-        previewSourceKey ?? buildLayerImagesSourceKey(currentState);
-      if (!currentState.sessionId || !requestedSourceKey) return;
+      const requestedBaseKey = buildLayerImagesSourceKey(currentState);
+      const requestedSourceKey = previewSourceKey ?? requestedBaseKey;
+      if (!currentState.sessionId || !requestedSourceKey || !requestedBaseKey) return;
       const requestedSessionId = currentState.sessionId;
+      const fetchSeq = ++_layerImagesFetchSequence;
       const shouldClearStaleLayers =
         currentState.layerImages.length > 0 &&
         currentState.layerImagesSourceKey !== requestedSourceKey;
@@ -313,14 +396,36 @@ export function createDerivedPreviewActions(
       try {
         const res = await apiFetchLayerImages(requestedSessionId);
         const latestState = _get();
+        const latestBaseKey = buildLayerImagesSourceKey(latestState);
+        const expectedBaseKey = stripLayerImagesOwnerSuffix(requestedSourceKey);
         if (
           latestState.sessionId !== requestedSessionId ||
           res.session_id !== requestedSessionId ||
-          buildLayerImagesSourceKey(latestState) !== requestedSourceKey
+          latestBaseKey !== requestedBaseKey ||
+          expectedBaseKey !== latestBaseKey
         ) {
-          set({ layerImagesLoading: false });
+          if (_layerImagesFetchSequence === fetchSeq) {
+            set({ layerImagesLoading: false });
+          }
           return;
         }
+        rememberLayerImagesMetadata(requestedSourceKey, {
+          sessionId: res.session_id,
+          layerOrder: res.layer_order ?? "Top2Bottom",
+          totalLayers: res.total_layers ?? res.layers.length,
+          layerHeightMm:
+            typeof res.layer_height_mm === "number" && Number.isFinite(res.layer_height_mm)
+              ? res.layer_height_mm
+              : null,
+          palette: Array.isArray(res.palette) ? res.palette : [],
+          previewColors: res.preview_colors ?? {},
+          editorContentRevision:
+            typeof res.editor_content_revision === "number"
+              ? res.editor_content_revision
+              : typeof res.content_version === "number"
+                ? res.content_version
+                : null,
+        });
         set({
           layerImages: res.layers,
           layerImagesLoading: false,
@@ -329,13 +434,18 @@ export function createDerivedPreviewActions(
         });
       } catch (e) {
         console.error("fetchLayerImages failed:", e);
-        set({ layerImagesLoading: false });
+        if (_layerImagesFetchSequence === fetchSeq) {
+          set({ layerImagesLoading: false });
+        }
       }
     },
-    resetLayerImages: () =>
+    resetLayerImages: () => {
+      _layerImagesFetchSequence += 1;
+      _layerImagesMetadataByKey.clear();
       set({
         ...DEFAULT_LAYER_IMAGES_STATE,
-      }),
+      });
+    },
     setLayerImagesOpen: (open: boolean) => set({ layerImagesOpen: open }),
   };
 }

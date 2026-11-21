@@ -7,7 +7,7 @@ import Checkbox from "../ui/Checkbox"
 import { useSettingsStore } from "../../stores/settingsStore"
 import { cardDividerClass } from "../ui/panelPrimitives"
 import BatchResultSummary from "../ui/BatchResultSummary"
-import LayerMaskViewerDialog from "../ui/LayerMaskViewerDialog"
+import LayerMaskViewerDialog, { type LayerMaskViewerDialogLayer } from "../ui/LayerMaskViewerDialog"
 import BedSizeSelector from "./BedSizeSelector"
 import SlicerSelector from "./SlicerSelector"
 import { StatusBanner } from "../ui/panelPrimitives"
@@ -21,9 +21,16 @@ import {
 } from "../../recipe/importFlow"
 import { getProjectWorkspace } from "../../project/workspace"
 import { resolveWorkbenchExportPlan } from "../../project/plateExport"
+import {
+  buildOpticalLayerZMap,
+  buildOwnedLayerImagesKey,
+  formatOpticalSliceZSummary,
+  resolveEffectivePhysicalFace,
+} from "../../project/physicalStackPlan"
+import { getLayerImagesMetadata } from "../../stores/converter/previewArtifacts"
 import { useCreativeDraftStore } from "../../studio/creativeDraftStore"
 
-const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
+const EMPTY_LAYER_IMAGES: LayerMaskViewerDialogLayer[] = []
 const EXPORT_NO_IMAGE_MESSAGE = "No image file loaded"
 const EXPORT_NO_PREVIEW_MESSAGE = "No preview available — please generate a preview first"
 const EXPORT_PREVIEW_LOAD_MESSAGE = "Failed to load preview image for cover"
@@ -80,9 +87,14 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const workspace = useWorkspaceMode()
   const projectWorkspace = getProjectWorkspace()
   const projectId = useStore(projectWorkspace.project, (s) => s.document.id)
+  const projectEpoch = useStore(projectWorkspace.project, (s) => s.projectEpoch)
   const projectObjects = useStore(projectWorkspace.project, (s) => s.document.objects)
   const projectPlate = useStore(projectWorkspace.project, (s) => s.document.plate)
   const selectedObjectId = useStore(projectWorkspace.project, (s) => s.selectedObjectId)
+  const workingImageRevision = useMemo(
+    () => projectObjects.find((obj) => obj.id === selectedObjectId)?.workingImage.revision ?? null,
+    [projectObjects, selectedObjectId],
+  )
   const plateExport = useStore(projectWorkspace.ui, (s) => s.plateExport)
   const plateExportStale = useStore(projectWorkspace.ui, (s) => s.plateExportStale)
   const projectBusy = useStore(projectWorkspace.ui, (s) => s.busy)
@@ -148,7 +160,70 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const layerImagesLoading = useConverterStore((s) => s.layerImagesLoading)
   const layerImages = useConverterStore((s) => s.layerImages)
   const layerImagesSourceKey = useConverterStore((s) => s.layerImagesSourceKey)
-  const layerImagesCurrentKey = useConverterStore(buildLayerImagesSourceKey)
+  const colorMode = useConverterStore((s) => s.color_mode)
+  const structureMode = useConverterStore((s) => s.structure_mode)
+  const spacerThick = useConverterStore((s) => s.spacer_thick)
+  const selectedLutInfo = useConverterStore((s) => s.selectedLutInfo)
+  const materialDynamicLayerCountEnabled = useConverterStore((s) => s.materialDynamicLayerCountEnabled)
+  const materialMaxLayerCount = useConverterStore((s) => s.materialMaxLayerCount)
+  const materialBackingMaterialDirName = useConverterStore((s) => s.materialBackingMaterialDirName)
+  const selectionDocument = useConverterStore((s) => s.selectionDocument)
+  const regionReplacementCount = useConverterStore((s) => s.regionReplacementCount)
+  const layerImagesBaseKey = useMemo(
+    () =>
+      buildLayerImagesSourceKey({
+        sessionId,
+        previewBaseImageUrl,
+        previewImageUrl,
+        selectionDocument,
+        regionReplacementCount,
+        source_version: sourceVersion,
+        color_mode: colorMode,
+        color_layers: nativeColorLayers,
+        layer_height_mm: nativeLayerHeightMm,
+        materialLayerCount,
+        materialLayerHeightMm,
+        materialDynamicLayerCountEnabled,
+        materialMaxLayerCount,
+        materialBackingMaterialDirName,
+        selectedLutInfo,
+      }),
+    [
+      colorMode,
+      materialBackingMaterialDirName,
+      materialDynamicLayerCountEnabled,
+      materialLayerCount,
+      materialLayerHeightMm,
+      materialMaxLayerCount,
+      nativeColorLayers,
+      nativeLayerHeightMm,
+      previewBaseImageUrl,
+      previewImageUrl,
+      regionReplacementCount,
+      selectedLutInfo,
+      selectionDocument,
+      sessionId,
+      sourceVersion,
+    ],
+  )
+  const layerImagesCurrentKey = useMemo(
+    () =>
+      buildOwnedLayerImagesKey(layerImagesBaseKey, {
+        projectId,
+        projectEpoch,
+        objectId: selectedObjectId,
+        workingImageRevision,
+        plateZBoundariesUm: projectPlate.zBoundariesUm,
+      }),
+    [
+      layerImagesBaseKey,
+      projectEpoch,
+      projectId,
+      projectPlate.zBoundariesUm,
+      selectedObjectId,
+      workingImageRevision,
+    ],
+  )
   const sourceSelection = useMemo(
     () =>
       resolveConverterSourceSelection({
@@ -269,8 +344,62 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const previewDisplayUrl = puzzleOverlayUrl
     ? (previewBaseImageUrl ?? previewImageUrl)
     : previewImageUrl
-  const activeLayerImages =
-    layerImagesSourceKey === layerImagesCurrentKey ? layerImages : EMPTY_LAYER_IMAGES
+  const rawActiveLayerImages = useMemo(
+    () =>
+      layerImagesSourceKey === layerImagesCurrentKey ? layerImages : EMPTY_LAYER_IMAGES,
+    [layerImages, layerImagesCurrentKey, layerImagesSourceKey],
+  )
+  const effectiveFace = useMemo(
+    () =>
+      resolveEffectivePhysicalFace({
+        colorMode,
+        structureMode,
+        enableRelief,
+        enableCloisonne,
+      }),
+    [colorMode, enableCloisonne, enableRelief, structureMode],
+  )
+  const activeLayerImages = useMemo<LayerMaskViewerDialogLayer[]>(() => {
+    if (rawActiveLayerImages.length === 0) return EMPTY_LAYER_IMAGES
+    const layerMeta = getLayerImagesMetadata(layerImagesSourceKey)
+    const effectiveLayerHeightMm =
+      layerMeta?.layerHeightMm ??
+      (sourceVersion === "material"
+        ? materialLayerHeightMm > 0
+          ? materialLayerHeightMm
+          : 0.08
+        : nativeLayerHeightMm ?? selectedLutInfo?.layer_height_mm ?? 0.08)
+    const plan = buildOpticalLayerZMap({
+      opticalLayerCount: rawActiveLayerImages.length,
+      opticalLayerHeightMm: effectiveLayerHeightMm,
+      backingThicknessMm: spacerThick,
+      face: effectiveFace,
+      plateZBoundariesUm: projectPlate.zBoundariesUm,
+    })
+    return rawActiveLayerImages.map((layer, idx) => {
+      const opticalIdx =
+        typeof layer.layer_index === "number" && layer.layer_index >= 0
+          ? layer.layer_index
+          : idx
+      const slices = plan.opticalSlicesByMatrixIndex.get(opticalIdx)
+      return {
+        ...layer,
+        zRangeLabel: formatOpticalSliceZSummary(slices),
+        isViewingSurface: Boolean(slices?.some((slice) => slice.isViewingSurface)),
+        isBuildPlate: Boolean(slices?.some((slice) => slice.isBuildPlate)),
+      }
+    })
+  }, [
+    effectiveFace,
+    layerImagesSourceKey,
+    materialLayerHeightMm,
+    nativeLayerHeightMm,
+    projectPlate.zBoundariesUm,
+    rawActiveLayerImages,
+    selectedLutInfo?.layer_height_mm,
+    sourceVersion,
+    spacerThick,
+  ])
   const hasPreview = !!previewDisplayUrl && !!sessionId
 
   useEffect(() => {
@@ -293,8 +422,16 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
       return
     }
 
-    fetchedLayerSourceRef.current = layerImagesCurrentKey
-    void fetchLayerImages(layerImagesCurrentKey)
+    const requestedKey = layerImagesCurrentKey
+    fetchedLayerSourceRef.current = requestedKey
+    void Promise.resolve(fetchLayerImages(requestedKey)).then(() => {
+      if (
+        fetchedLayerSourceRef.current === requestedKey &&
+        useConverterStore.getState().layerImagesSourceKey !== requestedKey
+      ) {
+        fetchedLayerSourceRef.current = null
+      }
+    })
   }, [
     activeLayerImages.length,
     fetchLayerImages,
@@ -307,7 +444,7 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
 
   useEffect(() => {
     setZoomedLayerIdx(null)
-  }, [sessionId])
+  }, [sessionId, selectedObjectId, projectEpoch, workingImageRevision, layerImagesCurrentKey])
 
   useEffect(() => {
     setZoomedLayerIdx((previous) => {
@@ -507,6 +644,11 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
                 <span className="text-[11px] text-slate-600 dark:text-slate-400">
                   {t("action_layer_nth")}{idx + 1}{t("action_layer_unit")}
                 </span>
+                {layer.zRangeLabel && (
+                  <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                    {layer.zRangeLabel}
+                  </span>
+                )}
               </div>
             ))}
           </div>

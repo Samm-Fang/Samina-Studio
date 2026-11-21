@@ -366,6 +366,28 @@ export interface RecipeOverrideApplyResponse
   selection?: SelectionDocumentResponse | null;
 }
 
+export interface RecipeOverrideClearRequest {
+  session_id: string;
+  region_ids?: string[] | null;
+  operation_id?: string | null;
+}
+
+export interface RecipeOverrideClearResponse
+  extends DynamicMaterialResultResponse {
+  status: string;
+  message: string;
+  preview_url: string;
+  preview_glb_url?: string | null;
+  cleared_count?: number;
+  override_count?: number;
+  recipe_overrides?: RecipeOverrideItem[];
+  color_layers?: number | null;
+  layer_height_mm?: number | null;
+  can_undo?: boolean;
+  can_redo?: boolean;
+  selection?: SelectionDocumentResponse | null;
+}
+
 export interface RegionRecipeRequest {
   session_id: string;
   region_ids: string[];
@@ -378,12 +400,19 @@ export interface RegionRecipeEntry {
   color_layers: number;
   layer_height_mm: number;
   layer_order: string;
+  print_recipe_top_to_bottom?: number[];
+  actual_layer_count?: number;
+  padding_layer_count?: number;
+  backing_channel_idx?: number;
 }
 
 export interface RegionRecipeResponse {
   status: string;
   message: string;
   recipes: RegionRecipeEntry[];
+  session_id?: string | null;
+  editor_content_revision?: number | null;
+  content_version?: number | null;
 }
 
 /**

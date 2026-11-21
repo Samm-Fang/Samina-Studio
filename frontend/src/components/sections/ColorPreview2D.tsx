@@ -10,21 +10,29 @@
 
 import { useRef, useCallback, useMemo, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useStore } from 'zustand';
 import { sourceColorPick } from '../../api/converter';
 import { ModelingMode } from '../../api/types';
+import {
+  buildOpticalLayerZMap,
+  buildOwnedLayerImagesKey,
+  formatOpticalSliceZSummary,
+  resolveEffectivePhysicalFace,
+} from '../../project/physicalStackPlan';
+import { getProjectWorkspace } from '../../project/workspace';
 import { buildLayerImagesSourceKey, useConverterStore } from '../../stores/converter';
+import { getLayerImagesMetadata } from '../../stores/converter/previewArtifacts';
 import { useEyedropperStore } from '../../stores/eyedropperStore';
 import { useI18n } from '../../i18n/context';
 import CanvasPreviewSurface, { type CanvasPreviewSurfaceViewport } from '../ui/CanvasPreviewSurface';
 import { cx } from '../ui/panelPrimitives';
 import type { CanvasPreviewHoverSample } from '../ui/canvasPreviewUtils';
-import PreviewHoverInspector from '../ui/PreviewHoverInspector';
+import PreviewHoverInspector, { type EnrichedHoverLayerColorSample } from '../ui/PreviewHoverInspector';
 import {
   HOVER_POPOVER_DELAY_MS,
   HOVER_RESOURCE_RELEASE_DELAY_MS,
   MAGNIFIER_SIZE_PX,
   MAGNIFIER_ZOOM,
-  type HoverLayerColorSample,
   type LayerCanvasBuffer,
   type PreviewCanvasBuffer,
   areHoverSamplesEqual,
@@ -256,6 +264,28 @@ function sampleHitsRegion(
   return false;
 }
 
+function areEnrichedLayerSamplesEqual(
+  left: EnrichedHoverLayerColorSample[],
+  right: EnrichedHoverLayerColorSample[],
+): boolean {
+  if (!areLayerSamplesEqual(left, right)) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (
+      a.zRangeLabel !== b.zRangeLabel ||
+      a.physicalSliceIndex !== b.physicalSliceIndex ||
+      a.isViewingSurface !== b.isViewingSurface ||
+      a.isBuildPlate !== b.isBuildPlate ||
+      a.materialName !== b.materialName ||
+      a.extruderIndex !== b.extruderIndex
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // --------------- Zoom / Pan constants ---------------
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 10;
@@ -379,7 +409,6 @@ export default function ColorPreview2D({
   const selectedRegions = useConverterStore((s) => s.selectedRegions);
   const selectionBlinkEnabled = useConverterStore((s) => s.selectionBlinkEnabled);
   const sessionId = useConverterStore((s) => s.sessionId);
-  const previewGlbUrl = useConverterStore((s) => s.previewGlbUrl);
   const previewWidthMm = useConverterStore((s) => s.preview_width_mm);
   const bedLabel = useConverterStore((s) => s.bed_label);
   const bedSizes = useConverterStore((s) => s.bedSizes);
@@ -387,6 +416,35 @@ export default function ColorPreview2D({
   const layerImagesLoading = useConverterStore((s) => s.layerImagesLoading);
   const layerImages = useConverterStore((s) => s.layerImages);
   const layerImagesSourceKey = useConverterStore((s) => s.layerImagesSourceKey);
+  const sourceVersion = useConverterStore((s) => s.source_version);
+  const colorMode = useConverterStore((s) => s.color_mode);
+  const structureMode = useConverterStore((s) => s.structure_mode);
+  const enableRelief = useConverterStore((s) => s.enable_relief);
+  const enableCloisonne = useConverterStore((s) => s.enable_cloisonne);
+  const colorLayers = useConverterStore((s) => s.color_layers);
+  const layerHeightMm = useConverterStore((s) => s.layer_height_mm);
+  const spacerThick = useConverterStore((s) => s.spacer_thick);
+  const materialLayerCount = useConverterStore((s) => s.materialLayerCount);
+  const materialLayerHeightMm = useConverterStore((s) => s.materialLayerHeightMm);
+  const materialDynamicLayerCountEnabled = useConverterStore((s) => s.materialDynamicLayerCountEnabled);
+  const materialMaxLayerCount = useConverterStore((s) => s.materialMaxLayerCount);
+  const materialBackingMaterialDirName = useConverterStore((s) => s.materialBackingMaterialDirName);
+  const selectedLutInfo = useConverterStore((s) => s.selectedLutInfo);
+  const regionReplacementCount = useConverterStore((s) => s.regionReplacementCount);
+
+  const projectWorkspace = getProjectWorkspace();
+  const projectId = useStore(projectWorkspace.project, (s) => s.document.id);
+  const projectEpoch = useStore(projectWorkspace.project, (s) => s.projectEpoch);
+  const projectObjects = useStore(projectWorkspace.project, (s) => s.document.objects);
+  const selectedObjectId = useStore(projectWorkspace.project, (s) => s.selectedObjectId);
+  const plateZBoundariesUm = useStore(
+    projectWorkspace.project,
+    (s) => s.document.plate.zBoundariesUm,
+  );
+  const workingImageRevision = useMemo(
+    () => projectObjects.find((obj) => obj.id === selectedObjectId)?.workingImage.revision ?? null,
+    [projectObjects, selectedObjectId],
+  );
 
   const detectRegion = useConverterStore((s) => s.detectRegion);
   const detectAndAccumulateRegion = useConverterStore((s) => s.detectAndAccumulateRegion);
@@ -395,7 +453,7 @@ export default function ColorPreview2D({
 
   const [hoverSample, setHoverSample] = useState<CanvasPreviewHoverSample | null>(null);
   const [brushHoverSample, setBrushHoverSample] = useState<CanvasPreviewHoverSample | null>(null);
-  const [hoverLayerColors, setHoverLayerColors] = useState<HoverLayerColorSample[]>([]);
+  const [hoverLayerColors, setHoverLayerColors] = useState<EnrichedHoverLayerColorSample[]>([]);
   const [hoverSurfaceHex, setHoverSurfaceHex] = useState<string | null>(null);
   const [previewCanvasBuffer, setPreviewCanvasBuffer] = useState<PreviewCanvasBuffer | null>(null);
   const previewCanvasBufferRef = useRef<PreviewCanvasBuffer | null>(null);
@@ -421,7 +479,7 @@ export default function ColorPreview2D({
   const brushDisplayToImageScaleRef = useRef(1);
   const [brushDraftVersion, setBrushDraftVersion] = useState(0);
   const fetchedLayerSessionRef = useRef<string | null>(null);
-  const layerSampleCacheRef = useRef<Map<string, HoverLayerColorSample[]>>(new Map());
+  const layerSampleCacheRef = useRef<Map<string, EnrichedHoverLayerColorSample[]>>(new Map());
   const surfaceSampleCacheRef = useRef<Map<string, string | null>>(new Map());
   const selectAllPickSeqRef = useRef(0);
   // 闪烁目标与时间轴解耦：renderTargets 由数据 effect 写入，脉冲循环 effect 读取。
@@ -455,24 +513,118 @@ export default function ColorPreview2D({
   }>>([]);
   const needsLayerHoverData = hoverInspectorEnabled && showLayerDetails && hoverSample !== null;
   const displayPreviewSettled = displayUrl === stableImageUrl;
-  const layerImagesCurrentKey = useMemo(
+  const layerImagesBaseKey = useMemo(
     () => buildLayerImagesSourceKey({
       sessionId,
-      previewGlbUrl,
       previewBaseImageUrl,
       previewImageUrl,
+      selectionDocument,
+      regionReplacementCount,
+      source_version: sourceVersion,
+      color_mode: colorMode,
+      color_layers: colorLayers,
+      layer_height_mm: layerHeightMm,
+      materialLayerCount,
+      materialLayerHeightMm,
+      materialDynamicLayerCountEnabled,
+      materialMaxLayerCount,
+      materialBackingMaterialDirName,
+      selectedLutInfo,
     }),
-    [previewBaseImageUrl, previewGlbUrl, previewImageUrl, sessionId],
+    [
+      colorLayers,
+      colorMode,
+      layerHeightMm,
+      materialBackingMaterialDirName,
+      materialDynamicLayerCountEnabled,
+      materialLayerCount,
+      materialLayerHeightMm,
+      materialMaxLayerCount,
+      previewBaseImageUrl,
+      previewImageUrl,
+      regionReplacementCount,
+      selectedLutInfo,
+      selectionDocument,
+      sessionId,
+      sourceVersion,
+    ],
+  );
+  const layerImagesCurrentKey = useMemo(
+    () => buildOwnedLayerImagesKey(layerImagesBaseKey, {
+      projectId,
+      projectEpoch,
+      objectId: selectedObjectId,
+      workingImageRevision,
+      plateZBoundariesUm,
+    }),
+    [
+      layerImagesBaseKey,
+      plateZBoundariesUm,
+      projectEpoch,
+      projectId,
+      selectedObjectId,
+      workingImageRevision,
+    ],
   );
   const activeLayerImages = useMemo(
     () => {
       if (!displayPreviewSettled) {
-        return layerImages;
+        return [];
       }
       return layerImagesSourceKey === layerImagesCurrentKey ? layerImages : [];
     },
     [displayPreviewSettled, layerImages, layerImagesCurrentKey, layerImagesSourceKey],
   );
+  const effectiveFace = useMemo(
+    () => resolveEffectivePhysicalFace({
+      colorMode,
+      structureMode,
+      enableRelief,
+      enableCloisonne,
+    }),
+    [colorMode, enableCloisonne, enableRelief, structureMode],
+  );
+  const hoverOpticalZPlan = useMemo(() => {
+    const layerMeta = getLayerImagesMetadata(layerImagesSourceKey);
+    const effectiveLayerHeightMm =
+      layerMeta?.layerHeightMm ??
+      (sourceVersion === 'material'
+        ? (materialLayerHeightMm > 0 ? materialLayerHeightMm : 0.08)
+        : (layerHeightMm ?? selectedLutInfo?.layer_height_mm ?? 0.08));
+    return buildOpticalLayerZMap({
+      opticalLayerCount: activeLayerImages.length,
+      opticalLayerHeightMm: effectiveLayerHeightMm,
+      backingThicknessMm: spacerThick,
+      face: effectiveFace,
+      plateZBoundariesUm,
+    });
+  }, [
+    activeLayerImages.length,
+    effectiveFace,
+    layerHeightMm,
+    layerImagesSourceKey,
+    materialLayerHeightMm,
+    plateZBoundariesUm,
+    selectedLutInfo?.layer_height_mm,
+    sourceVersion,
+    spacerThick,
+  ]);
+  const layerPaletteByHex = useMemo(() => {
+    const map = new Map<string, { name: string; extruderIndex: number }>();
+    const meta = getLayerImagesMetadata(layerImagesSourceKey);
+    if (meta && meta.sessionId === sessionId) {
+      for (const entry of meta.palette) {
+        const normalized = normalizeHexForCompare(entry.hex);
+        if (normalized && !map.has(normalized)) {
+          map.set(normalized, {
+            name: entry.name,
+            extruderIndex: entry.channel_idx + 1,
+          });
+        }
+      }
+    }
+    return map;
+  }, [layerImagesSourceKey, sessionId]);
 
   const [zoom, setZoom] = useState(1);
   const handleSurfaceReady = useCallback((payload: { previewBuffer: PreviewCanvasBuffer | null } | null) => {
@@ -593,7 +745,13 @@ export default function ColorPreview2D({
     setHoverSample(null);
     setHoverLayerColors([]);
     setHoverSurfaceHex(null);
-  }, [clearHoverResourceReleaseTimer, displayUrl]);
+    setOptimisticContours(null);
+    setOptimisticRegions([]);
+  }, [clearHoverResourceReleaseTimer, displayUrl, projectEpoch, selectedObjectId, sessionId]);
+
+  useEffect(() => {
+    layerSampleCacheRef.current.clear();
+  }, [hoverOpticalZPlan, layerPaletteByHex]);
 
   useEffect(() => {
     return () => {
@@ -631,8 +789,16 @@ export default function ColorPreview2D({
       return;
     }
 
-    fetchedLayerSessionRef.current = layerImagesCurrentKey;
-    void fetchLayerImages(layerImagesCurrentKey);
+    const requestedKey = layerImagesCurrentKey;
+    fetchedLayerSessionRef.current = requestedKey;
+    void Promise.resolve(fetchLayerImages(requestedKey)).then(() => {
+      if (
+        fetchedLayerSessionRef.current === requestedKey &&
+        useConverterStore.getState().layerImagesSourceKey !== requestedKey
+      ) {
+        fetchedLayerSessionRef.current = null;
+      }
+    });
   }, [
     activeLayerImages.length,
     displayPreviewSettled,
@@ -757,33 +923,53 @@ export default function ColorPreview2D({
     const layerCacheKey = `${resolvedLayerPixel.pixelX},${resolvedLayerPixel.pixelY}`;
     const cachedLayers = layerSampleCacheRef.current.get(layerCacheKey);
     if (cachedLayers) {
-      setHoverLayerColors((previous) => (areLayerSamplesEqual(previous, cachedLayers) ? previous : cachedLayers));
+      setHoverLayerColors((previous) => (areEnrichedLayerSamplesEqual(previous, cachedLayers) ? previous : cachedLayers));
       return;
     }
 
-    const sampledLayers = layerCanvasBuffers.map((layer, index) => {
+    const sampledLayers: EnrichedHoverLayerColorSample[] = layerCanvasBuffers.map((layer, index) => {
       const x = mapPixelToBufferCoordinate(resolvedLayerPixel.pixelX, layerBaseWidth, layer.width);
       const y = mapPixelToBufferCoordinate(resolvedLayerPixel.pixelY, layerBaseHeight, layer.height);
+      const opticalIdx = layer.layerIndex >= 0 ? layer.layerIndex : index;
+      const zSlices = hoverOpticalZPlan.opticalSlicesByMatrixIndex.get(opticalIdx);
+      const zRangeLabel = formatOpticalSliceZSummary(zSlices);
+      const isViewingSurface = Boolean(zSlices?.some((slice) => slice.isViewingSurface));
+      const isBuildPlate = Boolean(zSlices?.some((slice) => slice.isBuildPlate));
+      const physicalSliceIndex = zSlices?.[0]?.physicalSliceIndex ?? null;
 
       try {
         const rgba = layer.context.getImageData(x, y, 1, 1).data;
         const alpha = rgba[3];
+        const colorHex = alpha <= 8 ? null : rgbToHex(rgba[0], rgba[1], rgba[2]);
+        const paletteMatch = colorHex ? layerPaletteByHex.get(colorHex.toLowerCase()) : undefined;
         return {
           displayIndex: index + 1,
           layerName: layer.name,
-          colorHex: alpha <= 8 ? null : rgbToHex(rgba[0], rgba[1], rgba[2]),
+          colorHex,
+          zRangeLabel,
+          physicalSliceIndex,
+          isViewingSurface,
+          isBuildPlate,
+          materialName: paletteMatch?.name ?? null,
+          extruderIndex: paletteMatch?.extruderIndex ?? null,
         };
       } catch {
         return {
           displayIndex: index + 1,
           layerName: layer.name,
           colorHex: null,
+          zRangeLabel,
+          physicalSliceIndex,
+          isViewingSurface,
+          isBuildPlate,
+          materialName: null,
+          extruderIndex: null,
         };
       }
     });
 
     setBoundedCacheValue(layerSampleCacheRef.current, layerCacheKey, sampledLayers, LAYER_CACHE_LIMIT);
-    setHoverLayerColors((previous) => (areLayerSamplesEqual(previous, sampledLayers) ? previous : sampledLayers));
+    setHoverLayerColors((previous) => (areEnrichedLayerSamplesEqual(previous, sampledLayers) ? previous : sampledLayers));
   }, [
     hoverSample,
     previewPixelWidth,
@@ -795,6 +981,8 @@ export default function ColorPreview2D({
     layerCanvasBuffers,
     hoverInspectorEnabled,
     showLayerDetails,
+    hoverOpticalZPlan,
+    layerPaletteByHex,
     SURFACE_CACHE_LIMIT,
     LAYER_CACHE_LIMIT,
   ]);

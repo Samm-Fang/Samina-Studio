@@ -11289,4 +11289,64 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "已应用图像编辑；裁剪区域外共有 {pruned} 项局部配方/掩码已自动移出",
     en: "Applied image edits; {pruned} local recipe/mask item(s) outside the crop region were pruned",
   },
+  stack_face_orientation_label: {
+    zh: "打印朝向",
+    en: "Print Orientation",
+  },
+  stack_face_down_label: {
+    zh: "面朝下（观赏面在 Z=0 打印床侧）",
+    en: "Face-down (Viewing surface at Z=0 build plate)",
+  },
+  stack_face_up_label: {
+    zh: "面朝上（观赏面在顶部）",
+    en: "Face-up (Viewing surface on top)",
+  },
+  stack_face_double_label: {
+    zh: "双面（上下双观赏面，中间底板）",
+    en: "Double-sided (Dual viewing faces, middle backing)",
+  },
+  stack_build_plate_badge: {
+    zh: "打印床 Z=0",
+    en: "Bed Z=0",
+  },
+  stack_viewing_face_badge: {
+    zh: "观赏面",
+    en: "Viewing Face",
+  },
+  stack_padding_badge: {
+    zh: "补层",
+    en: "Padding",
+  },
+  stack_top_face_badge: {
+    zh: "顶面",
+    en: "Top Face",
+  },
+  stack_physical_order_label: {
+    zh: "物理打印 Z 序（Z=0 向上）",
+    en: "Physical Z Order (Z=0 ↑)",
+  },
+  stack_z_plan_locked_badge: {
+    zh: "已锁定盘面 Z",
+    en: "Locked Plate Z",
+  },
+  stack_z_plan_auto_badge: {
+    zh: "自动 Z",
+    en: "Auto Z",
+  },
+  stack_stale_preview_notice: {
+    zh: "层数、层高或色彩模式已变更，当前堆叠基于旧预览采样，请重新生成预览以同步。",
+    en: "Layer count, layer height, or color mode changed; stack reflects the previous preview. Re-run preview to sync.",
+  },
+  stack_no_active_object: {
+    zh: "当前未选中任何对象，请在左侧列表或排盘画布中选择对象以查看其层堆叠。",
+    en: "No active object selected. Select an object from the list or plate canvas to inspect its layer stack.",
+  },
+  stack_total_height_label: {
+    zh: "物理总高度",
+    en: "Total Physical Height",
+  },
+  stack_optical_layer_short: {
+    zh: "光学层",
+    en: "Optical",
+  },
 };

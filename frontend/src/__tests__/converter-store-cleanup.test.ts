@@ -235,7 +235,8 @@ describe("converter store cleanup behavior", () => {
     expect(fetchLayerImagesMock).toHaveBeenCalledWith("session-a");
 
     useConverterStore.setState({
-      previewGlbUrl: "/api/files/preview-b.glb",
+      previewBaseImageUrl: "/api/files/preview-b.png",
+      previewImageUrl: "/api/files/preview-b.png",
     });
 
     const fetchResolver = resolveFetch as (value: LayerImagesPayload) => void;
@@ -249,7 +250,7 @@ describe("converter store cleanup behavior", () => {
     await fetchPromise;
 
     const state = useConverterStore.getState();
-    expect(state.previewGlbUrl).toBe("/api/files/preview-b.glb");
+    expect(state.previewBaseImageUrl).toBe("/api/files/preview-b.png");
     expect(state.layerImages).toEqual([
       { layer_index: 0, name: "Layer A", url: "/api/files/layer-a" },
     ]);
@@ -259,7 +260,7 @@ describe("converter store cleanup behavior", () => {
     expect(state.layerImagesLoading).toBe(false);
   });
 
-  it("ignores stale layer image responses after the preview GLB changes within the same session", async () => {
+  it("retains layer image responses across async preview GLB updates when the preview source is unchanged", async () => {
     const useConverterStore = await loadStore();
     let resolveFetch: ((value: LayerImagesPayload) => void) | undefined;
 
@@ -273,12 +274,14 @@ describe("converter store cleanup behavior", () => {
     useConverterStore.setState({
       sessionId: "session-a",
       previewGlbUrl: "/api/files/preview-a.glb",
+      previewImageUrl: "/api/files/preview-a.png",
+      previewBaseImageUrl: "/api/files/preview-a.png",
       layerImages: [],
       layerImagesLoading: false,
       layerImagesOpen: false,
     });
 
-    const fetchPromise = useConverterStore.getState().fetchLayerImages("/api/files/preview-a.glb");
+    const fetchPromise = useConverterStore.getState().fetchLayerImages();
 
     await Promise.resolve();
     expect(fetchLayerImagesMock).toHaveBeenCalledWith("session-a");
@@ -286,16 +289,13 @@ describe("converter store cleanup behavior", () => {
     useConverterStore.setState({
       sessionId: "session-a",
       previewGlbUrl: "/api/files/preview-b.glb",
-      layerImages: [],
-      layerImagesLoading: false,
-      layerImagesOpen: false,
     });
 
     const fetchResolver = resolveFetch as (value: LayerImagesPayload) => void;
     if (fetchResolver) {
       fetchResolver({
         session_id: "session-a",
-        layers: [{ layer_index: 0, name: "Layer stale", url: "/api/files/stale-layer" }],
+        layers: [{ layer_index: 0, name: "Layer 1", url: "/api/files/valid-layer" }],
       });
     }
 
@@ -303,9 +303,10 @@ describe("converter store cleanup behavior", () => {
 
     const state = useConverterStore.getState();
     expect(state.previewGlbUrl).toBe("/api/files/preview-b.glb");
-    expect(state.layerImages).toEqual([]);
+    expect(state.layerImages).toEqual([
+      { layer_index: 0, name: "Layer 1", url: "/api/files/valid-layer" },
+    ]);
     expect(state.layerImagesLoading).toBe(false);
-    expect(state.layerImagesOpen).toBe(false);
   });
 
   it("ignores stale puzzle overlay responses after the session changes", async () => {

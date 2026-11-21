@@ -30,6 +30,8 @@ import type {
   RecipePredictResponse,
   RecipeOverrideApplyRequest,
   RecipeOverrideApplyResponse,
+  RecipeOverrideClearRequest,
+  RecipeOverrideClearResponse,
   RegionRecipeRequest,
   RegionRecipeResponse,
   ResetReplacementsResponse,
@@ -435,9 +437,23 @@ export interface LayerImageInfo {
   url: string;
 }
 
+export interface LayerImagePaletteEntry {
+  channel_idx: number;
+  name: string;
+  rgb: [number, number, number];
+  hex: string;
+}
+
 export interface LayerImagesResponse {
   session_id: string;
   layers: LayerImageInfo[];
+  layer_order?: string;
+  total_layers?: number;
+  layer_height_mm?: number;
+  palette?: LayerImagePaletteEntry[];
+  preview_colors?: Record<string, number[]>;
+  editor_content_revision?: number;
+  content_version?: number;
 }
 
 /** 获取分层材料预览图 */
@@ -792,6 +808,18 @@ export async function applyRecipeOverride(
 ): Promise<RecipeOverrideApplyResponse> {
   const response = await apiClient.post<RecipeOverrideApplyResponse>(
     "/convert/apply-recipe-override",
+    request,
+    { timeout: 3_600_000 },
+  );
+  return response.data;
+}
+
+/** 原子清除指定区域（或全部）手动配方覆盖，同步刷新服务端预览与 material_matrix */
+export async function clearRecipeOverride(
+  request: RecipeOverrideClearRequest,
+): Promise<RecipeOverrideClearResponse> {
+  const response = await apiClient.post<RecipeOverrideClearResponse>(
+    "/convert/clear-recipe-override",
     request,
     { timeout: 3_600_000 },
   );

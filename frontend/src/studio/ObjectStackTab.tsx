@@ -11,8 +11,18 @@ import type {
 import Button from "../components/ui/Button";
 import CustomRecipeDialog from "../components/ui/CustomRecipeDialog";
 import { useI18n } from "../i18n/context";
+import {
+  buildPhysicalStackPlan,
+  formatPhysicalMm,
+  formatPhysicalZRange,
+  normalizeRecipeToTopToBottom,
+  resolveEffectivePhysicalFace,
+  serializePreviewArtifactOwnerKey,
+  type PhysicalStackSlice,
+} from "../project/physicalStackPlan";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
+import { getLayerImagesMetadata } from "../stores/converter/previewArtifacts";
 import { inferDefaultMaterialBackingDirName } from "../stores/converter/sources";
 import PlateZPlanSection from "./PlateZPlanSection";
 
@@ -21,17 +31,6 @@ type StackSourceKind = "override" | "material" | "lut" | "unavailable";
 interface ResolvedChannelVisual {
   name: string;
   hex: string | null;
-}
-
-interface StackLayerRow {
-  layerNumber: number;
-  channelIdx: number;
-  materialName: string;
-  swatchHex: string | null;
-  zStartMm: number;
-  zEndMm: number;
-  isBottomBoundary: boolean;
-  isViewingSurface: boolean;
 }
 
 const DEFAULT_FALLBACK_SWATCH = "#9E9E9E";
@@ -65,25 +64,9 @@ function rgbTupleToHex6(rgb: readonly number[] | undefined): string | null {
     .toLowerCase();
 }
 
-function formatMm(valueMm: number): string {
-  if (!Number.isFinite(valueMm)) return "0.00";
-  const um = Math.round(valueMm * 1000);
-  const roundedMm = um / 1000;
-  return um % 10 === 0 ? roundedMm.toFixed(2) : roundedMm.toFixed(3);
-}
-
-function formatZRange(startMm: number, endMm: number): string {
-  return `${formatMm(startMm)}–${formatMm(endMm)} mm`;
-}
-
 function basenameFromDir(dirName: string): string {
   const normalized = dirName.replace(/\\/g, "/");
   return normalized.split("/").filter(Boolean).pop() ?? dirName;
-}
-
-function isBottomToTopOrder(layerOrder: string | null | undefined): boolean {
-  const normalized = (layerOrder ?? "").trim().toLowerCase();
-  return normalized === "bottom2top" || normalized === "bottom-to-top";
 }
 
 function matchDynamicRecipe(
@@ -109,41 +92,59 @@ function matchDynamicRecipe(
   return null;
 }
 
-function extractOverrideRecipe(override: RecipeOverrideItem): {
-  recipe: number[];
-  layerOrder: string;
+function extractOverrideRecipeTopToBottom(override: RecipeOverrideItem): {
+  printRecipeTopToBottom: number[];
+  actualLayerCount: number;
+  rawLayerOrder: string;
 } {
-  if (override.recipe.length > 0) {
+  if (
+    override.print_recipe_top_to_bottom &&
+    override.print_recipe_top_to_bottom.length > 0
+  ) {
+    const printRecipe = [...override.print_recipe_top_to_bottom];
+    const actualCount =
+      typeof override.actual_layer_count === "number" && override.actual_layer_count > 0
+        ? Math.min(printRecipe.length, override.actual_layer_count)
+        : override.actual_recipe_top_to_bottom && override.actual_recipe_top_to_bottom.length > 0
+          ? Math.min(printRecipe.length, override.actual_recipe_top_to_bottom.length)
+          : printRecipe.length;
     return {
-      recipe: override.recipe,
-      layerOrder: override.layer_order || "Top2Bottom",
+      printRecipeTopToBottom: printRecipe,
+      actualLayerCount: actualCount,
+      rawLayerOrder: "Top2Bottom",
+    };
+  }
+  if (override.recipe.length > 0) {
+    const rawLayerOrder = override.layer_order || "Top2Bottom";
+    const normalized = normalizeRecipeToTopToBottom(override.recipe, rawLayerOrder);
+    return {
+      printRecipeTopToBottom: normalized,
+      actualLayerCount: normalized.length,
+      rawLayerOrder,
     };
   }
   if (
     override.actual_recipe_top_to_bottom &&
     override.actual_recipe_top_to_bottom.length > 0
   ) {
+    const actual = [...override.actual_recipe_top_to_bottom];
     return {
-      recipe: override.actual_recipe_top_to_bottom,
-      layerOrder: "Top2Bottom",
+      printRecipeTopToBottom: actual,
+      actualLayerCount: actual.length,
+      rawLayerOrder: "Top2Bottom",
     };
   }
-  if (
-    override.print_recipe_top_to_bottom &&
-    override.print_recipe_top_to_bottom.length > 0
-  ) {
-    return {
-      recipe: override.print_recipe_top_to_bottom,
-      layerOrder: "Top2Bottom",
-    };
-  }
-  return { recipe: [], layerOrder: override.layer_order || "Top2Bottom" };
+  return {
+    printRecipeTopToBottom: [],
+    actualLayerCount: 0,
+    rawLayerOrder: override.layer_order || "Top2Bottom",
+  };
 }
 
 /**
- * Right-inspector "堆叠" tab: inspects and manages the complete material layer
- * sequence for the active region/color selection, or displays the object's
- * global layer plan summary when no selection is active.
+ * Right-inspector "堆叠" tab: inspects and manages the complete physical Z
+ * material layer sequence for the active region/color selection, aligned with
+ * Plate Z Plan, /layer-images, and exported 3MF slices.
  */
 export default function ObjectStackTab() {
   const { t, lang } = useI18n();
@@ -157,11 +158,22 @@ export default function ObjectStackTab() {
   );
 
   const workspace = getProjectWorkspace();
-  const plateStackingDirection = useStore(
+  const projectId = useStore(workspace.project, (state) => state.document.id);
+  const projectEpoch = useStore(workspace.project, (state) => state.projectEpoch);
+  const projectObjects = useStore(workspace.project, (state) => state.document.objects);
+  const selectedObjectId = useStore(workspace.project, (state) => state.selectedObjectId);
+  const plateZBoundariesUm = useStore(
     workspace.project,
-    (state) => state.document.plate.stackingDirection,
+    (state) => state.document.plate.zBoundariesUm,
   );
 
+  const activeObject = useMemo(
+    () => projectObjects.find((obj) => obj.id === selectedObjectId) ?? null,
+    [projectObjects, selectedObjectId],
+  );
+  const workingImageRevision = activeObject?.workingImage.revision ?? null;
+
+  const imageFile = useConverterStore((s) => s.imageFile);
   const sessionId = useConverterStore((s) => s.sessionId);
   const selectedColor = useConverterStore((s) => s.selectedColor);
   const selectedColors = useConverterStore((s) => s.selectedColors);
@@ -173,6 +185,10 @@ export default function ObjectStackTab() {
   const materialDynamicRecipes = useConverterStore((s) => s.materialDynamicRecipes);
   const selectedLutInfo = useConverterStore((s) => s.selectedLutInfo);
   const sourceVersion = useConverterStore((s) => s.source_version);
+  const colorMode = useConverterStore((s) => s.color_mode);
+  const structureMode = useConverterStore((s) => s.structure_mode);
+  const enableRelief = useConverterStore((s) => s.enable_relief);
+  const enableCloisonne = useConverterStore((s) => s.enable_cloisonne);
   const colorLayers = useConverterStore((s) => s.color_layers);
   const layerHeightMm = useConverterStore((s) => s.layer_height_mm);
   const spacerThick = useConverterStore((s) => s.spacer_thick);
@@ -191,7 +207,9 @@ export default function ObjectStackTab() {
     (s) => s.selectedMaterialDirNames,
   );
   const replacePreviewLoading = useConverterStore((s) => s.replacePreviewLoading);
+  const previewBaseImageUrl = useConverterStore((s) => s.previewBaseImageUrl);
   const previewImageUrl = useConverterStore((s) => s.previewImageUrl);
+  const layerImagesSourceKey = useConverterStore((s) => s.layerImagesSourceKey);
   const regionReplacementCount = useConverterStore((s) => s.regionReplacementCount);
   const clearRecipeOverrides = useConverterStore((s) => s.clearRecipeOverrides);
 
@@ -204,17 +222,44 @@ export default function ObjectStackTab() {
   const [materialLibrary, setMaterialLibrary] = useState<SavedMaterialLibraryItem[]>([]);
   const fetchSeqRef = useRef(0);
 
+  const noActiveObjectInProject =
+    projectObjects.length > 0 && selectedObjectId === null && imageFile === null;
+
+  const effectiveFace = useMemo(
+    () =>
+      resolveEffectivePhysicalFace({
+        colorMode,
+        structureMode,
+        enableRelief,
+        enableCloisonne,
+      }),
+    [colorMode, enableCloisonne, enableRelief, structureMode],
+  );
+
+  // Immediately clear transient recipe dialog and sampled cache on object,
+  // project, working-image, or session transitions so stale data never leaks.
+  const objectIdentityKey = `${projectId}|${projectEpoch}|${selectedObjectId ?? ""}|${workingImageRevision ?? ""}|${sessionId ?? ""}`;
+  useEffect(() => {
+    fetchSeqRef.current += 1;
+    setRecipeDialogOpen(false);
+    setFetchedEntry(null);
+    setFetchedForKey(null);
+    setFetchError(null);
+    setFetchLoading(false);
+  }, [objectIdentityKey]);
+
   const selectedColorList = useMemo(
     () => Array.from(selectedColors),
     [selectedColors],
   );
 
   const hasSelection =
-    selectedColor !== null ||
-    regionData !== null ||
-    selectedRegions.length > 0 ||
-    selectedColorList.length > 0 ||
-    Boolean(selectionDocument && selectionDocument.selected_component_count > 0);
+    !noActiveObjectInProject &&
+    (selectedColor !== null ||
+      regionData !== null ||
+      selectedRegions.length > 0 ||
+      selectedColorList.length > 0 ||
+      Boolean(selectionDocument && selectionDocument.selected_component_count > 0));
 
   const activeRegionIds = useMemo(() => {
     if (
@@ -307,13 +352,10 @@ export default function ObjectStackTab() {
   }, [activeColorHex, palette]);
 
   // Load material archive catalog metadata (friendly names & estimated RGB)
-  // when operating in material-archive mode without an explicit LUT palette.
+  // whenever operating in material-archive mode, regardless of any lingering
+  // selectedLutInfo from an earlier LUT source.
   useEffect(() => {
-    if (
-      sourceVersion !== "material" ||
-      selectedMaterialDirNames.length === 0 ||
-      (selectedLutInfo?.palette && selectedLutInfo.palette.length > 0)
-    ) {
+    if (sourceVersion !== "material" || selectedMaterialDirNames.length === 0) {
       return;
     }
     let cancelled = false;
@@ -329,74 +371,25 @@ export default function ObjectStackTab() {
     return () => {
       cancelled = true;
     };
-  }, [selectedLutInfo?.palette, selectedMaterialDirNames, sourceVersion]);
+  }, [selectedMaterialDirNames, sourceVersion]);
 
   const materialLibraryByDir = useMemo(
     () => new Map(materialLibrary.map((item) => [item.directory_name, item])),
     [materialLibrary],
   );
 
-  const requestedLayerOrder = selectedLutInfo?.layer_order ?? "Top2Bottom";
-  const contentFingerprint = `${selectionDocument?.editor_content_revision ?? ""}|${selectionDocument?.content_revision ?? ""}|${regionReplacementCount}|${previewImageUrl ?? ""}`;
-  const fetchKey =
-    hasSelection && !primaryOverride && sessionId && activeRegionIds.length > 0
-      ? `${sessionId}|${activeRegionIds.join(",")}|${requestedLayerOrder}|${contentFingerprint}|${retryToken}`
-      : null;
-
-  useEffect(() => {
-    if (!fetchKey || !sessionId || activeRegionIds.length === 0) {
-      setFetchLoading(false);
-      setFetchError(null);
-      return;
-    }
-    let cancelled = false;
-    const seq = ++fetchSeqRef.current;
-    setFetchLoading(true);
-    setFetchError(null);
-    Promise.resolve(
-      fetchRegionRecipe({
-        session_id: sessionId,
-        region_ids: activeRegionIds,
-        layer_order: requestedLayerOrder,
-      }),
-    )
-      .then((response) => {
-        if (cancelled || fetchSeqRef.current !== seq) return;
-        const first = response?.recipes?.[0] ?? null;
-        setFetchedEntry(first);
-        setFetchedForKey(fetchKey);
-        setFetchLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled || fetchSeqRef.current !== seq) return;
-        setFetchedEntry(null);
-        setFetchedForKey(fetchKey);
-        setFetchLoading(false);
-        const msg = err instanceof Error && err.message ? err.message : null;
-        setFetchError(msg);
+  const layerImagesPaletteByChannel = useMemo(() => {
+    const meta = getLayerImagesMetadata(layerImagesSourceKey);
+    const map = new Map<number, { name: string; hex: string | null }>();
+    if (!meta || meta.sessionId !== sessionId) return map;
+    for (const entry of meta.palette) {
+      map.set(entry.channel_idx, {
+        name: entry.name,
+        hex: normalizeHexWithHash(entry.hex),
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeRegionIds, fetchKey, requestedLayerOrder, sessionId]);
-
-  const effectiveFetchedEntry =
-    fetchKey && fetchedForKey === fetchKey ? fetchedEntry : null;
-
-  const matchedDynamicRecipe = useMemo(
-    () =>
-      matchDynamicRecipe(materialDynamicRecipes, [
-        paletteEntry?.quantized_hex ?? null,
-        paletteEntry?.matched_hex ?? null,
-        activeColorHex,
-      ]),
-    [
-      activeColorHex,
-      materialDynamicRecipes,
-      paletteEntry?.matched_hex,
-      paletteEntry?.quantized_hex,
-    ],
-  );
+    }
+    return map;
+  }, [layerImagesSourceKey, sessionId]);
 
   const globalLayerHeightMm = useMemo(() => {
     if (sourceVersion === "material") {
@@ -421,6 +414,122 @@ export default function ObjectStackTab() {
     sourceVersion,
   ]);
 
+  const ownerKey = useMemo(
+    () =>
+      serializePreviewArtifactOwnerKey({
+        projectId,
+        projectEpoch,
+        objectId: selectedObjectId,
+        workingImageRevision,
+        sessionId,
+        editorContentRevision: selectionDocument?.editor_content_revision ?? null,
+        contentRevision: selectionDocument?.content_revision ?? null,
+        previewBaseImageUrl: previewBaseImageUrl ?? previewImageUrl,
+        colorMode,
+        structureMode,
+        colorLayers: globalColorLayers,
+        layerHeightMm: globalLayerHeightMm,
+        backingThicknessMm: spacerThick,
+        plateZBoundariesUm,
+      }),
+    [
+      colorMode,
+      globalColorLayers,
+      globalLayerHeightMm,
+      plateZBoundariesUm,
+      previewBaseImageUrl,
+      previewImageUrl,
+      projectEpoch,
+      projectId,
+      selectedObjectId,
+      selectionDocument?.content_revision,
+      selectionDocument?.editor_content_revision,
+      sessionId,
+      spacerThick,
+      structureMode,
+      workingImageRevision,
+    ],
+  );
+
+  const requestedLayerOrder =
+    sourceVersion === "material"
+      ? "Top2Bottom"
+      : (selectedLutInfo?.layer_order ?? "Top2Bottom");
+  const fetchKey =
+    hasSelection && !primaryOverride && sessionId && ownerKey && activeRegionIds.length > 0
+      ? `${ownerKey}|${activeRegionIds.join(",")}|${requestedLayerOrder}|${regionReplacementCount}|${retryToken}`
+      : null;
+
+  useEffect(() => {
+    if (!fetchKey || !sessionId || activeRegionIds.length === 0) {
+      setFetchLoading(false);
+      setFetchError(null);
+      return;
+    }
+    let cancelled = false;
+    const seq = ++fetchSeqRef.current;
+    setFetchLoading(true);
+    setFetchError(null);
+    Promise.resolve(
+      fetchRegionRecipe({
+        session_id: sessionId,
+        region_ids: activeRegionIds,
+        layer_order: requestedLayerOrder,
+      }),
+    )
+      .then((response) => {
+        if (cancelled || fetchSeqRef.current !== seq) return;
+        if (response?.session_id && response.session_id !== sessionId) {
+          return;
+        }
+        const first = response?.recipes?.[0] ?? null;
+        setFetchedEntry(first);
+        setFetchedForKey(fetchKey);
+        setFetchLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled || fetchSeqRef.current !== seq) return;
+        setFetchedEntry(null);
+        setFetchedForKey(fetchKey);
+        setFetchLoading(false);
+        const msg = err instanceof Error && err.message ? err.message : null;
+        setFetchError(msg);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRegionIds, fetchKey, requestedLayerOrder, sessionId]);
+
+  const effectiveFetchedEntry =
+    fetchKey && fetchedForKey === fetchKey ? fetchedEntry : null;
+
+  // Never fall back to historical/restored materialDynamicRecipes without an
+  // active preview session or when layer counts diverge from current settings.
+  const matchedDynamicRecipe = useMemo(() => {
+    if (!sessionId || sourceVersion !== "material") return null;
+    const matched = matchDynamicRecipe(materialDynamicRecipes, [
+      paletteEntry?.quantized_hex ?? null,
+      paletteEntry?.matched_hex ?? null,
+      activeColorHex,
+    ]);
+    if (!matched) return null;
+    const printDepth =
+      matched.print_recipe_top_to_bottom.length ||
+      matched.actual_recipe_top_to_bottom.length;
+    if (printDepth > 0 && globalColorLayers > 0 && printDepth !== globalColorLayers) {
+      return null;
+    }
+    return matched;
+  }, [
+    activeColorHex,
+    globalColorLayers,
+    materialDynamicRecipes,
+    paletteEntry?.matched_hex,
+    paletteEntry?.quantized_hex,
+    sessionId,
+    sourceVersion,
+  ]);
+
   const globalLayerCountLabel = useMemo(() => {
     if (sourceVersion === "material" && materialDynamicLayerCountEnabled) {
       return `${materialMinLayerCount}–${materialMaxLayerCount} ${tt("stack_unit_layers", "层", "layers")}`;
@@ -440,13 +549,12 @@ export default function ObjectStackTab() {
       channelIdx: number,
       overrideVirtuals?: RecipeOverrideItem["virtual_materials"],
     ): ResolvedChannelVisual => {
-      const lutPalette = selectedLutInfo?.palette ?? [];
-      const basePaletteLength =
-        lutPalette.length > 0
-          ? lutPalette.length
-          : sourceVersion === "material"
-            ? selectedMaterialDirNames.length
-            : 0;
+      const isMaterialSource =
+        sourceVersion === "material" && selectedMaterialDirNames.length > 0;
+      const lutPalette = isMaterialSource ? [] : (selectedLutInfo?.palette ?? []);
+      const basePaletteLength = isMaterialSource
+        ? selectedMaterialDirNames.length
+        : lutPalette.length;
 
       if (
         overrideVirtuals &&
@@ -462,6 +570,19 @@ export default function ObjectStackTab() {
         }
       }
 
+      if (isMaterialSource) {
+        const dirName = selectedMaterialDirNames[channelIdx];
+        if (dirName) {
+          const libItem = materialLibraryByDir.get(dirName);
+          const layerMetaEntry = layerImagesPaletteByChannel.get(channelIdx);
+          const hex6 = libItem ? rgbTupleToHex6(libItem.estimated_rgb) : null;
+          return {
+            name: libItem?.material_name ?? basenameFromDir(dirName),
+            hex: (hex6 ? `#${hex6.toUpperCase()}` : null) ?? layerMetaEntry?.hex ?? null,
+          };
+        }
+      }
+
       const lutEntry = lutPalette[channelIdx];
       if (lutEntry) {
         const name =
@@ -471,20 +592,19 @@ export default function ObjectStackTab() {
           `${tt("stack_channel_prefix", "通道", "Ch")} #${channelIdx}`;
         return {
           name,
-          hex: normalizeHexWithHash(lutEntry.hex_color),
+          hex:
+            normalizeHexWithHash(lutEntry.hex_color) ??
+            layerImagesPaletteByChannel.get(channelIdx)?.hex ??
+            null,
         };
       }
 
-      if (sourceVersion === "material") {
-        const dirName = selectedMaterialDirNames[channelIdx];
-        if (dirName) {
-          const libItem = materialLibraryByDir.get(dirName);
-          const hex6 = libItem ? rgbTupleToHex6(libItem.estimated_rgb) : null;
-          return {
-            name: libItem?.material_name ?? basenameFromDir(dirName),
-            hex: hex6 ? `#${hex6.toUpperCase()}` : null,
-          };
-        }
+      const layerMetaEntry = layerImagesPaletteByChannel.get(channelIdx);
+      if (layerMetaEntry) {
+        return {
+          name: layerMetaEntry.name,
+          hex: layerMetaEntry.hex,
+        };
       }
 
       return {
@@ -493,6 +613,7 @@ export default function ObjectStackTab() {
       };
     },
     [
+      layerImagesPaletteByChannel,
       materialLibraryByDir,
       selectedLutInfo?.palette,
       selectedMaterialDirNames,
@@ -501,7 +622,7 @@ export default function ObjectStackTab() {
     ],
   );
 
-  const backingMaterial = useMemo<ResolvedChannelVisual>(() => {
+  const defaultBackingChannelIdx = useMemo(() => {
     if (sourceVersion === "material" && selectedMaterialDirNames.length > 0) {
       const resolvedDir =
         materialBackingMaterialDirName &&
@@ -510,13 +631,20 @@ export default function ObjectStackTab() {
           : inferDefaultMaterialBackingDirName(selectedMaterialDirNames);
       if (resolvedDir) {
         const idx = selectedMaterialDirNames.indexOf(resolvedDir);
-        if (idx >= 0) {
-          return resolveChannelVisual(idx);
-        }
+        if (idx >= 0) return idx;
       }
+      return 0;
     }
-    const baseIdx = selectedLutInfo?.base_channel_idx ?? 0;
-    const resolved = resolveChannelVisual(baseIdx);
+    return selectedLutInfo?.base_channel_idx ?? 0;
+  }, [
+    materialBackingMaterialDirName,
+    selectedLutInfo?.base_channel_idx,
+    selectedMaterialDirNames,
+    sourceVersion,
+  ]);
+
+  const backingMaterial = useMemo<ResolvedChannelVisual>(() => {
+    const resolved = resolveChannelVisual(defaultBackingChannelIdx);
     if (
       resolved.hex === null &&
       resolved.name.startsWith(tt("stack_channel_prefix", "通道", "Ch"))
@@ -527,69 +655,115 @@ export default function ObjectStackTab() {
       };
     }
     return resolved;
-  }, [
-    materialBackingMaterialDirName,
-    resolveChannelVisual,
-    selectedLutInfo?.base_channel_idx,
-    selectedMaterialDirNames,
-    sourceVersion,
-    tt,
-  ]);
+  }, [defaultBackingChannelIdx, resolveChannelVisual, tt]);
 
   const resolvedStack = useMemo(() => {
     let sourceKind: StackSourceKind = "unavailable";
-    let rawRecipe: number[] = [];
+    let printRecipeTopToBottom: number[] = [];
+    let actualLayerCount = 0;
     let rawLayerOrder = requestedLayerOrder;
     let effectiveLayerHeightMm = globalLayerHeightMm;
     let overrideVirtuals: RecipeOverrideItem["virtual_materials"];
-    let paddingLayerCount = 0;
+    let backingChannelIdx = defaultBackingChannelIdx;
+    let sampledStaleAgainstSettings = false;
 
     if (primaryOverride) {
-      const extracted = extractOverrideRecipe(primaryOverride);
-      if (extracted.recipe.length > 0) {
+      const extracted = extractOverrideRecipeTopToBottom(primaryOverride);
+      if (extracted.printRecipeTopToBottom.length > 0) {
         sourceKind = "override";
-        rawRecipe = extracted.recipe;
-        rawLayerOrder = extracted.layerOrder;
+        printRecipeTopToBottom = extracted.printRecipeTopToBottom;
+        actualLayerCount = extracted.actualLayerCount;
+        rawLayerOrder = extracted.rawLayerOrder;
         overrideVirtuals = primaryOverride.virtual_materials;
-        paddingLayerCount = primaryOverride.padding_layer_count ?? 0;
       }
     }
 
     if (
-      rawRecipe.length === 0 &&
+      printRecipeTopToBottom.length === 0 &&
       effectiveFetchedEntry &&
-      effectiveFetchedEntry.recipe.length > 0
+      (effectiveFetchedEntry.recipe.length > 0 ||
+        (effectiveFetchedEntry.print_recipe_top_to_bottom?.length ?? 0) > 0)
     ) {
       sourceKind = sourceVersion === "material" ? "material" : "lut";
-      rawRecipe = effectiveFetchedEntry.recipe;
       rawLayerOrder = effectiveFetchedEntry.layer_order || requestedLayerOrder;
+      if (
+        effectiveFetchedEntry.print_recipe_top_to_bottom &&
+        effectiveFetchedEntry.print_recipe_top_to_bottom.length > 0
+      ) {
+        printRecipeTopToBottom = [...effectiveFetchedEntry.print_recipe_top_to_bottom];
+        actualLayerCount =
+          typeof effectiveFetchedEntry.actual_layer_count === "number" &&
+          effectiveFetchedEntry.actual_layer_count > 0
+            ? Math.min(printRecipeTopToBottom.length, effectiveFetchedEntry.actual_layer_count)
+            : effectiveFetchedEntry.recipe.length > 0
+              ? Math.min(printRecipeTopToBottom.length, effectiveFetchedEntry.recipe.length)
+              : printRecipeTopToBottom.length;
+      } else {
+        printRecipeTopToBottom = normalizeRecipeToTopToBottom(
+          effectiveFetchedEntry.recipe,
+          rawLayerOrder,
+        );
+        actualLayerCount = printRecipeTopToBottom.length;
+      }
+      if (
+        typeof effectiveFetchedEntry.backing_channel_idx === "number" &&
+        effectiveFetchedEntry.backing_channel_idx >= 0
+      ) {
+        backingChannelIdx = effectiveFetchedEntry.backing_channel_idx;
+      }
       if (
         typeof effectiveFetchedEntry.layer_height_mm === "number" &&
         effectiveFetchedEntry.layer_height_mm > 0
       ) {
+        const sampledUm = Math.round(effectiveFetchedEntry.layer_height_mm * 1000);
+        const currentUm = Math.round(globalLayerHeightMm * 1000);
+        if (sampledUm !== currentUm) {
+          sampledStaleAgainstSettings = true;
+        }
         effectiveLayerHeightMm = effectiveFetchedEntry.layer_height_mm;
       }
-      if (matchedDynamicRecipe) {
-        paddingLayerCount = matchedDynamicRecipe.padding_layer_count;
+      if (
+        globalColorLayers > 0 &&
+        printRecipeTopToBottom.length !== globalColorLayers
+      ) {
+        sampledStaleAgainstSettings = true;
+      }
+      // If backend did not return print_recipe_top_to_bottom (legacy mock),
+      // supplement padding from matchedDynamicRecipe when lengths align.
+      if (
+        (!effectiveFetchedEntry.print_recipe_top_to_bottom ||
+          effectiveFetchedEntry.print_recipe_top_to_bottom.length === 0) &&
+        matchedDynamicRecipe &&
+        matchedDynamicRecipe.print_recipe_top_to_bottom.length >
+          printRecipeTopToBottom.length
+      ) {
+        printRecipeTopToBottom = [...matchedDynamicRecipe.print_recipe_top_to_bottom];
+        actualLayerCount = matchedDynamicRecipe.actual_layer_count;
       }
     }
 
-    if (rawRecipe.length === 0 && matchedDynamicRecipe) {
+    if (printRecipeTopToBottom.length === 0 && matchedDynamicRecipe) {
       const candidate =
-        matchedDynamicRecipe.actual_recipe_top_to_bottom.length > 0
-          ? matchedDynamicRecipe.actual_recipe_top_to_bottom
-          : matchedDynamicRecipe.print_recipe_top_to_bottom;
+        matchedDynamicRecipe.print_recipe_top_to_bottom.length > 0
+          ? matchedDynamicRecipe.print_recipe_top_to_bottom
+          : matchedDynamicRecipe.actual_recipe_top_to_bottom;
       if (candidate.length > 0) {
         sourceKind = "material";
-        rawRecipe = candidate;
+        printRecipeTopToBottom = [...candidate];
+        actualLayerCount =
+          matchedDynamicRecipe.actual_layer_count > 0
+            ? Math.min(candidate.length, matchedDynamicRecipe.actual_layer_count)
+            : candidate.length;
         rawLayerOrder = "Top2Bottom";
-        paddingLayerCount = matchedDynamicRecipe.padding_layer_count;
       }
     }
 
-    // Pure single-channel LUT entry fallback (only when exact channel color matches)
+    // Pure single-channel LUT entry fallback (only when an active preview
+    // session exists and exact channel color matches)
     if (
-      rawRecipe.length === 0 &&
+      printRecipeTopToBottom.length === 0 &&
+      sessionId &&
+      sourceVersion !== "material" &&
       activeColorHex &&
       selectedLutInfo?.palette &&
       selectedLutInfo.palette.length > 0 &&
@@ -601,30 +775,42 @@ export default function ObjectStackTab() {
       );
       if (exactChannelIdx >= 0) {
         sourceKind = "lut";
-        rawRecipe = Array.from({ length: globalColorLayers }, () => exactChannelIdx);
-        rawLayerOrder = requestedLayerOrder;
+        printRecipeTopToBottom = Array.from(
+          { length: globalColorLayers },
+          () => exactChannelIdx,
+        );
+        actualLayerCount = globalColorLayers;
+        rawLayerOrder = "Top2Bottom";
       }
     }
 
-    const bottomToTopRecipe = isBottomToTopOrder(rawLayerOrder)
-      ? [...rawRecipe]
-      : [...rawRecipe].reverse();
+    const plan = buildPhysicalStackPlan({
+      printRecipeTopToBottom,
+      actualLayerCount,
+      backingChannelIdx,
+      opticalLayerHeightMm: effectiveLayerHeightMm,
+      backingThicknessMm: spacerThick,
+      face: effectiveFace,
+      plateZBoundariesUm,
+    });
 
-    const layerHeightUm = Math.max(1, Math.round(effectiveLayerHeightMm * 1000));
-    const spacerUm = Math.max(0, Math.round(spacerThick * 1000));
-    const total = bottomToTopRecipe.length;
+    const resolvedBackingVisual = resolveChannelVisual(
+      backingChannelIdx,
+      overrideVirtuals,
+    );
 
-    const layers: StackLayerRow[] = bottomToTopRecipe.map((channelIdx, index) => {
-      const visual = resolveChannelVisual(channelIdx, overrideVirtuals);
+    const rows = plan.slices.map((slice) => {
+      const visual =
+        slice.role === "backing"
+          ? resolvedBackingVisual.hex === null &&
+            resolvedBackingVisual.name.startsWith(tt("stack_channel_prefix", "通道", "Ch"))
+            ? backingMaterial
+            : resolvedBackingVisual
+          : resolveChannelVisual(slice.channelIdx, overrideVirtuals);
       return {
-        layerNumber: index + 1,
-        channelIdx,
+        slice,
         materialName: visual.name,
         swatchHex: visual.hex,
-        zStartMm: (spacerUm + index * layerHeightUm) / 1000,
-        zEndMm: (spacerUm + (index + 1) * layerHeightUm) / 1000,
-        isBottomBoundary: index === 0,
-        isViewingSurface: index === total - 1,
       };
     });
 
@@ -632,22 +818,53 @@ export default function ObjectStackTab() {
       sourceKind,
       rawLayerOrder,
       effectiveLayerHeightMm,
-      paddingLayerCount,
-      layers,
+      sampledStaleAgainstSettings,
+      plan,
+      rows,
+      backingChannelIdx,
+      resolvedBackingVisual,
     };
   }, [
     activeColorHex,
+    backingMaterial,
+    defaultBackingChannelIdx,
+    effectiveFace,
     effectiveFetchedEntry,
     globalColorLayers,
     globalLayerHeightMm,
     matchedDynamicRecipe,
+    plateZBoundariesUm,
     primaryOverride,
     requestedLayerOrder,
     resolveChannelVisual,
     selectedLutInfo?.palette,
+    sessionId,
     sourceVersion,
     spacerThick,
+    tt,
   ]);
+
+  const faceOrientationLabel = useMemo(() => {
+    if (effectiveFace === "up") {
+      return tt(
+        "stack_face_up_label",
+        "面朝上（观赏面在顶部）",
+        "Face-up (Viewing surface on top)",
+      );
+    }
+    if (effectiveFace === "double") {
+      return tt(
+        "stack_face_double_label",
+        "双面（上下双观赏面，中间底板）",
+        "Double-sided (Dual viewing faces, middle backing)",
+      );
+    }
+    return tt(
+      "stack_face_down_label",
+      "面朝下（观赏面在 Z=0 打印床侧）",
+      "Face-down (Viewing surface at Z=0 build plate)",
+    );
+  }, [effectiveFace, tt]);
 
   const sourceVersionLabel = useMemo(() => {
     if (sourceVersion === "native") {
@@ -684,6 +901,18 @@ export default function ObjectStackTab() {
   }, [resolvedStack.sourceKind, tt]);
 
   const dialogPalette = useMemo(() => {
+    if (sourceVersion === "material" && selectedMaterialDirNames.length > 0) {
+      return selectedMaterialDirNames.map((dirName, idx) => {
+        const libItem = materialLibraryByDir.get(dirName);
+        const layerMetaEntry = layerImagesPaletteByChannel.get(idx);
+        const hex6 = libItem ? rgbTupleToHex6(libItem.estimated_rgb) : null;
+        return {
+          color: libItem?.material_name ?? basenameFromDir(dirName),
+          material: dirName,
+          hex: hex6 ?? layerMetaEntry?.hex?.replace(/^#/, "") ?? null,
+        };
+      });
+    }
     if (selectedLutInfo?.palette && selectedLutInfo.palette.length > 0) {
       return selectedLutInfo.palette.map((entry) => ({
         color: entry.color_name ?? entry.color,
@@ -691,19 +920,9 @@ export default function ObjectStackTab() {
         hex: entry.hex_color ?? null,
       }));
     }
-    if (sourceVersion === "material" && selectedMaterialDirNames.length > 0) {
-      return selectedMaterialDirNames.map((dirName) => {
-        const libItem = materialLibraryByDir.get(dirName);
-        const hex6 = libItem ? rgbTupleToHex6(libItem.estimated_rgb) : null;
-        return {
-          color: libItem?.material_name ?? basenameFromDir(dirName),
-          material: dirName,
-          hex: hex6,
-        };
-      });
-    }
     return [];
   }, [
+    layerImagesPaletteByChannel,
     materialLibraryByDir,
     selectedLutInfo?.palette,
     selectedMaterialDirNames,
@@ -741,6 +960,29 @@ export default function ObjectStackTab() {
     </div>
   );
 
+  if (noActiveObjectInProject) {
+    return (
+      <section
+        className="flex flex-col gap-3"
+        data-testid="studio-stack-tab"
+        aria-label={tt("stack_tab_title", "层堆叠", "Layer Stack")}
+      >
+        <div
+          role="status"
+          data-testid="stack-no-active-object"
+          className="rounded-lg border border-dashed border-[var(--studio-line)] bg-[var(--studio-surface)] px-3 py-2.5 text-xs leading-5 text-[var(--studio-muted)]"
+        >
+          {tt(
+            "stack_no_active_object",
+            "当前未选中任何对象，请在左侧列表或排盘画布中选择对象以查看其层堆叠。",
+            "No active object selected. Select an object from the list or plate canvas to inspect its layer stack.",
+          )}
+        </div>
+        <PlateZPlanSection />
+      </section>
+    );
+  }
+
   if (!hasSelection) {
     return (
       <section
@@ -774,16 +1016,20 @@ export default function ObjectStackTab() {
             )}
             {renderSummaryItem(
               tt("basic_layer_height_label", "单层层高", "Layer Height"),
-              `${formatMm(globalLayerHeightMm)} mm`,
+              `${formatPhysicalMm(globalLayerHeightMm)} mm`,
             )}
             {renderSummaryItem(
               tt("basic_thickness", "底板厚度", "Base plate thickness"),
-              `${formatMm(spacerThick)} mm`,
+              `${formatPhysicalMm(spacerThick)} mm`,
             )}
             {renderSummaryItem(
               tt("stack_backing_material", "底板材料", "Backing Material"),
               backingMaterial.name,
               backingMaterial.hex,
+            )}
+            {renderSummaryItem(
+              tt("stack_face_orientation_label", "打印朝向", "Print Orientation"),
+              faceOrientationLabel,
             )}
             {renderSummaryItem(
               tt("basic_modeling_mode", "建模模式", "Modeling Mode"),
@@ -793,12 +1039,6 @@ export default function ObjectStackTab() {
               tt("basic_source_version_label", "材料源类型", "Color Data Source"),
               sourceVersionLabel,
             )}
-            {renderSummaryItem(
-              tt("stack_direction_label", "堆叠方向", "Stacking Direction"),
-              plateStackingDirection === "top-to-bottom"
-                ? tt("stack_direction_t2b", "从顶到底", "Top to Bottom")
-                : tt("stack_direction_b2t", "从底到顶", "Bottom to Top"),
-            )}
           </dl>
         </div>
 
@@ -806,6 +1046,128 @@ export default function ObjectStackTab() {
       </section>
     );
   }
+
+  let firstBackingRendered = false;
+  const renderSliceRow = (entry: {
+    slice: PhysicalStackSlice;
+    materialName: string;
+    swatchHex: string | null;
+  }) => {
+    const { slice, materialName, swatchHex } = entry;
+    const zRange = formatPhysicalZRange(slice.zStartMm, slice.zEndMm);
+    const extruderBadge =
+      slice.extruderIndex !== null ? `E${slice.extruderIndex}` : null;
+
+    if (slice.role === "backing") {
+      const testId = !firstBackingRendered
+        ? "stack-backing-row"
+        : `stack-backing-row-${slice.physicalSliceIndex}`;
+      firstBackingRendered = true;
+      return (
+        <li
+          key={`slice-${slice.physicalSliceIndex}`}
+          data-testid={testId}
+          data-slice-role="backing"
+          data-physical-slice-index={slice.physicalSliceIndex}
+          className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1.5 text-[11px]"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 rounded bg-[var(--studio-panel)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--studio-muted)]">
+              {tt("stack_backing_badge", "底板", "Base")}
+            </span>
+            {extruderBadge && (
+              <span className="shrink-0 rounded border border-[var(--studio-line)] px-1 py-0.5 font-mono text-[10px] text-[var(--studio-muted)]">
+                {extruderBadge}
+              </span>
+            )}
+            <span
+              className="h-3.5 w-3.5 shrink-0 rounded-[3px] border border-[var(--studio-line)]"
+              style={{ backgroundColor: swatchHex ?? DEFAULT_FALLBACK_SWATCH }}
+              aria-hidden="true"
+            />
+            <span className="truncate font-medium text-[var(--studio-text)]">
+              {materialName}
+            </span>
+            {slice.isBuildPlate && (
+              <span className="shrink-0 rounded bg-[var(--studio-panel)] px-1 py-0.5 text-[10px] text-[var(--studio-muted)]">
+                {tt("stack_build_plate_badge", "打印床 Z=0", "Bed Z=0")}
+              </span>
+            )}
+          </div>
+          <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--studio-muted)]">
+            {zRange}
+          </span>
+        </li>
+      );
+    }
+
+    return (
+      <li
+        key={`slice-${slice.physicalSliceIndex}`}
+        data-testid={`stack-layer-row-${slice.physicalSliceIndex}`}
+        data-slice-role={slice.role}
+        data-physical-slice-index={slice.physicalSliceIndex}
+        data-optical-layer-index={slice.opticalLayerIndex ?? undefined}
+        className={`flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs ${
+          slice.role === "padding"
+            ? "border-dashed border-[var(--studio-line)]/80 bg-[var(--studio-surface)]/70"
+            : "border-[var(--studio-line)]/70 bg-[var(--studio-surface)]"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="w-8 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[var(--studio-muted)]">
+            #{slice.physicalSliceIndex}
+          </span>
+          {extruderBadge && (
+            <span className="shrink-0 rounded border border-[var(--studio-line)] px-1 py-0.5 font-mono text-[10px] text-[var(--studio-muted)]">
+              {extruderBadge}
+            </span>
+          )}
+          <span
+            data-testid={`stack-layer-swatch-${slice.physicalSliceIndex}`}
+            className="h-4 w-4 shrink-0 rounded-[4px] border border-[var(--studio-line)]"
+            style={{ backgroundColor: swatchHex ?? DEFAULT_FALLBACK_SWATCH }}
+            title={swatchHex ?? materialName}
+          />
+          <span className="truncate font-medium text-[var(--studio-text)]">
+            {materialName}
+          </span>
+          {slice.isViewingSurface && (
+            <span className="shrink-0 rounded bg-[var(--studio-selected)] px-1 py-0.5 text-[10px] text-[var(--studio-text)]">
+              {tt("stack_viewing_face_badge", "观赏面", "Viewing Face")}
+            </span>
+          )}
+          {slice.isBuildPlate && (
+            <span className="shrink-0 rounded bg-[var(--studio-panel)] px-1 py-0.5 text-[10px] text-[var(--studio-muted)]">
+              {tt("stack_build_plate_badge", "打印床 Z=0", "Bed Z=0")}
+            </span>
+          )}
+          {slice.role === "padding" && (
+            <span className="shrink-0 rounded border border-[var(--studio-line)] px-1 py-0.5 text-[10px] text-[var(--studio-muted)]">
+              {tt("stack_padding_badge", "补层", "Padding")}
+            </span>
+          )}
+          {slice.role === "optical-top" && !slice.isViewingSurface && (
+            <span className="shrink-0 rounded bg-[var(--studio-panel)] px-1 py-0.5 text-[10px] text-[var(--studio-muted)]">
+              {tt("stack_top_face_badge", "顶面", "Top Face")}
+            </span>
+          )}
+        </div>
+        <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--studio-muted)]">
+          {zRange}
+        </span>
+      </li>
+    );
+  };
+
+  const hasOpticalSlices = resolvedStack.plan.opticalLayerCount > 0;
+  const activeBackingVisual =
+    resolvedStack.resolvedBackingVisual.hex === null &&
+    resolvedStack.resolvedBackingVisual.name.startsWith(
+      tt("stack_channel_prefix", "通道", "Ch"),
+    )
+      ? backingMaterial
+      : resolvedStack.resolvedBackingVisual;
 
   return (
     <section
@@ -878,6 +1240,20 @@ export default function ObjectStackTab() {
         </div>
       </div>
 
+      {resolvedStack.sampledStaleAgainstSettings && (
+        <div
+          role="status"
+          data-testid="stack-stale-preview-notice"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] leading-4 text-amber-800 dark:text-amber-200"
+        >
+          {tt(
+            "stack_stale_preview_notice",
+            "层数、层高或色彩模式已变更，当前堆叠基于旧预览采样，请重新生成预览以同步。",
+            "Layer count, layer height, or color mode changed; stack reflects the previous preview. Re-run preview to sync.",
+          )}
+        </div>
+      )}
+
       {/* Stack plan metadata */}
       <div
         data-testid="stack-plan-meta"
@@ -886,43 +1262,52 @@ export default function ObjectStackTab() {
         <dl className="divide-y divide-[var(--studio-line)]/60">
           {renderSummaryItem(
             tt("basic_color_layers_label", "总颜色层数", "Total Color Layers"),
-            resolvedStack.layers.length > 0
-              ? `${resolvedStack.layers.length} ${tt("stack_unit_layers", "层", "layers")}${
-                  resolvedStack.paddingLayerCount > 0
-                    ? ` (+${resolvedStack.paddingLayerCount})`
-                    : ""
-                }`
+            hasOpticalSlices
+              ? resolvedStack.plan.paddingLayerCount > 0
+                ? `${resolvedStack.plan.actualOpticalLayerCount} ${tt("stack_unit_layers", "层", "layers")} (+${resolvedStack.plan.paddingLayerCount})`
+                : `${resolvedStack.plan.opticalLayerCount} ${tt("stack_unit_layers", "层", "layers")}`
               : globalLayerCountLabel,
           )}
           {renderSummaryItem(
             tt("stack_per_layer_height", "每层层高", "Layer Height"),
-            `${formatMm(resolvedStack.effectiveLayerHeightMm)} mm`,
+            `${formatPhysicalMm(resolvedStack.effectiveLayerHeightMm)} mm`,
           )}
           {renderSummaryItem(
             tt("basic_thickness", "底板厚度", "Base plate thickness"),
-            `${formatMm(spacerThick)} mm`,
+            `${formatPhysicalMm(spacerThick)} mm`,
           )}
           {renderSummaryItem(
             tt("stack_backing_material", "底板材料", "Backing Material"),
-            backingMaterial.name,
-            backingMaterial.hex,
+            activeBackingVisual.name,
+            activeBackingVisual.hex,
           )}
+          {renderSummaryItem(
+            tt("stack_face_orientation_label", "打印朝向", "Print Orientation"),
+            faceOrientationLabel,
+          )}
+          {hasOpticalSlices &&
+            renderSummaryItem(
+              tt("stack_total_height_label", "物理总高度", "Total Physical Height"),
+              `${formatPhysicalMm(resolvedStack.plan.totalHeightMm)} mm`,
+            )}
         </dl>
       </div>
 
-      {/* Layer list (always renders full stack with internal scroll for 32+ layers) */}
+      {/* Physical Z slice list (always renders full physical stack with internal scroll) */}
       <div className="flex min-h-0 flex-col rounded-lg border border-[var(--studio-line)] bg-[var(--studio-canvas)]">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--studio-line)] px-3 py-2">
           <span className="text-xs font-semibold text-[var(--studio-text)]">
             {tt("stack_layer_sequence_title", "完整层堆叠", "Layer Sequence")}
           </span>
           <span className="text-[11px] text-[var(--studio-muted)]">
-            {tt("stack_direction_b2t_detail", "从底到顶", "Bottom → Top")}
-            {resolvedStack.rawLayerOrder ? ` · ${resolvedStack.rawLayerOrder}` : ""}
+            {tt("stack_physical_order_label", "物理打印 Z 序（Z=0 向上）", "Physical Z Order (Z=0 ↑)")}
+            {resolvedStack.plan.isExplicitZPlan
+              ? ` · ${tt("stack_z_plan_locked_badge", "已锁定盘面 Z", "Locked Plate Z")}`
+              : ""}
           </span>
         </div>
 
-        {fetchLoading && resolvedStack.layers.length === 0 ? (
+        {fetchLoading && !hasOpticalSlices ? (
           <div
             role="status"
             data-testid="stack-loading"
@@ -930,7 +1315,7 @@ export default function ObjectStackTab() {
           >
             {tt("stack_loading_recipe", "正在读取区域层堆叠…", "Loading region stack…")}
           </div>
-        ) : resolvedStack.layers.length === 0 ? (
+        ) : !hasOpticalSlices ? (
           <div className="flex flex-col gap-2 px-3 py-3 text-xs text-[var(--studio-muted)]">
             <p data-testid="stack-unavailable-notice">
               {fetchError
@@ -958,69 +1343,11 @@ export default function ObjectStackTab() {
             className="max-h-80 overflow-y-auto overscroll-contain p-2"
             style={{ overflowY: "auto" }}
           >
-            {spacerThick > 0 && (
-              <div
-                data-testid="stack-backing-row"
-                className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1.5 text-[11px]"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 rounded bg-[var(--studio-panel)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--studio-muted)]">
-                    {tt("stack_backing_badge", "底板", "Base")}
-                  </span>
-                  <span
-                    className="h-3.5 w-3.5 shrink-0 rounded-[3px] border border-[var(--studio-line)]"
-                    style={{ backgroundColor: backingMaterial.hex ?? DEFAULT_FALLBACK_SWATCH }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate font-medium text-[var(--studio-text)]">
-                    {backingMaterial.name}
-                  </span>
-                </div>
-                <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--studio-muted)]">
-                  {formatZRange(0, spacerThick)}
-                </span>
-              </div>
-            )}
-
             <ol
               data-testid="stack-layer-list"
               className="flex flex-col gap-1"
             >
-              {resolvedStack.layers.map((layer) => (
-                <li
-                  key={layer.layerNumber}
-                  data-testid={`stack-layer-row-${layer.layerNumber}`}
-                  className="flex items-center justify-between gap-2 rounded-md border border-[var(--studio-line)]/70 bg-[var(--studio-surface)] px-2 py-1.5 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="w-9 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[var(--studio-muted)]">
-                      #{layer.layerNumber}
-                    </span>
-                    <span
-                      data-testid={`stack-layer-swatch-${layer.layerNumber}`}
-                      className="h-4 w-4 shrink-0 rounded-[4px] border border-[var(--studio-line)]"
-                      style={{ backgroundColor: layer.swatchHex ?? DEFAULT_FALLBACK_SWATCH }}
-                      title={layer.swatchHex ?? layer.materialName}
-                    />
-                    <span className="truncate font-medium text-[var(--studio-text)]">
-                      {layer.materialName}
-                    </span>
-                    {layer.isViewingSurface && (
-                      <span className="shrink-0 rounded bg-[var(--studio-selected)] px-1 py-0.5 text-[10px] text-[var(--studio-text)]">
-                        {tt("stack_viewing_face", "观赏面", "Top")}
-                      </span>
-                    )}
-                    {layer.isBottomBoundary && !layer.isViewingSurface && (
-                      <span className="shrink-0 rounded bg-[var(--studio-panel)] px-1 py-0.5 text-[10px] text-[var(--studio-muted)]">
-                        {tt("stack_bottom_layer", "底层", "Bottom")}
-                      </span>
-                    )}
-                  </div>
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--studio-muted)]">
-                    {formatZRange(layer.zStartMm, layer.zEndMm)}
-                  </span>
-                </li>
-              ))}
+              {resolvedStack.rows.map(renderSliceRow)}
             </ol>
           </div>
         )}
@@ -1033,13 +1360,13 @@ export default function ObjectStackTab() {
         regionIds={activeRegionIds}
         currentRegionColorHex={activeColorHex}
         colorLayers={
-          resolvedStack.layers.length > 0
-            ? resolvedStack.layers.length
+          resolvedStack.plan.actualOpticalLayerCount > 0
+            ? resolvedStack.plan.actualOpticalLayerCount
             : globalColorLayers
         }
         layerHeightMm={resolvedStack.effectiveLayerHeightMm}
-        layerOrder={selectedLutInfo?.layer_order ?? "Top2Bottom"}
-        baseChannelIdx={selectedLutInfo?.base_channel_idx ?? 0}
+        layerOrder={requestedLayerOrder}
+        baseChannelIdx={resolvedStack.backingChannelIdx}
         onClose={() => setRecipeDialogOpen(false)}
       />
 
