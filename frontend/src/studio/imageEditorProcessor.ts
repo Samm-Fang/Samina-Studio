@@ -252,8 +252,8 @@ export function computeTransformedObjectDimensions(
   const rotHeightMm = swapped ? currentDimensions.widthMm : currentDimensions.heightMm;
   const scaleX = resolved.width / Math.max(1, resolved.geomWidth);
   const scaleY = resolved.height / Math.max(1, resolved.geomHeight);
-  const widthMm = Math.max(0.1, Number((rotWidthMm * scaleX).toFixed(4)));
-  const heightMm = Math.max(0.1, Number((rotHeightMm * scaleY).toFixed(4)));
+  const widthMm = Math.max(0.5, Number((rotWidthMm * scaleX).toFixed(4)));
+  const heightMm = Math.max(0.5, Number((rotHeightMm * scaleY).toFixed(4)));
   return {
     widthMm,
     heightMm,

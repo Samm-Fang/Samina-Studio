@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { fetchRegionRecipe } from "../api/converter";
 import { listGradientCardMaterials } from "../api/extractor";
-import type {
-  DynamicMaterialRecipe,
-  RecipeOverrideItem,
-  RegionRecipeEntry,
-  SavedMaterialLibraryItem,
+import {
+  ColorMode,
+  type DynamicMaterialRecipe,
+  type RecipeOverrideItem,
+  type RegionRecipeEntry,
+  type SavedMaterialLibraryItem,
 } from "../api/types";
 import Button from "../components/ui/Button";
 import CustomRecipeDialog from "../components/ui/CustomRecipeDialog";
@@ -228,12 +229,13 @@ export default function ObjectStackTab() {
   const effectiveFace = useMemo(
     () =>
       resolveEffectivePhysicalFace({
+        sourceVersion,
         colorMode,
         structureMode,
         enableRelief,
         enableCloisonne,
       }),
-    [colorMode, enableCloisonne, enableRelief, structureMode],
+    [colorMode, enableCloisonne, enableRelief, sourceVersion, structureMode],
   );
 
   // Immediately clear transient recipe dialog and sampled cache on object,
@@ -260,6 +262,12 @@ export default function ObjectStackTab() {
       selectedRegions.length > 0 ||
       selectedColorList.length > 0 ||
       Boolean(selectionDocument && selectionDocument.selected_component_count > 0));
+
+  useEffect(() => {
+    if (!hasSelection) {
+      setRecipeDialogOpen(false);
+    }
+  }, [hasSelection]);
 
   const activeRegionIds = useMemo(() => {
     if (
@@ -404,9 +412,14 @@ export default function ObjectStackTab() {
         ? materialMaxLayerCount
         : materialLayerCount;
     }
-    return colorLayers ?? selectedLutInfo?.max_color_layers ?? 5;
+    return (
+      colorLayers ??
+      selectedLutInfo?.max_color_layers ??
+      (colorMode === ColorMode.FIVE_COLOR_EXT ? 6 : 5)
+    );
   }, [
     colorLayers,
+    colorMode,
     materialDynamicLayerCountEnabled,
     materialLayerCount,
     materialMaxLayerCount,
@@ -549,6 +562,12 @@ export default function ObjectStackTab() {
       channelIdx: number,
       overrideVirtuals?: RecipeOverrideItem["virtual_materials"],
     ): ResolvedChannelVisual => {
+      if (channelIdx < 0) {
+        return {
+          name: tt("stack_air_layer_label", "空气 / 无耗材", "Air / Empty"),
+          hex: null,
+        };
+      }
       const isMaterialSource =
         sourceVersion === "material" && selectedMaterialDirNames.length > 0;
       const lutPalette = isMaterialSource ? [] : (selectedLutInfo?.palette ?? []);
@@ -1101,6 +1120,7 @@ export default function ObjectStackTab() {
       );
     }
 
+    const isAirSlice = slice.role === "air";
     return (
       <li
         key={`slice-${slice.physicalSliceIndex}`}
@@ -1109,7 +1129,7 @@ export default function ObjectStackTab() {
         data-physical-slice-index={slice.physicalSliceIndex}
         data-optical-layer-index={slice.opticalLayerIndex ?? undefined}
         className={`flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs ${
-          slice.role === "padding"
+          slice.role === "padding" || isAirSlice
             ? "border-dashed border-[var(--studio-line)]/80 bg-[var(--studio-surface)]/70"
             : "border-[var(--studio-line)]/70 bg-[var(--studio-surface)]"
         }`}
@@ -1125,13 +1145,30 @@ export default function ObjectStackTab() {
           )}
           <span
             data-testid={`stack-layer-swatch-${slice.physicalSliceIndex}`}
-            className="h-4 w-4 shrink-0 rounded-[4px] border border-[var(--studio-line)]"
-            style={{ backgroundColor: swatchHex ?? DEFAULT_FALLBACK_SWATCH }}
+            className={`h-4 w-4 shrink-0 rounded-[4px] border ${
+              isAirSlice
+                ? "border-dashed border-[var(--studio-line)] bg-transparent"
+                : "border-[var(--studio-line)]"
+            }`}
+            style={
+              isAirSlice
+                ? undefined
+                : { backgroundColor: swatchHex ?? DEFAULT_FALLBACK_SWATCH }
+            }
             title={swatchHex ?? materialName}
           />
-          <span className="truncate font-medium text-[var(--studio-text)]">
+          <span
+            className={`truncate font-medium ${
+              isAirSlice ? "text-[var(--studio-muted)]" : "text-[var(--studio-text)]"
+            }`}
+          >
             {materialName}
           </span>
+          {isAirSlice && (
+            <span className="shrink-0 rounded border border-dashed border-[var(--studio-line)] px-1 py-0.5 text-[10px] text-[var(--studio-muted)]">
+              {tt("stack_air_badge", "空气", "Air")}
+            </span>
+          )}
           {slice.isViewingSurface && (
             <span className="shrink-0 rounded bg-[var(--studio-selected)] px-1 py-0.5 text-[10px] text-[var(--studio-text)]">
               {tt("stack_viewing_face_badge", "观赏面", "Viewing Face")}
@@ -1274,7 +1311,11 @@ export default function ObjectStackTab() {
           )}
           {renderSummaryItem(
             tt("basic_thickness", "底板厚度", "Base plate thickness"),
-            `${formatPhysicalMm(spacerThick)} mm`,
+            `${formatPhysicalMm(
+              hasOpticalSlices && resolvedStack.plan.backingThicknessUm > 0
+                ? resolvedStack.plan.backingThicknessMm
+                : spacerThick,
+            )} mm`,
           )}
           {renderSummaryItem(
             tt("stack_backing_material", "底板材料", "Backing Material"),

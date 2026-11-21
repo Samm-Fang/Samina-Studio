@@ -1022,7 +1022,8 @@ describe("project whole-plate multi-object export", () => {
       ).toBe(true);
 
       const artifact = await workspace.exportPlate();
-      expect(artifact).not.toBeNull();
+      expect(artifact).toBeNull();
+      expect(useConverterStore.getState().downloadUrl).toBeNull();
       expect(previewParamsSeen).toHaveLength(2);
       for (const params of previewParamsSeen) {
         expect(params.material_delta_e00_tolerance).toBe(1.2);
@@ -1306,6 +1307,223 @@ describe("project whole-plate multi-object export", () => {
         "Device profile 'OrcaSlicer:bbl:h2d:0.4' does not match printer 'bambu-a1-mini'",
       );
       expect(workspace.ui.getState().error).not.toContain("Request failed with status code 422");
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("discards stale downloadUrl and returns null when active-object settings change mid-export (#44 P0 #2 & P1 #6)", async () => {
+    let resolveGenerate!: (val: { status: string; message: string; download_url: string }) => void;
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "sess-inflight-drift",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    vi.spyOn(converterApi, "convertGeneratePlate").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveGenerate = resolve;
+        }),
+    );
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(await workspace.importFiles([createSvgFile("drift.svg")])).toBe(true);
+      const exportPromise = workspace.exportPlate();
+      await waitFor(() => expect(resolveGenerate).toBeDefined());
+
+      // Edit live active-object parameters while generate-plate is in flight.
+      useConverterStore.getState().setEnableOutline(true);
+      useConverterStore.getState().setTargetWidthMm(150);
+
+      resolveGenerate({
+        status: "ok",
+        message: "ok",
+        download_url: "/api/files/stale-inflight.3mf",
+      });
+
+      const returned = await exportPromise;
+      expect(returned).toBeNull();
+      expect(workspace.ui.getState().plateExportStale).toBe(true);
+      expect(useConverterStore.getState().downloadUrl).toBeNull();
+      expect(useConverterStore.getState().threemfDiskPath).toBeNull();
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("cancels stale 422 plate material-selection dialogs on mid-flight or post-open source/layout mutations (#44 P1 #6)", async () => {
+    let rejectGenerate!: (err: unknown) => void;
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "sess-422-race",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+    const blockedSelection = {
+      ready: false,
+      slicer_id: "BambuStudio",
+      machine_uid: "bbl:h2d",
+      nozzle_uid: "0.4",
+      device_profile_id: "BambuStudio:bbl:bambu-lab-h2d:0.4",
+      machine_profile_id: "machine:bambu-h2d",
+      build_plate_uid: "uid-cool",
+      materials: [],
+      build_plates: [
+        { id: "textured-pei", name: "Textured PEI Plate", build_plate_uid: "uid-pei", compatible: true },
+      ],
+      issues: [],
+    };
+    const err422 = Object.assign(new Error("Request failed with status code 422"), {
+      response: {
+        status: 422,
+        data: { detail: { error: "native_material_selection_required", material_selection: blockedSelection } },
+      },
+    });
+    vi.spyOn(converterApi, "convertGeneratePlate").mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectGenerate = reject;
+        }),
+    );
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(await workspace.importFiles([createSvgFile("race.svg")])).toBe(true);
+      const exportPromise = workspace.exportPlate();
+      await waitFor(() => expect(rejectGenerate).toBeDefined());
+
+      // Mutate device preset mid-flight before 422 arrives -> dialog must NOT open for stale snapshot.
+      useSettingsStore.getState().setPrinterModel("bambu-a1-mini");
+      rejectGenerate(err422);
+      await exportPromise;
+      expect(useConverterStore.getState().nativeMaterialSelection).toBeNull();
+
+      // Now open cleanly and verify changing lut_name cancels stale refresh instead of querying backend.
+      const refreshSpy = vi.spyOn(converterApi, "fetchExportMaterialSelection");
+      vi.spyOn(converterApi, "convertGeneratePlate").mockRejectedValueOnce(err422);
+      await workspace.exportPlate();
+      expect(useConverterStore.getState().nativeMaterialSelectionAction).toBe("plate");
+
+      useConverterStore.setState({ lut_name: "Different-LUT.npy" });
+      await useConverterStore.getState().refreshNativeMaterialSelection({}, "textured-pei");
+      expect(refreshSpy).not.toHaveBeenCalled();
+      expect(useConverterStore.getState().nativeMaterialSelection).toBeNull();
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("coalesces applyNativeMaterialSelection into 1 undo step and avoids phantom undo steps on empty project hydration (#44 P1 #4)", async () => {
+    const workspace = createProjectWorkspace();
+    try {
+      // Initial bedSizes arrival on untouched empty project must NOT push phantom Undo steps.
+      useConverterStore.setState({
+        bedSizes: [
+          {
+            label: "Bambu Lab H2D (350×320 mm)",
+            width_mm: 350,
+            height_mm: 320,
+            is_default: false,
+            printer_id: "bambu-h2d",
+          },
+        ],
+      });
+      expect(workspace.project.getState().document.plate.widthMm).toBe(350);
+      expect(workspace.project.getState().past).toHaveLength(0);
+
+      expect(await workspace.importFiles([createSvgFile("coalesce.svg")])).toBe(true);
+      const pastBeforeApply = workspace.project.getState().past.length;
+      const readySelection = {
+        ready: true,
+        slicer_id: "BambuStudio",
+        machine_uid: "bbl:h2d",
+        nozzle_uid: "0.4",
+        device_profile_id: "BambuStudio:bbl:bambu-lab-h2d:0.4",
+        machine_profile_id: "machine:bambu-h2d",
+        build_plate_uid: "uid-pei",
+        materials: [
+          {
+            name: "Bambu ABS",
+            material_type: "ABS",
+            selected_profile_name: "Bambu ABS @BBL H2D",
+            profiles: [
+              {
+                name: "Bambu ABS @BBL H2D",
+                vendor: "Bambu Lab",
+                material_type: "ABS",
+                available: true,
+                supported_build_plate_uids: ["uid-pei"],
+              },
+            ],
+          },
+        ],
+        build_plates: [
+          { id: "textured-pei", name: "Textured PEI Plate", build_plate_uid: "uid-pei", compatible: true },
+        ],
+        issues: [],
+      };
+      useConverterStore.getState().presentPlateNativeMaterialSelection(
+        readySelection,
+        { native_filament_profiles: { "Bambu ABS": "Bambu ABS @BBL H2D" } } as unknown as Parameters<typeof converterApi.convertGeneratePlate>[0]["objects"][number]["params"],
+        async () => {},
+      );
+      await useConverterStore
+        .getState()
+        .applyNativeMaterialSelection({ "Bambu ABS": "Bambu ABS @BBL H2D" }, "textured-pei");
+
+      // Both build_plate_id and native_filament_profiles landed in ONE single Undo step.
+      expect(workspace.project.getState().past).toHaveLength(pastBeforeApply + 1);
+      expect(workspace.project.getState().document.plate.converterSettings?.device).toMatchObject({
+        build_plate_id: "textured-pei",
+        native_filament_profiles: { "Bambu ABS": "Bambu ABS @BBL H2D" },
+      });
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
+  it("marks plateExportStale and clears downloads on post-export outline/loop/wire/relief parameter setters (#44 P1 #5)", async () => {
+    vi.spyOn(converterApi, "convertPreview").mockResolvedValue({
+      session_id: "sess-setter-stale",
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    });
+    vi.spyOn(converterApi, "convertGeneratePlate").mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      download_url: "/api/files/plate-setter.3mf",
+      threemf_disk_path: "/api/files/plate-setter.3mf",
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+
+    const workspace = createProjectWorkspace();
+    try {
+      expect(await workspace.importFiles([createSvgFile("outline-stale.svg")])).toBe(true);
+      expect(await workspace.exportPlate()).not.toBeNull();
+      expect(workspace.ui.getState().plateExportStale).toBe(false);
+      expect(useConverterStore.getState().downloadUrl).toBe("/api/files/plate-setter.3mf");
+
+      useConverterStore.getState().setOutlineWidth(5);
+      expect(workspace.ui.getState().plateExportStale).toBe(true);
+      expect(useConverterStore.getState().downloadUrl).toBeNull();
+      expect(useConverterStore.getState().threemfDiskPath).toBeNull();
     } finally {
       workspace.disposeRuntime();
     }

@@ -28,7 +28,14 @@ import {
   resolveEffectivePhysicalFace,
 } from "../../project/physicalStackPlan"
 import { getLayerImagesMetadata } from "../../stores/converter/previewArtifacts"
-import { useCreativeDraftStore } from "../../studio/creativeDraftStore"
+import {
+  buildCreativeDraftKey,
+  useCreativeDraftStore,
+  writeToolSnapshotToConverter,
+  type CreativeToolId,
+} from "../../studio/creativeDraftStore"
+
+const CREATIVE_DRAFT_TOOLS: readonly CreativeToolId[] = ["puzzle", "relief", "cloisonne"]
 
 const EMPTY_LAYER_IMAGES: LayerMaskViewerDialogLayer[] = []
 const EXPORT_NO_IMAGE_MESSAGE = "No image file loaded"
@@ -352,12 +359,13 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const effectiveFace = useMemo(
     () =>
       resolveEffectivePhysicalFace({
+        sourceVersion,
         colorMode,
         structureMode,
         enableRelief,
         enableCloisonne,
       }),
-    [colorMode, enableCloisonne, enableRelief, structureMode],
+    [colorMode, enableCloisonne, enableRelief, sourceVersion, structureMode],
   )
   const activeLayerImages = useMemo<LayerMaskViewerDialogLayer[]>(() => {
     if (rawActiveLayerImages.length === 0) return EMPTY_LAYER_IMAGES
@@ -403,7 +411,7 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const hasPreview = !!previewDisplayUrl && !!sessionId
 
   useEffect(() => {
-    if (!sessionId) {
+    if (!sessionId || !layerImagesCurrentKey) {
       fetchedLayerSourceRef.current = null
       return
     }
@@ -411,7 +419,6 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
     if (
       !hasPreview ||
       isLoading ||
-      !layerImagesCurrentKey ||
       layerImagesLoading ||
       activeLayerImages.length > 0
     ) {
@@ -424,13 +431,10 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
 
     const requestedKey = layerImagesCurrentKey
     fetchedLayerSourceRef.current = requestedKey
-    void Promise.resolve(fetchLayerImages(requestedKey)).then(() => {
-      if (
-        fetchedLayerSourceRef.current === requestedKey &&
-        useConverterStore.getState().layerImagesSourceKey !== requestedKey
-      ) {
-        fetchedLayerSourceRef.current = null
-      }
+    void Promise.resolve(fetchLayerImages(requestedKey)).catch(() => {
+      // Keep fetchedLayerSourceRef pinned to requestedKey so transient/404
+      // failures do not trigger an unbounded retry loop; a new key or manual
+      // preview re-run will trigger a fresh fetch.
     })
   }, [
     activeLayerImages.length,
@@ -504,7 +508,10 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
               <Button
                 label={t(isLoading && sourceSelection.isMaterial && autoReplaceGradientBanding ? "action_preview_with_gradient" : "action_preview")}
                 variant="primary"
-                onClick={submitPreview}
+                onClick={() => {
+                  fetchedLayerSourceRef.current = null
+                  void submitPreview()
+                }}
                 disabled={!canSubmit || isLoading}
                 loading={isLoading}
                 className="w-full"
@@ -724,9 +731,46 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
                 return null
               }
             }
-            await submitFullPipeline()
-            const state = useConverterStore.getState()
-            return state.downloadUrl ?? state.threemfDiskPath ?? null
+            const maskedTools: CreativeToolId[] = []
+            const activeProjectId = projectWorkspace.project.getState().document.id
+            const targetObjId = exportPlan.targetObjectId ?? projectWorkspace.bridge.activeObjectId
+            if (
+              exportPlan.kind === "dedicated-single" &&
+              activeProjectId &&
+              targetObjId &&
+              projectWorkspace.bridge.activeObjectId === targetObjId
+            ) {
+              const entries = useCreativeDraftStore.getState().entries
+              for (const tool of CREATIVE_DRAFT_TOOLS) {
+                const entry = entries[buildCreativeDraftKey(activeProjectId, targetObjId, tool)]
+                if (entry?.dirty) {
+                  writeToolSnapshotToConverter(tool, entry.confirmed)
+                  maskedTools.push(tool)
+                }
+              }
+            }
+            try {
+              await submitFullPipeline()
+              const state = useConverterStore.getState()
+              return state.downloadUrl ?? state.threemfDiskPath ?? null
+            } finally {
+              if (
+                maskedTools.length > 0 &&
+                activeProjectId &&
+                targetObjId &&
+                projectWorkspace.project.getState().document.id === activeProjectId &&
+                projectWorkspace.bridge.activeObjectId === targetObjId
+              ) {
+                const latestEntries = useCreativeDraftStore.getState().entries
+                for (const tool of maskedTools) {
+                  const latestEntry =
+                    latestEntries[buildCreativeDraftKey(activeProjectId, targetObjId, tool)]
+                  if (latestEntry?.dirty) {
+                    writeToolSnapshotToConverter(tool, latestEntry.draft)
+                  }
+                }
+              }
+            }
           }}
         />
       </div>

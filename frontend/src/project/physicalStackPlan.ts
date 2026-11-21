@@ -4,6 +4,7 @@ import { validateFlatPlateZBoundaries, type PlateZFace } from "./plateZPlan";
 export type PhysicalStackSliceRole =
   | "optical"
   | "padding"
+  | "air"
   | "backing"
   | "optical-top";
 
@@ -61,6 +62,12 @@ export interface BuildPhysicalStackPlanInput {
   face: PlateZFace;
   /** Optional explicit locked plate Z boundaries in integer micrometres. */
   plateZBoundariesUm?: readonly number[] | null;
+  /**
+   * Whether negative channel indices (-1) represent physical air / empty slices
+   * (e.g. 5-Color Extended base-1024 top air layer). Defaults to true.
+   * Optical-only map helpers pass false when using -1 as an unknown channel placeholder.
+   */
+  treatNegativeAsAir?: boolean;
 }
 
 export interface PreviewArtifactOwnerScope {
@@ -99,16 +106,19 @@ export function normalizeRecipeToTopToBottom(
 }
 
 export function resolveEffectivePhysicalFace(options: {
+  sourceVersion?: string | null;
   colorMode: string;
   structureMode: string;
   enableRelief?: boolean;
   enableCloisonne?: boolean;
 }): PlateZFace {
+  const sourceVersion = String(options.sourceVersion ?? "").trim().toLowerCase();
   const colorMode = String(options.colorMode ?? "");
   const structureMode = String(options.structureMode ?? "");
   if (
-    colorMode.includes("5-Color Extended") ||
-    colorMode === ColorMode.FIVE_COLOR_EXT
+    sourceVersion !== "material" &&
+    (colorMode.includes("5-Color Extended") ||
+      colorMode === ColorMode.FIVE_COLOR_EXT)
   ) {
     return "up";
   }
@@ -145,6 +155,37 @@ function toSafeUm(valueMm: number, fallbackUm: number, allowZero: boolean): numb
 
 function toExtruderIndex(channelIdx: number): number | null {
   return Number.isInteger(channelIdx) && channelIdx >= 0 ? channelIdx + 1 : null;
+}
+
+/**
+ * Exact integer half-to-even (banker's rounding) for numerator / denominator,
+ * matching Python's `int(round(spacer_thick / layer_h))` used by backend Auto-Z
+ * (`core/pipeline/s06_voxel_building.py`, `core/vector_engine.py`).
+ */
+function roundHalfToEvenQuotient(numerator: number, denominator: number): number {
+  const quotient = Math.floor(numerator / denominator);
+  const remainder = numerator % denominator;
+  const twiceRemainder = remainder * 2;
+  if (twiceRemainder < denominator) return quotient;
+  if (twiceRemainder > denominator) return quotient + 1;
+  return quotient % 2 === 0 ? quotient : quotient + 1;
+}
+
+export function quantizeAutoBackingThicknessUm(
+  backingThicknessUm: number,
+  opticalLayerHeightUm: number,
+): { backingLayerCount: number; backingThicknessUm: number } {
+  if (backingThicknessUm <= 0 || opticalLayerHeightUm <= 0) {
+    return { backingLayerCount: 0, backingThicknessUm: 0 };
+  }
+  const backingLayerCount = Math.max(
+    1,
+    roundHalfToEvenQuotient(backingThicknessUm, opticalLayerHeightUm),
+  );
+  return {
+    backingLayerCount,
+    backingThicknessUm: backingLayerCount * opticalLayerHeightUm,
+  };
 }
 
 function createSlice(params: {
@@ -203,6 +244,38 @@ export function buildPhysicalStackPlan(
   const paddingLayerCount = Math.max(0, opticalLayerCount - actualOpticalLayerCount);
   const face = input.face;
   const backingChannelIdx = input.backingChannelIdx;
+  const treatNegativeAsAir = input.treatNegativeAsAir ?? true;
+
+  let firstSolidOpticalIdx = 0;
+  if (treatNegativeAsAir) {
+    const found = input.printRecipeTopToBottom.findIndex((ch) => Number(ch) >= 0);
+    firstSolidOpticalIdx = found >= 0 ? found : -1;
+  }
+
+  const resolveOpticalSliceProps = (
+    opticalIdx: number,
+    isTopFace: boolean,
+  ): { channelIdx: number; role: PhysicalStackSliceRole; isViewingSurface: boolean } => {
+    const channelIdx = input.printRecipeTopToBottom[opticalIdx] ?? -1;
+    if (treatNegativeAsAir && channelIdx < 0) {
+      return {
+        channelIdx,
+        role: "air",
+        isViewingSurface: false,
+      };
+    }
+    const role: PhysicalStackSliceRole =
+      opticalIdx >= actualOpticalLayerCount
+        ? "padding"
+        : isTopFace
+          ? "optical-top"
+          : "optical";
+    return {
+      channelIdx,
+      role,
+      isViewingSurface: opticalIdx === firstSolidOpticalIdx,
+    };
+  };
 
   const rawExplicit =
     input.plateZBoundariesUm && input.plateZBoundariesUm.length >= 2
@@ -254,67 +327,63 @@ export function buildPhysicalStackPlan(
 
       if (face === "down") {
         const opticalIdx = idx;
-        const role: PhysicalStackSliceRole =
-          opticalIdx >= actualOpticalLayerCount ? "padding" : "optical";
+        const props = resolveOpticalSliceProps(opticalIdx, false);
         slices.push(
           createSlice({
             physicalSliceIndex: idx + 1,
             opticalLayerIndex: opticalIdx,
-            channelIdx: input.printRecipeTopToBottom[opticalIdx] ?? -1,
-            role,
+            channelIdx: props.channelIdx,
+            role: props.role,
             zStartUm,
             zEndUm,
-            isViewingSurface: opticalIdx === 0,
+            isViewingSurface: props.isViewingSurface,
             isBuildPlate,
           }),
         );
       } else if (face === "up") {
         const offsetFromBacking = idx - backingEnd;
         const opticalIdx = opticalLayerCount - 1 - offsetFromBacking;
-        const role: PhysicalStackSliceRole =
-          opticalIdx >= actualOpticalLayerCount ? "padding" : "optical";
+        const props = resolveOpticalSliceProps(opticalIdx, false);
         slices.push(
           createSlice({
             physicalSliceIndex: idx + 1,
             opticalLayerIndex: opticalIdx,
-            channelIdx: input.printRecipeTopToBottom[opticalIdx] ?? -1,
-            role,
+            channelIdx: props.channelIdx,
+            role: props.role,
             zStartUm,
             zEndUm,
-            isViewingSurface: opticalIdx === 0,
+            isViewingSurface: props.isViewingSurface,
             isBuildPlate,
           }),
         );
       } else if (idx < backingStart) {
         const opticalIdx = idx;
-        const role: PhysicalStackSliceRole =
-          opticalIdx >= actualOpticalLayerCount ? "padding" : "optical";
+        const props = resolveOpticalSliceProps(opticalIdx, false);
         slices.push(
           createSlice({
             physicalSliceIndex: idx + 1,
             opticalLayerIndex: opticalIdx,
-            channelIdx: input.printRecipeTopToBottom[opticalIdx] ?? -1,
-            role,
+            channelIdx: props.channelIdx,
+            role: props.role,
             zStartUm,
             zEndUm,
-            isViewingSurface: opticalIdx === 0,
+            isViewingSurface: props.isViewingSurface,
             isBuildPlate,
           }),
         );
       } else {
         const offsetFromBacking = idx - backingEnd;
         const opticalIdx = opticalLayerCount - 1 - offsetFromBacking;
-        const role: PhysicalStackSliceRole =
-          opticalIdx >= actualOpticalLayerCount ? "padding" : "optical-top";
+        const props = resolveOpticalSliceProps(opticalIdx, true);
         slices.push(
           createSlice({
             physicalSliceIndex: idx + 1,
             opticalLayerIndex: opticalIdx,
-            channelIdx: input.printRecipeTopToBottom[opticalIdx] ?? -1,
-            role,
+            channelIdx: props.channelIdx,
+            role: props.role,
             zStartUm,
             zEndUm,
-            isViewingSurface: opticalIdx === 0,
+            isViewingSurface: props.isViewingSurface,
             isBuildPlate,
           }),
         );
@@ -350,14 +419,13 @@ export function buildPhysicalStackPlan(
 
     const appendOpticalTop2Bottom = () => {
       for (let opticalIdx = 0; opticalIdx < opticalLayerCount; opticalIdx += 1) {
-        const role: PhysicalStackSliceRole =
-          opticalIdx >= actualOpticalLayerCount ? "padding" : "optical";
+        const props = resolveOpticalSliceProps(opticalIdx, false);
         appendSlice(
           opticalIdx,
-          input.printRecipeTopToBottom[opticalIdx] ?? -1,
-          role,
+          props.channelIdx,
+          props.role,
           opticalLayerHeightUm,
-          opticalIdx === 0,
+          props.isViewingSurface,
         );
       }
     };
@@ -365,26 +433,31 @@ export function buildPhysicalStackPlan(
     const appendOpticalBottom2Top = (isTopFace: boolean) => {
       for (let step = 0; step < opticalLayerCount; step += 1) {
         const opticalIdx = opticalLayerCount - 1 - step;
-        const role: PhysicalStackSliceRole =
-          opticalIdx >= actualOpticalLayerCount
-            ? "padding"
-            : isTopFace
-              ? "optical-top"
-              : "optical";
+        const props = resolveOpticalSliceProps(opticalIdx, isTopFace);
         appendSlice(
           opticalIdx,
-          input.printRecipeTopToBottom[opticalIdx] ?? -1,
-          role,
+          props.channelIdx,
+          props.role,
           opticalLayerHeightUm,
-          opticalIdx === 0,
+          props.isViewingSurface,
         );
       }
     };
 
     const appendBackingSlab = () => {
       if (backingThicknessUm <= 0) return;
-      backingLayerCount = 1;
-      appendSlice(null, backingChannelIdx, "backing", backingThicknessUm, false);
+      const quantized = quantizeAutoBackingThicknessUm(
+        backingThicknessUm,
+        opticalLayerHeightUm,
+      );
+      backingLayerCount = quantized.backingLayerCount;
+      appendSlice(
+        null,
+        backingChannelIdx,
+        "backing",
+        quantized.backingThicknessUm,
+        false,
+      );
     };
 
     if (face === "up") {
@@ -455,6 +528,7 @@ export function buildOpticalLayerZMap(options: {
     backingThicknessMm: options.backingThicknessMm,
     face: options.face,
     plateZBoundariesUm: options.plateZBoundariesUm,
+    treatNegativeAsAir: false,
   });
 }
 

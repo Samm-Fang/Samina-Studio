@@ -549,7 +549,7 @@ function hasPlateConfiguredSource(plate: PlatePlan): boolean {
 
 function resolveEffectiveObjectExportFlags(
   object: ObjectDocument,
-  plate: PlatePlan,
+  _plate: PlatePlan,
   projectId: string | null,
   activeObjectId: string | null,
   liveState: WorkbenchExportLiveState,
@@ -571,7 +571,6 @@ function resolveEffectiveObjectExportFlags(
 
   const features = object.converterSettings?.features;
   const localGeometry = object.converterSettings?.geometry;
-  const sharedGeometry = plate.converterSettings?.geometry;
 
   const puzzleEnabled = isActive
     ? puzzleDraft?.dirty
@@ -591,18 +590,9 @@ function resolveEffectiveObjectExportFlags(
       : liveState.enable_cloisonne
     : Boolean(features?.cloisonne?.enable_cloisonne);
 
-  const separateBacking =
-    activeObjectId !== null
-      ? liveState.separate_backing
-      : Boolean(sharedGeometry?.separate_backing);
-  const backingOutput: BackingOutput =
-    activeObjectId !== null
-      ? liveState.backingOutput
-      : (sharedGeometry?.backing_output ?? "same_project");
-  const backingInfillDensityPercent =
-    activeObjectId !== null
-      ? liveState.backing_infill_density_percent
-      : (sharedGeometry?.backing_infill_density_percent ?? 100);
+  const separateBacking = liveState.separate_backing;
+  const backingOutput: BackingOutput = liveState.backingOutput;
+  const backingInfillDensityPercent = liveState.backing_infill_density_percent;
 
   return {
     objectId: object.id,
@@ -1202,9 +1192,13 @@ export async function executePlateExport(
       const combinedRecipeOverrides = placements.flatMap(
         (item) => item.params.recipe_overrides ?? [],
       );
+      const coatingPlacement = placements.find((item) => Boolean(item.params.enable_coating));
       const preflightParams: ConvertGenerateRequest = {
         ...placements[0].params,
-        enable_coating: placements.some((item) => Boolean(item.params.enable_coating)),
+        enable_coating: Boolean(coatingPlacement),
+        ...(coatingPlacement?.params.coating_material
+          ? { coating_material: coatingPlacement.params.coating_material }
+          : {}),
         ...(combinedRecipeOverrides.length > 0
           ? { recipe_overrides: combinedRecipeOverrides }
           : {}),

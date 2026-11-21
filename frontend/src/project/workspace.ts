@@ -2,6 +2,7 @@ import { createStore } from "zustand/vanilla";
 import { apiErrorToVisibleMessage } from "../api/client";
 import { transformEditorProject } from "../api/converter";
 import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
+import { registerPlatePresetBatchListener } from "../stores/converter/generationActions";
 import type { ConverterState } from "../stores/converter/types";
 import { DEFAULT_SETTINGS, useSettingsStore, type SettingsState } from "../stores/settingsStore";
 import { exportConverterRecipe } from "../recipe/exportRecipe";
@@ -32,8 +33,8 @@ import type {
   ProjectDocument,
 } from "./types";
 import { arrangeCommand, transformCommand } from "./layout";
-import { applyProjectCommand, createProject } from "./document";
-import { createProjectStore, hasUnsavedChanges } from "./store";
+import { applyProjectCommand, createProject, validatePlate } from "./document";
+import { createProjectStore, freezeTree, hasUnsavedChanges } from "./store";
 import { importProjectFiles, ProjectAssets } from "./importFiles";
 import {
   joinConverterSettings,
@@ -175,6 +176,85 @@ function capturePlatePresetKey(
   });
 }
 
+function captureMaterialSourceKey(converter: ConverterState): string {
+  return JSON.stringify({
+    source_version: converter.source_version,
+    lut_name: converter.lut_name,
+    lut_names: converter.lut_names,
+    color_mode: converter.color_mode,
+    selectedNativeBrandKey: converter.selectedNativeBrandKey,
+    selectedNativeDbNames: converter.selectedNativeDbNames,
+    color_layers: converter.color_layers,
+    layer_height_mm: converter.layer_height_mm,
+    selectedMaterialDirNames: converter.selectedMaterialDirNames,
+    materialLayerCount: converter.materialLayerCount,
+    materialLayerHeightMm: converter.materialLayerHeightMm,
+    materialBackingMaterialDirName: converter.materialBackingMaterialDirName,
+    materialDynamicLayerCountEnabled: converter.materialDynamicLayerCountEnabled,
+    materialMinLayerCount: converter.materialMinLayerCount,
+    materialMaxLayerCount: converter.materialMaxLayerCount,
+  });
+}
+
+function captureLiveExportFingerprint(
+  converter: ConverterState,
+  settings: SettingsState,
+): string {
+  return JSON.stringify({
+    presetKey: capturePlatePresetKey(converter, settings),
+    svgPixelsPerMm: settings.svgPixelsPerMm,
+    target_width_mm: converter.target_width_mm,
+    target_height_mm: converter.target_height_mm,
+    enable_outline: converter.enable_outline,
+    outline_width: converter.outline_width,
+    quantize_colors: converter.quantize_colors,
+    hue_enable: converter.hue_enable,
+    enable_coating: converter.enable_coating,
+    coating_height_mm: converter.coating_height_mm,
+    enable_fridge_magnet: converter.enable_fridge_magnet,
+    fridge_magnets: converter.fridge_magnets,
+    add_loop: converter.add_loop,
+    loop_width: converter.loop_width,
+    loop_length: converter.loop_length,
+    loop_hole: converter.loop_hole,
+    loop_angle: converter.loop_angle,
+    loop_offset_x: converter.loop_offset_x,
+    loop_offset_y: converter.loop_offset_y,
+    loop_position_preset: converter.loop_position_preset,
+    enable_relief: converter.enable_relief,
+    autoHeightMode: converter.autoHeightMode,
+    color_height_map: converter.color_height_map,
+    heightmap_max_height: converter.heightmap_max_height,
+    enable_cloisonne: converter.enable_cloisonne,
+    wire_width_mm: converter.wire_width_mm,
+    wire_height_mm: converter.wire_height_mm,
+    enable_cleanup: converter.enable_cleanup,
+    use_lut_constrained: converter.use_lut_constrained,
+    auto_dynamic_range: converter.auto_dynamic_range,
+    modeling_mode: converter.modeling_mode,
+    puzzleEnabled: converter.puzzleEnabled,
+    largeFormatEnabled: converter.largeFormatEnabled,
+    modelSurfaceEnabled: converter.modelSurfaceEnabled,
+    sessionId: converter.sessionId,
+    previewRequestRevision: converter.previewRequestRevision,
+    regionReplacementCount: converter.regionReplacementCount,
+    recipe_overrides: converter.recipe_overrides,
+    replacement_regions: converter.replacement_regions,
+    free_color_set: Array.from(converter.free_color_set).sort(),
+    selectionRevision: converter.selectionDocument?.selection_revision ?? null,
+    editorContentRevision: converter.selectionDocument?.editor_content_revision ?? null,
+    imageFile: converter.imageFile
+      ? [converter.imageFile.name, converter.imageFile.size, converter.imageFile.lastModified]
+      : null,
+    heightmapFile: converter.heightmapFile
+      ? [converter.heightmapFile.name, converter.heightmapFile.size, converter.heightmapFile.lastModified]
+      : null,
+    pendingEditorProject: converter.pendingEditorProject
+      ? [converter.pendingEditorProject.name, converter.pendingEditorProject.size]
+      : null,
+  });
+}
+
 export interface ApplyImageEditOptions {
   adjustments: ImageEditAdjustments;
   /** Default `"reject"` blocks unmappable edits without mutating state; `"clear"` clears them atomically after user confirmation. */
@@ -193,6 +273,7 @@ export interface ImageEditMaskMigrationSummary {
   prunedRecipeOverrides: number;
   selectionRetained: boolean;
   migratedColorEdits: number;
+  clippedColorEdits: number;
   prunedColorEdits: number;
 }
 
@@ -292,9 +373,13 @@ export function createProjectWorkspace() {
   let recoveryEnabled = false;
   let recoveryReady = false;
   let artifactExternallyInvalidated = false;
+  let localInvalidationRevision = 0;
+  let platePresetBatchDepth = 0;
+  let pendingPlateSync: { bed: boolean; preferPrinter: boolean; presets: boolean } | null = null;
   let lastPlatePresetKey = capturePlatePresetKey(state, initialSettings);
 
   function markPlateExportStaleFromPresetChange(): void {
+    localInvalidationRevision += 1;
     const currentExport = ui.getState().plateExport;
     if (!currentExport) return;
     artifactExternallyInvalidated = true;
@@ -310,51 +395,102 @@ export function createProjectWorkspace() {
     }
   }
 
-  function syncPlateBedSize(preferPrinter: boolean): void {
+  function applyPlateSync(request: { bed: boolean; preferPrinter: boolean; presets: boolean }): void {
     if (internalPortLoadDepth > 0) return;
-    const nextBed = resolvePlateBedDimensions(
-      useConverterStore.getState(),
-      useSettingsStore.getState(),
-      preferPrinter,
-    );
-    if (!nextBed) return;
-    const currentPlate = project.getState().document.plate;
-    if (
-      currentPlate.widthMm === nextBed.widthMm &&
-      currentPlate.heightMm === nextBed.heightMm
-    ) {
+    if (ui.getState().busy || bridge.isBusy || platePresetBatchDepth > 0) {
+      pendingPlateSync = pendingPlateSync
+        ? {
+            bed: pendingPlateSync.bed || request.bed,
+            preferPrinter: request.bed ? request.preferPrinter : pendingPlateSync.preferPrinter,
+            presets: pendingPlateSync.presets || request.presets,
+          }
+        : { ...request };
+      return;
+    }
+    const projectState = project.getState();
+    const currentPlate = projectState.document.plate;
+    let nextWidthMm = currentPlate.widthMm;
+    let nextHeightMm = currentPlate.heightMm;
+    if (request.bed) {
+      const nextBed = resolvePlateBedDimensions(
+        useConverterStore.getState(),
+        useSettingsStore.getState(),
+        request.preferPrinter,
+      );
+      if (nextBed) {
+        nextWidthMm = nextBed.widthMm;
+        nextHeightMm = nextBed.heightMm;
+      }
+    }
+    let nextConverterSettings = currentPlate.converterSettings;
+    if (request.presets) {
+      const syncedSettings = syncPlatePresetSettings(
+        currentPlate.converterSettings,
+        useSettingsStore.getState(),
+        useConverterStore.getState(),
+      );
+      if (syncedSettings) {
+        nextConverterSettings = syncedSettings;
+      }
+    }
+    const nextPlate = {
+      ...currentPlate,
+      widthMm: nextWidthMm,
+      heightMm: nextHeightMm,
+      converterSettings: nextConverterSettings,
+    };
+    if (JSON.stringify(nextPlate) === JSON.stringify(currentPlate)) {
+      return;
+    }
+    const isEmptyUntouched =
+      projectState.document.objects.length === 0 &&
+      !projectState.document.modelTexture &&
+      projectState.past.length === 0 &&
+      projectState.future.length === 0 &&
+      projectState.savedDocument === null;
+    if (isEmptyUntouched) {
+      validatePlate(nextPlate);
+      const nextDocument = freezeTree(
+        structuredClone({ ...projectState.document, plate: nextPlate }),
+      );
+      project.setState({ document: nextDocument });
       return;
     }
     project.getState().execute({
       type: "set-plate",
-      plate: {
-        ...currentPlate,
-        widthMm: nextBed.widthMm,
-        heightMm: nextBed.heightMm,
-      },
+      plate: nextPlate,
     });
   }
 
-  function syncPlatePresetsToDocument(): void {
-    if (internalPortLoadDepth > 0) return;
-    const currentPlate = project.getState().document.plate;
-    const syncedSettings = syncPlatePresetSettings(
-      currentPlate.converterSettings,
-      useSettingsStore.getState(),
-      useConverterStore.getState(),
-    );
-    if (!syncedSettings) return;
-    if (JSON.stringify(syncedSettings) === JSON.stringify(currentPlate.converterSettings)) {
+  function flushPendingPlateSync(): void {
+    if (
+      !pendingPlateSync ||
+      internalPortLoadDepth > 0 ||
+      ui.getState().busy ||
+      bridge.isBusy ||
+      platePresetBatchDepth > 0
+    ) {
       return;
     }
-    project.getState().execute({
-      type: "set-plate",
-      plate: {
-        ...currentPlate,
-        converterSettings: syncedSettings,
-      },
-    });
+    const request = pendingPlateSync;
+    pendingPlateSync = null;
+    applyPlateSync(request);
   }
+
+  function syncPlatePresetsToDocument(): void {
+    applyPlateSync({ bed: false, preferPrinter: false, presets: true });
+  }
+
+  const unsubscribePlateBatch = registerPlatePresetBatchListener((active) => {
+    if (active) {
+      platePresetBatchDepth += 1;
+    } else {
+      platePresetBatchDepth = Math.max(0, platePresetBatchDepth - 1);
+      if (platePresetBatchDepth === 0) {
+        flushPendingPlateSync();
+      }
+    }
+  });
 
   const unsubscribeArtifactInvalidator = registerGeneratedArtifactInvalidator(() => {
     if (internalPortLoadDepth > 0) return;
@@ -367,16 +503,20 @@ export function createProjectWorkspace() {
       lastPlatePresetKey = nextKey;
       return;
     }
-    if (
+    const bedChanged =
       next.printerModel !== previous.printerModel ||
-      next.lastBedLabel !== previous.lastBedLabel
-    ) {
-      syncPlateBedSize(true);
-    }
-    if (nextKey !== lastPlatePresetKey) {
+      next.lastBedLabel !== previous.lastBedLabel;
+    const presetChanged = nextKey !== lastPlatePresetKey;
+    if (presetChanged) {
       lastPlatePresetKey = nextKey;
-      syncPlatePresetsToDocument();
       markPlateExportStaleFromPresetChange();
+    }
+    if (bedChanged || presetChanged) {
+      applyPlateSync({
+        bed: bedChanged,
+        preferPrinter: true,
+        presets: presetChanged,
+      });
     }
   });
 
@@ -386,20 +526,23 @@ export function createProjectWorkspace() {
       lastPlatePresetKey = nextKey;
       return;
     }
-    if (next.bed_label !== previous.bed_label) {
-      syncPlateBedSize(false);
-    } else if (next.bedSizes !== previous.bedSizes) {
-      syncPlateBedSize(true);
-    }
-    if (nextKey !== lastPlatePresetKey) {
+    const bedLabelChanged = next.bed_label !== previous.bed_label;
+    const bedSizesChanged = next.bedSizes !== previous.bedSizes;
+    const bedChanged = bedLabelChanged || bedSizesChanged;
+    const presetChanged = nextKey !== lastPlatePresetKey;
+    const nativeProfilesChanged =
+      next.native_filament_profiles !== previous.native_filament_profiles ||
+      next.nativeFilamentProfileScope !== previous.nativeFilamentProfileScope;
+    if (presetChanged) {
       lastPlatePresetKey = nextKey;
-      if (
-        next.native_filament_profiles !== previous.native_filament_profiles ||
-        next.nativeFilamentProfileScope !== previous.nativeFilamentProfileScope
-      ) {
-        syncPlatePresetsToDocument();
-      }
       markPlateExportStaleFromPresetChange();
+    }
+    if (bedChanged || (presetChanged && nativeProfilesChanged)) {
+      applyPlateSync({
+        bed: bedChanged,
+        preferPrinter: !bedLabelChanged,
+        presets: presetChanged && nativeProfilesChanged,
+      });
     }
   });
 
@@ -473,7 +616,10 @@ export function createProjectWorkspace() {
       });
       return false;
     }
-    finally { ui.setState({ busy: false }); }
+    finally {
+      ui.setState({ busy: false });
+      flushPendingPlateSync();
+    }
   }
 
   function configureObject(object: ObjectDocument, recipe = exportConverterRecipe(DEFAULT_STATE, useSettingsStore.getState())) {
@@ -486,7 +632,7 @@ export function createProjectWorkspace() {
     const current = useConverterStore.getState();
     if (!current.imageFile) return;
     const capture = await port.capture();
-    const original = resolveSourceFile(capture.workingFile)!;
+    const original = resolveSourceFile(capture.workingFile) ?? capture.workingFile;
     const ids = await importProjectFiles(project, assets, [original], {
       widthMm: capture.recipe.base.target_width_mm, configureObject: object => configureObject(object, capture.recipe),
     });
@@ -494,9 +640,19 @@ export function createProjectWorkspace() {
     await bridge.flush();
   }
 
-  async function loadDocument(document: ProjectDocument, nextAssets: ProjectAssets, commit: () => void) {
+  async function loadDocument(
+    document: ProjectDocument,
+    nextAssets: ProjectAssets,
+    commit: () => void,
+    preferredObjectId?: string,
+  ) {
     const owner = project.getState();
-    const target = document.objects.find(object => object.id === owner.selectedObjectId) ?? document.objects[0];
+    const target =
+      (preferredObjectId
+        ? document.objects.find(object => object.id === preferredObjectId)
+        : undefined) ??
+      document.objects.find(object => object.id === owner.selectedObjectId) ??
+      document.objects[0];
     const captured = useConverterStore.getState().imageFile ? await port.capture() : null;
     const editorBefore = useConverterStore.getState();
     const settingsBefore = useSettingsStore.getState();
@@ -545,6 +701,7 @@ export function createProjectWorkspace() {
       }
       throw error;
     } finally {
+      pendingPlateSync = null;
       lastPlatePresetKey = capturePlatePresetKey(
         useConverterStore.getState(),
         useSettingsStore.getState(),
@@ -689,39 +846,43 @@ export function createProjectWorkspace() {
         } else project.getState().execute(command);
       });
     },
+    async adoptCurrentEditor(): Promise<string | null> {
+      let adoptedId: string | null = bridge.activeObjectId;
+      const success = await perform(async () => {
+        await adoptCurrentEditor();
+        adoptedId = bridge.activeObjectId;
+      });
+      return success ? adoptedId : null;
+    },
     async applyImageEdit(
       objectId: string,
       options: ApplyImageEditOptions,
     ): Promise<ApplyImageEditResult | null> {
       let result: ApplyImageEditResult | null = null;
       const success = await perform(async () => {
-        if (!project.getState().document.objects.some(item => item.id === objectId)) {
-          throw new Error("Object no longer exists");
-        }
-        if (bridge.activeObjectId !== objectId) {
-          await bridge.activate(objectId);
-        }
-        await bridge.flush();
-
-        const current = project.getState().document;
-        const object = current.objects.find(item => item.id === objectId);
-        if (!object) throw new Error("Object no longer exists");
-        const source = current.sources.find(item => item.id === object.sourceId);
+        const initialState = project.getState();
+        const initialDoc = initialState.document;
+        const initialObject = initialDoc.objects.find(item => item.id === objectId);
+        if (!initialObject) throw new Error("Object no longer exists");
+        const source = initialDoc.sources.find(item => item.id === initialObject.sourceId);
         if (!source) throw new Error("Missing object source");
-        const workingFile = assets.get(object.workingImage.assetId);
-        if (source.kind === "svg" || isSvgImageFile(workingFile)) {
+        const initialWorkingFile = assets.get(initialObject.workingImage.assetId);
+        if (source.kind === "svg" || isSvgImageFile(initialWorkingFile)) {
           throw new Error("SVG vector files must not be silently overwritten with pixel edits");
         }
 
-        const converterState = useConverterStore.getState();
-        const hasLiveSpatialEdits =
-          converterState.regionReplacementCount > 0 ||
-          converterState.recipe_overrides.length > 0 ||
-          (converterState.selectionDocument?.selected_pixel_count ?? 0) > 0 ||
-          converterState.pendingEditorProject !== null;
+        const isTargetActive = bridge.activeObjectId === objectId;
+        const liveConverterState = isTargetActive ? useConverterStore.getState() : null;
+        const hasLiveSpatialEdits = Boolean(
+          liveConverterState &&
+            (liveConverterState.regionReplacementCount > 0 ||
+              liveConverterState.recipe_overrides.length > 0 ||
+              (liveConverterState.selectionDocument?.selected_pixel_count ?? 0) > 0 ||
+              liveConverterState.pendingEditorProject !== null),
+        );
         const hadLocalEdits = Boolean(
-          object.editorCheckpointAssetId ||
-            object.colorEdits.length > 0 ||
+          initialObject.editorCheckpointAssetId ||
+            initialObject.colorEdits.length > 0 ||
             hasLiveSpatialEdits,
         );
 
@@ -731,24 +892,76 @@ export function createProjectWorkspace() {
           throw new Error(tRuntime("image_editor_unmappable_requires_confirm"));
         }
 
+        // Capture live edits locally without mutating project history or switching active object
+        // until rendering and mask/checkpoint migration have succeeded.
+        let effectiveWorkingFile = initialWorkingFile;
+        let effectiveCheckpointId = initialObject.editorCheckpointAssetId;
+        let effectiveWidthMm = initialObject.transform.widthMm;
+        let effectiveHeightMm = initialObject.transform.heightMm;
+        let effectiveOutline = initialObject.outline;
+        let baseConverterSettings = initialObject.converterSettings
+          ? structuredClone(initialObject.converterSettings)
+          : undefined;
+        let capturedPlateSettings: ProjectDocument["plate"]["converterSettings"] | null = null;
+
+        if (isTargetActive) {
+          const captured = await port.capture();
+          if (captured.originalFile) {
+            const originalHash = await assets.add(captured.originalFile);
+            if (source.sha256 !== originalHash) {
+              throw new Error("The editor source changed outside the current project object");
+            }
+          }
+          const [capturedWorkingId, capturedHeightmapId, capturedCheckpointId] = await Promise.all([
+            assets.add(captured.workingFile),
+            captured.heightmapFile ? assets.add(captured.heightmapFile) : Promise.resolve(null),
+            captured.editorFile ? assets.add(captured.editorFile) : Promise.resolve(null),
+          ]);
+          if (
+            !captured.isCurrent() ||
+            project.getState().document !== initialDoc ||
+            project.getState().projectEpoch !== initialState.projectEpoch
+          ) {
+            throw new Error("Editor changed while capturing the object");
+          }
+          const split = splitConverterSettings(captured.recipe);
+          effectiveWorkingFile = assets.get(capturedWorkingId);
+          if (isSvgImageFile(effectiveWorkingFile)) {
+            throw new Error("SVG vector files must not be silently overwritten with pixel edits");
+          }
+          effectiveCheckpointId = capturedCheckpointId;
+          effectiveWidthMm = captured.recipe.base.target_width_mm;
+          effectiveHeightMm = captured.recipe.base.target_height_mm;
+          effectiveOutline = {
+            enabled: captured.recipe.outline.enable_outline,
+            widthMm: captured.recipe.outline.outline_width,
+          };
+          baseConverterSettings = {
+            ...split.object,
+            heightmapAssetId: capturedHeightmapId,
+            workshopSource: structuredClone(captured.workshopSource),
+          };
+          capturedPlateSettings = split.plate;
+        }
+
         const originalFile = assets.get(source.sha256);
         const rendered = await renderEditedImageWithMetadata(
-          workingFile,
+          effectiveWorkingFile,
           normalizedAdjustments,
           originalFile,
         );
         const dims = computeTransformedObjectDimensions(
-          { widthMm: object.transform.widthMm, heightMm: object.transform.heightMm },
+          { widthMm: effectiveWidthMm, heightMm: effectiveHeightMm },
           rendered.sourceWidthPx,
           rendered.sourceHeightPx,
           normalizedAdjustments,
         );
 
-        const nextRevision = object.workingImage.revision + 1;
-        let nextCheckpointId: string | null = object.editorCheckpointAssetId;
-        let nextColorEdits: LocalColorEdit[] = object.colorEdits;
-        const nextConverterSettings = object.converterSettings
-          ? structuredClone(object.converterSettings)
+        const nextRevision = initialObject.workingImage.revision + 1;
+        let nextCheckpointId: string | null = effectiveCheckpointId;
+        let nextColorEdits: LocalColorEdit[] = initialObject.colorEdits;
+        const nextConverterSettings = baseConverterSettings
+          ? structuredClone(baseConverterSettings)
           : undefined;
 
         const migration: ImageEditMaskMigrationSummary = {
@@ -761,6 +974,7 @@ export function createProjectWorkspace() {
           prunedRecipeOverrides: 0,
           selectionRetained: false,
           migratedColorEdits: 0,
+          clippedColorEdits: 0,
           prunedColorEdits: 0,
         };
 
@@ -772,8 +986,8 @@ export function createProjectWorkspace() {
           if (nextConverterSettings) {
             nextConverterSettings.features.color_ops.recipe_overrides = [];
           }
-          if (object.editorCheckpointAssetId) {
-            const checkpointFile = assets.get(object.editorCheckpointAssetId);
+          if (effectiveCheckpointId) {
+            const checkpointFile = assets.get(effectiveCheckpointId);
             const transformFn = options.transformCheckpoint ?? transformEditorProject;
             const transformed = await transformFn({
               checkpointFile,
@@ -801,9 +1015,9 @@ export function createProjectWorkspace() {
             nextCheckpointId = null;
           }
 
-          if (object.colorEdits.length > 0) {
+          if (initialObject.colorEdits.length > 0) {
             const migratedEdits: LocalColorEdit[] = [];
-            for (const edit of object.colorEdits) {
+            for (const edit of initialObject.colorEdits) {
               if (edit.coordinateSpace !== "working-pixels") {
                 throw new Error("Only working-pixel color masks can be migrated by raster edits");
               }
@@ -819,7 +1033,11 @@ export function createProjectWorkspace() {
                 maskAssetId: nextMaskAssetId,
                 sourceRevision: nextRevision,
               });
-              migration.migratedColorEdits += 1;
+              if (migratedMask.status === "clipped") {
+                migration.clippedColorEdits += 1;
+              } else {
+                migration.migratedColorEdits += 1;
+              }
               migration.hasSurvivingEdits = true;
             }
             nextColorEdits = migratedEdits;
@@ -840,23 +1058,75 @@ export function createProjectWorkspace() {
         }
 
         const workingAssetId = await assets.add(rendered.file);
-        const command: ProjectCommand = {
+        const latestState = project.getState();
+        if (latestState.projectEpoch !== initialState.projectEpoch) {
+          throw new Error("Project changed while applying image edits");
+        }
+        const latestDoc = latestState.document;
+        const latestObject = latestDoc.objects.find(item => item.id === objectId);
+        if (!latestObject) throw new Error("Object no longer exists");
+
+        // Build updated plate settings from the latest live settings/plate so any mid-flight
+        // preset/bed updates are never reverted by a stale pre-await plate snapshot.
+        let nextPlate = latestDoc.plate;
+        if (pendingPlateSync) {
+          const syncedBed = pendingPlateSync.bed
+            ? resolvePlateBedDimensions(
+                useConverterStore.getState(),
+                useSettingsStore.getState(),
+                pendingPlateSync.preferPrinter,
+              )
+            : null;
+          const syncedPresets = pendingPlateSync.presets
+            ? syncPlatePresetSettings(
+                nextPlate.converterSettings,
+                useSettingsStore.getState(),
+                useConverterStore.getState(),
+              )
+            : nextPlate.converterSettings;
+          nextPlate = {
+            ...nextPlate,
+            ...(syncedBed ? { widthMm: syncedBed.widthMm, heightMm: syncedBed.heightMm } : {}),
+            converterSettings: syncedPresets,
+          };
+        } else if (
+          capturedPlateSettings &&
+          JSON.stringify(capturedPlateSettings) !== JSON.stringify(nextPlate.converterSettings)
+        ) {
+          nextPlate = { ...nextPlate, converterSettings: capturedPlateSettings };
+        }
+
+        const editCommand: ProjectCommand = {
           type: "edit-object",
           objectId,
           changes: {
             workingImage: { assetId: workingAssetId, revision: nextRevision },
             transform: {
-              ...object.transform,
+              ...latestObject.transform,
               widthMm: dims.widthMm,
               heightMm: dims.heightMm,
             },
+            outline: effectiveOutline,
             editorCheckpointAssetId: nextCheckpointId,
             colorEdits: nextColorEdits,
             ...(nextConverterSettings ? { converterSettings: nextConverterSettings } : {}),
           },
         };
-        const target = applyProjectCommand(current, command);
-        await loadDocument(target, assets, () => project.getState().execute(command));
+        const command: ProjectCommand =
+          JSON.stringify(nextPlate) !== JSON.stringify(latestDoc.plate)
+            ? {
+                type: "transaction",
+                commands: [{ type: "set-plate", plate: nextPlate }, editCommand],
+              }
+            : editCommand;
+
+        const target = applyProjectCommand(latestDoc, command);
+        await loadDocument(
+          target,
+          assets,
+          () => project.getState().execute(command),
+          objectId,
+        );
         result = {
           objectId,
           workingAssetId,
@@ -917,6 +1187,8 @@ export function createProjectWorkspace() {
         params: ConvertGenerateRequest;
         projectId: string;
         projectEpoch: number;
+        plateSignature: string;
+        materialSourceKey: string;
       } | null = null;
       const success = await perform(async () => {
         useConverterStore.setState({
@@ -927,39 +1199,73 @@ export function createProjectWorkspace() {
         });
         await adoptCurrentEditor();
         const snapshot = await bridge.capturePlate();
+        const invalidationRevisionAtCapture = localInvalidationRevision;
+        const converterAtCapture = useConverterStore.getState();
+        const settingsAtCapture = useSettingsStore.getState();
         const presetKeyAtCapture = capturePlatePresetKey(
-          useConverterStore.getState(),
-          useSettingsStore.getState(),
+          converterAtCapture,
+          settingsAtCapture,
         );
+        const liveFingerprintAtCapture = captureLiveExportFingerprint(
+          converterAtCapture,
+          settingsAtCapture,
+        );
+        const snapshotSignature = serializePlateSignature(snapshot.document);
+        const materialSourceKeyAtCapture = captureMaterialSourceKey(converterAtCapture);
+
+        const isCaptureStillCurrent = (artifact?: PlateExportArtifact): boolean => {
+          const currentConverter = useConverterStore.getState();
+          const currentSettings = useSettingsStore.getState();
+          const currentPresetKey = capturePlatePresetKey(currentConverter, currentSettings);
+          const currentLiveFingerprint = captureLiveExportFingerprint(
+            currentConverter,
+            currentSettings,
+          );
+          const docMatches = artifact
+            ? isPlateExportArtifactCurrent(artifact, project)
+            : project.getState().document.id === snapshot.document.id &&
+              project.getState().projectEpoch === snapshot.projectEpoch &&
+              serializePlateSignature(project.getState().document) === snapshotSignature;
+          return (
+            invalidationRevisionAtCapture === localInvalidationRevision &&
+            currentPresetKey === presetKeyAtCapture &&
+            currentLiveFingerprint === liveFingerprintAtCapture &&
+            docMatches
+          );
+        };
+
         const execution = await executePlateExport(snapshot, project);
         if (execution.status === "material_selection_required") {
-          pendingSelection = {
-            selection: execution.selection,
-            params: execution.params,
-            projectId: snapshot.document.id,
-            projectEpoch: snapshot.projectEpoch,
-          };
+          if (isCaptureStillCurrent()) {
+            pendingSelection = {
+              selection: execution.selection,
+              params: execution.params,
+              projectId: snapshot.document.id,
+              projectEpoch: snapshot.projectEpoch,
+              plateSignature: snapshotSignature,
+              materialSourceKey: materialSourceKeyAtCapture,
+            };
+          }
           return false;
         }
         const { artifact } = execution;
-        result = artifact;
-        const currentPresetKey = capturePlatePresetKey(
+        const stillCurrent = isCaptureStillCurrent(artifact);
+        lastPlatePresetKey = capturePlatePresetKey(
           useConverterStore.getState(),
           useSettingsStore.getState(),
         );
-        lastPlatePresetKey = currentPresetKey;
-        const stillCurrent =
-          currentPresetKey === presetKeyAtCapture &&
-          isPlateExportArtifactCurrent(artifact, project);
         artifactExternallyInvalidated = !stillCurrent;
         ui.setState({ plateExport: artifact, plateExportStale: !stillCurrent });
-        if (stillCurrent) {
-          useConverterStore.setState({
-            downloadUrl: artifact.downloadUrl,
-            threemfDiskPath: artifact.threemfDiskPath,
-            generateWarnings: artifact.warnings,
-          });
+        if (!stillCurrent) {
+          result = null;
+          return;
         }
+        result = artifact;
+        useConverterStore.setState({
+          downloadUrl: artifact.downloadUrl,
+          threemfDiskPath: artifact.threemfDiskPath,
+          generateWarnings: artifact.warnings,
+        });
       });
       if (pendingSelection) {
         const currentSelection = pendingSelection as {
@@ -967,6 +1273,8 @@ export function createProjectWorkspace() {
           params: ConvertGenerateRequest;
           projectId: string;
           projectEpoch: number;
+          plateSignature: string;
+          materialSourceKey: string;
         };
         useConverterStore.getState().presentPlateNativeMaterialSelection(
           currentSelection.selection,
@@ -985,7 +1293,9 @@ export function createProjectWorkspace() {
             const currentState = project.getState();
             return (
               currentState.document.id === currentSelection.projectId &&
-              currentState.projectEpoch === currentSelection.projectEpoch
+              currentState.projectEpoch === currentSelection.projectEpoch &&
+              serializePlateSignature(currentState.document) === currentSelection.plateSignature &&
+              captureMaterialSourceKey(useConverterStore.getState()) === currentSelection.materialSourceKey
             );
           },
         );
@@ -994,6 +1304,7 @@ export function createProjectWorkspace() {
       return success ? result : null;
     },
     disposeRuntime() {
+      unsubscribePlateBatch();
       unsubscribeArtifactInvalidator();
       unsubscribeSettings();
       unsubscribeConverter();

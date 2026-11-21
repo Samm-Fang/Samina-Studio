@@ -1001,6 +1001,7 @@ async function reconcileContentCommitStatus(
       const requiresBusinessResult =
         operation === "reset_replacements" ||
         operation === "apply_recipe_override" ||
+        operation === "clear_recipe_override" ||
         operation === "replacement_history_undo" ||
         operation === "replacement_history_redo" ||
         operation === "replace_color" ||
@@ -3455,7 +3456,8 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     // --- 鎸備欢鐜?---
-    setAddLoop: (enabled: boolean) =>
+    setAddLoop: (enabled: boolean) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
       set((state) => ({
         add_loop:
           enabled && (state.puzzleEnabled || state.enable_fridge_magnet)
@@ -3463,20 +3465,63 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
             : enabled,
         threemfDiskPath: null,
         downloadUrl: null,
-      })),
-    setLoopWidth: (width: number) =>
-      set({ loop_width: clampValue(width, 2, 10) }),
-    setLoopLength: (length: number) =>
-      set({ loop_length: clampValue(length, 4, 15) }),
-    setLoopHole: (hole: number) => set({ loop_hole: clampValue(hole, 1, 5) }),
-    setLoopAngle: (angle: number) =>
-      set({ loop_angle: clampValue(angle, -180, 180) }),
-    setLoopOffsetX: (x: number) =>
-      set({ loop_offset_x: clampValue(x, -200, 200) }),
-    setLoopOffsetY: (y: number) =>
-      set({ loop_offset_y: clampValue(y, -200, 200) }),
+      }));
+    },
+    setLoopWidth: (width: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        loop_width: clampValue(width, 2, 10),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setLoopLength: (length: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        loop_length: clampValue(length, 4, 15),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setLoopHole: (hole: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        loop_hole: clampValue(hole, 1, 5),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setLoopAngle: (angle: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        loop_angle: clampValue(angle, -180, 180),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setLoopOffsetX: (x: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        loop_offset_x: clampValue(x, -200, 200),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setLoopOffsetY: (y: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        loop_offset_y: clampValue(y, -200, 200),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
     setLoopPositionPreset: (preset: string) => {
-      set({ loop_position_preset: preset });
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        loop_position_preset: preset,
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
     },
 
     setEnableFridgeMagnet: (enabled: boolean) =>
@@ -3703,9 +3748,16 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         return updates;
       });
     },
-    setColorHeightMap: (map: Record<string, number>) =>
-      set({ color_height_map: map }),
+    setColorHeightMap: (map: Record<string, number>) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        color_height_map: map,
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
     setHeightmapMaxHeight: (height: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
       const state = _get();
       const minimumReliefExtraHeight = getMaterialArchiveReliefMinimumExtraHeight(state);
       const newMax = clampValue(
@@ -3721,34 +3773,65 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         for (const [hex, h] of Object.entries(state.color_height_map)) {
           scaled[hex] = clampValue(h * ratio, minimumReliefExtraHeight, newMax);
         }
-        set({ heightmap_max_height: newMax, color_height_map: scaled });
+        set({
+          heightmap_max_height: newMax,
+          color_height_map: scaled,
+          threemfDiskPath: null,
+          downloadUrl: null,
+        });
       } else {
-        set({ heightmap_max_height: newMax });
+        set({
+          heightmap_max_height: newMax,
+          threemfDiskPath: null,
+          downloadUrl: null,
+        });
       }
     },
 
     // --- 描边 ---
-    setEnableOutline: (enabled: boolean) =>
+    setEnableOutline: (enabled: boolean) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
       set({
         enable_outline: enabled,
         threemfDiskPath: null,
         downloadUrl: null,
-      }),
-    setOutlineWidth: (width: number) =>
-      set({ outline_width: clampValue(width, 0.5, 10.0) }),
+      });
+    },
+    setOutlineWidth: (width: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        outline_width: clampValue(width, 0.5, 10.0),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
 
     // --- 掐丝珐琅（互斥） ---
-    setEnableCloisonne: (enabled: boolean) =>
+    setEnableCloisonne: (enabled: boolean) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
       set((state) => ({
         enable_cloisonne: enabled,
         enable_relief: enabled ? false : state.enable_relief,
         threemfDiskPath: null,
         downloadUrl: null,
-      })),
-    setWireWidthMm: (width: number) =>
-      set({ wire_width_mm: clampValue(width, 0.2, 1.2) }),
-    setWireHeightMm: (height: number) =>
-      set({ wire_height_mm: clampValue(height, 0.04, 1.0) }),
+      }));
+    },
+    setWireWidthMm: (width: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        wire_width_mm: clampValue(width, 0.2, 1.2),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setWireHeightMm: (height: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
+      set({
+        wire_height_mm: clampValue(height, 0.04, 1.0),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
 
     // --- 涂层 ---
     setEnableCoating: (enabled: boolean) => {
@@ -6222,8 +6305,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 浮雕高度 ---
     updateColorHeight: (hex: string, heightMm: number) => {
+      invalidateGeneratedArtifacts({ preservePreviews: true });
       set((state) => ({
         color_height_map: { ...state.color_height_map, [hex]: heightMm },
+        threemfDiskPath: null,
+        downloadUrl: null,
       }));
     },
 

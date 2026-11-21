@@ -742,4 +742,217 @@ describe("Step 3 image edit & local color/recipe mask transactions", () => {
     expect(workspace.ui.getState().error).toMatch(/SVG vector files/i);
     expect(workspace.project.getState().document).toBe(beforeDoc);
   });
+
+  it("preserves project.document, past, future Redo stack, and activeObjectId when applyImageEdit rejects or fails without prior flush (#45 P1 #2)", async () => {
+    const pngFile = new File(["unflushed-bytes"], "unflushed.png", { type: "image/png" });
+    const otherPng = new File(["other-bytes"], "other.png", { type: "image/png" });
+    installSizedCanvasShims({
+      "unflushed.png": { width: 40, height: 20 },
+      "other.png": { width: 40, height: 20 },
+    });
+    expect(await workspace.importFiles([pngFile, otherPng])).toBe(true);
+    const [objA, objB] = workspace.project.getState().document.objects;
+    expect(await workspace.activate(objA.id)).toBe(true);
+    // Create a Redo entry in project.future so we can verify rejected applyImageEdit never wipes it.
+    expect(await workspace.transformObject(objA.id, { xMm: 90 })).toBe(true);
+    expect(await workspace.undo()).toBe(true);
+    expect(workspace.project.getState().future.length).toBeGreaterThan(0);
+
+    // Add unflushed live spatial edits (do NOT call bridge.flush!).
+    useConverterStore.setState({
+      sessionId: "sess-unflushed",
+      regionReplacementCount: 1,
+      recipe_overrides: [{ region_id: "r1", recipe: [0, 1], layer_order: "Top2Bottom" }],
+    });
+    const docBefore = workspace.project.getState().document;
+    const pastLenBefore = workspace.project.getState().past.length;
+    const futureLenBefore = workspace.project.getState().future.length;
+
+    // 1) Unmappable edit with default policy ("reject") must not mutate doc/past/future.
+    const rejected = await workspace.applyImageEdit(objA.id, {
+      adjustments: { ...createDefaultImageEditAdjustments(), brightness: 20 },
+    });
+    expect(rejected).toBeNull();
+    expect(workspace.project.getState().document).toBe(docBefore);
+    expect(workspace.project.getState().past).toHaveLength(pastLenBefore);
+    expect(workspace.project.getState().future).toHaveLength(futureLenBefore);
+
+    // 2) Calling applyImageEdit on an inactive SVG object must NOT switch activeObjectId.
+    useConverterStore.setState({ sessionId: null });
+    const svgFile = new File(
+      ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50" fill="#ff0000"/></svg>'],
+      "inactive.svg",
+      { type: "image/svg+xml" },
+    );
+    expect(await workspace.importFiles([svgFile])).toBe(true);
+    const svgObj = workspace.project.getState().document.objects.find((o) => o.name === "inactive.svg")!;
+    expect(await workspace.activate(objB.id)).toBe(true);
+    const activeBeforeSvgReject = workspace.bridge.activeObjectId;
+    const svgRejected = await workspace.applyImageEdit(svgObj.id, {
+      adjustments: { ...createDefaultImageEditAdjustments(), rotationDeg: 90 },
+    });
+    expect(svgRejected).toBeNull();
+    expect(workspace.bridge.activeObjectId).toBe(activeBeforeSvgReject);
+  });
+
+  it("preserves newer plate settings changed while applyImageEdit checkpoint migration is in flight (#44 P1 #4)", async () => {
+    const pngFile = new File(["inflight-plate-bytes"], "inflight-plate.png", { type: "image/png" });
+    installSizedCanvasShims({ "inflight-plate.png": { width: 40, height: 20 } });
+    useConverterStore.setState({
+      bedSizes: [
+        { label: "H2D (350×320 mm)", width_mm: 350, height_mm: 320, is_default: false, printer_id: "bambu-h2d" },
+        { label: "A1 mini (180×180 mm)", width_mm: 180, height_mm: 180, is_default: false, printer_id: "bambu-a1-mini" },
+      ],
+    });
+    expect(await workspace.importFiles([pngFile])).toBe(true);
+    const objId = workspace.project.getState().document.objects[0].id;
+    const cpFile = new File(["cp"], "editor.json.gz", { type: "application/gzip" });
+    useConverterStore.setState({ pendingEditorProject: cpFile });
+    await workspace.bridge.flush();
+
+    let resolveTransform!: (val: Awaited<ReturnType<typeof converterApi.transformEditorProject>>) => void;
+    const editPromise = workspace.applyImageEdit(objId, {
+      adjustments: { ...createDefaultImageEditAdjustments(), rotationDeg: 90 },
+      transformCheckpoint: () =>
+        new Promise((resolve) => {
+          resolveTransform = resolve;
+        }),
+    });
+    await waitFor(() => expect(resolveTransform).toBeDefined());
+
+    // Change printer mid-flight while transformCheckpoint is pending.
+    useSettingsStore.getState().setPrinterModel("bambu-a1-mini");
+
+    resolveTransform({
+      checkpointFile: new File(["cp-rot"], "editor_rot.json.gz", { type: "application/gzip" }),
+      hasSurvivingEdits: true,
+      retainedRecipeOverrides: 1,
+      clippedRecipeOverrides: 0,
+      prunedRecipeOverrides: 0,
+      selectionRetained: false,
+      width: 20,
+      height: 40,
+      targetWidthMm: 20,
+    });
+
+    const applied = await editPromise;
+    expect(applied).not.toBeNull();
+    expect(useSettingsStore.getState().printerModel).toBe("bambu-a1-mini");
+    expect(workspace.project.getState().document.plate.widthMm).toBe(180);
+    expect(workspace.project.getState().document.plate.converterSettings?.device.printer_id).toBe("bambu-a1-mini");
+  });
+
+  it("clamps extreme crop dimensions to MIN_TARGET_WIDTH_MM (0.5mm) and reports clipped colorEdits accurately (#45 P2 #4 & #5)", async () => {
+    const dims = computeTransformedObjectDimensions(
+      { widthMm: 10, heightMm: 10 },
+      100,
+      100,
+      {
+        rotationDeg: 0,
+        crop: { x: 0, y: 0, width: 0.02, height: 0.02 },
+      },
+    );
+    expect(dims.widthMm).toBe(0.5);
+    expect(dims.heightMm).toBe(0.5);
+
+    const pngFile = new File(["clip-mask-bytes"], "clip-mask.png", { type: "image/png" });
+    installSizedCanvasShims({ "clip-mask.png": { width: 4, height: 4 } });
+    expect(await workspace.importFiles([pngFile])).toBe(true);
+    const obj = workspace.project.getState().document.objects[0];
+    // Mask spans left & right halves -> right-half crop clips (not retains) it.
+    const maskFile = new File(
+      [JSON.stringify({ width: 4, height: 4, data: [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] })],
+      "mask-clip.json",
+      { type: "application/json" },
+    );
+    const maskId = await workspace.assets.add(maskFile);
+    workspace.project.getState().execute({
+      type: "edit-object",
+      objectId: obj.id,
+      changes: {
+        colorEdits: [
+          {
+            id: "edit-clip",
+            enabled: true,
+            sourceRevision: 0,
+            maskAssetId: maskId,
+            coordinateSpace: "working-pixels",
+            constraint: { kind: "target", hex: "#ff0000" },
+          },
+        ],
+      },
+    });
+    const applied = await workspace.applyImageEdit(obj.id, {
+      adjustments: {
+        ...createDefaultImageEditAdjustments(),
+        crop: { x: 0.5, y: 0, width: 0.5, height: 1 },
+      },
+    });
+    expect(applied).not.toBeNull();
+    expect(applied!.migration).toMatchObject({
+      migratedColorEdits: 0,
+      clippedColorEdits: 1,
+      prunedColorEdits: 0,
+      hasSurvivingEdits: true,
+    });
+  });
+
+  it("protects pre-adopt standalone converter images with confirmation modal, Escape close, Ctrl+Z isolation, and adopt+apply (#45 P1 #1 & #43 P2 #4)", async () => {
+    const standalonePng = new File(["standalone-bytes"], "standalone.png", { type: "image/png" });
+    installSizedCanvasShims({ "standalone.png": { width: 40, height: 20 } });
+    vi.spyOn(converterApi, "exportEditorProject").mockResolvedValue(
+      new File(["standalone-cp"], "editor_state.json.gz", { type: "application/gzip" }),
+    );
+    // Put image directly into useConverterStore WITHOUT importing into project.document.objects!
+    useConverterStore.setState({
+      imageFile: standalonePng,
+      sessionId: "sess-standalone",
+      regionReplacementCount: 1,
+      recipe_overrides: [{ region_id: "r1", recipe: [0, 1], layer_order: "Top2Bottom" }],
+    });
+    expect(workspace.project.getState().document.objects).toHaveLength(0);
+
+    const onBack = vi.fn();
+    render(<ImageEditorWorkspacePage onBack={onBack} />);
+
+    // Adjust brightness (unmappable) and click Apply -> MUST open confirmation modal (never silently wipe!).
+    const brightnessSlider = await screen.findByTestId("slider-brightness");
+    await act(async () => {
+      fireEvent.change(brightnessSlider, { target: { value: "25" } });
+      fireEvent.pointerUp(brightnessSlider);
+    });
+    const applyBtn = screen.getByTestId("image-editor-apply-btn");
+    await act(async () => {
+      fireEvent.click(applyBtn);
+    });
+
+    const dialog = await screen.findByTestId("image-editor-unmappable-confirm-dialog");
+    expect(dialog).toBeInTheDocument();
+
+    // Ctrl+Z while modal is open must NOT mutate the draft behind the modal.
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    });
+    expect(screen.getByTestId("image-editor-unmappable-confirm-dialog")).toBeInTheDocument();
+
+    // Escape closes the modal cleanly without mutating the project.
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    expect(screen.queryByTestId("image-editor-unmappable-confirm-dialog")).not.toBeInTheDocument();
+    expect(workspace.project.getState().document.objects).toHaveLength(0);
+
+    // Re-open and confirm -> adopts standalone image into project and commits undoably.
+    await act(async () => {
+      fireEvent.click(applyBtn);
+    });
+    const confirmBtn = await screen.findByTestId("image-editor-confirm-clear-btn");
+    await act(async () => {
+      fireEvent.click(confirmBtn);
+    });
+    await waitFor(() => {
+      expect(workspace.project.getState().document.objects).toHaveLength(1);
+      expect(workspace.project.getState().document.objects[0].workingImage.revision).toBe(1);
+    });
+  });
 });

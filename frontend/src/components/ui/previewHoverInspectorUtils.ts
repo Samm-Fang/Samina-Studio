@@ -38,22 +38,35 @@ export const MAGNIFIER_SIZE_PX = 152
 export const MAGNIFIER_ZOOM = 3
 
 const MAGNIFIER_OFFSET_PX = 18
-const INSPECTOR_WIDTH_PX = 248
+const INSPECTOR_WIDTH_PX = 256
+const INSPECTOR_COMPACT_WIDTH_PX = 312
+const INSPECTOR_DENSE_3COL_WIDTH_PX = 384
+const INSPECTOR_DENSE_4COL_WIDTH_PX = 468
 const INSPECTOR_EDGE_MARGIN_PX = 8
 const INSPECTOR_MIN_HEIGHT_PX = 310
 const INSPECTOR_PADDING_PX = 16
 const INSPECTOR_MAGNIFIER_HEIGHT_PX = 152
 const INSPECTOR_MAGNIFIER_SECTION_GAP_PX = 8
-const INSPECTOR_META_SECTION_HEIGHT_PX = 34
-const INSPECTOR_LAYER_TITLE_HEIGHT_PX = 18
-const INSPECTOR_LAYER_ROW_HEIGHT_PX = 18
+const INSPECTOR_META_SECTION_HEIGHT_PX = 38
+const INSPECTOR_LAYER_TITLE_HEIGHT_PX = 26
+const INSPECTOR_LAYER_ROW_HEIGHT_PX = 40
+const INSPECTOR_COMPACT_ROW_HEIGHT_PX = 30
+const INSPECTOR_DENSE_ROW_HEIGHT_PX = 18
 const INSPECTOR_LAYER_ROW_GAP_PX = 4
+const INSPECTOR_DENSE_ROW_GAP_PX = 3
 const INSPECTOR_COMPACT_GRID_THRESHOLD = 6
+const INSPECTOR_DENSE_GRID_THRESHOLD = 12
+const INSPECTOR_DENSE_4COL_THRESHOLD = 36
 const INSPECTOR_COMPACT_GRID_COLUMNS = 2
+const INSPECTOR_DENSE_GRID_COLUMNS = 3
+const INSPECTOR_DENSE_4COL_COLUMNS = 4
 
 export interface HoverInspectorLayout {
   columns: number
   isCompactGrid: boolean
+  isDenseGrid: boolean
+  widthPx: number
+  rowHeightPx: number
   estimatedHeightPx: number
 }
 
@@ -68,16 +81,39 @@ function estimateHoverInspectorContentHeight(
   showMagnifier: boolean,
   showLayerDetails: boolean,
 ): HoverInspectorLayout {
+  const isDenseGrid = showLayerDetails && layerCount > INSPECTOR_DENSE_GRID_THRESHOLD
   const isCompactGrid = showLayerDetails && layerCount > INSPECTOR_COMPACT_GRID_THRESHOLD
-  const columns = isCompactGrid ? INSPECTOR_COMPACT_GRID_COLUMNS : 1
+  const columns = !showLayerDetails
+    ? 1
+    : layerCount > INSPECTOR_DENSE_4COL_THRESHOLD
+      ? INSPECTOR_DENSE_4COL_COLUMNS
+      : isDenseGrid
+        ? INSPECTOR_DENSE_GRID_COLUMNS
+        : isCompactGrid
+          ? INSPECTOR_COMPACT_GRID_COLUMNS
+          : 1
+  const widthPx =
+    columns === INSPECTOR_DENSE_4COL_COLUMNS
+      ? INSPECTOR_DENSE_4COL_WIDTH_PX
+      : columns === INSPECTOR_DENSE_GRID_COLUMNS
+        ? INSPECTOR_DENSE_3COL_WIDTH_PX
+        : columns === INSPECTOR_COMPACT_GRID_COLUMNS
+          ? INSPECTOR_COMPACT_WIDTH_PX
+          : INSPECTOR_WIDTH_PX
+  const rowHeightPx = isDenseGrid
+    ? INSPECTOR_DENSE_ROW_HEIGHT_PX
+    : isCompactGrid
+      ? INSPECTOR_COMPACT_ROW_HEIGHT_PX
+      : INSPECTOR_LAYER_ROW_HEIGHT_PX
+  const rowGapPx = isDenseGrid ? INSPECTOR_DENSE_ROW_GAP_PX : INSPECTOR_LAYER_ROW_GAP_PX
   const rows = showLayerDetails && layerCount > 0
     ? Math.ceil(layerCount / columns)
     : 0
 
   const layerSectionHeightPx = showLayerDetails
     ? INSPECTOR_LAYER_TITLE_HEIGHT_PX
-      + rows * INSPECTOR_LAYER_ROW_HEIGHT_PX
-      + Math.max(0, rows - 1) * INSPECTOR_LAYER_ROW_GAP_PX
+      + rows * rowHeightPx
+      + Math.max(0, rows - 1) * rowGapPx
     : 0
 
   const estimatedHeightPx = Math.max(
@@ -91,6 +127,9 @@ function estimateHoverInspectorContentHeight(
   return {
     columns,
     isCompactGrid,
+    isDenseGrid,
+    widthPx,
+    rowHeightPx,
     estimatedHeightPx,
   }
 }
@@ -140,8 +179,12 @@ export function computeHoverInspectorStyle(
     options.showLayerDetails ?? true,
   )
 
-  const requiredHorizontal = INSPECTOR_WIDTH_PX + MAGNIFIER_OFFSET_PX
-  const requiredVertical = layout.estimatedHeightPx + MAGNIFIER_OFFSET_PX
+  const requiredHorizontal = layout.widthPx + MAGNIFIER_OFFSET_PX
+  const effectiveHeightPx = Math.min(
+    layout.estimatedHeightPx,
+    Math.max(160, viewportHeight - INSPECTOR_EDGE_MARGIN_PX * 2),
+  )
+  const requiredVertical = effectiveHeightPx + MAGNIFIER_OFFSET_PX
 
   const spaceRight = viewportWidth - containerRight - INSPECTOR_EDGE_MARGIN_PX
   const spaceLeft = containerLeft - INSPECTOR_EDGE_MARGIN_PX
@@ -153,33 +196,33 @@ export function computeHoverInspectorStyle(
   const canPlaceBelow = spaceBelow >= requiredVertical
   const canPlaceAbove = spaceAbove >= requiredVertical
 
-  let left = pointerX - INSPECTOR_WIDTH_PX / 2
-  let top = pointerY - layout.estimatedHeightPx / 2
+  let left = pointerX - layout.widthPx / 2
+  let top = pointerY - effectiveHeightPx / 2
 
   if (canPlaceRight || canPlaceLeft) {
     left = canPlaceRight && (!canPlaceLeft || spaceRight >= spaceLeft)
       ? containerRight + MAGNIFIER_OFFSET_PX
-      : containerLeft - INSPECTOR_WIDTH_PX - MAGNIFIER_OFFSET_PX
+      : containerLeft - layout.widthPx - MAGNIFIER_OFFSET_PX
   } else if (canPlaceBelow || canPlaceAbove) {
     top = canPlaceBelow && (!canPlaceAbove || spaceBelow >= spaceAbove)
       ? containerBottom + MAGNIFIER_OFFSET_PX
-      : containerTop - layout.estimatedHeightPx - MAGNIFIER_OFFSET_PX
+      : containerTop - effectiveHeightPx - MAGNIFIER_OFFSET_PX
   } else {
     const horizontalShortfall = Math.max(0, requiredHorizontal - Math.max(spaceRight, spaceLeft))
     const verticalShortfall = Math.max(0, requiredVertical - Math.max(spaceBelow, spaceAbove))
     if (horizontalShortfall <= verticalShortfall) {
       left = spaceRight >= spaceLeft
         ? containerRight + MAGNIFIER_OFFSET_PX
-        : containerLeft - INSPECTOR_WIDTH_PX - MAGNIFIER_OFFSET_PX
+        : containerLeft - layout.widthPx - MAGNIFIER_OFFSET_PX
     } else {
       top = spaceBelow >= spaceAbove
         ? containerBottom + MAGNIFIER_OFFSET_PX
-        : containerTop - layout.estimatedHeightPx - MAGNIFIER_OFFSET_PX
+        : containerTop - effectiveHeightPx - MAGNIFIER_OFFSET_PX
     }
   }
 
-  const maxLeft = Math.max(INSPECTOR_EDGE_MARGIN_PX, viewportWidth - INSPECTOR_WIDTH_PX - INSPECTOR_EDGE_MARGIN_PX)
-  const maxTop = Math.max(INSPECTOR_EDGE_MARGIN_PX, viewportHeight - layout.estimatedHeightPx - INSPECTOR_EDGE_MARGIN_PX)
+  const maxLeft = Math.max(INSPECTOR_EDGE_MARGIN_PX, viewportWidth - layout.widthPx - INSPECTOR_EDGE_MARGIN_PX)
+  const maxTop = Math.max(INSPECTOR_EDGE_MARGIN_PX, viewportHeight - effectiveHeightPx - INSPECTOR_EDGE_MARGIN_PX)
 
   return {
     left: `${clampNumber(left, INSPECTOR_EDGE_MARGIN_PX, maxLeft)}px`,

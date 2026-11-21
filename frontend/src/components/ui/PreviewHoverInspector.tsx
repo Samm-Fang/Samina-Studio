@@ -49,8 +49,12 @@ export default function PreviewHoverInspector({
       data-testid={dataTestId}
     >
       <div
-        className="w-[248px] rounded-xl border p-2 text-slate-900 shadow-xl backdrop-blur-sm dark:text-slate-100"
+        className="flex flex-col overflow-hidden rounded-xl border p-2 text-slate-900 shadow-xl backdrop-blur-sm dark:text-slate-100"
+        data-layout-columns={layerLayout.columns}
+        data-dense-grid={layerLayout.isDenseGrid ? "true" : undefined}
         style={{
+          width: `${layerLayout.widthPx}px`,
+          maxHeight: "calc(100vh - 16px)",
           borderColor: "var(--surface-outline)",
           background: "var(--surface-panel-strong)",
         }}
@@ -112,9 +116,13 @@ export default function PreviewHoverInspector({
             ) : hoverLayerColors.length > 0 ? (
               <ul
                 className={
-                  layerLayout.isCompactGrid
-                    ? "grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]"
-                    : "space-y-1 text-[11px]"
+                  layerLayout.isDenseGrid
+                    ? layerLayout.columns >= 4
+                      ? "grid grid-cols-4 gap-x-1.5 gap-y-[3px] text-[10px]"
+                      : "grid grid-cols-3 gap-x-2 gap-y-[3px] text-[10px]"
+                    : layerLayout.isCompactGrid
+                      ? "grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]"
+                      : "space-y-1 text-[11px]"
                 }
               >
                 {hoverLayerColors.map((layer) => {
@@ -134,6 +142,51 @@ export default function PreviewHoverInspector({
                     layer.materialName && layer.extruderIndex
                       ? `E${layer.extruderIndex} ${layer.materialName}`
                       : layer.materialName ?? null
+                  if (layerLayout.isDenseGrid) {
+                    const denseLayerCode = `L${layer.displayIndex}`
+                    const denseExtruderCode = layer.extruderIndex ? `E${layer.extruderIndex}` : null
+                    const denseTitle = [
+                      layerLabel.label,
+                      viewingCue,
+                      ...metaSuffixParts,
+                      extruderMaterialLabel,
+                      layer.colorHex ? `#${layer.colorHex}` : t("viewer_hover_transparent"),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                    return (
+                      <li
+                        key={`${layer.displayIndex}-${layer.layerName}`}
+                        data-testid={`hover-layer-row-${layer.displayIndex}`}
+                        title={denseTitle}
+                        className="flex h-[18px] min-w-0 items-center justify-between gap-1 leading-none"
+                      >
+                        <span className="shrink-0 font-mono text-[10px] font-medium tabular-nums">
+                          {denseLayerCode}
+                        </span>
+                        <span className="inline-flex min-w-0 items-center gap-1 font-mono text-[9.5px] tabular-nums">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded border"
+                            style={{
+                              borderColor: "var(--surface-outline)",
+                              backgroundColor: layer.colorHex ? `#${layer.colorHex}` : "transparent",
+                            }}
+                          />
+                          <span className="truncate">
+                            {layer.colorHex ? `#${layer.colorHex}` : t("viewer_hover_transparent")}
+                          </span>
+                          {denseExtruderCode && (
+                            <span
+                              className="shrink-0 text-[9px]"
+                              style={{ color: "var(--surface-text-muted)" }}
+                            >
+                              {denseExtruderCode}
+                            </span>
+                          )}
+                        </span>
+                      </li>
+                    )
+                  }
                   return (
                     <li
                       key={`${layer.displayIndex}-${layer.layerName}`}
@@ -145,8 +198,8 @@ export default function PreviewHoverInspector({
                       }
                     >
                       <span className="min-w-0 leading-tight">
-                        <span className="block">{layerLabel.label}</span>
-                        {viewingCue && (
+                        <span className="block truncate">{layerLabel.label}</span>
+                        {!layerLayout.isCompactGrid && viewingCue && (
                           <span
                             className="block text-[9px] font-normal leading-tight"
                             style={{ color: "var(--surface-text-muted)" }}
@@ -156,14 +209,14 @@ export default function PreviewHoverInspector({
                         )}
                         {metaSuffixParts.length > 0 && (
                           <span
-                            className="block font-mono text-[9px] font-normal leading-tight tabular-nums"
+                            className="block truncate font-mono text-[9px] font-normal leading-tight tabular-nums"
                             style={{ color: "var(--surface-text-muted)" }}
                           >
                             {metaSuffixParts.join(" · ")}
                           </span>
                         )}
                       </span>
-                      <span className="inline-flex min-w-0 flex-col items-end font-mono leading-tight">
+                      <span className="inline-flex min-w-0 shrink-0 flex-col items-end font-mono leading-tight">
                         <span className="inline-flex items-center gap-1.5">
                           <span
                             className="h-2.5 w-2.5 shrink-0 rounded border"

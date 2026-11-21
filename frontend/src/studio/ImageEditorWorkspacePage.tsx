@@ -40,7 +40,6 @@ import {
   makeImageEditorDraftKey,
   normalizeCropRect,
   rasterizeSvgToPngFile,
-  renderEditedImageFile,
   resolveOutputDimensions,
   type DecodedRgbaBitmap,
   type ImageEditAdjustments,
@@ -402,6 +401,7 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
   const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
   const workspaceBusy = useStore(workspace.ui, state => state.busy);
   const converterImageFile = useConverterStore(state => state.imageFile);
+  const converterSessionId = useConverterStore(state => state.sessionId);
   const regionReplacementCount = useConverterStore(state => state.regionReplacementCount);
   const recipeOverridesCount = useConverterStore(state => state.recipe_overrides.length);
   const selectedPixelCount = useConverterStore(
@@ -477,7 +477,7 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingConfirmApply, setPendingConfirmApply] = useState<{
-    targetObjectId: string;
+    targetObjectId: string | null;
     adjustments: ImageEditAdjustments;
     reasons: string[];
     affectedDetails: string[];
@@ -643,9 +643,18 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
     setStatusMessage(null);
   }, [baseAssetId, draftKey]);
 
-  // Isolate Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z to Image Editor local history only (never workspace.undo)
+  // Isolate Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z to Image Editor local history only (never workspace.undo),
+  // and isolate modal keyboard interaction (Escape closes modal; undo/redo ignored while open).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (pendingConfirmApply) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setPendingConfirmApply(null);
+        }
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey)) return;
       const target = event.target;
       if (
@@ -669,7 +678,7 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [handleLocalUndo, handleLocalRedo]);
+  }, [handleLocalUndo, handleLocalRedo, pendingConfirmApply]);
 
   const handleObjectSwitch = async (nextObjectId: string) => {
     if (!nextObjectId) return;
@@ -683,12 +692,19 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
   };
 
   const isActiveInConverter = Boolean(
-    activeObject && workspace.bridge.activeObjectId === activeObject.id,
+    (activeObject && workspace.bridge.activeObjectId === activeObject.id) ||
+      (!activeObject && workingFile !== null),
   );
   const activeColorEditCount = activeObject?.colorEdits.length ?? 0;
+  const persistedRecipeOverrideCount =
+    activeObject?.converterSettings?.features.color_ops.recipe_overrides?.length ?? 0;
   const activeRecipeOverrideCount = isActiveInConverter
-    ? recipeOverridesCount
-    : (activeObject?.converterSettings?.features.color_ops.recipe_overrides?.length ?? 0);
+    ? recipeOverridesCount > 0
+      ? recipeOverridesCount
+      : converterSessionId === null && pendingEditorProject !== null
+        ? persistedRecipeOverrideCount
+        : 0
+    : persistedRecipeOverrideCount;
   const activeRegionReplacementCount = isActiveInConverter ? regionReplacementCount : 0;
   const activeSelectionPixelCount = isActiveInConverter ? selectedPixelCount : 0;
   const hasPersistedCheckpoint = Boolean(
@@ -711,10 +727,13 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
       }
       if (migration.impact === "migrate") {
         const retained = migration.retainedRecipeOverrides + migration.migratedColorEdits;
-        const clipped = migration.clippedRecipeOverrides;
+        const clipped = migration.clippedRecipeOverrides + migration.clippedColorEdits;
         const pruned = migration.prunedRecipeOverrides + migration.prunedColorEdits;
-        if (!migration.hasSurvivingEdits && pruned > 0) {
-          return tr("image_editor_apply_migrated_all_pruned").replace("{pruned}", String(pruned));
+        if (!migration.hasSurvivingEdits && (pruned > 0 || migration.hadLocalEdits)) {
+          return tr("image_editor_apply_migrated_all_pruned").replace(
+            "{pruned}",
+            String(Math.max(1, pruned)),
+          );
         }
         if (retained + clipped + pruned > 0) {
           return tr("image_editor_apply_migrated_counts")
@@ -739,24 +758,30 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      if (targetObjectId) {
-        const appliedResult = await workspace.applyImageEdit(targetObjectId, {
-          adjustments: appliedAdjustments,
-          unmappablePolicy,
-        });
-        if (!appliedResult) {
+      let resolvedTargetId = targetObjectId;
+      if (!resolvedTargetId) {
+        resolvedTargetId = await workspace.adoptCurrentEditor();
+        if (!resolvedTargetId) {
           throw new Error(workspace.ui.getState().error ?? copy.applyFailed);
         }
+      }
+      const appliedResult = await workspace.applyImageEdit(resolvedTargetId, {
+        adjustments: appliedAdjustments,
+        unmappablePolicy,
+      });
+      if (!appliedResult) {
+        throw new Error(workspace.ui.getState().error ?? copy.applyFailed);
+      }
+      imageEditorDraftStore
+        .getState()
+        .markApplied(draftKey, appliedResult.workingAssetId);
+      const objectDraftKey = makeImageEditorDraftKey(projectId, appliedResult.objectId);
+      if (objectDraftKey !== draftKey) {
         imageEditorDraftStore
           .getState()
-          .markApplied(draftKey, appliedResult.workingAssetId);
-        setStatusMessage(formatApplyStatusMessage(appliedResult));
-      } else {
-        const editedFile = await renderEditedImageFile(workingFile, appliedAdjustments);
-        useConverterStore.getState().setImageFile(editedFile);
-        imageEditorDraftStore.getState().markApplied(draftKey, null);
-        setStatusMessage(copy.applySuccess);
+          .markApplied(objectDraftKey, appliedResult.workingAssetId);
       }
+      setStatusMessage(formatApplyStatusMessage(appliedResult));
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : copy.applyFailed);
     } finally {
@@ -772,7 +797,7 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
       imageEditorDraftStore.getState().drafts[draftKey]?.current ?? adjustments,
     );
     const impact = classifyImageEditMaskImpact(appliedAdjustments, hasLocalEdits);
-    if (targetObjectId && impact === "confirm-clear") {
+    if (impact === "confirm-clear") {
       const reasons: string[] = [];
       if (hasToneOrColorAdjustments(appliedAdjustments)) {
         reasons.push(tr("image_editor_unmappable_reason_tone_color"));
@@ -1675,36 +1700,38 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
           data-testid="image-editor-unmappable-confirm-dialog"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--studio-line)] bg-[var(--studio-panel)] p-5 shadow-xl">
-            <div className="flex items-start gap-3">
-              <ExclamationTriangleIcon className="mt-0.5 size-5 shrink-0 text-[var(--button-primary)]" />
-              <div className="min-w-0 flex-1 space-y-2">
-                <h2
-                  id="image-editor-unmappable-dialog-title"
-                  className="text-sm font-semibold text-[var(--studio-text)]"
-                >
-                  {tr("image_editor_unmappable_dialog_title")}
-                </h2>
-                <p className="text-xs leading-relaxed text-[var(--studio-muted)]">
-                  {tr("image_editor_unmappable_dialog_body").replace(
-                    "{reasons}",
-                    pendingConfirmApply.reasons.join(lang === "zh" ? "、" : ", "),
-                  )}
-                </p>
-                {pendingConfirmApply.affectedDetails.length > 0 && (
-                  <p
-                    data-testid="image-editor-unmappable-affected-summary"
-                    className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2.5 py-2 text-[11px] text-[var(--studio-text)]"
+          <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--studio-line)] bg-[var(--studio-panel)] p-5 shadow-xl">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
+              <div className="flex items-start gap-3">
+                <ExclamationTriangleIcon className="mt-0.5 size-5 shrink-0 text-[var(--button-primary)]" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <h2
+                    id="image-editor-unmappable-dialog-title"
+                    className="text-sm font-semibold text-[var(--studio-text)]"
                   >
-                    {tr("image_editor_unmappable_affected_summary").replace(
-                      "{details}",
-                      pendingConfirmApply.affectedDetails.join(lang === "zh" ? " · " : " · "),
+                    {tr("image_editor_unmappable_dialog_title")}
+                  </h2>
+                  <p className="text-xs leading-relaxed text-[var(--studio-muted)]">
+                    {tr("image_editor_unmappable_dialog_body").replace(
+                      "{reasons}",
+                      pendingConfirmApply.reasons.join(lang === "zh" ? "、" : ", "),
                     )}
                   </p>
-                )}
+                  {pendingConfirmApply.affectedDetails.length > 0 && (
+                    <p
+                      data-testid="image-editor-unmappable-affected-summary"
+                      className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2.5 py-2 text-[11px] text-[var(--studio-text)]"
+                    >
+                      {tr("image_editor_unmappable_affected_summary").replace(
+                        "{details}",
+                        pendingConfirmApply.affectedDetails.join(lang === "zh" ? " · " : " · "),
+                      )}
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
-            <div className="mt-4 flex items-center justify-end gap-2">
+            <div className="mt-4 flex shrink-0 items-center justify-end gap-2">
               <Button
                 size="sm"
                 label={tr("image_editor_unmappable_cancel")}

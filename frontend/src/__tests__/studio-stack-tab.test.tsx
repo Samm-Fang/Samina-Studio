@@ -191,7 +191,8 @@ describe("ObjectStackTab", () => {
     expect(screen.getByTestId("stack-recipe-source")).toHaveTextContent("LUT");
     expect(screen.getByTestId("stack-plan-meta")).toHaveTextContent("36 层");
     expect(screen.getByTestId("stack-plan-meta")).toHaveTextContent("0.08 mm");
-    expect(screen.getByTestId("stack-plan-meta")).toHaveTextContent("0.60 mm");
+    // Auto-Z backing: round(0.60 / 0.08) = 8 layers = 0.64 mm
+    expect(screen.getByTestId("stack-plan-meta")).toHaveTextContent("0.64 mm");
 
     // Slice #1 at Z=0 is optical[0] = Cyan (E2, Viewing Face + Bed Z=0)
     const row1 = screen.getByTestId("stack-layer-row-1");
@@ -210,9 +211,9 @@ describe("ObjectStackTab", () => {
     expect(row36).toHaveTextContent("White");
     expect(row36).toHaveTextContent("2.80–2.88 mm");
 
-    // Backing sits ON TOP of color layers in face-down mode: 2.88–3.48 mm
+    // Quantized backing sits ON TOP of color layers in face-down mode: 2.88–3.52 mm
     const backingRow = screen.getByTestId("stack-backing-row");
-    expect(backingRow).toHaveTextContent("2.88–3.48 mm");
+    expect(backingRow).toHaveTextContent("2.88–3.52 mm");
     expect(items[items.length - 1]).toBe(backingRow);
   });
 
@@ -475,7 +476,7 @@ describe("ObjectStackTab", () => {
 
     expect(screen.getByTestId("stack-recipe-source")).toHaveTextContent("材料档案求解");
     expect(screen.getByTestId("stack-plan-meta")).toHaveTextContent("3 层 (+2)");
-    expect(screen.getByTestId("stack-plan-meta")).toHaveTextContent("1.00 mm");
+    expect(screen.getByTestId("stack-plan-meta")).toHaveTextContent("1.04 mm");
 
     await waitFor(() => {
       expect(screen.getByTestId("stack-layer-row-1")).toHaveTextContent("Bambu PLA Cyan");
@@ -489,7 +490,7 @@ describe("ObjectStackTab", () => {
     expect(screen.getByTestId("stack-layer-row-4")).toHaveTextContent("0.24–0.32 mm");
     expect(screen.getByTestId("stack-layer-row-5")).toHaveAttribute("data-slice-role", "padding");
     expect(screen.getByTestId("stack-layer-row-5")).toHaveTextContent("0.32–0.40 mm");
-    expect(screen.getByTestId("stack-backing-row")).toHaveTextContent("0.40–1.00 mm");
+    expect(screen.getByTestId("stack-backing-row")).toHaveTextContent("0.40–1.04 mm");
 
     const editBtn = screen.getByTestId("stack-edit-recipe-btn");
     expect(editBtn).not.toBeDisabled();
@@ -690,11 +691,11 @@ describe("ObjectStackTab", () => {
       0, 80, 160, 240, 320, 400, 700, 1000,
     ]);
 
-    // Clear back to auto mode -> collapses back to 5 optical + 1 Auto-Z backing slab.
+    // Clear back to auto mode -> collapses back to 5 optical + 1 quantized Auto-Z backing slab (0.64 mm).
     fireEvent.click(screen.getByTestId("plate-z-plan-clear-btn"));
     expect(workspace.project.getState().document.plate.zBoundariesUm).toEqual([]);
     expect(within(screen.getByTestId("stack-layer-list")).getAllByRole("listitem")).toHaveLength(6);
-    expect(screen.getByTestId("stack-backing-row")).toHaveTextContent("0.40–1.00 mm");
+    expect(screen.getByTestId("stack-backing-row")).toHaveTextContent("0.40–1.04 mm");
   });
 
   it("closes CustomRecipeDialog and clears stale fetched recipe on object switch, workingImage revision bump, and deselect", async () => {
@@ -837,5 +838,161 @@ describe("ObjectStackTab", () => {
 
     expect(screen.getByTestId("stack-no-active-object")).toBeInTheDocument();
     expect(screen.queryByTestId("stack-object-summary")).not.toBeInTheDocument();
+  });
+
+  it("resets recipeDialogOpen when selection clears so CustomRecipeDialog does not reopen on next selection", async () => {
+    fetchRegionRecipeMock.mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      session_id: "session-sel-clear",
+      recipes: [
+        {
+          region_id: "region-1",
+          recipe: [1, 2, 0, 0, 0],
+          print_recipe_top_to_bottom: [1, 2, 0, 0, 0],
+          actual_layer_count: 5,
+          padding_layer_count: 0,
+          backing_channel_idx: 0,
+          color_layers: 5,
+          layer_height_mm: 0.08,
+          layer_order: "Top2Bottom",
+        },
+      ],
+    });
+
+    useConverterStore.setState({
+      sessionId: "session-sel-clear",
+      color_layers: 5,
+      layer_height_mm: 0.08,
+      spacer_thick: 0.4,
+      regionData: {
+        regionId: "region-1",
+        colorHex: "#00B7EB",
+        pixelCount: 100,
+        previewUrl: "/preview.png",
+      },
+    });
+
+    renderStackTab();
+    await screen.findByTestId("stack-layer-list");
+    fireEvent.click(screen.getByTestId("stack-edit-recipe-btn"));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    // Clear selection within the same session (hasSelection drops to false)
+    act(() => {
+      useConverterStore.setState({ regionData: null, selectedColor: null });
+    });
+    expect(screen.getByTestId("stack-empty-selection")).toBeInTheDocument();
+
+    // Select another region in the same session -> dialog must NOT pop back open!
+    act(() => {
+      useConverterStore.setState({
+        regionData: {
+          regionId: "region-2",
+          colorHex: "#E6007E",
+          pixelCount: 90,
+          previewUrl: "/preview.png",
+        },
+      });
+    });
+
+    await screen.findByTestId("stack-layer-list");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps Material Archive face-down despite lingering 5-Color Extended colorMode, and renders 5-Color Extended -1 air slices without false stale notice", async () => {
+    fetchRegionRecipeMock.mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      session_id: "session-mat-5c",
+      recipes: [
+        {
+          region_id: "region-mat",
+          recipe: [1, 0, 0, 0, 0],
+          print_recipe_top_to_bottom: [1, 0, 0, 0, 0],
+          actual_layer_count: 5,
+          padding_layer_count: 0,
+          backing_channel_idx: 0,
+          color_layers: 5,
+          layer_height_mm: 0.08,
+          layer_order: "Top2Bottom",
+        },
+      ],
+    });
+
+    // Material Archive with lingering FIVE_COLOR_EXT colorMode must stay face-down!
+    useConverterStore.setState({
+      sessionId: "session-mat-5c",
+      source_version: "material",
+      color_mode: ColorMode.FIVE_COLOR_EXT,
+      structure_mode: StructureMode.SINGLE_SIDED,
+      selectedMaterialDirNames: ["bambu/white", "bambu/cyan"],
+      materialLayerCount: 5,
+      materialLayerHeightMm: 0.08,
+      spacer_thick: 0.4,
+      regionData: {
+        regionId: "region-mat",
+        colorHex: "#00B7EB",
+        pixelCount: 100,
+        previewUrl: "/preview.png",
+      },
+    });
+
+    renderStackTab();
+    await screen.findByTestId("stack-layer-list");
+    const itemsMat = within(screen.getByTestId("stack-layer-list")).getAllByRole("listitem");
+    // Face-down: optical slice #1 is at Z=0, backing is last (0.40–0.80 mm)
+    expect(itemsMat[0]).toHaveTextContent("0.00–0.08 mm");
+    expect(itemsMat[0]).toHaveTextContent("打印床 Z=0");
+    expect(itemsMat[itemsMat.length - 1]).toBe(screen.getByTestId("stack-backing-row"));
+    expect(itemsMat[itemsMat.length - 1]).toHaveTextContent("0.40–0.80 mm");
+
+    // Now test genuine 5-Color Extended base-1024 recipe with top -1 air layer!
+    fetchRegionRecipeMock.mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      session_id: "session-5c-air",
+      recipes: [
+        {
+          region_id: "region-air",
+          recipe: [-1, 1, 2, 3, 0, 0],
+          print_recipe_top_to_bottom: [-1, 1, 2, 3, 0, 0],
+          actual_layer_count: 6,
+          padding_layer_count: 0,
+          backing_channel_idx: 0,
+          color_layers: 6,
+          layer_height_mm: 0.08,
+          layer_order: "Top2Bottom",
+        },
+      ],
+    });
+
+    act(() => {
+      useConverterStore.setState({
+        sessionId: "session-5c-air",
+        source_version: "legacy",
+        color_mode: ColorMode.FIVE_COLOR_EXT,
+        selectedLutInfo: { ...SAMPLE_LUT_INFO, max_color_layers: 6 },
+        color_layers: null,
+        layer_height_mm: 0.08,
+        spacer_thick: 0.4,
+        regionData: {
+          regionId: "region-air",
+          colorHex: "#00B7EB",
+          pixelCount: 100,
+          previewUrl: "/preview.png",
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("stack-layer-row-7")).toHaveAttribute("data-slice-role", "air");
+    });
+    expect(screen.queryByTestId("stack-stale-preview-notice")).not.toBeInTheDocument();
+    expect(screen.getByTestId("stack-layer-row-7")).toHaveTextContent("0.80–0.88 mm");
+    expect(screen.getByTestId("stack-layer-row-7")).toHaveTextContent("空气");
+    expect(screen.getByTestId("stack-layer-row-7")).not.toHaveTextContent("E1");
+    expect(screen.getByTestId("stack-layer-row-6")).toHaveTextContent("观赏面");
+    expect(screen.getByTestId("stack-layer-row-6")).toHaveTextContent("0.72–0.80 mm");
   });
 });

@@ -160,6 +160,27 @@ function generationReplacements(state: ConverterState): ColorReplacementItem[] |
   return replacements.length > 0 ? replacements : undefined;
 }
 
+type PlatePresetBatchListener = (active: boolean) => void;
+const platePresetBatchListeners = new Set<PlatePresetBatchListener>();
+
+export function registerPlatePresetBatchListener(
+  listener: PlatePresetBatchListener,
+): () => void {
+  platePresetBatchListeners.add(listener);
+  return () => {
+    platePresetBatchListeners.delete(listener);
+  };
+}
+
+function runBatchedPlatePresetMutation(fn: () => void): void {
+  platePresetBatchListeners.forEach((listener) => listener(true));
+  try {
+    fn();
+  } finally {
+    platePresetBatchListeners.forEach((listener) => listener(false));
+  }
+}
+
 export function createGenerationActions(
   set: (partial: Partial<ConverterState>) => void,
   _get: () => ConverterState & ConverterActions,
@@ -456,19 +477,21 @@ export function createGenerationActions(
       const profilesChanged = Object.keys(previousProfiles).length !== Object.keys(selectedProfiles).length ||
         Object.entries(selectedProfiles).some(([name, profile]) => previousProfiles[name] !== profile);
       pendingMaterialSelection = null;
-      settings.setBuildPlateForMachine(
-        pending.response.machine_profile_id,
-        plate.id,
-      );
-      if (profilesChanged) invalidateGeneratedArtifacts({ preservePreviews: true });
-      void useSettingsStore.getState().syncToBackend();
-      set({
-        nativeMaterialSelection: null,
-        nativeMaterialSelectionAction: null,
-        nativeMaterialSelectionError: null,
-        native_filament_profiles: selectedProfiles,
-        nativeFilamentProfileScope: nativeFilamentProfileScope(useSettingsStore.getState()),
-        error: null,
+      runBatchedPlatePresetMutation(() => {
+        settings.setBuildPlateForMachine(
+          pending.response.machine_profile_id,
+          plate.id,
+        );
+        if (profilesChanged) invalidateGeneratedArtifacts({ preservePreviews: true });
+        void useSettingsStore.getState().syncToBackend();
+        set({
+          nativeMaterialSelection: null,
+          nativeMaterialSelectionAction: null,
+          nativeMaterialSelectionError: null,
+          native_filament_profiles: selectedProfiles,
+          nativeFilamentProfileScope: nativeFilamentProfileScope(useSettingsStore.getState()),
+          error: null,
+        });
       });
       if (pending.action === "batch") {
         await _get().submitBatch();

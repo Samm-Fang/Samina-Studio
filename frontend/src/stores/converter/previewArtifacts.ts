@@ -399,6 +399,7 @@ export function createDerivedPreviewActions(
         const latestBaseKey = buildLayerImagesSourceKey(latestState);
         const expectedBaseKey = stripLayerImagesOwnerSuffix(requestedSourceKey);
         if (
+          _layerImagesFetchSequence !== fetchSeq ||
           latestState.sessionId !== requestedSessionId ||
           res.session_id !== requestedSessionId ||
           latestBaseKey !== requestedBaseKey ||

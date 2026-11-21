@@ -739,4 +739,96 @@ describe("converter store cleanup behavior", () => {
 
     expect(useConverterStore.getState().engraveBackLabels).toBe(false);
   });
+
+  it("ignores late fetchLayerImages responses after resetLayerImages or a newer fetch on the same session (#44 P1 #3)", async () => {
+    const { buildLayerImagesSourceKey, useConverterStore } = await import("../stores/converter");
+    const resolvers: Array<(value: LayerImagesPayload) => void> = [];
+    fetchLayerImagesMock.mockImplementation(
+      () =>
+        new Promise<LayerImagesPayload>((resolve) => {
+          resolvers.push(resolve as (value: LayerImagesPayload) => void);
+        }),
+    );
+
+    useConverterStore.setState({
+      sessionId: "session-seq",
+      previewImageUrl: "/api/files/preview-seq.png",
+      previewBaseImageUrl: "/api/files/preview-seq.png",
+      layerImages: [],
+      layerImagesLoading: false,
+      layerImagesOpen: false,
+      layerImagesSourceKey: null,
+    });
+    const baseKey = buildLayerImagesSourceKey(useConverterStore.getState())!;
+    const keyOld = `${baseKey}::owner:p1|0|obj1|0|0,80,160`;
+    const keyNew = `${baseKey}::owner:p1|0|obj1|0|0,80,200`;
+
+    // Case 1: resetLayerImages called mid-flight must discard resolving response.
+    const pReset = useConverterStore.getState().fetchLayerImages(keyOld);
+    await Promise.resolve();
+    useConverterStore.getState().resetLayerImages();
+    resolvers.shift()!({
+      session_id: "session-seq",
+      layers: [{ layer_index: 0, name: "Layer 1", url: "/api/files/stale-reset.png" }],
+    });
+    await pReset;
+    expect(useConverterStore.getState().layerImages).toEqual([]);
+    expect(useConverterStore.getState().layerImagesSourceKey).toBeNull();
+    expect(useConverterStore.getState().layerImagesOpen).toBe(false);
+
+    // Case 2: concurrent fetch with updated plate Z owner suffix on same session.
+    const p1 = useConverterStore.getState().fetchLayerImages(keyOld);
+    await Promise.resolve();
+    const p2 = useConverterStore.getState().fetchLayerImages(keyNew);
+    await Promise.resolve();
+    expect(resolvers).toHaveLength(2);
+
+    // Older fetch resolves first -> must NOT overwrite layerImagesSourceKey or clear loading!
+    resolvers[0]({
+      session_id: "session-seq",
+      layers: [{ layer_index: 0, name: "Layer old", url: "/api/files/old.png" }],
+    });
+    await p1;
+    expect(useConverterStore.getState().layerImagesSourceKey).not.toBe(keyOld);
+    expect(useConverterStore.getState().layerImagesLoading).toBe(true);
+
+    // Newer fetch resolves -> commits cleanly.
+    resolvers[1]({
+      session_id: "session-seq",
+      layers: [{ layer_index: 0, name: "Layer new", url: "/api/files/new.png" }],
+    });
+    await p2;
+    expect(useConverterStore.getState().layerImagesSourceKey).toBe(keyNew);
+    expect(useConverterStore.getState().layerImagesLoading).toBe(false);
+    expect(useConverterStore.getState().layerImages[0]?.url).toBe("/api/files/new.png");
+  });
+
+  it("clears generated downloads across outline, loop, relief height, and cloisonne wire setters (#44 P1 #5)", async () => {
+    const useConverterStore = await loadStore();
+    const actions: Array<() => void> = [
+      () => useConverterStore.getState().setOutlineWidth(4),
+      () => useConverterStore.getState().setLoopWidth(6),
+      () => useConverterStore.getState().setLoopLength(10),
+      () => useConverterStore.getState().setLoopHole(3),
+      () => useConverterStore.getState().setLoopAngle(45),
+      () => useConverterStore.getState().setLoopOffsetX(5),
+      () => useConverterStore.getState().setLoopOffsetY(-5),
+      () => useConverterStore.getState().setLoopPositionPreset("top-left"),
+      () => useConverterStore.getState().setColorHeightMap({ ff0000: 1.2 }),
+      () => useConverterStore.getState().setHeightmapMaxHeight(3.2),
+      () => useConverterStore.getState().updateColorHeight("ff0000", 1.8),
+      () => useConverterStore.getState().setWireWidthMm(0.6),
+      () => useConverterStore.getState().setWireHeightMm(0.4),
+    ];
+
+    for (const runSetter of actions) {
+      useConverterStore.setState({
+        downloadUrl: "/api/files/gen.3mf",
+        threemfDiskPath: "/api/files/gen.3mf",
+      });
+      runSetter();
+      expect(useConverterStore.getState().downloadUrl).toBeNull();
+      expect(useConverterStore.getState().threemfDiskPath).toBeNull();
+    }
+  });
 });

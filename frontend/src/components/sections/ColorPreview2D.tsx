@@ -379,11 +379,21 @@ export default function ColorPreview2D({
       return;
     }
     if (stableImageUrl === displayUrl) return;
+    let cancelled = false;
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => setDisplayUrl(stableImageUrl);
-    img.onerror = () => setDisplayUrl(stableImageUrl);
+    img.onload = () => {
+      if (!cancelled) setDisplayUrl(stableImageUrl);
+    };
+    img.onerror = () => {
+      if (!cancelled) setDisplayUrl(stableImageUrl);
+    };
     img.src = stableImageUrl;
+    return () => {
+      cancelled = true;
+      img.onload = null;
+      img.onerror = null;
+    };
   }, [stableImageUrl]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeCanvasSrc = showOriginal && originalUploadUrl ? originalUploadUrl : displayUrl;
 
@@ -577,12 +587,13 @@ export default function ColorPreview2D({
   );
   const effectiveFace = useMemo(
     () => resolveEffectivePhysicalFace({
+      sourceVersion,
       colorMode,
       structureMode,
       enableRelief,
       enableCloisonne,
     }),
-    [colorMode, enableCloisonne, enableRelief, structureMode],
+    [colorMode, enableCloisonne, enableRelief, sourceVersion, structureMode],
   );
   const hoverOpticalZPlan = useMemo(() => {
     const layerMeta = getLayerImagesMetadata(layerImagesSourceKey);
@@ -738,6 +749,11 @@ export default function ColorPreview2D({
   }, [handleHoverSample, hoverInspectorEnabled]);
 
   useEffect(() => {
+    if (hoverDelayTimerRef.current !== null) {
+      window.clearTimeout(hoverDelayTimerRef.current);
+      hoverDelayTimerRef.current = null;
+    }
+    pendingHoverSampleRef.current = null;
     clearHoverResourceReleaseTimer();
     setLayerCanvasBuffers([]);
     layerSampleCacheRef.current.clear();
@@ -747,7 +763,7 @@ export default function ColorPreview2D({
     setHoverSurfaceHex(null);
     setOptimisticContours(null);
     setOptimisticRegions([]);
-  }, [clearHoverResourceReleaseTimer, displayUrl, projectEpoch, selectedObjectId, sessionId]);
+  }, [clearHoverResourceReleaseTimer, displayUrl, projectEpoch, selectedObjectId, sessionId, workingImageRevision]);
 
   useEffect(() => {
     layerSampleCacheRef.current.clear();
@@ -769,7 +785,7 @@ export default function ColorPreview2D({
   }, [stableImageUrl]);
 
   useEffect(() => {
-    if (!sessionId) {
+    if (!sessionId || !layerImagesCurrentKey) {
       fetchedLayerSessionRef.current = null;
       return;
     }
@@ -778,7 +794,6 @@ export default function ColorPreview2D({
       !needsLayerHoverData
       || !displayUrl
       || !displayPreviewSettled
-      || !layerImagesCurrentKey
       || layerImagesLoading
       || activeLayerImages.length > 0
     ) {
@@ -791,13 +806,9 @@ export default function ColorPreview2D({
 
     const requestedKey = layerImagesCurrentKey;
     fetchedLayerSessionRef.current = requestedKey;
-    void Promise.resolve(fetchLayerImages(requestedKey)).then(() => {
-      if (
-        fetchedLayerSessionRef.current === requestedKey &&
-        useConverterStore.getState().layerImagesSourceKey !== requestedKey
-      ) {
-        fetchedLayerSessionRef.current = null;
-      }
+    void Promise.resolve(fetchLayerImages(requestedKey)).catch(() => {
+      // Keep fetchedLayerSessionRef pinned to requestedKey on failure so
+      // transient/404 errors cannot trigger an unbounded retry loop.
     });
   }, [
     activeLayerImages.length,
