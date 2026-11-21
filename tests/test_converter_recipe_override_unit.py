@@ -437,6 +437,10 @@ def test_region_recipe_resolves_select_all_color_region_id() -> None:
             "color_layers": 5,
             "layer_height_mm": 0.08,
             "layer_order": "Top2Bottom",
+            "print_recipe_top_to_bottom": [2, 2, 2, 2, 2],
+            "actual_layer_count": 5,
+            "padding_layer_count": 0,
+            "backing_channel_idx": 0,
         }
     ]
     session_data = store.get(session_id)

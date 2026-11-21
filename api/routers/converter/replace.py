@@ -14,7 +14,7 @@ from typing import Any, NoReturn
 import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from api.editor_project import (
     EDITOR_PROJECT_MAX_BYTES,
     build_editor_project,
@@ -66,6 +66,7 @@ from api.schemas.responses import (
     ColorReplaceResponse,
     MergePreviewResponse,
     RecipeOverrideApplyResponse,
+    RecipeOverrideClearResponse,
     RecipePredictResponse,
     RegionRecipeEntry,
     RegionRecipeResponse,
@@ -6212,6 +6213,668 @@ def _sample_region_recipe_top2bottom(
     return recipe
 
 
+def _resolve_session_backing_channel_idx(
+    session_data: dict,
+    cache: dict,
+) -> int:
+    """Resolve the active 0-based backing material channel index for a session."""
+    if str(session_data.get("material_source") or "lut") == "material_archive":
+        selected_materials = session_data.get("selected_materials") or []
+        if isinstance(selected_materials, list) and selected_materials:
+            try:
+                return int(
+                    _resolve_material_backing_index(
+                        selected_materials,
+                        session_data.get("material_backing_material_index"),
+                    )
+                )
+            except HTTPException:
+                pass
+            slot_names_src = cache.get("slot_names") or (cache.get("color_conf") or {}).get("slots") or []
+            slot_names = list(slot_names_src) if isinstance(slot_names_src, (list, tuple)) else []
+            preview_colors = cache.get("preview_colors")
+            if not isinstance(preview_colors, dict):
+                preview_colors = (cache.get("color_conf") or {}).get("preview") or {}
+            try:
+                return max(
+                    0,
+                    int(
+                        infer_material_archive_base_channel_idx(
+                            list(selected_materials),
+                            slot_names,
+                            preview_colors,
+                        )
+                    ),
+                )
+            except (ValueError, TypeError):
+                pass
+    lut_metadata = cache.get("lut_metadata")
+    if lut_metadata is not None:
+        raw_base = getattr(lut_metadata, "base_channel_idx", None)
+        if raw_base is not None:
+            try:
+                base_idx = int(raw_base)
+                if base_idx >= 0:
+                    return base_idx
+            except (TypeError, ValueError):
+                pass
+    try:
+        cached_backing = int(cache.get("backing_color_id") or 0)
+        return cached_backing if cached_backing >= 0 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+class RecipeOverrideClearRequest(BaseModel):
+    """Request payload for ``POST /api/convert/clear-recipe-override``."""
+
+    session_id: str = Field(..., min_length=1)
+    region_ids: list[str] | None = Field(default=None)
+    operation_id: str | None = Field(default=None)
+
+
+def _resolve_override_entry_mask(
+    session_data: dict,
+    entry: dict,
+    shape: tuple[int, int],
+) -> np.ndarray | None:
+    """Resolve one persisted override entry's boolean mask safely."""
+    region_id = str(entry.get("region_id") or "")
+    if not region_id:
+        return None
+    try:
+        resolved = resolve_recipe_override_masks(
+            session_data,
+            [{"region_id": region_id}],
+            shape,
+        )
+        mask = resolved.get(region_id)
+        if isinstance(mask, np.ndarray) and mask.shape == shape:
+            return np.asarray(mask, dtype=bool)
+    except ValueError:
+        pass
+    fallback_items = _get_region_mask_items_for_ids(session_data, [region_id])
+    for item_id, item_mask in fallback_items:
+        if item_id == region_id and isinstance(item_mask, np.ndarray) and item_mask.shape == shape:
+            return np.asarray(item_mask, dtype=bool)
+    return None
+
+
+def _override_entry_top2bottom_recipe(
+    entry: dict,
+    target_layers: int,
+    base_channel_idx: int,
+) -> list[int]:
+    """Return one override entry's Top2Bottom stack padded to target_layers."""
+    raw_print = entry.get("print_recipe_top_to_bottom")
+    if isinstance(raw_print, list) and raw_print:
+        recipe_t2b = [int(v) for v in raw_print]
+    else:
+        raw_recipe = entry.get("recipe") or []
+        layer_order = str(entry.get("layer_order") or "Top2Bottom")
+        recipe_t2b = convert_recipe_between_orders(
+            [int(v) for v in raw_recipe],
+            layer_order,
+            "Top2Bottom",
+        )
+    if len(recipe_t2b) < target_layers:
+        return pad_recipe_to_layer_count(
+            recipe_t2b,
+            target_layers,
+            base_channel_idx,
+            "Top2Bottom",
+        )
+    return recipe_t2b[:target_layers]
+
+
+def _entry_required_layer_depth(entry: dict, fallback_layers: int) -> int:
+    raw_print = entry.get("print_recipe_top_to_bottom")
+    if isinstance(raw_print, list) and raw_print:
+        return len(raw_print)
+    raw_layers = entry.get("color_layers")
+    if isinstance(raw_layers, int) and raw_layers > 0:
+        return raw_layers
+    raw_recipe = entry.get("recipe")
+    if isinstance(raw_recipe, list) and raw_recipe:
+        return len(raw_recipe)
+    return fallback_layers
+
+
+@router.post("/clear-recipe-override", response_model=RecipeOverrideClearResponse)
+def clear_recipe_override(
+    request: RecipeOverrideClearRequest,
+    store: SessionStore = Depends(get_session_store),
+    registry: FileRegistry = Depends(get_file_registry),
+) -> RecipeOverrideClearResponse:
+    """Atomically clear specified (or all) manual recipe overrides on the session.
+
+    Restores affected pixels in ``material_matrix`` and ``matched_rgb`` from
+    the pristine preview snapshot, replays any remaining global color
+    replacements or overlapping recipe overrides cleanly, updates session
+    override metadata, invalidates cached layer images, advances the editor
+    content revision, and returns an updated preview URL.
+    """
+    session_data = _require_session(store, request.session_id)
+    operation_id = begin_editor_commit(
+        request.session_id,
+        store,
+        session_data,
+        operation_id=request.operation_id,
+        operation="clear_recipe_override",
+    )
+    missing_session_value = object()
+    rollback_snapshot: dict[str, object] = {}
+
+    def restore_session_state() -> None:
+        for key, value in rollback_snapshot.items():
+            if value is missing_session_value:
+                session_data.pop(key, None)
+            else:
+                session_data[key] = deepcopy(value)
+
+    cache_context = _preview_cache_transaction_with_history(
+        request.session_id,
+        store,
+        session_data,
+        history_label="clear_recipe_override",
+        operation_id=operation_id,
+        fields={
+            "matched_rgb",
+            "material_matrix",
+            "mask_solid",
+            "quantized_image",
+            "original_matched_rgb",
+            "original_material_matrix",
+            "original_quantized_image",
+        },
+    )
+    cache, history_checkpoint = cache_context.__enter__()
+    selection_response: SelectionDocumentResponse | None = None
+    editor_content_revision: int | None = None
+    cache_published = False
+
+    def abort_before_clear_commit(exc: BaseException) -> NoReturn:
+        _mark_editor_commit_failed_if_unpublished(
+            session_id=request.session_id,
+            store=store,
+            session_data=session_data,
+            operation_id=operation_id,
+            cache_published=False,
+            error_type=type(exc).__name__,
+        )
+        cache_context.__exit__(type(exc), exc, exc.__traceback__)
+        raise exc
+
+    rollback_snapshot.update(
+        {
+            key: (
+                deepcopy(session_data[key])
+                if key in session_data
+                else missing_session_value
+            )
+            for key in (
+                "preview_cache",
+                "recipe_overrides",
+                "recipe_override_count",
+                RECIPE_OVERRIDE_APPLIED_MASKS_KEY,
+                "layer_images_cache",
+            )
+        }
+    )
+
+    matched_rgb: np.ndarray | None = cache.get("matched_rgb")
+    material_matrix: np.ndarray | None = cache.get("material_matrix")
+    if matched_rgb is None or material_matrix is None:
+        abort_before_clear_commit(
+            HTTPException(
+                status_code=409,
+                detail="Preview cache missing matched_rgb or material_matrix.",
+            )
+        )
+
+    existing_overrides = [
+        dict(item)
+        for item in (session_data.get("recipe_overrides") or [])
+        if isinstance(item, dict)
+    ]
+    target_region_ids = (
+        {str(rid) for rid in request.region_ids if str(rid)}
+        if request.region_ids
+        else None
+    )
+    if target_region_ids is None:
+        cleared_entries = list(existing_overrides)
+        remaining_entries: list[dict[str, object]] = []
+    else:
+        cleared_entries = [
+            item
+            for item in existing_overrides
+            if str(item.get("region_id") or "") in target_region_ids
+        ]
+        remaining_entries = [
+            item
+            for item in existing_overrides
+            if str(item.get("region_id") or "") not in target_region_ids
+        ]
+
+    try:
+        updated_rgb = np.asarray(matched_rgb, dtype=np.uint8).copy()
+        updated_matrix = np.asarray(material_matrix).copy()
+        height, width = updated_rgb.shape[:2]
+        raw_mask_solid = cache.get("mask_solid")
+        mask_solid_arr = (
+            np.asarray(raw_mask_solid, dtype=bool)
+            if isinstance(raw_mask_solid, np.ndarray)
+            and raw_mask_solid.shape == (height, width)
+            else np.ones((height, width), dtype=bool)
+        )
+        base_channel_idx = _resolve_session_backing_channel_idx(session_data, cache)
+        cleared_count = len(cleared_entries)
+
+        if cleared_count > 0:
+            original_rgb = session_data.get("original_matched_rgb")
+            if original_rgb is None:
+                original_rgb = cache.get("original_matched_rgb")
+            original_matrix = session_data.get("original_material_matrix")
+            if original_matrix is None:
+                original_matrix = cache.get("original_material_matrix")
+            if original_rgb is None or original_matrix is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Original preview snapshot is unavailable to revert recipe "
+                        "overrides. Re-run preview."
+                    ),
+                )
+            original_rgb_arr = np.asarray(original_rgb, dtype=np.uint8)
+            original_matrix_arr = np.asarray(original_matrix)
+            if (
+                original_rgb_arr.shape[:2] != (height, width)
+                or original_matrix_arr.shape[:2] != (height, width)
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Original preview snapshot shape does not match current "
+                        "preview. Re-run preview."
+                    ),
+                )
+
+            cleared_mask = np.zeros((height, width), dtype=bool)
+            for entry in cleared_entries:
+                entry_mask = _resolve_override_entry_mask(
+                    session_data, entry, (height, width)
+                )
+                if entry_mask is not None:
+                    cleared_mask |= entry_mask
+            cleared_mask &= mask_solid_arr
+
+            original_layers = int(original_matrix_arr.shape[2])
+            required_layers = max(
+                [original_layers]
+                + [
+                    _entry_required_layer_depth(entry, original_layers)
+                    for entry in remaining_entries
+                ]
+            )
+            if updated_matrix.shape[2] > required_layers:
+                updated_matrix = updated_matrix[..., :required_layers].copy()
+            elif updated_matrix.shape[2] < required_layers:
+                pad_depth = required_layers - updated_matrix.shape[2]
+                pad_slab = np.full(
+                    (height, width, pad_depth),
+                    -1,
+                    dtype=updated_matrix.dtype,
+                )
+                pad_slab[mask_solid_arr] = base_channel_idx
+                updated_matrix = np.concatenate([updated_matrix, pad_slab], axis=2)
+
+            if original_matrix_arr.shape[2] < required_layers:
+                pad_depth = required_layers - original_matrix_arr.shape[2]
+                base_pad = np.full(
+                    (height, width, pad_depth),
+                    -1,
+                    dtype=original_matrix_arr.dtype,
+                )
+                base_pad[mask_solid_arr] = base_channel_idx
+                base_matrix_full = np.concatenate(
+                    [original_matrix_arr, base_pad], axis=2
+                )
+            else:
+                base_matrix_full = original_matrix_arr[..., :required_layers]
+
+            remaining_masks: list[tuple[dict[str, object], np.ndarray]] = []
+            remaining_union = np.zeros((height, width), dtype=bool)
+            for entry in remaining_entries:
+                entry_mask = _resolve_override_entry_mask(
+                    session_data, entry, (height, width)
+                )
+                if entry_mask is not None:
+                    effective_remaining = entry_mask & mask_solid_arr
+                    remaining_masks.append((entry, effective_remaining))
+                    remaining_union |= effective_remaining
+
+            if np.any(cleared_mask):
+                restored_rgb = original_rgb_arr[..., :3].copy()
+                restored_matrix = base_matrix_full.copy()
+
+                # Re-apply active global color replacements on the cleared pixels
+                # so clearing a local recipe override does not erase global remaps.
+                active_replacements = _current_replacement_regions(session_data)
+                if active_replacements:
+                    before_global_rgb = restored_rgb.copy()
+                    for rep in active_replacements:
+                        src_hex = str(
+                            rep.get("matched_hex") or rep.get("quantized_hex") or ""
+                        ).strip().lstrip("#")
+                        dst_hex = str(rep.get("replacement_hex") or "").strip().lstrip("#")
+                        if len(src_hex) != 6 or len(dst_hex) != 6:
+                            continue
+                        try:
+                            src_rgb = np.asarray(
+                                [
+                                    int(src_hex[0:2], 16),
+                                    int(src_hex[2:4], 16),
+                                    int(src_hex[4:6], 16),
+                                ],
+                                dtype=np.uint8,
+                            )
+                            dst_rgb = np.asarray(
+                                [
+                                    int(dst_hex[0:2], 16),
+                                    int(dst_hex[2:4], 16),
+                                    int(dst_hex[4:6], 16),
+                                ],
+                                dtype=np.uint8,
+                            )
+                        except ValueError:
+                            continue
+                        hit = cleared_mask & np.all(
+                            before_global_rgb == src_rgb, axis=-1
+                        )
+                        if np.any(hit):
+                            restored_rgb[hit] = dst_rgb
+                    if not np.array_equal(before_global_rgb[cleared_mask], restored_rgb[cleared_mask]):
+                        temp_cache = dict(cache)
+                        temp_cache["matched_rgb"] = restored_rgb
+                        temp_cache["material_matrix"] = restored_matrix
+                        _sync_material_matrix_after_rgb_change(
+                            session_data,
+                            temp_cache,
+                            before_global_rgb,
+                            restored_rgb,
+                        )
+                        restored_matrix = np.asarray(temp_cache["material_matrix"])
+
+                updated_rgb[cleared_mask] = restored_rgb[cleared_mask]
+                updated_matrix = _ensure_material_matrix_signed_capacity(
+                    updated_matrix,
+                    restored_matrix,
+                )
+                updated_matrix[cleared_mask] = restored_matrix[cleared_mask]
+
+                original_quantized = session_data.get("original_quantized_image")
+                if original_quantized is None:
+                    original_quantized = cache.get("original_quantized_image")
+                current_quantized = cache.get("quantized_image")
+                if (
+                    isinstance(original_quantized, np.ndarray)
+                    and isinstance(current_quantized, np.ndarray)
+                    and original_quantized.shape == current_quantized.shape
+                ):
+                    updated_quantized = current_quantized.copy()
+                    updated_quantized[cleared_mask] = original_quantized[cleared_mask]
+                    cache["quantized_image"] = updated_quantized
+
+                # Re-apply any remaining overrides whose mask overlapped the cleared region.
+                for entry, rem_mask in remaining_masks:
+                    overlap = rem_mask & cleared_mask
+                    if not np.any(overlap):
+                        continue
+                    recipe_t2b = _override_entry_top2bottom_recipe(
+                        entry, required_layers, base_channel_idx
+                    )
+                    updated_matrix = _ensure_material_matrix_signed_capacity(
+                        updated_matrix,
+                        recipe_t2b,
+                    )
+                    updated_matrix[overlap] = np.asarray(
+                        recipe_t2b, dtype=updated_matrix.dtype
+                    )
+                    top_ch = recipe_t2b[0] if recipe_t2b else 0
+                    non_overlap = rem_mask & (~cleared_mask)
+                    if np.any(non_overlap):
+                        ys_o, xs_o = np.where(non_overlap)
+                        replay_rgb = updated_rgb[int(ys_o[0]), int(xs_o[0])]
+                    else:
+                        fallback_rgb = _cache_preview_rgb(cache, top_ch)
+                        replay_rgb = (
+                            fallback_rgb
+                            if fallback_rgb is not None
+                            else np.asarray((128, 128, 128), dtype=np.uint8)
+                        )
+                    updated_rgb[overlap] = replay_rgb
+
+            # Update dynamic material benefit curve metadata if present.
+            if bool(session_data.get("material_dynamic_layer_count_enabled", False)):
+                original_dynamic_info = cache.get("original_material_dynamic_layer_info")
+                if not remaining_entries and not _current_replacement_regions(session_data) and isinstance(original_dynamic_info, dict):
+                    cache["material_dynamic_layer_info"] = deepcopy(original_dynamic_info)
+                elif isinstance(cache.get("material_dynamic_layer_info"), dict):
+                    dynamic_info = deepcopy(cache["material_dynamic_layer_info"])
+                    colors = dynamic_info.get("colors")
+                    target_rgb_map = cache.get("quantized_image")
+                    if (
+                        isinstance(target_rgb_map, np.ndarray)
+                        and target_rgb_map.shape[:2] == (height, width)
+                    ):
+                        automatic_mask = mask_solid_arr & (~remaining_union)
+                        dynamic_info["benefit_curve"] = (
+                            recompute_dynamic_material_benefit_curve(
+                                colors if isinstance(colors, list) else [],
+                                target_rgb_map,
+                                automatic_mask,
+                            )
+                        )
+                        dynamic_info["benefit_curve_scope"] = (
+                            "automatic_pixels"
+                            if remaining_entries
+                            else "all_printable_pixels"
+                        )
+                        dynamic_info["benefit_curve_pixel_count"] = int(
+                            np.count_nonzero(automatic_mask)
+                        )
+                        cache["material_dynamic_layer_info"] = dynamic_info
+
+            cache["matched_rgb"] = updated_rgb
+            cache["material_matrix"] = updated_matrix
+            cache["color_layers"] = int(updated_matrix.shape[2])
+            if isinstance(cache.get("lut_match_info"), dict) and not remaining_entries:
+                updated_match_info = dict(cache["lut_match_info"])
+                updated_match_info["override"] = False
+                cache["lut_match_info"] = updated_match_info
+            if cache.get("color_conf") is not None:
+                cache["color_palette"] = extract_color_palette(cache)
+
+        applied_override_masks = session_data.get(RECIPE_OVERRIDE_APPLIED_MASKS_KEY)
+        applied_override_masks = (
+            dict(applied_override_masks)
+            if isinstance(applied_override_masks, dict)
+            else {}
+        )
+        remaining_id_set = {
+            str(entry.get("region_id") or "") for entry in remaining_entries
+        }
+        for cleared_entry in cleared_entries:
+            rid = str(cleared_entry.get("region_id") or "")
+            if rid and rid not in remaining_id_set:
+                applied_override_masks.pop(rid, None)
+
+        preview_bytes = _render_styled_preview_bytes(updated_rgb, cache)
+        preview_id = registry.register_bytes(
+            request.session_id,
+            preview_bytes,
+            "preview_recipe_override_cleared.png",
+        )
+        persisted_cache = cache.commit(
+            _dirty_array_fields(
+                cache,
+                "matched_rgb",
+                "material_matrix",
+                "quantized_image",
+                "preview_rgba",
+            ),
+            metadata_fields={
+                "color_layers",
+                "layer_height_mm",
+                "lut_metadata",
+                "lut_match_info",
+                "color_palette",
+                "material_dynamic_layer_info",
+            },
+        )
+        cache_published = True
+        session_data["recipe_overrides"] = remaining_entries
+        store.put(request.session_id, "recipe_overrides", remaining_entries)
+        session_data["recipe_override_count"] = len(remaining_entries)
+        store.put(request.session_id, "recipe_override_count", len(remaining_entries))
+        session_data[RECIPE_OVERRIDE_APPLIED_MASKS_KEY] = applied_override_masks
+        store.put(
+            request.session_id,
+            RECIPE_OVERRIDE_APPLIED_MASKS_KEY,
+            applied_override_masks,
+        )
+        session_data.pop("layer_images_cache", None)
+        store.put(request.session_id, "layer_images_cache", None)
+        _invalidate_and_prewarm_visible_region_cache(
+            request.session_id, store, session_data, cache
+        )
+        history_flags = _push_history_checkpoint(
+            request.session_id,
+            store,
+            session_data,
+            history_checkpoint,
+        )
+        editor_content_revision = advance_editor_content_revision(
+            request.session_id,
+            store,
+            session_data,
+        )
+        selection_response = _selection_after_content_commit(
+            request.session_id,
+            store,
+            session_data,
+            cache,
+        )
+        publish_editor_commit(
+            request.session_id,
+            store,
+            session_data,
+            operation_id=operation_id,
+            editor_content_revision=editor_content_revision,
+            selection_revision=get_selection_revision(session_data),
+            result=_editor_commit_result(
+                session_data,
+                cache=cache,
+                preview_url=f"/api/files/{preview_id}",
+            ),
+        )
+        _schedule_glb_build_best_effort(
+            request.session_id,
+            store,
+            registry,
+            persisted_cache,
+        )
+        glb_url: str | None = None
+    except HTTPException as exc:
+        _mark_editor_commit_failed_if_unpublished(
+            session_id=request.session_id,
+            store=store,
+            session_data=session_data,
+            operation_id=operation_id,
+            cache_published=cache_published,
+            error_type=type(exc).__name__,
+        )
+        raise
+    except PreviewCacheRevisionConflict as exc:
+        _mark_editor_commit_failed_if_unpublished(
+            session_id=request.session_id,
+            store=store,
+            session_data=session_data,
+            operation_id=operation_id,
+            cache_published=cache_published,
+            error_type=type(exc).__name__,
+        )
+        if not cache_published:
+            restore_session_state()
+        _raise_replace_cache_conflict(
+            exc,
+            session_id=request.session_id,
+            operation="clear_recipe_override",
+        )
+    except (ValueError, TypeError, OSError, RuntimeError) as exc:
+        _mark_editor_commit_failed_if_unpublished(
+            session_id=request.session_id,
+            store=store,
+            session_data=session_data,
+            operation_id=operation_id,
+            cache_published=cache_published,
+            error_type=type(exc).__name__,
+        )
+        if not cache_published:
+            restore_session_state()
+        log.error(
+            "Recipe override clear failed",
+            extra={
+                "event": "converter_clear_recipe_override_error",
+                "session_id": request.session_id,
+                "status_code": 422,
+                "error_type": type(exc).__name__,
+                "error_message": str(exc),
+            },
+        )
+        raise HTTPException(
+            status_code=422,
+            detail="Recipe override could not be cleared. Check the server log for details.",
+        ) from exc
+    finally:
+        cache_context.__exit__(*sys.exc_info())
+
+    resolved_layer_height = float(
+        cache.get("layer_height_mm")
+        or session_data.get("material_layer_height_mm")
+        or getattr(cache.get("lut_metadata"), "layer_height_mm", None)
+        or 0.08
+    )
+    log.info(
+        "clear-recipe-override completed",
+        extra={
+            "event": "converter_clear_recipe_override_done",
+            "session_id": request.session_id,
+            "cleared_count": cleared_count,
+            "remaining_override_count": len(remaining_entries),
+        },
+    )
+    return RecipeOverrideClearResponse(
+        status="ok",
+        message="Recipe override cleared",
+        preview_url=f"/api/files/{preview_id}",
+        preview_glb_url=glb_url,
+        cleared_count=cleared_count,
+        override_count=len(remaining_entries),
+        recipe_overrides=remaining_entries,
+        color_layers=int(updated_matrix.shape[2]),
+        layer_height_mm=resolved_layer_height,
+        **dynamic_material_result_from_cache(cache).model_dump(
+            exclude={"operation_id", "editor_content_revision"}
+        ),
+        **history_flags,
+        operation_id=operation_id,
+        editor_content_revision=editor_content_revision,
+        selection=selection_response,
+    )
+
+
 @router.post("/region-recipe", response_model=RegionRecipeResponse)
 def region_recipe(
     request: RegionRecipeRequest,
@@ -6264,9 +6927,15 @@ def region_recipe(
     dynamic_enabled = bool(
         session_data.get("material_dynamic_layer_count_enabled", False)
     )
+    lut_metadata = cache.get("lut_metadata")
     layer_height_mm = float(
-        cache.get("layer_height_mm") or session_data.get("material_layer_height_mm") or 0.08
+        cache.get("layer_height_mm")
+        or session_data.get("material_layer_height_mm")
+        or getattr(lut_metadata, "layer_height_mm", None)
+        or 0.08
     )
+    backing_channel_idx = _resolve_session_backing_channel_idx(session_data, cache)
+    editor_content_revision = get_editor_content_revision(session_data)
 
     entries: list[RegionRecipeEntry] = []
     for region_id, region_mask in region_mask_items:
@@ -6277,8 +6946,8 @@ def region_recipe(
         # crashing on ``recipe[0]``.
         # material_matrix 恒为 Top2Bottom 存储，调用方要 Bottom2Top 时才反
         # 序；空样本退化为空 recipe，让前端能安全回退到默认配方。
-        recipe_t2b = _sample_region_recipe_top2bottom(material_matrix, region_mask)
-        if recipe_t2b is None:
+        sampled_print_t2b = _sample_region_recipe_top2bottom(material_matrix, region_mask)
+        if sampled_print_t2b is None:
             if dynamic_enabled:
                 raise HTTPException(
                     status_code=409,
@@ -6294,17 +6963,26 @@ def region_recipe(
                     color_layers=int(material_matrix.shape[2]),
                     layer_height_mm=layer_height_mm,
                     layer_order=target_order,
+                    print_recipe_top_to_bottom=[],
+                    actual_layer_count=0,
+                    padding_layer_count=0,
+                    backing_channel_idx=backing_channel_idx,
                 )
             )
             continue
+        print_recipe_t2b = list(sampled_print_t2b)
         if dynamic_enabled:
-            recipe_t2b = _resolve_dynamic_region_actual_recipe(
+            actual_t2b = _resolve_dynamic_region_actual_recipe(
                 session_data=session_data,
                 cache=cache,
                 region_id=region_id,
-                print_recipe_top_to_bottom=recipe_t2b,
+                print_recipe_top_to_bottom=sampled_print_t2b,
             )
-        recipe_out = convert_recipe_between_orders(recipe_t2b, "Top2Bottom", target_order)
+            padding_layer_count = max(0, len(print_recipe_t2b) - len(actual_t2b))
+        else:
+            actual_t2b = list(sampled_print_t2b)
+            padding_layer_count = 0
+        recipe_out = convert_recipe_between_orders(actual_t2b, "Top2Bottom", target_order)
         entries.append(
             RegionRecipeEntry(
                 region_id=region_id,
@@ -6312,6 +6990,10 @@ def region_recipe(
                 color_layers=len(recipe_out),
                 layer_height_mm=layer_height_mm,
                 layer_order=target_order,
+                print_recipe_top_to_bottom=print_recipe_t2b,
+                actual_layer_count=len(actual_t2b),
+                padding_layer_count=padding_layer_count,
+                backing_channel_idx=backing_channel_idx,
             )
         )
 
@@ -6329,6 +7011,9 @@ def region_recipe(
         status="ok",
         message="Region recipes resolved",
         recipes=entries,
+        session_id=request.session_id,
+        editor_content_revision=editor_content_revision,
+        content_version=editor_content_revision,
     )
 
 

@@ -871,6 +871,23 @@ class RecipeOverrideApplyResponse(DynamicMaterialResultResponse):
     selection: SelectionDocumentResponse | None = None
 
 
+class RecipeOverrideClearResponse(DynamicMaterialResultResponse):
+    """Response for ``POST /api/convert/clear-recipe-override``."""
+
+    status: str
+    message: str
+    preview_url: str
+    preview_glb_url: str | None = None
+    cleared_count: int = 0
+    override_count: int = 0
+    recipe_overrides: list[RecipeOverrideItem] = Field(default_factory=list)
+    color_layers: int | None = None
+    layer_height_mm: float | None = None
+    can_undo: bool = False
+    can_redo: bool = False
+    selection: SelectionDocumentResponse | None = None
+
+
 class RegionRecipeEntry(BaseModel):
     """Per-region current recipe payload.
     单个区域的当前 recipe 返回体。
@@ -881,6 +898,10 @@ class RegionRecipeEntry(BaseModel):
     color_layers: int = 0
     layer_height_mm: float = 0.08
     layer_order: str = "Top2Bottom"
+    print_recipe_top_to_bottom: list[int] = Field(default_factory=list)
+    actual_layer_count: int = 0
+    padding_layer_count: int = 0
+    backing_channel_idx: int = 0
 
 
 class RegionRecipeResponse(BaseModel):
@@ -897,6 +918,9 @@ class RegionRecipeResponse(BaseModel):
     status: str
     message: str
     recipes: list[RegionRecipeEntry] = Field(default_factory=list)
+    session_id: str | None = None
+    editor_content_revision: int | None = None
+    content_version: int | None = None
 
 
 class PerformanceTimingResponse(BaseModel):

@@ -1747,7 +1747,16 @@ def _prepare_recipe_override_worker_inputs(
         and str(session_data.get("material_source") or "lut") == "material_archive"
     ):
         selected_materials = session_data.get("selected_materials") or []
-        if isinstance(selected_materials, (list, tuple)) and selected_materials:
+        explicit_backing_idx = getattr(request, "material_backing_material_index", None)
+        if explicit_backing_idx is None:
+            explicit_backing_idx = session_data.get("material_backing_material_index")
+        if (
+            explicit_backing_idx is not None
+            and isinstance(selected_materials, (list, tuple))
+            and 0 <= int(explicit_backing_idx) < len(selected_materials)
+        ):
+            base_channel_idx = int(explicit_backing_idx)
+        elif isinstance(selected_materials, (list, tuple)) and selected_materials:
             slot_names_src = cache.get("slot_names") or (cache.get("color_conf") or {}).get("slots") or []
             slot_names = list(slot_names_src) if isinstance(slot_names_src, (list, tuple)) else []
             preview_colors = cache.get("preview_colors")

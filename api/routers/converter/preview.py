@@ -1946,7 +1946,69 @@ def _compute_layer_images_cache_key(
         if material_matrix is None:
             raise ValueError("material_matrix is required for legacy layer cache keys")
         source = (material_matrix.shape, material_matrix.dtype.str, material_matrix.tobytes())
-    return (source, repr(preview_colors_src), repr(slots_src))
+    return ("optical_slice_v2", source, repr(preview_colors_src), repr(slots_src))
+
+
+def _resolve_layer_images_metadata(
+    session_data: dict,
+    cache: dict,
+    slots: object,
+    preview_colors: object,
+) -> tuple[float, list[dict[str, object]], dict[str, list[int]], int]:
+    """Build additive layer-preview metadata without hydrating array artifacts."""
+    lut_metadata = cache.get("lut_metadata")
+    raw_layer_h = (
+        cache.get("layer_height_mm")
+        or session_data.get("material_layer_height_mm")
+        or getattr(lut_metadata, "layer_height_mm", None)
+        or 0.08
+    )
+    try:
+        layer_height_mm = float(raw_layer_h)
+        if not np.isfinite(layer_height_mm) or layer_height_mm <= 0:
+            layer_height_mm = 0.08
+    except (TypeError, ValueError):
+        layer_height_mm = 0.08
+
+    palette_entries: list[dict[str, object]] = []
+    preview_colors_out: dict[str, list[int]] = {}
+    slots_list = list(slots) if isinstance(slots, (list, tuple)) else []
+    colors_map = preview_colors if isinstance(preview_colors, dict) else {}
+    for mat_id, raw_slot_name in enumerate(slots_list):
+        slot_name = str(raw_slot_name)
+        rgba = colors_map.get(slot_name)
+        if rgba is None:
+            rgba = colors_map.get(mat_id)
+        if rgba is None:
+            rgba = colors_map.get(str(mat_id))
+        rgb = [220, 220, 220]
+        rgba_list = [220, 220, 220, 255]
+        if rgba is not None:
+            try:
+                vals = [int(v) for v in list(rgba)]
+                if len(vals) >= 3:
+                    rgb = [max(0, min(255, c)) for c in vals[:3]]
+                    alpha = max(0, min(255, vals[3])) if len(vals) >= 4 else 255
+                    rgba_list = [*rgb, alpha]
+            except (TypeError, ValueError):
+                pass
+        hex_color = f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+        palette_entries.append(
+            {
+                "channel_idx": mat_id,
+                "name": slot_name,
+                "rgb": rgb,
+                "hex": hex_color,
+            }
+        )
+        preview_colors_out[slot_name] = rgba_list
+
+    raw_rev = session_data.get("editor_content_revision")
+    try:
+        content_revision = int(raw_rev) if raw_rev is not None else 0
+    except (TypeError, ValueError):
+        content_revision = 0
+    return layer_height_mm, palette_entries, preview_colors_out, content_revision
 
 
 def _require_preview_cache_for_layer_images(
@@ -2069,6 +2131,9 @@ def get_layer_images(
         slots,
         material_matrix_ref=material_matrix_ref,
     )
+    layer_height_mm, palette_entries, preview_colors_payload, content_revision = (
+        _resolve_layer_images_metadata(session_data, cache, slots, preview_colors)
+    )
     cached_entry = session_data.get("layer_images_cache")
     if (
         isinstance(cached_entry, dict)
@@ -2080,7 +2145,7 @@ def get_layer_images(
         for idx, item in enumerate(cached_entry["layers"]):
             png_bytes = item.get("png_bytes")
             png_path = item.get("path")
-            slot_name = item.get("name", f"Layer {idx}")
+            layer_label = f"Layer {idx + 1}"
             if isinstance(png_path, str) and os.path.exists(png_path):
                 layer_url = _register_cached_layer_path(
                     session_id=session_id,
@@ -2105,7 +2170,7 @@ def get_layer_images(
             layers_out.append(
                 {
                     "layer_index": idx,
-                    "name": slot_name,
+                    "name": layer_label,
                     "url": layer_url,
                 }
             )
@@ -2118,7 +2183,17 @@ def get_layer_images(
                     "duration_ms": round((time.perf_counter() - t_hit) * 1000, 1),
                 },
             )
-            return {"session_id": session_id, "layers": layers_out}
+            return {
+                "session_id": session_id,
+                "layers": layers_out,
+                "layer_order": "Top2Bottom",
+                "total_layers": len(layers_out),
+                "layer_height_mm": layer_height_mm,
+                "palette": palette_entries,
+                "preview_colors": preview_colors_payload,
+                "editor_content_revision": content_revision,
+                "content_version": content_revision,
+            }
 
     if cache_ref is not None:
         try:
@@ -2233,13 +2308,11 @@ def get_layer_images(
             store=store,
             png_bytes=png_bytes,
         )
-        slot_name = (
-            slots[layer_idx] if layer_idx < len(slots) else f"Layer {layer_idx}"
-        )
+        layer_label = f"Layer {layer_idx + 1}"
         layers.append(
             {
                 "layer_index": layer_idx,
-                "name": slot_name,
+                "name": layer_label,
                 "url": _register_cached_layer_path(
                     session_id=session_id,
                     registry=registry,
@@ -2248,7 +2321,7 @@ def get_layer_images(
                 ),
             }
         )
-        cached_layers.append({"name": slot_name, "path": png_path})
+        cached_layers.append({"name": layer_label, "path": png_path})
 
     # Persist the newly built PNGs so the next call with the same inputs
     # hits the fast path above.
@@ -2268,7 +2341,17 @@ def get_layer_images(
         },
     )
 
-    return {"session_id": session_id, "layers": layers}
+    return {
+        "session_id": session_id,
+        "layers": layers,
+        "layer_order": "Top2Bottom",
+        "total_layers": len(layers),
+        "layer_height_mm": layer_height_mm,
+        "palette": palette_entries,
+        "preview_colors": preview_colors_payload,
+        "editor_content_revision": content_revision,
+        "content_version": content_revision,
+    }
 
 
 @router.get("/glb-status/{session_id}")

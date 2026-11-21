@@ -492,7 +492,7 @@ class TestLayerImagesCache:
         assert payload["session_id"] == sid
         assert len(payload["layers"]) == 1
         assert payload["layers"][0]["layer_index"] == 0
-        assert payload["layers"][0]["name"] == "Layer 0"
+        assert payload["layers"][0]["name"] == "Layer 1"
         assert payload["layers"][0]["url"].startswith("/api/files/")
         layer = _decode_layer_png(payload["layers"][0]["url"])
         np.testing.assert_array_equal(
