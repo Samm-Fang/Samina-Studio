@@ -515,4 +515,70 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     expect((screen.getByTestId("slider-contrast") as HTMLInputElement).value).toBe("0");
     expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 1 步");
   });
+
+  it("syncs unsaved pre-crop live edits in-place before pushing crop history so 1 undo restores the pre-crop edited object", async () => {
+    const fileA = makeRasterFile("crop-undo.png", "crop-undo-bytes");
+    expect(await workspace.importFiles([fileA])).toBe(true);
+    const objA = workspace.project.getState().document.objects[0];
+    await workspace.activate(objA.id);
+    const historyBefore = workspace.project.getState().past.length;
+
+    // Make live edits in converter store WITHOUT flushing to project.document first
+    const preCropCheckpoint = new File(["pre-crop-checkpoint"], "editor.checkpoint", {
+      type: "application/octet-stream",
+    });
+    useConverterStore.setState({
+      target_width_mm: 84,
+      target_height_mm: 84,
+      enable_outline: true,
+      outline_width: 2.2,
+      pendingEditorProject: preCropCheckpoint,
+      recipe_overrides: [
+        { region_id: "region-live", recipe: [1, 2, 1], layer_order: "Top2Bottom" },
+      ],
+    });
+    // project.document still holds pre-live-edit defaults before applyImageEdit runs
+    expect(workspace.project.getState().document.objects[0].transform.widthMm).not.toBe(84);
+    expect(workspace.project.getState().document.objects[0].editorCheckpointAssetId).toBeNull();
+
+    const migratedCheckpoint = new File(["post-crop-checkpoint"], "editor-cropped.checkpoint", {
+      type: "application/octet-stream",
+    });
+    const applied = await workspace.applyImageEdit(objA.id, {
+      adjustments: {
+        ...createDefaultImageEditAdjustments(),
+        crop: { x: 0, y: 0, width: 0.5, height: 0.5 },
+      },
+      transformCheckpoint: vi.fn().mockResolvedValue({
+        checkpointFile: migratedCheckpoint,
+        hasSurvivingEdits: true,
+        retainedRecipeOverrides: 1,
+        clippedRecipeOverrides: 0,
+        prunedRecipeOverrides: 0,
+        selectionRetained: false,
+      }),
+    });
+    expect(applied).not.toBeNull();
+    // Exactly 1 history entry pushed (no duplicate pre-crop entry!)
+    expect(workspace.project.getState().past).toHaveLength(historyBefore + 1);
+    const postCropObj = workspace.project.getState().document.objects[0];
+    expect(postCropObj.workingImage.revision).toBe(1);
+    expect(postCropObj.transform.widthMm).toBeCloseTo(42, 4);
+
+    // 1 single workspace.undo() restores the exact pre-crop edited object (width=84, outline=true/2.2, pre-crop checkpoint & overrides)!
+    expect(await workspace.undo()).toBe(true);
+    const restoredObj = workspace.project.getState().document.objects[0];
+    expect(restoredObj.workingImage.revision).toBe(0);
+    expect(restoredObj.transform.widthMm).toBe(84);
+    expect(restoredObj.outline).toEqual({ enabled: true, widthMm: 2.2 });
+    expect(restoredObj.editorCheckpointAssetId).not.toBeNull();
+    expect(restoredObj.editorCheckpointAssetId).not.toBe(postCropObj.editorCheckpointAssetId);
+    expect(await workspace.assets.get(restoredObj.editorCheckpointAssetId!).text()).toBe(
+      "pre-crop-checkpoint",
+    );
+    expect(useConverterStore.getState().target_width_mm).toBe(84);
+    expect(useConverterStore.getState().enable_outline).toBe(true);
+    expect(useConverterStore.getState().outline_width).toBe(2.2);
+    expect(useConverterStore.getState().pendingEditorProject).not.toBeNull();
+  });
 });

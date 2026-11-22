@@ -12,6 +12,7 @@ import BedSizeSelector from "./BedSizeSelector"
 import SlicerSelector from "./SlicerSelector"
 import { StatusBanner } from "../ui/panelPrimitives"
 import { useI18n } from "../../i18n/context"
+import { tRuntime } from "../../i18n/runtime"
 import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
 import { apiErrorToVisibleMessage } from "../../api/client"
 import {
@@ -81,6 +82,12 @@ function resolveRecipeExportError(error: unknown, t: (key: string) => string): s
     }
     if (error.message === MODEL_SURFACE_RECIPE_EXPORT_UNAVAILABLE_ERROR) {
       return t("recipe_export_model_surface_unavailable")
+    }
+    if (
+      error.message === t("recipe_export_wait_edits") ||
+      error.message === tRuntime("recipe_export_wait_edits")
+    ) {
+      return t("recipe_export_wait_edits")
     }
   }
   if (shouldUseApiErrorLanguage(error)) {
@@ -483,7 +490,7 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
         </>
       ) : (
         <>
-          {contentCommitStatus === "unknown" && (
+          {contentCommitStatus === "unknown" && outputContainer === undefined && (
             <StatusBanner tone="warning" title={t("action_sync_editor_commit") }>
               <div className="flex flex-col gap-2">
                 <span>{t("action_sync_editor_commit_hint")}</span>

@@ -1,7 +1,10 @@
 export type SavePurpose = 'project' | 'share-card' | 'screenshot';
 export type SaveOutcome = 'saved' | 'canceled' | 'download-started';
+export const MAX_GENERATED_IMAGE_BYTES = 128 * 1024 * 1024;
+export const MAX_PROJECT_SAVE_BYTES = 512 * 1024 * 1024;
 export async function saveGeneratedFile(blob: Blob, filename: string, purpose: SavePurpose): Promise<SaveOutcome> {
-  if (blob.size > 128 * 1024 * 1024) throw new Error('file_save_too_large');
+  const maxBytes = purpose === 'project' ? MAX_PROJECT_SAVE_BYTES : MAX_GENERATED_IMAGE_BYTES;
+  if (blob.size > maxBytes) throw new Error('file_save_too_large');
   const bridge = (window as unknown as { electronAPI?: { saveGeneratedFile?: (payload: {
     filename: string; purpose: SavePurpose; bytes: Uint8Array;
   }) => Promise<{ status: string; code?: string }> } }).electronAPI;

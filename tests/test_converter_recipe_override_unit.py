@@ -3067,3 +3067,205 @@ def test_apply_recipe_override_material_archive_missing_selected_materials_retur
         session_data["editor_commit_receipts"]["recipe-precommit-failure"]["status"]
         == "failed"
     )
+
+
+def test_color_edits_while_recipe_override_active_sync_shadow_baseline_across_all_routes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """replace-color, replace-colors-batch, region-replace-batch, and region-requantize keep recipe_override_base_* synchronized."""
+    client, store, _registry = _client_with_state()
+
+    # 4x8 image:
+    # cols 0..1: color A (#102030) - gets recipe override!
+    # cols 2..3: color B (#405060) - edited via /replace-color while override active
+    # cols 4..5: color C (#708090) - edited via /region-replace-batch while override active
+    # cols 6..7: color D (#A0B0C0) - edited via /region-requantize while override active
+    color_a = np.asarray([0x10, 0x20, 0x30], dtype=np.uint8)
+    color_a_new = np.asarray([0x22, 0x33, 0x44], dtype=np.uint8)  # #223344 (replaces color UNDER override!)
+    color_b = np.asarray([0x40, 0x50, 0x60], dtype=np.uint8)
+    color_c = np.asarray([0x70, 0x80, 0x90], dtype=np.uint8)
+    color_d = np.asarray([0xA0, 0xB0, 0xC0], dtype=np.uint8)
+    color_b_batch = np.asarray([0xEE, 0x99, 0x11], dtype=np.uint8)  # #EE9911
+    color_b_new = np.asarray([0x11, 0xAA, 0x22], dtype=np.uint8)  # #11AA22
+    color_c_new = np.asarray([0xCC, 0x33, 0x44], dtype=np.uint8)  # #CC3344
+    color_d_new = np.asarray([0x55, 0x66, 0xDD], dtype=np.uint8)  # #5566DD
+
+    rgb = np.zeros((4, 8, 3), dtype=np.uint8)
+    rgb[:, 0:2] = color_a
+    rgb[:, 2:4] = color_b
+    rgb[:, 4:6] = color_c
+    rgb[:, 6:8] = color_d
+    mat = np.zeros((4, 8, 5), dtype=np.int32)
+    mat[:, 0:2] = [1, 0, 0, 0, 0]
+    mat[:, 2:4] = [2, 0, 0, 0, 0]
+    mat[:, 4:6] = [3, 0, 0, 0, 0]
+    mat[:, 6:8] = [0, 1, 0, 0, 0]
+
+    src_path = tmp_path / "req_src.png"
+    Image.fromarray(rgb, mode="RGB").save(src_path)
+
+    mask_a = np.zeros((4, 8), dtype=bool)
+    mask_a[:, 0:2] = True
+    region_id_map = np.zeros((4, 8), dtype=np.uint32)
+    # group 1, region 1 -> encoded 1 * 10000 + 1 = 10001 on cols 6..7
+    region_id_map[:, 6:8] = 10001
+
+    sid = store.create()
+    store.put(sid, "image_path", str(src_path))
+    store.put(sid, "material_source", "material_archive")
+    store.put(sid, "selected_materials", ["m0", "m1", "m2", "m3"])
+    store.put(sid, "material_layer_count", 5)
+    store.put(sid, "material_backing_material_index", 0)
+    store.put(sid, "gradient_region_id_map", region_id_map)
+    store.put(sid, "selected_region_masks", {"ra": mask_a})
+    store.put(sid, "selected_region_id", "ra")
+    store.put(sid, "selected_region_mask", mask_a)
+    store.put(
+        sid,
+        "preview_cache",
+        {
+            "matched_rgb": rgb.copy(),
+            "original_matched_rgb": rgb.copy(),
+            "material_matrix": mat.copy(),
+            "original_material_matrix": mat.copy(),
+            "quantized_image": rgb.copy(),
+            "original_quantized_image": rgb.copy(),
+            "mask_solid": np.ones((4, 8), dtype=bool),
+            "color_layers": 5,
+            "layer_height_mm": 0.08,
+            "slot_names": ["White", "Cyan", "Magenta", "Yellow"],
+            "preview_colors": {
+                "White": [250, 250, 250, 255],
+                "Cyan": [0, 183, 235, 255],
+                "Magenta": [230, 0, 126, 255],
+                "Yellow": [255, 212, 0, 255],
+            },
+            "color_conf": {
+                "slots": ["White", "Cyan", "Magenta", "Yellow"],
+                "preview": {
+                    0: [250, 250, 250, 255],
+                    1: [0, 183, 235, 255],
+                    2: [230, 0, 126, 255],
+                    3: [255, 212, 0, 255],
+                },
+            },
+        },
+    )
+
+    stack_map = {
+        tuple(color_a_new.tolist()): [1, 1, 2, 0, 0],
+        tuple(color_b_batch.tolist()): [3, 3, 3, 0, 0],
+        tuple(color_b_new.tolist()): [2, 2, 0, 0, 0],
+        tuple(color_c_new.tolist()): [3, 2, 0, 0, 0],
+        tuple(color_d_new.tolist()): [1, 2, 3, 0, 0],
+    }
+
+    def _fake_sync(_session_data, cache, prev_rgb, upd_rgb):
+        diff = np.any(prev_rgb != upd_rgb, axis=-1) & np.asarray(cache["mask_solid"], dtype=bool)
+        updated_m = np.asarray(cache["material_matrix"]).copy()
+        for target_rgb, target_stack in stack_map.items():
+            hit = diff & np.all(upd_rgb == np.asarray(target_rgb, dtype=np.uint8), axis=-1)
+            if np.any(hit):
+                updated_m[hit] = target_stack
+        cache["material_matrix"] = updated_m
+
+    def _fake_requantize(*, matched_rgb, region_id_map, **_kwargs):
+        out = matched_rgb.copy()
+        hit = region_id_map == 10001
+        out[hit] = color_d_new
+        return out, int(np.count_nonzero(hit))
+
+    monkeypatch.setattr("api.routers.converter.replace._sync_material_matrix_after_rgb_change", _fake_sync)
+    monkeypatch.setattr("api.routers.converter.replace.load_multiple_materials", lambda *_a, **_kw: [object()] * 4)
+    monkeypatch.setattr("api.routers.converter.replace.load_material_solver_cache_with_fallback", lambda **_kw: (object(), 16))
+    monkeypatch.setattr("api.routers.converter.replace.requantize_gradient_regions", _fake_requantize)
+    monkeypatch.setattr("api.routers.converter.replace.recompute_gradient_groups_into_session", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        "api.routers.converter.replace.predict_material_recipe_srgb",
+        lambda *_a, **_kw: np.asarray([200, 10, 200], dtype=np.uint8),
+    )
+    monkeypatch.setattr("api.routers.converter.replace._schedule_glb_build_best_effort", lambda *_a, **_kw: None)
+
+    # 1. Apply override on ra (cols 0..1) -> captures recipe_override_base_*
+    r_ov = client.post(
+        "/api/convert/apply-recipe-override",
+        json={
+            "session_id": sid,
+            "region_ids": ["ra"],
+            "recipe": [2, 2, 2, 0, 0],
+            "layer_order": "Top2Bottom",
+            "color_layers": 5,
+            "layer_height_mm": 0.08,
+        },
+    )
+    assert r_ov.status_code == 200, r_ov.text
+
+    # 2. /region-replace-batch on cols 4..5 (click at x=4, y=0) -> #CC3344 while override active
+    r_rb = client.post(
+        "/api/convert/region-replace-batch",
+        json={
+            "session_id": sid,
+            "items": [{"click_x": 4, "click_y": 0, "replacement_color": "#CC3344"}],
+        },
+    )
+    assert r_rb.status_code == 200, r_rb.text
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_matched_rgb"][0, 4], color_c_new)
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_material_matrix"][0, 4], [3, 2, 0, 0, 0])
+
+    # 3. /region-requantize on cols 6..7 (group 1, region 1) -> #5566DD while override active
+    r_rq = client.post(
+        "/api/convert/region-requantize",
+        json={
+            "session_id": sid,
+            "targets": [{"gradient_group_index": 1, "gradient_region_index": 1}],
+            "local_quantize_colors": 12,
+        },
+    )
+    assert r_rq.status_code == 200, r_rq.text
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_matched_rgb"][0, 6], color_d_new)
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_material_matrix"][0, 6], [1, 2, 3, 0, 0])
+
+    # 4. /replace-colors-batch updating #405060 -> #EE9911 and #102030 (under override!) -> #223344
+    r_cb = client.post(
+        "/api/convert/replace-colors-batch",
+        json={
+            "session_id": sid,
+            "replacements": [
+                {"selected_color": "#405060", "replacement_color": "#EE9911"},
+                {"selected_color": "#102030", "replacement_color": "#223344"},
+            ],
+        },
+    )
+    assert r_cb.status_code == 200, r_cb.text
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_matched_rgb"][0, 0], color_a_new)
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_material_matrix"][0, 0], [1, 1, 2, 0, 0])
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_matched_rgb"][0, 2], color_b_batch)
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_material_matrix"][0, 2], [3, 3, 3, 0, 0])
+
+    # 5. /replace-color chaining #EE9911 -> #11AA22 while override active
+    r_rc = client.post(
+        "/api/convert/replace-color",
+        json={"session_id": sid, "selected_color": "#EE9911", "replacement_color": "#11AA22"},
+    )
+    assert r_rc.status_code == 200, r_rc.text
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_matched_rgb"][0, 2], color_b_new)
+    np.testing.assert_array_equal(store.get(sid)["preview_cache"]["recipe_override_base_material_matrix"][0, 2], [2, 2, 0, 0, 0])
+
+    # 6. Clear override on ra -> ra reveals synchronized #223344 (even though #102030 was hidden under override!),
+    #    and B/C/D keep all their synchronized edits!
+    r_clr = client.post(
+        "/api/convert/clear-recipe-override",
+        json={"session_id": sid, "region_ids": ["ra"]},
+    )
+    assert r_clr.status_code == 200, r_clr.text
+    final_cache = store.get(sid)["preview_cache"]
+    np.testing.assert_array_equal(final_cache["matched_rgb"][0, 0], color_a_new)
+    np.testing.assert_array_equal(final_cache["material_matrix"][0, 0], [1, 1, 2, 0, 0])
+    np.testing.assert_array_equal(final_cache["matched_rgb"][0, 2], color_b_new)
+    np.testing.assert_array_equal(final_cache["material_matrix"][0, 2], [2, 2, 0, 0, 0])
+    np.testing.assert_array_equal(final_cache["matched_rgb"][0, 4], color_c_new)
+    np.testing.assert_array_equal(final_cache["material_matrix"][0, 4], [3, 2, 0, 0, 0])
+    np.testing.assert_array_equal(final_cache["matched_rgb"][0, 6], color_d_new)
+    np.testing.assert_array_equal(final_cache["material_matrix"][0, 6], [1, 2, 3, 0, 0])
+    assert "recipe_override_base_matched_rgb" not in final_cache

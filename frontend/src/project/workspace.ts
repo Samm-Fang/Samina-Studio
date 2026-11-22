@@ -9,7 +9,7 @@ import { exportConverterRecipe } from "../recipe/exportRecipe";
 import { restoreConverterParameters } from "../recipe/importRecipe";
 import { isSvgImageFile } from "../utils/imageRotation";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
-import { saveGeneratedFile } from "../utils/saveGeneratedFile";
+import { saveGeneratedFile, type SaveOutcome } from "../utils/saveGeneratedFile";
 import { tRuntime } from "../i18n/runtime";
 import {
   ModelingMode,
@@ -64,6 +64,28 @@ import { decodeProjectArchive, encodeProjectArchive } from "./archive";
 import { createRecoveryStorage } from "./recovery";
 import type { RecoveryCheckpoint } from "./recovery";
 import { createModelTextureWorkspace } from "../modelTexture/workspace";
+
+const WINDOWS_RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const MAX_PROJECT_FILENAME_BASE_LENGTH = 140;
+
+export function sanitizeProjectFilenameBase(rawName: string): string {
+  const withoutControlChars = Array.from(rawName, (ch) =>
+    ch.charCodeAt(0) < 0x20 ? " " : ch,
+  ).join("");
+  let base = withoutControlChars
+    .replace(/[\\/<>:"|?*]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  base = base.replace(/^\.+/, "").replace(/[. ]+$/, "").trim();
+  base = base.replace(/\.(samina|lumina)\.json$/i, "").replace(/[. ]+$/, "").trim();
+  if (base.length > MAX_PROJECT_FILENAME_BASE_LENGTH) {
+    base = base.slice(0, MAX_PROJECT_FILENAME_BASE_LENGTH).replace(/[. ]+$/, "").trim();
+  }
+  if (!base || WINDOWS_RESERVED_FILENAME_RE.test(base)) {
+    return "untitled";
+  }
+  return base;
+}
 
 function parseBedLabelDimensions(
   label: string,
@@ -357,6 +379,9 @@ export function createProjectWorkspace() {
   const ui = createStore<{
     busy: boolean;
     error: string | null;
+    recoveryWarning: string | null;
+    recoveryCorrupt: boolean;
+    recoveryReady: boolean;
     saved: boolean;
     recovery: RecoveryCheckpoint | null;
     plateExport: PlateExportArtifact | null;
@@ -364,6 +389,9 @@ export function createProjectWorkspace() {
   }>(() => ({
     busy: false,
     error: null,
+    recoveryWarning: null,
+    recoveryCorrupt: false,
+    recoveryReady: false,
     saved: false,
     recovery: null,
     plateExport: null,
@@ -603,11 +631,18 @@ export function createProjectWorkspace() {
 
   async function perform(action: () => Promise<void | false>) {
     if (ui.getState().busy) { ui.setState({ error: tRuntime("project_wait_operation") }); return false; }
-    ui.setState({ busy: true, error: null, saved: false });
+    ui.setState({ busy: true, error: null, recoveryWarning: null, saved: false });
     try {
       if (await action() === false) return false;
       try { await persistRecovery(); }
-      catch (error) { ui.setState({ error: `${tRuntime("project_recovery_failed")}: ${String(error)}` }); }
+      catch (error) {
+        const recoveryMsg = `${tRuntime("project_recovery_failed")}: ${String(error)}`;
+        if (ui.getState().saved) {
+          ui.setState({ recoveryWarning: recoveryMsg });
+        } else {
+          ui.setState({ error: recoveryMsg, recoveryWarning: recoveryMsg });
+        }
+      }
       return true;
     }
     catch (error) {
@@ -733,23 +768,39 @@ export function createProjectWorkspace() {
         for (const checkpoint of checkpoints) {
           try {
             await decodeProjectArchive(checkpoint.archive);
-            if (!disposed) ui.setState({ recovery: checkpoint });
+            if (!disposed) ui.setState({ recovery: checkpoint, recoveryCorrupt: false });
             break;
           } catch { /* Keep the corrupt record, but try the previous complete transaction. */ }
         }
         if (!disposed) {
           const corrupt = checkpoints.length > 0 && !ui.getState().recovery;
           recoveryReady = !corrupt;
-          if (corrupt) ui.setState({ error: tRuntime("project_recovery_corrupt") });
+          ui.setState({
+            recoveryReady,
+            recoveryCorrupt: corrupt,
+            ...(corrupt ? { error: tRuntime("project_recovery_corrupt") } : {}),
+          });
         }
       }).catch(error => {
         if (!disposed) ui.setState({ error: `${tRuntime("project_recovery_failed")}: ${String(error)}` });
       });
       const unsubscribe = useConverterStore.subscribe(() => {
+        if (useConverterStore.getState().contentCommitStatus === "unknown") {
+          if (timer) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
         if (ui.getState().busy || !recoveryReady || ui.getState().recovery) return;
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
-          if (!disposed && !ui.getState().busy && useConverterStore.getState().imageFile) {
+          if (
+            !disposed &&
+            !ui.getState().busy &&
+            useConverterStore.getState().imageFile &&
+            useConverterStore.getState().contentCommitStatus !== "unknown"
+          ) {
             void perform(async () => { await adoptCurrentEditor(); await bridge.flush(); });
           }
         }, 1200);
@@ -758,11 +809,18 @@ export function createProjectWorkspace() {
         if (
           (JSON.stringify(next.document.modelTexture) === JSON.stringify(previous.document.modelTexture) &&
             JSON.stringify(next.document.plate) === JSON.stringify(previous.document.plate)) ||
-          ui.getState().busy || !recoveryReady || ui.getState().recovery
+          ui.getState().busy || !recoveryReady || ui.getState().recovery ||
+          useConverterStore.getState().contentCommitStatus === "unknown"
         ) return;
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
-          if (!disposed && !ui.getState().busy) void perform(async () => { await bridge.flush(); });
+          if (
+            !disposed &&
+            !ui.getState().busy &&
+            useConverterStore.getState().contentCommitStatus !== "unknown"
+          ) {
+            void perform(async () => { await bridge.flush(); });
+          }
         }, 1200);
       });
       return () => { disposed = true; recoveryEnabled = false; if (timer) clearTimeout(timer); unsubscribe(); unsubscribeModel(); };
@@ -772,12 +830,16 @@ export function createProjectWorkspace() {
       if (!checkpoint) return;
       const success = await workspace.open(new File([checkpoint.archive], "recovery.samina.json"), confirmReplace);
       if (success && project.getState().document.id === checkpoint.projectId) {
-        ui.setState({ recovery: null });
+        ui.setState({ recovery: null, recoveryCorrupt: false });
         project.setState({ savedDocument: null });
       }
     },
     dismissRecovery() {
-      return perform(async () => { await recoveryStorage.clear(); ui.setState({ recovery: null }); recoveryReady = true; });
+      return perform(async () => {
+        await recoveryStorage.clear();
+        recoveryReady = true;
+        ui.setState({ recovery: null, recoveryCorrupt: false, recoveryReady: true, recoveryWarning: null });
+      });
     },
     importFiles(files: File[]) {
       return perform(async () => {
@@ -860,6 +922,9 @@ export function createProjectWorkspace() {
     ): Promise<ApplyImageEditResult | null> {
       let result: ApplyImageEditResult | null = null;
       const success = await perform(async () => {
+        if (useConverterStore.getState().contentCommitStatus === "unknown") {
+          throw new Error(tRuntime("recipe_export_wait_edits"));
+        }
         const initialState = project.getState();
         const initialDoc = initialState.document;
         const initialObject = initialDoc.objects.find(item => item.id === objectId);
@@ -894,6 +959,7 @@ export function createProjectWorkspace() {
 
         // Capture live edits locally without mutating project history or switching active object
         // until rendering and mask/checkpoint migration have succeeded.
+        let effectiveWorkingAssetId = initialObject.workingImage.assetId;
         let effectiveWorkingFile = initialWorkingFile;
         let effectiveCheckpointId = initialObject.editorCheckpointAssetId;
         let effectiveWidthMm = initialObject.transform.widthMm;
@@ -925,6 +991,7 @@ export function createProjectWorkspace() {
             throw new Error("Editor changed while capturing the object");
           }
           const split = splitConverterSettings(captured.recipe);
+          effectiveWorkingAssetId = capturedWorkingId;
           effectiveWorkingFile = assets.get(capturedWorkingId);
           if (isSvgImageFile(effectiveWorkingFile)) {
             throw new Error("SVG vector files must not be silently overwritten with pixel edits");
@@ -1120,11 +1187,62 @@ export function createProjectWorkspace() {
               }
             : editCommand;
 
-        const target = applyProjectCommand(latestDoc, command);
+        let preEditSyncCommand: ProjectCommand | null = null;
+        if (isTargetActive) {
+          const preEditObjectCommand: ProjectCommand = {
+            type: "edit-object",
+            objectId,
+            changes: {
+              workingImage: {
+                assetId: effectiveWorkingAssetId,
+                revision: latestObject.workingImage.revision,
+              },
+              transform: {
+                ...latestObject.transform,
+                widthMm: effectiveWidthMm,
+                heightMm: effectiveHeightMm,
+              },
+              outline: effectiveOutline,
+              editorCheckpointAssetId: effectiveCheckpointId,
+              ...(baseConverterSettings
+                ? { converterSettings: structuredClone(baseConverterSettings) }
+                : {}),
+            },
+          };
+          if (
+            !pendingPlateSync &&
+            capturedPlateSettings &&
+            JSON.stringify(capturedPlateSettings) !==
+              JSON.stringify(latestDoc.plate.converterSettings)
+          ) {
+            preEditSyncCommand = {
+              type: "transaction",
+              commands: [
+                {
+                  type: "set-plate",
+                  plate: { ...latestDoc.plate, converterSettings: capturedPlateSettings },
+                },
+                preEditObjectCommand,
+              ],
+            };
+          } else {
+            preEditSyncCommand = preEditObjectCommand;
+          }
+        }
+
+        const preEditDoc = preEditSyncCommand
+          ? applyProjectCommand(latestDoc, preEditSyncCommand)
+          : latestDoc;
+        const target = applyProjectCommand(preEditDoc, command);
         await loadDocument(
           target,
           assets,
-          () => project.getState().execute(command),
+          () => {
+            if (preEditSyncCommand) {
+              project.getState().syncDocumentInPlace(preEditSyncCommand);
+            }
+            project.getState().execute(command);
+          },
           objectId,
         );
         result = {
@@ -1316,8 +1434,28 @@ export function createProjectWorkspace() {
         await bridge.flush();
         const { document, past, future } = project.getState();
         const blob = await encodeProjectArchive(document, assets, { past, future });
-        const outcome = await saveGeneratedFile(blob, `${document.name}.samina.json`, "project");
-        if (outcome === "saved") { project.getState().markSaved(document); ui.setState({ saved: true }); }
+        const safeName = sanitizeProjectFilenameBase(document.name);
+        let outcome: SaveOutcome;
+        try {
+          outcome = await saveGeneratedFile(blob, `${safeName}.samina.json`, "project");
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            (error.message === "file_save_failed" || error.message === "file_save_too_large")
+          ) {
+            throw new Error(tRuntime(error.message));
+          }
+          throw error;
+        }
+        if (outcome === "saved") {
+          project.getState().markSaved(document);
+          ui.setState({ saved: true });
+        } else if (outcome === "canceled") {
+          ui.setState({ saved: false });
+          return false;
+        } else {
+          ui.setState({ saved: false });
+        }
       });
     },
     open(file: File, confirmReplace: () => boolean) {

@@ -31,17 +31,28 @@ from core.material_lut_synthesis import infer_material_archive_base_channel_idx
 
 EDITOR_PROJECT_MAX_BYTES = 512 * 1024 * 1024
 _VALID_ROTATION_DEGREES = frozenset({0, 90, 180, 270})
+_RECIPE_OVERRIDE_BASE_ARRAY_FIELDS = frozenset({
+    "recipe_override_base_matched_rgb",
+    "recipe_override_base_material_matrix",
+    "recipe_override_base_quantized_image",
+})
 _ARRAY_FIELDS = frozenset({
     "matched_rgb", "material_matrix", "mask_solid", "quantized_image",
     "height_identity_rgb", "original_matched_rgb", "original_material_matrix",
     "original_quantized_image",
+    "recipe_override_base_matched_rgb",
+    "recipe_override_base_material_matrix",
+    "recipe_override_base_quantized_image",
 })
 _RGB_ARRAY_FIELDS = frozenset({
     "matched_rgb", "quantized_image", "height_identity_rgb",
     "original_matched_rgb", "original_quantized_image",
+    "recipe_override_base_matched_rgb",
+    "recipe_override_base_quantized_image",
 })
 _MATERIAL_ARRAY_FIELDS = frozenset({
     "material_matrix", "original_material_matrix",
+    "recipe_override_base_material_matrix",
 })
 _METADATA_FIELDS = REPLACEMENT_CACHE_METADATA_FIELDS
 _NEIGHBOR_OFFSETS_3X3: tuple[tuple[int, int], ...] = (
@@ -151,7 +162,7 @@ def _validate_checkpoint(checkpoint: dict[str, Any], shape: tuple[int, int]) -> 
             raise ValueError(f"Project edit array is invalid: {name}")
         if value.shape[:2] != shape:
             raise ValueError(f"Project edit coordinates do not match: {name}")
-        if name in {"material_matrix", "original_material_matrix"}:
+        if name in _MATERIAL_ARRAY_FIELDS:
             valid = value.ndim == 3 and value.dtype.kind in "iu"
         elif name == "mask_solid":
             valid = value.ndim == 2 and value.dtype == np.bool_
@@ -655,6 +666,9 @@ def transform_editor_project(
     new_fields["recipe_overrides"] = kept_overrides
     new_fields["recipe_override_count"] = len(kept_overrides)
     new_fields["recipe_override_applied_masks"] = new_applied_masks
+    if not kept_overrides:
+        for base_key in _RECIPE_OVERRIDE_BASE_ARRAY_FIELDS:
+            new_arrays.pop(base_key, None)
 
     # Check whether local pixel diffs survived inside the transformed solid area
     has_pixel_diff = False
@@ -664,7 +678,10 @@ def transform_editor_project(
             has_pixel_diff = True
         if not has_pixel_diff:
             orig_mat = new_arrays.get("original_material_matrix")
-            if isinstance(orig_mat, np.ndarray) and bool(np.any(new_arrays["material_matrix"][new_mask_solid] != orig_mat[new_mask_solid])):
+            if isinstance(orig_mat, np.ndarray) and (
+                orig_mat.shape != new_arrays["material_matrix"].shape
+                or bool(np.any(new_arrays["material_matrix"][new_mask_solid] != orig_mat[new_mask_solid]))
+            ):
                 has_pixel_diff = True
 
     if not has_pixel_diff and int(new_fields.get("region_replacement_count") or 0) > 0:

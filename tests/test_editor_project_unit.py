@@ -1221,3 +1221,310 @@ def test_transform_editor_project_rejects_width_below_min_target_width_mm(tmp_pa
     )
     assert resp.status_code == 422, resp.text
     client.close()
+
+
+def test_editor_project_roundtrip_transform_and_reopen_clear_override_preserves_local_edits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Export -> 90° CW + crop transform -> restore -> clear-recipe-override preserves transformed local edits."""
+    import base64
+    from fastapi.testclient import TestClient
+    from api.app import app
+    from api.dependencies import get_file_registry, get_session_store
+    from api.editor_project import build_editor_project, decode_editor_project, transform_editor_project
+    from api.file_registry import FileRegistry
+
+    store = SessionStore(ttl=1800)
+    registry = FileRegistry()
+
+    # 8x6 image: left half white, right half red
+    src_img = Image.new("RGBA", (8, 6), (210, 20, 30, 255))
+    for y in range(6):
+        for x in range(4):
+            src_img.putpixel((x, y), (255, 255, 255, 255))
+    src_path = tmp_path / "shadow_src.png"
+    src_img.save(src_path)
+
+    # Rotate 90° CW -> 6x8 (top 4 rows white, bottom 4 rows red), crop x in [1..5), y in [2..6) -> 4x4
+    # In the 4x4 crop: top 2 rows come from left half (local edit + override!), bottom 2 rows from right half.
+    edited_img = _render_transformed_pil_image(
+        src_img, rotation_deg=90, crop_x=1, crop_y=2, crop_w=4, crop_h=4,
+    )
+    edited_path = tmp_path / "shadow_edited.png"
+    edited_img.save(edited_path)
+
+    # Crop only the bottom-right unedited region (no surviving overrides!)
+    pruned_img = _render_transformed_pil_image(
+        src_img, rotation_deg=90, crop_x=1, crop_y=5, crop_w=4, crop_h=3,
+    )
+    pruned_path = tmp_path / "shadow_pruned.png"
+    pruned_img.save(pruned_path)
+
+    lut_path = tmp_path / "shadow.msgpack"
+    lut_path.write_bytes(b"fixture")
+    metadata = LUTMetadata(
+        palette=[
+            PaletteEntry("White", "PETG"),
+            PaletteEntry("Red", "PETG"),
+            PaletteEntry("Green", "PETG"),
+        ],
+        max_color_layers=3,
+        layer_height_mm=0.08,
+    )
+
+    orig_sid = store.create()
+    orig_session = _session_from_raster(src_path, target_width_mm=8.0)
+    orig_session["lut_path"] = str(lut_path)
+    orig_session["preview_cache"]["lut_metadata"] = metadata
+    orig_session["preview_cache"]["color_layers"] = 3
+    orig_session["preview_cache"]["layer_height_mm"] = 0.08
+    for k, v in orig_session.items():
+        store.put(orig_sid, k, v)
+
+    fresh_sid = store.create()
+    fresh_session = _session_from_raster(edited_path, target_width_mm=4.0)
+    fresh_session["lut_path"] = str(lut_path)
+    fresh_session["preview_cache"]["lut_metadata"] = metadata
+    fresh_session["preview_cache"]["color_layers"] = 3
+    fresh_session["preview_cache"]["layer_height_mm"] = 0.08
+    for k, v in fresh_session.items():
+        store.put(fresh_sid, k, v)
+
+    local_rgb = np.asarray([30, 140, 220], dtype=np.uint8)  # #1E8CDC
+    local_stack = np.asarray([2, 0, 0], dtype=np.int16)
+
+    def _fake_sync(_session_data, cache, prev_rgb, upd_rgb):
+        diff = np.any(prev_rgb != upd_rgb, axis=-1) & np.asarray(cache["mask_solid"], dtype=bool)
+        mat = np.asarray(cache["material_matrix"]).copy()
+        hit = diff & np.all(upd_rgb == local_rgb, axis=-1)
+        mat[hit] = local_stack
+        cache["material_matrix"] = mat
+
+    monkeypatch.setattr(
+        "api.routers.converter.replace.LUTManager.load_lut_with_metadata",
+        lambda _path: (np.zeros((0, 3), dtype=np.uint8), None, metadata),
+    )
+    monkeypatch.setattr(
+        "api.routers.converter.replace.predict_recipe_color",
+        lambda *args, **kwargs: {
+            "rgb": [20, 210, 40], "lab": [55.0, 2.0, 3.0],
+            "source": "stage_model", "runtime_mode_key": "0.08x3",
+        },
+    )
+    monkeypatch.setattr(
+        "api.routers.converter.replace._sync_material_matrix_after_rgb_change",
+        _fake_sync,
+    )
+    monkeypatch.setattr("api.routers.converter.replace.schedule_glb_build", lambda *args, **kwargs: None)
+    monkeypatch.setattr("api.routers.converter.replace._schedule_or_run_overridden_glb_build", lambda *args, **kwargs: None)
+
+    previous = dict(app.dependency_overrides)
+    app.dependency_overrides[get_session_store] = lambda: store
+    app.dependency_overrides[get_file_registry] = lambda: registry
+    client = TestClient(app)
+    try:
+        # 1. Select left white region, apply local region-replace -> #1E8CDC / [2,0,0]
+        sel_doc = client.get(f"/api/convert/selection/{orig_sid}").json()
+        mutated = client.post(
+            "/api/convert/selection/mutate",
+            json={
+                "session_id": orig_sid,
+                "operation": "point-toggle",
+                "x": 1,
+                "y": 1,
+                "base_selection_revision": sel_doc["selection_revision"],
+                "content_revision": sel_doc["content_revision"],
+            },
+        )
+        assert mutated.status_code == 200, mutated.text
+        sel_rev = mutated.json()["selection_revision"]
+        region_id = mutated.json()["region_ids"][0]
+
+        recolored = client.post(
+            "/api/convert/region-replace",
+            json={
+                "session_id": orig_sid,
+                "replacement_color": "#1E8CDC",
+                "selection_revision": sel_rev,
+            },
+        )
+        assert recolored.status_code == 200, recolored.text
+
+        # 2. Apply recipe override [1, 2, 1] on the same region -> captures recipe_override_base_*
+        applied = client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": orig_sid,
+                "region_ids": [region_id],
+                "recipe": [1, 2, 1],
+                "layer_order": "Top2Bottom",
+                "color_layers": 3,
+                "layer_height_mm": 0.08,
+            },
+        )
+        assert applied.status_code == 200, applied.text
+
+        # 3. Export & verify direct decode round-trips recipe_override_base_*
+        exported = client.get(f"/api/convert/editor-project/{orig_sid}")
+        assert exported.status_code == 200, exported.text
+        direct_fresh = _session_from_raster(src_path, target_width_mm=8.0)
+        direct_fresh["preview_cache"]["lut_metadata"] = metadata
+        direct_decoded = decode_editor_project(exported.content, direct_fresh)
+        assert "recipe_override_base_matched_rgb" in direct_decoded["preview_cache_arrays"]
+        assert "recipe_override_base_material_matrix" in direct_decoded["preview_cache_arrays"]
+        assert "recipe_override_base_quantized_image" in direct_decoded["preview_cache_arrays"]
+        np.testing.assert_array_equal(
+            direct_decoded["preview_cache_arrays"]["recipe_override_base_matched_rgb"][0, 0],
+            local_rgb,
+        )
+
+        # 4. Transform with crop pruning ALL overrides -> drops recipe_override_base_*!
+        pruned_res = transform_editor_project(
+            exported.content,
+            pruned_path.read_bytes(),
+            source_width_px=8,
+            source_height_px=6,
+            rotation_deg=90,
+            crop_x_px=1,
+            crop_y_px=5,
+            crop_width_px=4,
+            crop_height_px=3,
+            new_target_width_mm=4.0,
+        )
+        assert pruned_res.retained_recipe_overrides == 0
+        assert pruned_res.clipped_recipe_overrides == 0
+        assert pruned_res.pruned_recipe_overrides == 1
+        pruned_fresh = _session_from_raster(pruned_path, target_width_mm=4.0)
+        pruned_fresh["preview_cache"]["lut_metadata"] = metadata
+        pruned_decoded = decode_editor_project(pruned_res.payload, pruned_fresh)
+        assert "recipe_override_base_matched_rgb" not in pruned_decoded["preview_cache_arrays"]
+        assert "recipe_override_base_material_matrix" not in pruned_decoded["preview_cache_arrays"]
+        assert "recipe_override_base_quantized_image" not in pruned_decoded["preview_cache_arrays"]
+
+        # 5. Transform with 90° CW + crop keeping half the overridden region, restore to fresh_sid,
+        #    and clear-recipe-override -> preserves exact transformed local edits!
+        transformed_resp = client.post(
+            "/api/convert/editor-project/transform",
+            files={
+                "checkpoint_file": ("shadow-editor.json.gz", exported.content, "application/gzip"),
+                "new_working_image": ("shadow_edited.png", edited_path.read_bytes(), "image/png"),
+            },
+            data={
+                "source_width_px": "8",
+                "source_height_px": "6",
+                "rotation_deg": "90",
+                "crop_x_px": "1",
+                "crop_y_px": "2",
+                "crop_width_px": "4",
+                "crop_height_px": "4",
+                "new_target_width_mm": "4.0",
+            },
+        )
+        assert transformed_resp.status_code == 200, transformed_resp.text
+        transformed_bytes = base64.b64decode(transformed_resp.json()["checkpoint_b64"])
+
+        restored = client.post(
+            f"/api/convert/editor-project/{fresh_sid}/restore",
+            files={"file": ("shadow-editor.json.gz", transformed_bytes, "application/gzip")},
+            data={"operation_id": "shadow-restore-1"},
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["status"] == "committed"
+
+        cleared = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": fresh_sid, "region_ids": [region_id]},
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["cleared_count"] == 1
+        assert cleared.json()["override_count"] == 0
+
+        final_cache = store.get(fresh_sid)["preview_cache"]
+        # Top 20 rows (migrated left half) revert to local_rgb (#1E8CDC) and local_stack ([2, 0, 0])!
+        np.testing.assert_array_equal(
+            final_cache["matched_rgb"][:20, :, :],
+            np.broadcast_to(local_rgb, (20, 40, 3)),
+        )
+        np.testing.assert_array_equal(
+            final_cache["material_matrix"][:20, :, :],
+            np.broadcast_to(local_stack, (20, 40, 3)),
+        )
+        # Bottom 20 rows (unedited red half) stay untouched!
+        np.testing.assert_array_equal(
+            final_cache["matched_rgb"][20:, :, :],
+            np.broadcast_to([210, 20, 30], (20, 40, 3)),
+        )
+        assert "recipe_override_base_matched_rgb" not in final_cache
+        assert "recipe_override_base_material_matrix" not in final_cache
+        assert "recipe_override_base_quantized_image" not in final_cache
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+        store.close(orig_sid)
+        store.close(fresh_sid)
+        client.close()
+
+
+def test_restore_editor_project_marks_receipt_failed_on_pre_publish_error(
+    source_image: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Post-begin_editor_commit failure before cache publication marks receipt 'failed', not 'pending'."""
+    from fastapi.testclient import TestClient
+    from api.app import app
+    from api.dependencies import get_file_registry, get_session_store
+    from api.editor_project import build_editor_project
+    from api.file_registry import FileRegistry
+
+    payload = build_editor_project(_session(source_image))
+    fresh = _session(source_image)
+    fresh["editor_selection_revision"] = 0
+    fresh["editor_selection_mask"] = None
+
+    store = SessionStore(ttl=1800)
+    registry = FileRegistry()
+    sid = store.create()
+    for key, value in fresh.items():
+        store.put(sid, key, value)
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("disk full before publish")
+
+    monkeypatch.setattr(registry, "register_bytes", _boom)
+
+    previous = dict(app.dependency_overrides)
+    app.dependency_overrides[get_session_store] = lambda: store
+    app.dependency_overrides[get_file_registry] = lambda: registry
+    client = TestClient(app, raise_server_exceptions=False)
+    try:
+        resp = client.post(
+            f"/api/convert/editor-project/{sid}/restore",
+            files={"file": ("editor.json.gz", payload, "application/gzip")},
+            data={"operation_id": "restore-fail-pre-publish"},
+        )
+        assert resp.status_code == 500
+        receipt = client.get(f"/api/convert/editor-commit/{sid}/restore-fail-pre-publish")
+        assert receipt.status_code == 200, receipt.text
+        assert receipt.json()["status"] == "failed"
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+        store.close(sid)
+        client.close()
+
+
+def test_config_lumina_output_dir_env_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LUMINA_OUTPUT_DIR overrides OUTPUT_DIR cleanly with fallback to repo output/."""
+    import os
+    import config
+
+    custom_dir = tmp_path / "isolated-output"
+    monkeypatch.setenv("LUMINA_OUTPUT_DIR", str(custom_dir))
+    assert config._resolve_output_dir() == os.path.abspath(str(custom_dir))
+
+    monkeypatch.delenv("LUMINA_OUTPUT_DIR", raising=False)
+    assert config._resolve_output_dir() == os.path.join(config._BASE_DIR, "output")

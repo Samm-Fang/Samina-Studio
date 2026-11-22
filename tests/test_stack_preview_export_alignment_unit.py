@@ -935,6 +935,15 @@ def test_clear_recipe_override_rejects_when_it_cannot_restore_content(failure: s
             },
         )
         assert applied.status_code == 200, applied.text
+        if failure == "local_recolor":
+            # Simulate a legacy session created before shadow-baseline tracking.
+            legacy_cache = store.get(sid)["preview_cache"]
+            for base_key in (
+                "recipe_override_base_matched_rgb",
+                "recipe_override_base_material_matrix",
+                "recipe_override_base_quantized_image",
+            ):
+                legacy_cache.pop(base_key, None)
         if failure == "missing_applied_mask":
             store.put(sid, "recipe_override_applied_masks", {})
             store.put(sid, "selected_region_masks", {"region-a": ~selected})
@@ -1061,6 +1070,14 @@ def test_clear_recipe_override_replays_chained_replace_color_preserves_none_pins
         assert resp_apply.status_code == 200, resp_apply.text
         cache_after_apply = store.get(sid)["preview_cache"]
         assert len(cache_after_apply["slot_names"]) == 5
+        # Exercise legacy no-baseline replay path (replacement_regions seeded directly
+        # without mutating matched_rgb beforehand).
+        for base_key in (
+            "recipe_override_base_matched_rgb",
+            "recipe_override_base_material_matrix",
+            "recipe_override_base_quantized_image",
+        ):
+            cache_after_apply.pop(base_key, None)
 
         resp_clear = client.post(
             "/api/convert/clear-recipe-override",
@@ -1174,6 +1191,14 @@ def test_clear_recipe_override_fixed_mode_depth_growth_and_dynamic_mode_sync() -
                 "layer_height_mm": 0.08,
             },
         ).status_code == 200
+        # Exercise legacy no-baseline replay depth reconciliation path.
+        legacy_fixed_cache = store.get(sid_fixed)["preview_cache"]
+        for base_key in (
+            "recipe_override_base_matched_rgb",
+            "recipe_override_base_material_matrix",
+            "recipe_override_base_quantized_image",
+        ):
+            legacy_fixed_cache.pop(base_key, None)
         res_clear = client.post(
             "/api/convert/clear-recipe-override",
             json={"session_id": sid_fixed, "region_ids": ["ra"]},
@@ -1455,3 +1480,588 @@ def test_material_archive_ignores_lingering_5color_extended_in_s06_and_vector_br
     s06.run(locked_ctx)
     assert locked_ctx["bambu_face_orientation"] == "down"
     assert locked_ctx["resolved_plate_z_plan"].face == "down"
+
+
+def _read_cache_field(store: SessionStore, sid: str, field_name: str):
+    from api.preview_cache_artifacts import hydrate_preview_cache, is_preview_cache_artifact_ref
+
+    raw = store.get(sid)["preview_cache"]
+    if is_preview_cache_artifact_ref(raw):
+        return hydrate_preview_cache(raw, fields={field_name}).get(field_name)
+    return raw.get(field_name)
+
+
+def _has_cache_field(store: SessionStore, sid: str, field_name: str) -> bool:
+    from api.preview_cache_artifacts import is_preview_cache_artifact_ref
+
+    raw = store.get(sid)["preview_cache"]
+    if is_preview_cache_artifact_ref(raw):
+        return field_name in raw.get("fields", {})
+    return field_name in raw
+
+
+@pytest.mark.parametrize("use_artifact_cache", [False, True])
+def test_clear_recipe_override_preserves_local_edits_same_overlapping_non_overlapping_and_undo_redo(
+    tmp_path: Path,
+    use_artifact_cache: bool,
+) -> None:
+    """Fixed LUT: local color edit -> recipe override (same/overlapping/non-overlapping) -> clear -> Undo/Redo."""
+    client, store, _registry = _make_client()
+
+    orig_rgb = np.tile([0, 183, 235], (4, 8, 1)).astype(np.uint8)
+    orig_mat = np.tile([1, 1, 0, 0, 0], (4, 8, 1)).astype(np.int32)
+
+    mask_local = np.zeros((4, 8), dtype=bool)
+    mask_local[:, :4] = True  # cols 0..3
+    mask_overlap = np.zeros((4, 8), dtype=bool)
+    mask_overlap[:, 2:6] = True  # overlaps local [2..3] and unedited [4..5]
+    mask_disjoint = np.zeros((4, 8), dtype=bool)
+    mask_disjoint[:, 6:] = True  # cols 6..7
+
+    lut_meta = LUTMetadata(
+        color_mode="4-Color",
+        layer_order="Top2Bottom",
+        base_channel_idx=0,
+        layer_height_mm=0.08,
+        palette=[
+            PaletteEntry(color="White", material="PLA", hex_color="#FAFAFA"),
+            PaletteEntry(color="Cyan", material="PLA", hex_color="#00B7EB"),
+            PaletteEntry(color="Magenta", material="PLA", hex_color="#E6007E"),
+            PaletteEntry(color="Yellow", material="PLA", hex_color="#FFD400"),
+        ],
+    )
+    sid = _seed_session(
+        store,
+        material_matrix=orig_mat,
+        matched_rgb=orig_rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={
+            "r-local": mask_local,
+            "r-overlap": mask_overlap,
+            "r-disjoint": mask_disjoint,
+        },
+        lut_metadata=lut_meta,
+        externalize_dir=(tmp_path / f"art-lut-{use_artifact_cache}") if use_artifact_cache else None,
+    )
+
+    local_rgb = np.asarray([255, 212, 0], dtype=np.uint8)  # #FFD400
+    local_stack = np.asarray([3, 3, 0, 0, 0], dtype=np.int32)
+
+    def _lut_sync(_session_data, cache, prev_rgb, upd_rgb):
+        diff = np.any(prev_rgb != upd_rgb, axis=-1) & np.asarray(cache["mask_solid"], dtype=bool)
+        mat = np.asarray(cache["material_matrix"]).copy()
+        hit_local = diff & np.all(upd_rgb == local_rgb, axis=-1)
+        mat[hit_local] = local_stack
+        cache["material_matrix"] = mat
+
+    with (
+        patch("api.routers.converter.replace._resolve_recipe_source_metadata", return_value=(lut_meta, None, None)),
+        patch("api.routers.converter.replace.predict_recipe_color", side_effect=ValueError("No predictive runtime")),
+        patch("api.routers.converter.replace._sync_material_matrix_after_rgb_change", side_effect=_lut_sync),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        # 1. Local region-replace on r-local (cols 0..3) -> #FFD400 / [3,3,0,0,0]
+        store.put(sid, "selected_region_id", "r-local")
+        store.put(sid, "selected_region_mask", mask_local)
+        resp_local = client.post(
+            "/api/convert/region-replace",
+            json={"session_id": sid, "replacement_color": "#FFD400"},
+        )
+        assert resp_local.status_code == 200, resp_local.text
+        expected_pre_override_rgb = _read_cache_field(store, sid, "matched_rgb").copy()
+        expected_pre_override_mat = _read_cache_field(store, sid, "material_matrix").copy()
+        np.testing.assert_array_equal(expected_pre_override_rgb[1, 1], local_rgb)
+        np.testing.assert_array_equal(expected_pre_override_mat[1, 1], local_stack)
+
+        # Restore region mask lookup map (click region-replace clears one-shot selection)
+        store.put(
+            sid,
+            "selected_region_masks",
+            {"r-local": mask_local, "r-overlap": mask_overlap, "r-disjoint": mask_disjoint},
+        )
+
+        # 2. Apply recipe overrides on: same (r-local), overlapping (r-overlap), non-overlapping (r-disjoint)
+        override_same = [2, 2, 2, 0, 0]
+        override_overlap = [1, 2, 3, 0, 0]
+        override_disjoint = [3, 1, 2, 0, 0]
+        for rid, rec in (
+            ("r-local", override_same),
+            ("r-overlap", override_overlap),
+            ("r-disjoint", override_disjoint),
+        ):
+            r = client.post(
+                "/api/convert/apply-recipe-override",
+                json={
+                    "session_id": sid,
+                    "region_ids": [rid],
+                    "recipe": rec,
+                    "layer_order": "Top2Bottom",
+                    "color_layers": 5,
+                    "layer_height_mm": 0.08,
+                },
+            )
+            assert r.status_code == 200, r.text
+
+        assert _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+        assert _has_cache_field(store, sid, "recipe_override_base_material_matrix")
+
+        # 3. Clear r-local (same as local edit): cols 0..1 restore local edit; cols 2..3 keep r-overlap!
+        c1 = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid, "region_ids": ["r-local"]},
+        )
+        assert c1.status_code == 200, c1.text
+        assert c1.json()["cleared_count"] == 1
+        assert c1.json()["override_count"] == 2
+        rgb_c1 = _read_cache_field(store, sid, "matched_rgb")
+        mat_c1 = _read_cache_field(store, sid, "material_matrix")
+        np.testing.assert_array_equal(rgb_c1[1, 0], local_rgb)
+        np.testing.assert_array_equal(mat_c1[1, 0], local_stack)
+        np.testing.assert_array_equal(mat_c1[1, 3], override_overlap)
+        np.testing.assert_array_equal(mat_c1[1, 7], override_disjoint)
+        assert _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+
+        # 4. Clear remaining overrides (r-overlap, r-disjoint): exact pre-override local edit restored & base dropped!
+        c2 = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid},
+        )
+        assert c2.status_code == 200, c2.text
+        assert c2.json()["cleared_count"] == 2
+        assert c2.json()["override_count"] == 0
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "matched_rgb"), expected_pre_override_rgb)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "material_matrix"), expected_pre_override_mat)
+        assert not _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+        assert not _has_cache_field(store, sid, "recipe_override_base_material_matrix")
+        assert not _has_cache_field(store, sid, "recipe_override_base_quantized_image")
+
+        # 5. Undo -> restores r-overlap + r-disjoint AND shadow baseline!
+        u1 = client.post("/api/convert/replacement-history", json={"session_id": sid, "action": "undo"})
+        assert u1.status_code == 200, u1.text
+        assert store.get(sid)["recipe_override_count"] == 2
+        assert _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "material_matrix")[1, 3], override_overlap)
+
+        # Redo -> re-clears cleanly
+        r1 = client.post("/api/convert/replacement-history", json={"session_id": sid, "action": "redo"})
+        assert r1.status_code == 200, r1.text
+        assert store.get(sid)["recipe_override_count"] == 0
+        assert not _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "matched_rgb"), expected_pre_override_rgb)
+
+        # Undo again, then clear again -> still preserves exact local edits!
+        assert client.post("/api/convert/replacement-history", json={"session_id": sid, "action": "undo"}).status_code == 200
+        c3 = client.post("/api/convert/clear-recipe-override", json={"session_id": sid})
+        assert c3.status_code == 200, c3.text
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "matched_rgb"), expected_pre_override_rgb)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "material_matrix"), expected_pre_override_mat)
+
+
+@pytest.mark.parametrize("use_artifact_cache", [False, True])
+def test_clear_recipe_override_fixed_material_depth_grow_shrink_and_edit_while_active(
+    tmp_path: Path,
+    use_artifact_cache: bool,
+) -> None:
+    """Fixed material archive: depth 5->7->6->5 shrink restores non-override RGB drift & preserves edits made while override active."""
+    client, store, _registry = _make_client()
+
+    orig_rgb = np.zeros((4, 8, 3), dtype=np.uint8)
+    orig_rgb[:, :4] = [0, 183, 235]
+    orig_rgb[:, 4:] = [255, 212, 0]
+    orig_mat = np.zeros((4, 8, 5), dtype=np.int32)
+    orig_mat[:, :4] = [1, 1, 0, 0, 0]
+    orig_mat[:, 4:] = [3, 3, 0, 0, 0]
+
+    mask_a = np.zeros((4, 8), dtype=bool)
+    mask_a[:, :2] = True  # local edit before override
+    mask_c = np.zeros((4, 8), dtype=bool)
+    mask_c[:, 2:4] = True  # local edit WHILE override active
+    mask_d = np.zeros((4, 8), dtype=bool)
+    mask_d[:, 4:6] = True  # 6-layer override
+    mask_b = np.zeros((4, 8), dtype=bool)
+    mask_b[:, 6:] = True  # 7-layer override
+
+    sid = _seed_session(
+        store,
+        material_matrix=orig_mat,
+        matched_rgb=orig_rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={"ra": mask_a, "rc": mask_c, "rd": mask_d, "rb": mask_b},
+        externalize_dir=(tmp_path / f"art-mat-{use_artifact_cache}") if use_artifact_cache else None,
+    )
+    store.put(sid, "material_source", "material_archive")
+    store.put(sid, "selected_materials", ["m0", "m1", "m2", "m3"])
+    store.put(sid, "material_layer_count", 5)
+    store.put(sid, "material_backing_material_index", 0)
+
+    local_a_rgb = np.asarray([220, 40, 60], dtype=np.uint8)  # #DC283C
+    local_a_stack = np.asarray([2, 1, 0, 0, 0], dtype=np.int32)
+    local_c_rgb = np.asarray([40, 200, 90], dtype=np.uint8)  # #28C85A
+    local_c_stack = np.asarray([1, 3, 0, 0, 0], dtype=np.int32)
+    drift_7_rgb = np.asarray([190, 90, 90], dtype=np.uint8)
+    drift_6_rgb = np.asarray([205, 65, 75], dtype=np.uint8)
+
+    def _mat_sync(_session_data, cache, prev_rgb, upd_rgb):
+        diff = np.any(prev_rgb != upd_rgb, axis=-1) & np.asarray(cache["mask_solid"], dtype=bool)
+        mat = np.asarray(cache["material_matrix"]).copy()
+        hit_a = diff & np.all(upd_rgb == local_a_rgb, axis=-1)
+        hit_c = diff & np.all(upd_rgb == local_c_rgb, axis=-1)
+        if np.any(hit_a):
+            if mat.shape[2] == 5:
+                mat[hit_a] = local_a_stack
+            else:
+                mat[hit_a, :5] = local_a_stack
+        if np.any(hit_c):
+            if mat.shape[2] == 5:
+                mat[hit_c] = local_c_stack
+            else:
+                mat[hit_c, :5] = local_c_stack
+        cache["material_matrix"] = mat
+
+    def _fake_recalc_padded(*, updated_rgb, material_matrix, non_override_mask, **_kwargs):
+        depth = int(material_matrix.shape[2])
+        if depth == 7:
+            updated_rgb[non_override_mask] = drift_7_rgb
+        elif depth == 6:
+            updated_rgb[non_override_mask] = drift_6_rgb
+
+    with (
+        patch("api.routers.converter.replace._sync_material_matrix_after_rgb_change", side_effect=_mat_sync),
+        patch("api.routers.converter.replace._recalc_matched_rgb_for_padded_pixels", side_effect=_fake_recalc_padded),
+        patch("api.routers.converter.replace.load_multiple_materials", side_effect=FileNotFoundError("use fallback")),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        # 1. Local edit on ra at 5 layers
+        store.put(sid, "selected_region_id", "ra")
+        store.put(sid, "selected_region_mask", mask_a)
+        assert client.post(
+            "/api/convert/region-replace",
+            json={"session_id": sid, "replacement_color": "#DC283C"},
+        ).status_code == 200
+        store.put(sid, "selected_region_masks", {"ra": mask_a, "rc": mask_c, "rd": mask_d, "rb": mask_b})
+
+        # 2. Apply 6-layer override on rd, then 7-layer override on rb (grows depth 5->6->7 and drifts non-override RGB!)
+        assert client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid,
+                "region_ids": ["rd"],
+                "recipe": [2, 2, 1, 1, 0, 0],
+                "layer_order": "Top2Bottom",
+                "color_layers": 6,
+                "layer_height_mm": 0.08,
+            },
+        ).status_code == 200
+        assert client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid,
+                "region_ids": ["rb"],
+                "recipe": [1, 2, 3, 2, 1, 0, 0],
+                "layer_order": "Top2Bottom",
+                "color_layers": 7,
+                "layer_height_mm": 0.08,
+            },
+        ).status_code == 200
+
+        # Non-override pixel in ra experienced 7-layer optical RGB drift on live canvas,
+        # while shadow baseline preserved exact 5-layer local_a_rgb and 5-layer matrix!
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "matched_rgb")[0, 0], drift_7_rgb)
+        assert _read_cache_field(store, sid, "material_matrix").shape == (4, 8, 7)
+        assert _read_cache_field(store, sid, "recipe_override_base_material_matrix").shape == (4, 8, 5)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "recipe_override_base_matched_rgb")[0, 0], local_a_rgb)
+
+        # 3. Edit rc WHILE overrides are active!
+        store.put(sid, "selected_region_id", "rc")
+        store.put(sid, "selected_region_mask", mask_c)
+        assert client.post(
+            "/api/convert/region-replace",
+            json={"session_id": sid, "replacement_color": "#28C85A"},
+        ).status_code == 200
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "recipe_override_base_matched_rgb")[0, 2], local_c_rgb)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "recipe_override_base_material_matrix")[0, 2], local_c_stack)
+
+        # 4. Clear 7-layer rb -> shrinks 7->6 layers, recalculates non-override pixels at 6 layers!
+        res_clear_b = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid, "region_ids": ["rb"]},
+        )
+        assert res_clear_b.status_code == 200, res_clear_b.text
+        assert _read_cache_field(store, sid, "material_matrix").shape == (4, 8, 6)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "matched_rgb")[0, 0], drift_6_rgb)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "matched_rgb")[0, 7], drift_6_rgb)
+
+        # 5. Clear remaining 6-layer rd -> shrinks 6->5 layers!
+        # ALL non-override pixels restore exact 5-layer shadow baseline (ZERO drift!) and BOTH local edits survive!
+        res_clear_d = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid, "region_ids": ["rd"]},
+        )
+        assert res_clear_d.status_code == 200, res_clear_d.text
+        final_rgb = _read_cache_field(store, sid, "matched_rgb")
+        final_mat = _read_cache_field(store, sid, "material_matrix")
+        assert final_mat.shape == (4, 8, 5)
+        np.testing.assert_array_equal(final_rgb[0, 0], local_a_rgb)
+        np.testing.assert_array_equal(final_mat[0, 0], local_a_stack)
+        np.testing.assert_array_equal(final_rgb[0, 2], local_c_rgb)
+        np.testing.assert_array_equal(final_mat[0, 2], local_c_stack)
+        np.testing.assert_array_equal(final_rgb[0, 4], [255, 212, 0])
+        np.testing.assert_array_equal(final_mat[0, 4], [3, 3, 0, 0, 0])
+        np.testing.assert_array_equal(final_rgb[0, 7], [255, 212, 0])
+        np.testing.assert_array_equal(final_mat[0, 7], [3, 3, 0, 0, 0])
+        assert not _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+        assert not _has_cache_field(store, sid, "recipe_override_base_material_matrix")
+
+
+@pytest.mark.parametrize("use_artifact_cache", [False, True])
+def test_clear_recipe_override_dynamic_material_preserves_local_edits_and_rebuilds(
+    tmp_path: Path,
+    use_artifact_cache: bool,
+) -> None:
+    """Dynamic material mode: local edit -> override -> edit while active -> clear rebuilds exact dynamic state."""
+    client, store, _registry = _make_client()
+
+    init_rgb = np.tile([0, 183, 235], (4, 8, 1)).astype(np.uint8)
+    init_mat = np.tile([1, 1, 0, 0, 0, 0, 0], (4, 8, 1)).astype(np.int32)
+
+    mask_a = np.zeros((4, 8), dtype=bool)
+    mask_a[:, :4] = True  # local edit + override on same/overlapping region
+    mask_c = np.zeros((4, 8), dtype=bool)
+    mask_c[:, 4:] = True  # local edit while override active
+
+    sid = _seed_session(
+        store,
+        material_matrix=init_mat,
+        matched_rgb=init_rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={"ra": mask_a, "rc": mask_c},
+        externalize_dir=(tmp_path / f"art-dyn-{use_artifact_cache}") if use_artifact_cache else None,
+    )
+    store.put(sid, "material_source", "material_archive")
+    store.put(sid, "material_dynamic_layer_count_enabled", True)
+    store.put(sid, "material_min_layer_count", 5)
+    store.put(sid, "material_max_layer_count", 7)
+    store.put(sid, "selected_materials", ["m0", "m1", "m2", "m3"])
+    store.put(sid, "material_backing_material_index", 0)
+
+    local_a_target = (255, 212, 0)  # #FFD400
+    local_a_matched = [250, 208, 10]
+    local_a_print = [3, 3, 0, 0, 0, 0, 0]
+
+    local_c_target = (230, 0, 126)  # #E6007E
+    local_c_matched = [225, 10, 120]
+    local_c_print = [2, 2, 0, 0, 0, 0, 0]
+
+    default_matched = [0, 183, 235]
+    default_print = [1, 1, 0, 0, 0, 0, 0]
+
+    def _fake_dynamic_solver(
+        *,
+        unique_colors: np.ndarray,
+        pixel_counts: np.ndarray,
+        **_kwargs,
+    ):
+        colors_meta = []
+        matched_rows = []
+        print_rows = []
+        for rgb_row in unique_colors:
+            tup = tuple(int(v) for v in rgb_row)
+            if tup == local_a_target:
+                m_rgb, p_rec = local_a_matched, local_a_print
+            elif tup == local_c_target:
+                m_rgb, p_rec = local_c_matched, local_c_print
+            else:
+                m_rgb, p_rec = default_matched, default_print
+            matched_rows.append(m_rgb)
+            print_rows.append(p_rec)
+            actual_rec = list(p_rec[:5])
+            colors_meta.append(
+                {
+                    "target_srgb": list(tup),
+                    "matched_srgb": list(m_rgb),
+                    "actual_layer_count": 5,
+                    "padding_layer_count": 2,
+                    "actual_recipe_top_to_bottom": actual_rec,
+                    "print_recipe_top_to_bottom": list(p_rec),
+                    "selected_delta_e00": 0.2,
+                    "best_range_delta_e00": 0.2,
+                    "fixed_max_delta_e00": 0.2,
+                    "delta_e00_sacrifice": 0.0,
+                    "layer_cap_options": [
+                        {
+                            "max_effective_layer_count": cap,
+                            "actual_layer_count": 5,
+                            "matched_srgb": list(m_rgb),
+                            "actual_recipe_top_to_bottom": actual_rec,
+                            "print_recipe_top_to_bottom": list(p_rec),
+                            "delta_e00": 0.2,
+                        }
+                        for cap in (5, 6, 7)
+                    ],
+                }
+            )
+        info = {
+            "enabled": True,
+            "min_layer_count": 5,
+            "max_layer_count": 7,
+            "colors": colors_meta,
+            "benefit_curve": [],
+        }
+        return (
+            np.asarray(matched_rows, dtype=np.uint8),
+            np.asarray(print_rows, dtype=np.int32),
+            np.zeros(len(unique_colors), dtype=np.float64),
+            info,
+            {"solver": "fake-dynamic"},
+        )
+
+    with (
+        patch("api.routers.converter.replace.load_multiple_materials", return_value=[object()] * 4),
+        patch("api.routers.converter.replace._solve_dynamic_material_targets", side_effect=_fake_dynamic_solver),
+        patch(
+            "api.routers.converter.replace.predict_material_recipe_srgb",
+            return_value=np.asarray([90, 90, 90], dtype=np.uint8),
+        ),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        # 1. Local region-replace on ra -> #FFD400
+        store.put(sid, "selected_region_id", "ra")
+        store.put(sid, "selected_region_mask", mask_a)
+        r_loc_a = client.post(
+            "/api/convert/region-replace",
+            json={"session_id": sid, "replacement_color": "#FFD400"},
+        )
+        assert r_loc_a.status_code == 200, r_loc_a.text
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "matched_rgb")[0, 0], local_a_matched)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "quantized_image")[0, 0], local_a_target)
+
+        # 2. Apply dynamic manual override on ra (5 actual layers -> padded to 7)
+        store.put(sid, "selected_region_masks", {"ra": mask_a, "rc": mask_c})
+        r_ov = client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid,
+                "region_ids": ["ra"],
+                "recipe": [2, 1, 3, 1, 2],
+                "layer_order": "Top2Bottom",
+                "color_layers": 5,
+                "layer_height_mm": 0.08,
+            },
+        )
+        assert r_ov.status_code == 200, r_ov.text
+        assert _has_cache_field(store, sid, "recipe_override_base_quantized_image")
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "recipe_override_base_quantized_image")[0, 0], local_a_target)
+
+        # 3. Local region-replace on rc WHILE override on ra is active!
+        store.put(sid, "selected_region_id", "rc")
+        store.put(sid, "selected_region_mask", mask_c)
+        assert client.post(
+            "/api/convert/region-replace",
+            json={"session_id": sid, "replacement_color": "#E6007E"},
+        ).status_code == 200
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "recipe_override_base_quantized_image")[0, 5], local_c_target)
+        np.testing.assert_array_equal(_read_cache_field(store, sid, "recipe_override_base_matched_rgb")[0, 5], local_c_matched)
+
+        # 4. Clear override on ra -> restores ra's local_a_target AND keeps rc's local_c_target!
+        r_clr = client.post(
+            "/api/convert/clear-recipe-override",
+            json={"session_id": sid, "region_ids": ["ra"]},
+        )
+        assert r_clr.status_code == 200, r_clr.text
+        clr_body = r_clr.json()
+        assert clr_body["material_layer_benefit_scope"] == "all_printable_pixels"
+        assert clr_body["material_layer_benefit_pixel_count"] == 32
+        final_rgb = _read_cache_field(store, sid, "matched_rgb")
+        final_mat = _read_cache_field(store, sid, "material_matrix")
+        final_quant = _read_cache_field(store, sid, "quantized_image")
+        np.testing.assert_array_equal(final_quant[0, 0], local_a_target)
+        np.testing.assert_array_equal(final_rgb[0, 0], local_a_matched)
+        np.testing.assert_array_equal(final_mat[0, 0], local_a_print)
+        np.testing.assert_array_equal(final_quant[0, 5], local_c_target)
+        np.testing.assert_array_equal(final_rgb[0, 5], local_c_matched)
+        np.testing.assert_array_equal(final_mat[0, 5], local_c_print)
+        assert not _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+        assert not _has_cache_field(store, sid, "recipe_override_base_material_matrix")
+        assert not _has_cache_field(store, sid, "recipe_override_base_quantized_image")
+
+
+@pytest.mark.parametrize("use_artifact_cache", [False, True])
+def test_reset_replacements_and_transaction_clear_fields_drop_shadow_baseline(
+    tmp_path: Path,
+    use_artifact_cache: bool,
+) -> None:
+    """reset-replacements and preview_cache_transaction.commit(clear_fields=...) drop optional arrays & enforce CAS."""
+    from api.preview_cache_artifacts import (
+        PreviewCacheRevisionConflict,
+        preview_cache_transaction,
+    )
+
+    client, store, _registry = _make_client()
+    matrix = np.tile([1, 1, 0, 0, 0], (4, 4, 1)).astype(np.int32)
+    rgb = np.tile([0, 183, 235], (4, 4, 1)).astype(np.uint8)
+    mask = np.ones((4, 4), dtype=bool)
+    lut_meta = LUTMetadata(
+        color_mode="4-Color",
+        layer_order="Top2Bottom",
+        base_channel_idx=0,
+        layer_height_mm=0.08,
+        palette=[
+            PaletteEntry(color="White", material="PLA", hex_color="#FAFAFA"),
+            PaletteEntry(color="Cyan", material="PLA", hex_color="#00B7EB"),
+            PaletteEntry(color="Magenta", material="PLA", hex_color="#E6007E"),
+            PaletteEntry(color="Yellow", material="PLA", hex_color="#FFD400"),
+        ],
+    )
+    sid = _seed_session(
+        store,
+        material_matrix=matrix,
+        matched_rgb=rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={"r1": mask},
+        lut_metadata=lut_meta,
+        externalize_dir=(tmp_path / f"art-reset-{use_artifact_cache}") if use_artifact_cache else None,
+    )
+
+    with (
+        patch("api.routers.converter.replace._resolve_recipe_source_metadata", return_value=(lut_meta, None, None)),
+        patch("api.routers.converter.replace.predict_recipe_color", side_effect=ValueError("No predictive runtime")),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        assert client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid,
+                "region_ids": ["r1"],
+                "recipe": [2, 2, 2, 0, 0],
+                "layer_order": "Top2Bottom",
+                "color_layers": 5,
+                "layer_height_mm": 0.08,
+            },
+        ).status_code == 200
+        assert _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+
+        # Verify CAS conflict if another writer updates a field we attempt to clear.
+        if use_artifact_cache:
+            snap_a = dict(store.get(sid))
+            snap_b = dict(store.get(sid))
+            with preview_cache_transaction(
+                sid, store, snap_a, fields={"recipe_override_base_matched_rgb"}
+            ) as tx_a:
+                with preview_cache_transaction(
+                    sid, store, snap_b, fields={"recipe_override_base_matched_rgb"}
+                ) as tx_b:
+                    tx_b["recipe_override_base_matched_rgb"] = rgb.copy()
+                    tx_b.commit({"recipe_override_base_matched_rgb"})
+                with pytest.raises(PreviewCacheRevisionConflict):
+                    tx_a.commit(set(), clear_fields={"recipe_override_base_matched_rgb"})
+
+        # reset-replacements clears recipe_override_base_* cleanly.
+        res_reset = client.post("/api/convert/reset-replacements", json={"session_id": sid})
+        assert res_reset.status_code == 200, res_reset.text
+        assert not _has_cache_field(store, sid, "recipe_override_base_matched_rgb")
+        assert not _has_cache_field(store, sid, "recipe_override_base_material_matrix")
+        assert not _has_cache_field(store, sid, "recipe_override_base_quantized_image")

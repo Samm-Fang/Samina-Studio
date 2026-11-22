@@ -995,4 +995,34 @@ describe("ObjectStackTab", () => {
     expect(screen.getByTestId("stack-layer-row-6")).toHaveTextContent("观赏面");
     expect(screen.getByTestId("stack-layer-row-6")).toHaveTextContent("0.72–0.80 mm");
   });
+
+  it("displays converter errors immediately with role='alert' on the Stack tab when clearing recipe override fails", async () => {
+    useConverterStore.setState({
+      sessionId: "session-clear-err",
+      color_layers: 3,
+      layer_height_mm: 0.08,
+      spacer_thick: 0.4,
+      regionData: {
+        regionId: "region-err",
+        colorHex: "#E6007E",
+        pixelCount: 80,
+        previewUrl: "/preview.png",
+      },
+      recipe_overrides: [
+        {
+          region_id: "region-err",
+          recipe: [1, 2, 0],
+          layer_order: "Top2Bottom",
+        },
+      ],
+    });
+    clearRecipeOverrideMock.mockRejectedValueOnce(new Error("无法清除：缺少局部颜色基线"));
+
+    renderStackTab();
+    fireEvent.click(screen.getByTestId("stack-clear-override-btn"));
+
+    const alert = await screen.findByTestId("stack-converter-error");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent("无法清除：缺少局部颜色基线");
+  });
 });

@@ -741,6 +741,52 @@ function waitForContentCommits(sessionId: string): Promise<boolean> | null {
     : null;
 }
 
+function failIfContentCommitUnknown(
+  getState: () => ConverterState,
+  setState: (partial: Partial<ConverterState>) => void,
+): boolean {
+  if (getState().contentCommitStatus !== "unknown") return false;
+  setState({ error: tRuntime("action_sync_editor_commit_hint") });
+  return true;
+}
+
+function awaitBarrierOrUnknown(
+  sessionId: string,
+  barrier: Promise<boolean> | null,
+): Promise<boolean> {
+  const current = useConverterStore.getState();
+  if (current.sessionId !== sessionId || current.contentCommitStatus === "unknown") {
+    return Promise.resolve(false);
+  }
+  if (!barrier) {
+    return Promise.resolve(true);
+  }
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let unsubscribe: (() => void) | null = null;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      unsubscribe?.();
+      resolve(ok);
+    };
+    unsubscribe = useConverterStore.subscribe((next) => {
+      if (next.sessionId !== sessionId || next.contentCommitStatus === "unknown") {
+        done(false);
+      }
+    });
+    const latest = useConverterStore.getState();
+    if (latest.sessionId !== sessionId || latest.contentCommitStatus === "unknown") {
+      done(false);
+      return;
+    }
+    void barrier.then(
+      (ok) => done(ok && useConverterStore.getState().contentCommitStatus !== "unknown"),
+      () => done(false),
+    );
+  });
+}
+
 function captureReplacementPreviewCommit(
   owner: PreviewCommitOwner,
   reservation?: ContentCommitReservation,
@@ -4298,11 +4344,13 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 批量颜色替换 ---
     applyBatchColorRemap: async (newHex: string) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sessionId = initialState.sessionId;
       if (!sessionId) return;
       const pendingSelection = waitForSelectionMutation(sessionId);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sessionId);
       if (
         !contentReservation.readyImmediately &&
@@ -4640,6 +4688,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     clearRecipeOverrides: async (regionIds?: string[]) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const normalizedIds = (regionIds ?? []).filter(Boolean);
       const initialState = _get();
       const sessionId = initialState.sessionId;
@@ -4658,6 +4707,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
       const pendingSelection = waitForSelectionMutation(sessionId);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sessionId);
       if (
         !contentReservation.readyImmediately &&
@@ -4790,6 +4840,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 连通区域替换 ---
     applyRegionReplace: async (newHex: string) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) {
@@ -4798,6 +4849,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       }
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -4907,6 +4959,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       regionIndex: number,
       targetHex: string,
     ) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) {
@@ -4915,6 +4968,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       }
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -5098,11 +5152,13 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     flattenSelectedGradientRegions: async () => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) return;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -5256,11 +5312,13 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         regionIndex: number;
       }>,
     ) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) return;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -5396,11 +5454,13 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     applyMultiRegionPixelReplace: async (targetHex: string) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) return;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -5505,6 +5565,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       layerOrder: string = "Top2Bottom",
       virtualMaterials?: VirtualMaterial[],
     ) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const state = _get();
       if (!state.sessionId) {
         set({ error: "请先预览图片" });
@@ -5521,6 +5582,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     commitRecipeOverride: async (request) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const regionIds = request.region_ids ?? [];
       const recipe = [...request.recipe];
       const layerOrder = request.layer_order;
@@ -5533,6 +5595,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       const sessionId = initialState.sessionId;
       const pendingSelection = waitForSelectionMutation(sessionId);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sessionId);
       if (
         !contentReservation.readyImmediately &&
@@ -5667,6 +5730,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     replaceSharedSelectionColor: async (targetHex: string) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return true;
       // Shared-selection path: repaint exactly the authoritative server mask.
       // 共享选区路径：只重绘服务端权威选区内的像素。
       const initialSelectionState = _get();
@@ -5674,6 +5738,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         ? waitForSelectionMutation(initialSelectionState.sessionId)
         : null;
       if (pendingSelection && !(await pendingSelection)) return true;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return true;
       let currentSelectionState = _get();
       if (currentSelectionState.sessionId !== initialSelectionState.sessionId) {
         return true;
@@ -5769,6 +5834,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     confirmReplacement: async () => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const state = _get();
       const pending = state.pendingReplacement;
       if (!pending) return;
@@ -5955,6 +6021,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 颜色替换（纯前端） ---
     applyColorRemap: (origHex: string, newHex: string) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const state = _get();
       // 推入当前快照到 history
       const snapshot = { ...state.colorRemapMap };
@@ -5984,6 +6051,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     undoColorRemap: async () => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const state = _get();
       if (!state.sessionId) {
         const newHistory = [...state.remapHistory];
@@ -6002,6 +6070,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       const sid = state.sessionId;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -6062,6 +6131,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     redoColorRemap: async () => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const state = _get();
       if (!state.sessionId) {
         const [nextMap, ...remainingRedo] = state.remapRedoHistory;
@@ -6079,6 +6149,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       const sid = state.sessionId;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -6155,12 +6226,14 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     clearAllRemaps: async () => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       let state = _get();
       const sessionId = state.sessionId;
       let contentReservation: ContentCommitReservation | undefined;
       if (sessionId) {
         const pendingSelection = waitForSelectionMutation(sessionId);
         if (pendingSelection && !(await pendingSelection)) return;
+        if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
         contentReservation = acquireContentCommitTurn(sessionId);
         if (
           !contentReservation.readyImmediately &&
@@ -6917,11 +6990,13 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       groupIndex: number,
       regionIndex?: number,
     ) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) return;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -8044,11 +8119,13 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 颜色替换：单次即时替换 ---
     submitSingleReplace: async (origHex: string, newHex: string) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) return;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -8128,11 +8205,13 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 颜色替换预览 ---
     submitReplacePreview: async () => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const initialState = _get();
       const sid = initialState.sessionId;
       if (!sid) return;
       const pendingSelection = waitForSelectionMutation(sid);
       if (pendingSelection && !(await pendingSelection)) return;
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const contentReservation = acquireContentCommitTurn(sid);
       if (
         !contentReservation.readyImmediately &&
@@ -8240,6 +8319,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 自由色 ---
     toggleFreeColor: (hex: string) => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const state = _get();
       if (!state.sessionId) {
         const selectionColors = state.selectionDocument?.selected_color_hexes ?? [];
@@ -8313,6 +8393,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     },
 
     clearFreeColors: () => {
+      if (failIfContentCommitUnknown(_get, (partial) => set(partial))) return;
       const state = _get();
       if (!state.sessionId) {
         set({
@@ -8377,11 +8458,24 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     prepareRecipeExport: async () => {
       const initial = _get();
+      if (initial.contentCommitStatus === "unknown") {
+        throw new Error(tRuntime("recipe_export_wait_edits"));
+      }
       if (initial.sessionId) {
         const selection = waitForSelectionMutation(initial.sessionId);
-        if (selection && !(await selection)) throw new Error(tRuntime("recipe_export_wait_edits"));
+        if (!(await awaitBarrierOrUnknown(initial.sessionId, selection))) {
+          throw new Error(tRuntime("recipe_export_wait_edits"));
+        }
+        if (_get().contentCommitStatus === "unknown") {
+          throw new Error(tRuntime("recipe_export_wait_edits"));
+        }
         const content = waitForContentCommits(initial.sessionId);
-        if (content && !(await content)) throw new Error(tRuntime("recipe_export_wait_edits"));
+        if (!(await awaitBarrierOrUnknown(initial.sessionId, content))) {
+          throw new Error(tRuntime("recipe_export_wait_edits"));
+        }
+        if (_get().contentCommitStatus === "unknown") {
+          throw new Error(tRuntime("recipe_export_wait_edits"));
+        }
         await _get().hydrateSelectionDocument();
       }
       const state = _get();

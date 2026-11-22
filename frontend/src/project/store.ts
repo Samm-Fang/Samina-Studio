@@ -51,6 +51,7 @@ interface ProjectState {
   derived: Record<string, DerivedResult>;
   savedDocument: ProjectDocument | null;
   execute: (command: ProjectCommand) => void;
+  syncDocumentInPlace: (command: ProjectCommand) => void;
   select: (objectId: string | null) => void;
   undo: () => void;
   redo: () => void;
@@ -108,6 +109,12 @@ export function createProjectStore(initial: ProjectDocument) {
         const changed = applyProjectCommand(current.document, command);
         if (changed === current.document) return;
         set({ ...reconcile(snapshot(changed)), past: boundedHistory([...current.past, current.document]), future: [] });
+      },
+      syncDocumentInPlace(command) {
+        const current = get();
+        const changed = applyProjectCommand(current.document, command);
+        if (changed === current.document) return;
+        set({ ...reconcile(snapshot(changed)) });
       },
       select(objectId) {
         if (objectId !== null && !get().document.objects.some(object => object.id === objectId)) {

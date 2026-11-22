@@ -38,6 +38,7 @@ ORIGINAL_ARRAY_FIELDS = {
 _MATERIAL_MATRIX_FIELDS = {
     "material_matrix",
     "original_material_matrix",
+    "recipe_override_base_material_matrix",
 }
 
 
@@ -109,11 +110,15 @@ class _PreviewCacheTransaction(MutableMapping[str, Any]):
         dirty_fields: set[str],
         *,
         metadata_fields: set[str] | None = None,
+        clear_fields: set[str] | None = None,
     ) -> dict[str, Any]:
-        """Persist selected dirty array fields.
+        """Persist selected dirty array fields and optionally drop cleared ones.
 
-        写回指定的脏数组字段。
+        写回指定的脏数组字段，并可选清理已废弃的可选数组字段。
         """
+        clear_set = set(clear_fields or ())
+        effective_dirty = set(dirty_fields) - clear_set
+
         if self._start_ref is None:
             latest_session = self._store.get(self._session_id)
             latest_cache = (latest_session or {}).get("preview_cache")
@@ -121,6 +126,8 @@ class _PreviewCacheTransaction(MutableMapping[str, Any]):
                 raise PreviewCacheRevisionConflict(
                     "In-memory preview cache was replaced during transaction"
                 )
+            for field_name in clear_set:
+                self._cache.pop(field_name, None)
             self._cache[PREVIEW_CACHE_REVISION_KEY] = uuid.uuid4().hex
             self._store.put(self._session_id, "preview_cache", self._cache)
             self._start_cache = self._cache
@@ -128,7 +135,7 @@ class _PreviewCacheTransaction(MutableMapping[str, Any]):
             return self._cache
 
         dirty_arrays: dict[str, np.ndarray] = {}
-        for field_name in dirty_fields:
+        for field_name in effective_dirty:
             value = self._cache[field_name]
             if not isinstance(value, np.ndarray):
                 raise TypeError(
@@ -143,7 +150,7 @@ class _PreviewCacheTransaction(MutableMapping[str, Any]):
                 "Preview cache artifact was replaced during transaction"
             )
 
-        for field_name in dirty_arrays:
+        for field_name in set(dirty_arrays) | clear_set:
             expected_revision = self._field_revisions.get(field_name)
             latest_revision = self._field_revision(latest_ref, field_name)
             if latest_revision != expected_revision:
@@ -163,6 +170,20 @@ class _PreviewCacheTransaction(MutableMapping[str, Any]):
             if dirty_arrays
             else latest_ref
         )
+        if clear_set:
+            existing_fields = updated_ref.get("fields", {})
+            if any(field_name in existing_fields for field_name in clear_set):
+                if updated_ref is latest_ref:
+                    updated_ref = _copy_ref(latest_ref)
+                    updated_ref["manifest_revision"] = (
+                        int(updated_ref.get("manifest_revision", 0)) + 1
+                    )
+                    updated_ref["metadata"][PREVIEW_CACHE_REVISION_KEY] = uuid.uuid4().hex
+                for field_name in clear_set:
+                    updated_ref["fields"].pop(field_name, None)
+            for field_name in clear_set:
+                self._cache.pop(field_name, None)
+            self._requested_fields.difference_update(clear_set)
         if metadata_fields:
             dirty_metadata = {
                 field_name: self._cache[field_name]

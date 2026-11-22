@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { saveGeneratedFile, MAX_GENERATED_FILE_BYTES } = require('../generated-file-save.cjs');
+const { saveGeneratedFile, MAX_GENERATED_FILE_BYTES, MAX_PROJECT_FILE_BYTES } = require('../generated-file-save.cjs');
 
 function setup(overrides = {}) {
   const mainFrame = { url: 'file:///app/index.html' };
@@ -32,8 +32,53 @@ test('only the trusted main window main frame can save', async () => {
   }
 });
 test('invalid names, types, and oversized payloads are rejected before dialog', async () => {
-  for (const update of [{ filename: '../evil.lumina.json' }, { filename: 'x.exe' }, { filename: 'CON.lumina.json' }, { purpose: 'other' }, { purpose: { toString: null } }, { purpose: ['screenshot'], filename: 'x.png', bytes: new Uint8Array([137,80,78,71,13,10,26,10]) }, { bytes: new Uint8Array(MAX_GENERATED_FILE_BYTES + 1) }]) {
+  const oversizedProjectBytes = new Uint8Array(2);
+  Object.defineProperty(oversizedProjectBytes, 'byteLength', { value: MAX_PROJECT_FILE_BYTES + 1 });
+  const oversizedPngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  Object.defineProperty(oversizedPngBytes, 'byteLength', { value: MAX_GENERATED_FILE_BYTES + 1 });
+  for (const update of [
+    { filename: '../evil.lumina.json' },
+    { filename: '../evil.samina.json' },
+    { filename: 'x.exe' },
+    { filename: 'CON.lumina.json' },
+    { filename: 'CON.samina.json' },
+    { purpose: 'other' },
+    { purpose: { toString: null } },
+    { purpose: ['screenshot'], filename: 'x.png', bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) },
+    { purpose: 'project', filename: 'huge.samina.json', bytes: oversizedProjectBytes },
+    { purpose: 'screenshot', filename: 'huge.png', bytes: oversizedPngBytes },
+    { purpose: 'share-card', filename: 'huge.png', bytes: oversizedPngBytes },
+  ]) {
     assert.equal((await saveGeneratedFile(setup({ payload: { ...setup().payload, ...update }, showSaveDialog: () => assert.fail('must not open') }))).status, 'error');
+  }
+  assert.equal((await saveGeneratedFile(setup({ payload: { purpose: 'project', filename: 'huge.samina.json', bytes: oversizedProjectBytes }, showSaveDialog: () => assert.fail('must not open') }))).code, 'too-large');
+  assert.equal((await saveGeneratedFile(setup({ payload: { purpose: 'screenshot', filename: 'huge.png', bytes: oversizedPngBytes }, showSaveDialog: () => assert.fail('must not open') }))).code, 'too-large');
+});
+test('accepts both .samina.json and .lumina.json and aligns project limit to 512 MiB', async () => {
+  assert.equal(MAX_GENERATED_FILE_BYTES, 128 * 1024 * 1024);
+  assert.equal(MAX_PROJECT_FILE_BYTES, 512 * 1024 * 1024);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'samina-save-test-'));
+  try {
+    for (const filename of ['project.samina.json', 'legacy.lumina.json']) {
+      const target = path.join(dir, filename);
+      const result = await saveGeneratedFile(setup({
+        payload: { purpose: 'project', filename, bytes: new TextEncoder().encode('{"format":"samina-project-archive"}') },
+        showSaveDialog: async () => ({ canceled: false, filePath: target }),
+      }));
+      assert.deepEqual(result, { status: 'saved' });
+      assert.equal(await fs.readFile(target, 'utf8'), '{"format":"samina-project-archive"}');
+    }
+    const largeProjectBytes = new Uint8Array(MAX_GENERATED_FILE_BYTES + 2);
+    largeProjectBytes.fill(0x20);
+    largeProjectBytes[0] = 0x7b;
+    largeProjectBytes[largeProjectBytes.length - 1] = 0x7d;
+    const largeOutcome = await saveGeneratedFile(setup({
+      payload: { purpose: 'project', filename: 'large.samina.json', bytes: largeProjectBytes },
+      showSaveDialog: async () => ({ canceled: true }),
+    }));
+    assert.deepEqual(largeOutcome, { status: 'canceled' });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 test('project dialog uses the native JSON extension', async () => {

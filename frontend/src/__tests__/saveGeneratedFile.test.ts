@@ -1,24 +1,40 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { saveGeneratedFile } from '../utils/saveGeneratedFile';
+import {
+  MAX_GENERATED_IMAGE_BYTES,
+  MAX_PROJECT_SAVE_BYTES,
+  saveGeneratedFile,
+} from '../utils/saveGeneratedFile';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-it('uses native bytes and preserves canceled versus saved', async () => {
+it('uses native bytes and preserves canceled versus saved for both .samina.json and .lumina.json', async () => {
   const save = vi.fn().mockResolvedValue({ status: 'canceled' });
   Object.assign(window, { electronAPI: { saveGeneratedFile: save } });
   const blob = new Blob(['{}'], { type: 'application/json' });
-  expect(await saveGeneratedFile(blob, 'art.lumina.json', 'project')).toBe('canceled');
-  expect(save.mock.calls[0][0]).toMatchObject({ filename: 'art.lumina.json', purpose: 'project' });
+  expect(await saveGeneratedFile(blob, 'art.samina.json', 'project')).toBe('canceled');
+  expect(save.mock.calls[0][0]).toMatchObject({ filename: 'art.samina.json', purpose: 'project' });
   save.mockResolvedValue({ status: 'saved' });
   expect(await saveGeneratedFile(blob, 'art.lumina.json', 'project')).toBe('saved');
 });
-it('surfaces native errors and limits before sending', async () => {
+it('surfaces native errors and enforces 128 MiB image limit vs 512 MiB project limit before sending', async () => {
   const save = vi.fn().mockResolvedValue({ status: 'error', code: 'write-failed' });
   Object.assign(window, { electronAPI: { saveGeneratedFile: save } });
   await expect(saveGeneratedFile(new Blob(['x']), 'x.png', 'screenshot')).rejects.toThrow('file_save_failed');
-  const large = new Blob(['x']);
-  Object.defineProperty(large, 'size', { value: 128 * 1024 * 1024 + 1 });
-  await expect(saveGeneratedFile(large, 'x.png', 'screenshot')).rejects.toThrow('file_save_too_large');
-  expect(save).toHaveBeenCalledTimes(1);
+  const largePng = new Blob(['x']);
+  Object.defineProperty(largePng, 'size', { value: MAX_GENERATED_IMAGE_BYTES + 1 });
+  await expect(saveGeneratedFile(largePng, 'x.png', 'screenshot')).rejects.toThrow('file_save_too_large');
+  await expect(saveGeneratedFile(largePng, 'x.png', 'share-card')).rejects.toThrow('file_save_too_large');
+
+  // 200 MiB project archive is within the 512 MiB project limit and reaches the bridge
+  save.mockResolvedValueOnce({ status: 'saved' });
+  const mediumProject = new Blob(['{}'], { type: 'application/json' });
+  Object.defineProperty(mediumProject, 'size', { value: 200 * 1024 * 1024 });
+  expect(await saveGeneratedFile(mediumProject, 'big.samina.json', 'project')).toBe('saved');
+
+  // > 512 MiB project archive is rejected before calling bridge
+  const hugeProject = new Blob(['{}'], { type: 'application/json' });
+  Object.defineProperty(hugeProject, 'size', { value: MAX_PROJECT_SAVE_BYTES + 1 });
+  await expect(saveGeneratedFile(hugeProject, 'huge.samina.json', 'project')).rejects.toThrow('file_save_too_large');
+  expect(save).toHaveBeenCalledTimes(2);
 });
 it('browser starts an anchor download', async () => {
   Object.assign(window, { electronAPI: undefined });

@@ -16,8 +16,13 @@ vi.mock("../api/converter", async () => {
     ...actual,
     resetReplacements: vi.fn(),
     applyRecipeOverride: vi.fn(),
+    clearRecipeOverride: vi.fn(),
+    replaceColor: vi.fn(),
+    replaceColorsBatch: vi.fn(),
+    regionReplace: vi.fn(),
     replacementHistory: vi.fn(),
     convertGenerate: vi.fn(),
+    exportEditorProject: vi.fn(),
     fetchExportMaterialSelection: vi.fn(),
     getEditorSelection: vi.fn(),
     getEditorCommitStatus: vi.fn(),
@@ -26,18 +31,28 @@ vi.mock("../api/converter", async () => {
 
 import {
   applyRecipeOverride,
+  clearRecipeOverride,
   convertGenerate,
+  exportEditorProject,
   fetchExportMaterialSelection,
   getEditorCommitStatus,
   getEditorSelection,
+  regionReplace,
+  replaceColor,
+  replaceColorsBatch,
   replacementHistory,
   resetReplacements,
 } from "../api/converter";
 
 const mockedResetReplacements = vi.mocked(resetReplacements);
 const mockedApplyRecipeOverride = vi.mocked(applyRecipeOverride);
+const mockedClearRecipeOverride = vi.mocked(clearRecipeOverride);
+const mockedReplaceColor = vi.mocked(replaceColor);
+const mockedReplaceColorsBatch = vi.mocked(replaceColorsBatch);
+const mockedRegionReplace = vi.mocked(regionReplace);
 const mockedReplacementHistory = vi.mocked(replacementHistory);
 const mockedConvertGenerate = vi.mocked(convertGenerate);
+const mockedExportEditorProject = vi.mocked(exportEditorProject);
 const mockedFetchExportMaterialSelection = vi.mocked(fetchExportMaterialSelection);
 const mockedGetEditorCommitStatus = vi.mocked(getEditorCommitStatus);
 const mockedGetEditorSelection = vi.mocked(getEditorSelection);
@@ -554,5 +569,101 @@ describe("editor commit receipt business-state reconciliation", () => {
     await oldAction;
 
     expectPageStateUnchanged(beforeB);
+  });
+
+  it("fails fast in prepareRecipeExport and all content-mutating edit actions when contentCommitStatus is unknown, then resumes after reconciliation", async () => {
+    const sessionId = seedEditorState({
+      regionData: {
+        regionId: "region-a",
+        colorHex: "#ff0000",
+        pixelCount: 40,
+        previewUrl: "/api/files/preview-before.png",
+      },
+      selectionDocument: {
+        ...document(2, 1),
+        selected_pixel_count: 40,
+        selected_component_count: 1,
+        selected_color_hexes: ["#ff0000"],
+        region_ids: ["region-a"],
+      },
+      historyCanUndo: true,
+      historyCanRedo: true,
+    });
+
+    // Trigger an unknown commit receipt (unsettled barrier handle remains active)
+    mockedApplyRecipeOverride.mockRejectedValueOnce(new Error("response lost"));
+    mockedGetEditorCommitStatus.mockResolvedValueOnce({
+      status: "pending",
+      operation_id: "unknown-barrier-op",
+      editor_content_revision: 1,
+      visible_content_revision: 1,
+    });
+    await useConverterStore.getState().applyCustomRecipeOverride(["region-a"], [2, 2, 2]);
+    expect(useConverterStore.getState().contentCommitStatus).toBe("unknown");
+
+    // prepareRecipeExport must reject immediately instead of hanging on waitForContentCommits
+    await expect(useConverterStore.getState().prepareRecipeExport()).rejects.toThrow();
+    expect(mockedExportEditorProject).not.toHaveBeenCalled();
+
+    // Every content-mutating edit action must fail fast with a visible error without queueing or calling APIs
+    const actions: Array<() => unknown> = [
+      () => useConverterStore.getState().clearRecipeOverrides(["region-a"]),
+      () => useConverterStore.getState().applyCustomRecipeOverride(["region-a"], [3, 3, 3]),
+      () => useConverterStore.getState().undoColorRemap(),
+      () => useConverterStore.getState().redoColorRemap(),
+      () => useConverterStore.getState().submitSingleReplace("ff0000", "0000ff"),
+      () => useConverterStore.getState().submitReplacePreview(),
+      () => useConverterStore.getState().applyRegionReplace("0000ff"),
+      () => useConverterStore.getState().replaceSharedSelectionColor("0000ff"),
+      () => useConverterStore.getState().clearAllRemaps(),
+    ];
+    for (const run of actions) {
+      useConverterStore.setState({ error: null });
+      await run();
+      expect(useConverterStore.getState().error).toBeTruthy();
+      expect(useConverterStore.getState().contentCommitStatus).toBe("unknown");
+    }
+    expect(mockedClearRecipeOverride).not.toHaveBeenCalled();
+    expect(mockedApplyRecipeOverride).toHaveBeenCalledTimes(1);
+    expect(mockedReplacementHistory).not.toHaveBeenCalled();
+    expect(mockedReplaceColor).not.toHaveBeenCalled();
+    expect(mockedReplaceColorsBatch).not.toHaveBeenCalled();
+    expect(mockedRegionReplace).not.toHaveBeenCalled();
+    expect(mockedResetReplacements).not.toHaveBeenCalled();
+
+    // Reconcile receipt -> barrier releases -> prepareRecipeExport & edits resume cleanly
+    mockedGetEditorCommitStatus.mockResolvedValueOnce({
+      status: "committed",
+      operation_id: "unknown-barrier-op",
+      operation: "apply_recipe_override",
+      editor_content_revision: 3,
+      visible_content_revision: 3,
+      selection_revision: 2,
+      result: {
+        preview_url: "/api/files/reconciled.png",
+        recipe_overrides: [
+          { region_id: "region-a", recipe: [2, 2, 2], layer_order: "Top2Bottom" },
+        ],
+        recipe_override_count: 1,
+        region_replacement_count: 2,
+        can_undo: true,
+        can_redo: false,
+      },
+    } as never);
+    mockedGetEditorSelection.mockResolvedValue({
+      ...document(2, 3),
+      selected_pixel_count: 40,
+      selected_component_count: 1,
+      selected_color_hexes: ["#ff0000"],
+      region_ids: ["region-a"],
+    });
+    await useConverterStore.getState().reconcileUnknownContentCommit();
+    expect(useConverterStore.getState().contentCommitStatus).toBe("committed");
+
+    const exportedCheckpoint = new File(["checkpoint"], "editor.bin");
+    mockedExportEditorProject.mockResolvedValueOnce(exportedCheckpoint);
+    const exported = await useConverterStore.getState().prepareRecipeExport();
+    expect(exported.state.sessionId).toBe(sessionId);
+    expect(exported.editorFile).toBe(exportedCheckpoint);
   });
 });

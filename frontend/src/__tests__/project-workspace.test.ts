@@ -4,7 +4,8 @@ import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { DEFAULT_SETTINGS, useSettingsStore, type SettingsState } from "../stores/settingsStore";
 import * as systemApi from "../api/system";
 import type { PrinterInfo } from "../api/types";
-import { createProjectWorkspace } from "../project/workspace";
+import { createProjectWorkspace, sanitizeProjectFilenameBase } from "../project/workspace";
+import { hasUnsavedChanges } from "../project/store";
 import { encodeProjectArchive } from "../project/archive";
 import { IDBFactory } from "fake-indexeddb";
 import { createRecoveryStorage } from "../project/recovery";
@@ -457,5 +458,85 @@ describe("project workspace with the real converter adapter", () => {
     expect(workspace.ui.getState().error).toBeNull();
     expect(useConverterStore.getState().target_width_mm).toBe(75);
     expect(workspace.project.getState().document.objects[2].transform.widthMm).toBe(60);
+  });
+
+  it("sanitizes unsafe Windows/Electron project names, translates save errors, keeps dirty on failure/cancel/download, and preserves saved status if recovery write fails", async () => {
+    expect(sanitizeProjectFilenameBase("My:Art/Project*2026?")).toBe("My Art Project 2026");
+    expect(sanitizeProjectFilenameBase("...hidden.. ")).toBe("hidden");
+    expect(sanitizeProjectFilenameBase("CON")).toBe("untitled");
+    expect(sanitizeProjectFilenameBase("lpt1.backup")).toBe("untitled");
+    expect(sanitizeProjectFilenameBase(":::")).toBe("untitled");
+    expect(sanitizeProjectFilenameBase("a".repeat(200)).length).toBe(140);
+
+    const workspace = createProjectWorkspace();
+    expect(await workspace.importFiles([svg()])).toBe(true);
+    workspace.project.setState((prev) => ({
+      document: { ...prev.document, name: "CON:bad/name?.samina.json" },
+    }));
+
+    const nativeSave = vi.fn();
+    Object.assign(window, { electronAPI: { saveGeneratedFile: nativeSave } });
+
+    // 1. write-failed -> translated error (not raw i18n key), dirty stays true, saved stays false
+    nativeSave.mockResolvedValueOnce({ status: "error", code: "write-failed" });
+    expect(await workspace.save()).toBe(false);
+    expect(nativeSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filename: "CON bad name.samina.json",
+        purpose: "project",
+      }),
+    );
+    expect(workspace.ui.getState().error).not.toBe("file_save_failed");
+    expect(workspace.ui.getState().error).toBeTruthy();
+    expect(workspace.ui.getState().saved).toBe(false);
+    expect(hasUnsavedChanges(workspace.project.getState())).toBe(true);
+
+    // 2. Reserved exact name "CON" sanitizes to "untitled.samina.json" and too-large translates cleanly
+    workspace.project.setState((prev) => ({
+      document: { ...prev.document, name: "CON" },
+    }));
+    nativeSave.mockResolvedValueOnce({ status: "error", code: "too-large" });
+    expect(await workspace.save()).toBe(false);
+    expect(nativeSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({ filename: "untitled.samina.json", purpose: "project" }),
+    );
+    expect(workspace.ui.getState().error).not.toBe("file_save_too_large");
+    expect(workspace.ui.getState().error).toBeTruthy();
+    expect(workspace.ui.getState().saved).toBe(false);
+    expect(hasUnsavedChanges(workspace.project.getState())).toBe(true);
+
+    // 3. canceled -> no error, dirty stays true, saved stays false
+    nativeSave.mockResolvedValueOnce({ status: "canceled" });
+    expect(await workspace.save()).toBe(false);
+    expect(workspace.ui.getState().error).toBeNull();
+    expect(workspace.ui.getState().saved).toBe(false);
+    expect(hasUnsavedChanges(workspace.project.getState())).toBe(true);
+
+    // 4. browser download-started -> dirty stays true, saved stays false
+    Object.assign(window, { electronAPI: undefined });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    expect(await workspace.save()).toBe(true);
+    expect(clickSpy).toHaveBeenCalledOnce();
+    expect(workspace.ui.getState().saved).toBe(false);
+    expect(hasUnsavedChanges(workspace.project.getState())).toBe(true);
+
+    // 5. Electron save succeeds, subsequent IndexedDB persistRecovery fails -> saved stays true + distinct recoveryWarning!
+    Object.assign(window, { electronAPI: { saveGeneratedFile: nativeSave } });
+    const stopRecovery = workspace.startRecovery();
+    try {
+      await vi.waitFor(() => expect(workspace.ui.getState().recoveryReady).toBe(true));
+      const openSpy = vi.spyOn(globalThis.indexedDB, "open").mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+      nativeSave.mockResolvedValueOnce({ status: "saved" });
+      expect(await workspace.save()).toBe(true);
+      expect(workspace.ui.getState().saved).toBe(true);
+      expect(workspace.ui.getState().error).toBeNull();
+      expect(workspace.ui.getState().recoveryWarning).toMatch(/QuotaExceededError/);
+      expect(hasUnsavedChanges(workspace.project.getState())).toBe(false);
+      openSpy.mockRestore();
+    } finally {
+      stopRecovery();
+    }
   });
 });

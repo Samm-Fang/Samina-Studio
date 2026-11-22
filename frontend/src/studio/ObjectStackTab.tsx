@@ -208,6 +208,7 @@ export default function ObjectStackTab() {
     (s) => s.selectedMaterialDirNames,
   );
   const replacePreviewLoading = useConverterStore((s) => s.replacePreviewLoading);
+  const converterError = useConverterStore((s) => s.error);
   const previewBaseImageUrl = useConverterStore((s) => s.previewBaseImageUrl);
   const previewImageUrl = useConverterStore((s) => s.previewImageUrl);
   const layerImagesSourceKey = useConverterStore((s) => s.layerImagesSourceKey);
@@ -979,6 +980,16 @@ export default function ObjectStackTab() {
     </div>
   );
 
+  const converterErrorBanner = converterError ? (
+    <div
+      role="alert"
+      data-testid="stack-converter-error"
+      className="rounded-lg border border-red-500/35 bg-[var(--studio-surface)] px-3 py-2 text-xs leading-5 text-red-700 dark:text-red-300"
+    >
+      {t(converterError)}
+    </div>
+  ) : null;
+
   if (noActiveObjectInProject) {
     return (
       <section
@@ -986,6 +997,7 @@ export default function ObjectStackTab() {
         data-testid="studio-stack-tab"
         aria-label={tt("stack_tab_title", "层堆叠", "Layer Stack")}
       >
+        {converterErrorBanner}
         <div
           role="status"
           data-testid="stack-no-active-object"
@@ -1009,6 +1021,7 @@ export default function ObjectStackTab() {
         data-testid="studio-stack-tab"
         aria-label={tt("stack_tab_title", "层堆叠", "Layer Stack")}
       >
+        {converterErrorBanner}
         <div
           role="status"
           data-testid="stack-empty-selection"
@@ -1276,6 +1289,8 @@ export default function ObjectStackTab() {
           )}
         </div>
       </div>
+
+      {converterErrorBanner}
 
       {resolvedStack.sampledStaleAgainstSettings && (
         <div

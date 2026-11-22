@@ -26,6 +26,8 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const workspace = getProjectWorkspace();
   const busy = useStore(workspace.ui, state => state.busy);
   const error = useStore(workspace.ui, state => state.error);
+  const recoveryWarning = useStore(workspace.ui, state => state.recoveryWarning);
+  const recoveryCorrupt = useStore(workspace.ui, state => state.recoveryCorrupt);
   const saved = useStore(workspace.ui, state => state.saved);
   const recovery = useStore(workspace.ui, state => state.recovery);
   const projectId = useStore(workspace.project, state => state.document.id);
@@ -34,6 +36,10 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
   useCreativeDraftStore(state => state.entries);
   const objectCount = objects.length;
+  const contentCommitStatus = useConverterStore(state => state.contentCommitStatus);
+  const replacePreviewLoading = useConverterStore(state => state.replacePreviewLoading);
+  const isGenerating = useConverterStore(state => state.isGenerating);
+  const reconcileUnknownContentCommit = useConverterStore(state => state.reconcileUnknownContentCommit);
   const batchMode = useConverterStore(state => state.batchMode);
   const puzzleEnabled = useConverterStore(state => state.puzzleEnabled);
   const largeFormatEnabled = useConverterStore(state => state.largeFormatEnabled);
@@ -88,6 +94,23 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   return (
     <div className="studio-workspace" data-testid="studio-workspace">
       <ProjectToolbar onImport={() => setImportOpen(true)} />
+      {contentCommitStatus === "unknown" && (
+        <div
+          role="alert"
+          data-testid="studio-commit-unknown-banner"
+          className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <span>{t("action_sync_editor_commit_hint")}</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            label={t("action_sync_editor_commit")}
+            data-testid="studio-sync-editor-commit-btn"
+            disabled={replacePreviewLoading || isGenerating}
+            onClick={() => void reconcileUnknownContentCommit()}
+          />
+        </div>
+      )}
       <div className="studio-workbench">
         <aside className="studio-sidebar" aria-label={t("project_objects")}>
           <div className="studio-sidebar-content">
@@ -95,6 +118,10 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
               <p>{t("project_recovery_available")} {recovery.name}</p>
               <Button size="sm" label={t("project_recover")} disabled={busy} onClick={() => void workspace.restoreRecovery(() => window.confirm(t("project_discard_on_open")))} />
               <Button size="sm" label={t("project_recovery_discard")} disabled={busy} onClick={() => void workspace.dismissRecovery()} />
+            </div>}
+            {!recovery && recoveryCorrupt && <div className="studio-recovery" role="alert" data-testid="studio-corrupt-recovery">
+              <p>{t("project_recovery_corrupt")}</p>
+              <Button size="sm" label={t("project_recovery_clear_corrupt")} data-testid="studio-clear-corrupt-recovery-btn" disabled={busy} onClick={() => void workspace.dismissRecovery()} />
             </div>}
             <ProjectObjectList />
             <details open={importOpen} onToggle={event => setImportOpen(event.currentTarget.open)} className="studio-import-section">
@@ -122,7 +149,24 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
       <footer className="studio-statusbar">
         <span className="studio-device-label" title={bedLabel}>{bedLabel}</span>
         <div className="studio-operation-status" aria-live="polite">
-          {busy ? <span>{t("project_working")}</span> : error ? <span role="alert">{t("project_operation_failed")}: {error}</span> : saved ? <span>{t("project_saved")}</span> : null}
+          {busy ? (
+            <span>{t("project_working")}</span>
+          ) : error ? (
+            <span role="alert">{t("project_operation_failed")}: {error}</span>
+          ) : saved ? (
+            <>
+              <span data-testid="studio-saved-status">{t("project_saved")}</span>
+              {recoveryWarning && (
+                <span role="status" data-testid="studio-recovery-warning" className="ml-2 text-amber-700 dark:text-amber-300">
+                  {recoveryWarning}
+                </span>
+              )}
+            </>
+          ) : recoveryWarning ? (
+            <span role="status" data-testid="studio-recovery-warning" className="text-amber-700 dark:text-amber-300">
+              {recoveryWarning}
+            </span>
+          ) : null}
         </div>
         {exportPlan.kind === "blocked" && exportPlan.warningMessage && (
           <span

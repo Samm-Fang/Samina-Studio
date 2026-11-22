@@ -11,7 +11,21 @@ from enum import Enum
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-OUTPUT_DIR = os.path.join(_BASE_DIR, "output")
+
+def _resolve_output_dir() -> str:
+    """Resolve the writable output directory root.
+    解析可写输出根目录。
+
+    ``LUMINA_OUTPUT_DIR`` overrides the repository's default output directory.
+    ``LUMINA_OUTPUT_DIR`` 可指定仓库目录之外的输出存储位置。
+    """
+    override = os.environ.get("LUMINA_OUTPUT_DIR", "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    return os.path.join(_BASE_DIR, "output")
+
+
+OUTPUT_DIR = _resolve_output_dir()
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 TEMP_DIR = os.path.join(OUTPUT_DIR, "temp")
