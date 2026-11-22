@@ -36,6 +36,8 @@ describe("PreviewHoverInspector", () => {
       />,
     )
 
+    const card = screen.getByTestId("hover-inspector").firstElementChild as HTMLElement
+    expect(card.style.maxWidth).toBe("calc(100vw - 16px)")
     const list = screen.getByRole("list")
     expect(list.className).toContain("grid")
     expect(list.className).toContain("grid-cols-2")
@@ -68,7 +70,7 @@ describe("PreviewHoverInspector", () => {
       showLayerDetails: true,
     })
 
-    expect(compactStyle).toEqual({ left: "44px", top: "72px" })
-    expect(expandedStyle).toEqual({ left: "44px", top: "48px" })
+    expect(compactStyle).toEqual({ left: "36px", top: "72px" })
+    expect(expandedStyle).toEqual({ left: "8px", top: "8px" })
   })
 })

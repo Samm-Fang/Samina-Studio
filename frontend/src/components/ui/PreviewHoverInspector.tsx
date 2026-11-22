@@ -54,6 +54,7 @@ export default function PreviewHoverInspector({
         data-dense-grid={layerLayout.isDenseGrid ? "true" : undefined}
         style={{
           width: `${layerLayout.widthPx}px`,
+          maxWidth: "calc(100vw - 16px)",
           maxHeight: "calc(100vh - 16px)",
           borderColor: "var(--surface-outline)",
           background: "var(--surface-panel-strong)",

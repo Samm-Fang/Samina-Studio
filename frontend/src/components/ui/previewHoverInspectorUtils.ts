@@ -179,7 +179,9 @@ export function computeHoverInspectorStyle(
     options.showLayerDetails ?? true,
   )
 
-  const requiredHorizontal = layout.widthPx + MAGNIFIER_OFFSET_PX
+  const availableWidthPx = Math.max(1, viewportWidth - INSPECTOR_EDGE_MARGIN_PX * 2)
+  const effectiveWidthPx = Math.min(layout.widthPx, availableWidthPx)
+  const requiredHorizontal = effectiveWidthPx + MAGNIFIER_OFFSET_PX
   const effectiveHeightPx = Math.min(
     layout.estimatedHeightPx,
     Math.max(160, viewportHeight - INSPECTOR_EDGE_MARGIN_PX * 2),
@@ -196,13 +198,13 @@ export function computeHoverInspectorStyle(
   const canPlaceBelow = spaceBelow >= requiredVertical
   const canPlaceAbove = spaceAbove >= requiredVertical
 
-  let left = pointerX - layout.widthPx / 2
+  let left = pointerX - effectiveWidthPx / 2
   let top = pointerY - effectiveHeightPx / 2
 
   if (canPlaceRight || canPlaceLeft) {
     left = canPlaceRight && (!canPlaceLeft || spaceRight >= spaceLeft)
       ? containerRight + MAGNIFIER_OFFSET_PX
-      : containerLeft - layout.widthPx - MAGNIFIER_OFFSET_PX
+      : containerLeft - effectiveWidthPx - MAGNIFIER_OFFSET_PX
   } else if (canPlaceBelow || canPlaceAbove) {
     top = canPlaceBelow && (!canPlaceAbove || spaceBelow >= spaceAbove)
       ? containerBottom + MAGNIFIER_OFFSET_PX
@@ -213,7 +215,7 @@ export function computeHoverInspectorStyle(
     if (horizontalShortfall <= verticalShortfall) {
       left = spaceRight >= spaceLeft
         ? containerRight + MAGNIFIER_OFFSET_PX
-        : containerLeft - layout.widthPx - MAGNIFIER_OFFSET_PX
+        : containerLeft - effectiveWidthPx - MAGNIFIER_OFFSET_PX
     } else {
       top = spaceBelow >= spaceAbove
         ? containerBottom + MAGNIFIER_OFFSET_PX
@@ -221,7 +223,7 @@ export function computeHoverInspectorStyle(
     }
   }
 
-  const maxLeft = Math.max(INSPECTOR_EDGE_MARGIN_PX, viewportWidth - layout.widthPx - INSPECTOR_EDGE_MARGIN_PX)
+  const maxLeft = Math.max(INSPECTOR_EDGE_MARGIN_PX, viewportWidth - effectiveWidthPx - INSPECTOR_EDGE_MARGIN_PX)
   const maxTop = Math.max(INSPECTOR_EDGE_MARGIN_PX, viewportHeight - effectiveHeightPx - INSPECTOR_EDGE_MARGIN_PX)
 
   return {
