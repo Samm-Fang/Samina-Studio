@@ -6623,6 +6623,17 @@ def clear_recipe_override(
         ]
 
     try:
+        if cleared_entries and session_data.get("region_replacement_count", 0):
+            # Region color edits are baked into the current cache. Unlike global
+            # remaps, the pristine snapshot cannot reconstruct these edits under
+            # an override. Keep them intact until a replayable baseline exists.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Clearing a recipe override cannot preserve existing local color edits "
+                    "in this session. Use Undo if the recipe override was your last edit."
+                ),
+            )
         updated_rgb = np.asarray(matched_rgb, dtype=np.uint8).copy()
         updated_matrix = np.asarray(material_matrix).copy()
         height, width = updated_rgb.shape[:2]

@@ -879,6 +879,82 @@ def test_clear_recipe_override_atomically_reverts_recipe_layer_images_and_3mf(
         assert clear_noop.json()["override_count"] == 0
 
 
+def test_clear_recipe_override_rejects_when_local_color_edit_cannot_be_restored() -> None:
+    client, store, _registry = _make_client()
+    original = np.tile([1, 1, 0, 0, 0], (4, 8, 1)).astype(np.int32)
+    rgb = np.tile([0, 183, 235], (4, 8, 1)).astype(np.uint8)
+    selected = np.zeros((4, 8), dtype=bool)
+    selected[:, :4] = True
+    lut_meta = LUTMetadata(
+        color_mode="4-Color",
+        layer_order="Top2Bottom",
+        base_channel_idx=0,
+        layer_height_mm=0.08,
+        palette=[
+            PaletteEntry(color="White", material="PLA", hex_color="#FAFAFA"),
+            PaletteEntry(color="Cyan", material="PLA", hex_color="#00B7EB"),
+            PaletteEntry(color="Magenta", material="PLA", hex_color="#E6007E"),
+            PaletteEntry(color="Yellow", material="PLA", hex_color="#FFD400"),
+        ],
+    )
+    sid = _seed_session(
+        store,
+        material_matrix=original,
+        matched_rgb=rgb,
+        slot_names=SLOTS_4C,
+        preview_colors=PREVIEW_COLORS_4C,
+        region_masks={"region-a": selected},
+        lut_metadata=lut_meta,
+    )
+
+    with (
+        patch("api.routers.converter.replace._resolve_recipe_source_metadata", return_value=(lut_meta, None, None)),
+        patch("api.routers.converter.replace.predict_recipe_color", side_effect=ValueError("No predictive runtime")),
+        patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
+    ):
+        recolor = client.post(
+            "/api/convert/region-replace",
+            json={"session_id": sid, "replacement_color": "#FFD400"},
+        )
+        assert recolor.status_code == 200, recolor.text
+        recolored_rgb = store.get(sid)["preview_cache"]["matched_rgb"].copy()
+        assert not np.array_equal(recolored_rgb, rgb)
+        store.put(sid, "selected_region_masks", {"region-a": selected})
+
+        applied = client.post(
+            "/api/convert/apply-recipe-override",
+            json={
+                "session_id": sid,
+                "region_ids": ["region-a"],
+                "recipe": [2, 2, 2, 0, 0],
+                "layer_order": "Top2Bottom",
+                "color_layers": 5,
+                "layer_height_mm": 0.08,
+            },
+        )
+        assert applied.status_code == 200, applied.text
+        before = store.get(sid)
+        before_rgb = before["preview_cache"]["matched_rgb"].copy()
+        before_matrix = before["preview_cache"]["material_matrix"].copy()
+        before_revision = applied.json()["editor_content_revision"]
+
+        refused = client.post(
+            "/api/convert/clear-recipe-override",
+            json={
+                "session_id": sid,
+                "region_ids": ["region-a"],
+                "operation_id": "topaz-clear-local-color-regression",
+            },
+        )
+        assert refused.status_code == 409, refused.text
+        assert "existing local color edits" in refused.json()["detail"]
+        current = store.get(sid)
+        np.testing.assert_array_equal(current["preview_cache"]["matched_rgb"], before_rgb)
+        np.testing.assert_array_equal(current["preview_cache"]["material_matrix"], before_matrix)
+        assert current["recipe_override_count"] == 1
+        assert current["editor_content_revision"] == before_revision
+
+
 def test_clear_recipe_override_replays_chained_replace_color_preserves_none_pins_and_prunes_virtuals() -> None:
     """#46 P1 #1 + P2 #10: replay /replace-color chained remaps, avoid pinning None, prune virtuals."""
     client, store, _registry = _make_client()
