@@ -6288,31 +6288,22 @@ class RecipeOverrideClearRequest(BaseModel):
     operation_id: str | None = Field(default=None)
 
 
-def _resolve_override_entry_mask(
+def _resolve_clear_override_masks(
     session_data: dict,
-    entry: dict,
+    overrides: list[dict[str, object]],
     shape: tuple[int, int],
-) -> np.ndarray | None:
-    """Resolve one persisted override entry's boolean mask safely."""
-    region_id = str(entry.get("region_id") or "")
-    if not region_id:
-        return None
+) -> dict[str, np.ndarray]:
+    """Resolve persisted masks with the existing compatibility path for legacy sessions."""
+    def legacy_fallback(region_id: str) -> np.ndarray | None:
+        matches = _get_region_mask_items_for_ids(session_data, [region_id])
+        return next((mask for item_id, mask in matches if item_id == region_id), None)
+
     try:
-        resolved = resolve_recipe_override_masks(
-            session_data,
-            [{"region_id": region_id}],
-            shape,
+        return resolve_recipe_override_masks(
+            session_data, overrides, shape, legacy_fallback=legacy_fallback
         )
-        mask = resolved.get(region_id)
-        if isinstance(mask, np.ndarray) and mask.shape == shape:
-            return np.asarray(mask, dtype=bool)
-    except ValueError:
-        pass
-    fallback_items = _get_region_mask_items_for_ids(session_data, [region_id])
-    for item_id, item_mask in fallback_items:
-        if item_id == region_id and isinstance(item_mask, np.ndarray) and item_mask.shape == shape:
-            return np.asarray(item_mask, dtype=bool)
-    return None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _override_entry_top2bottom_recipe(
@@ -6624,9 +6615,8 @@ def clear_recipe_override(
 
     try:
         if cleared_entries and session_data.get("region_replacement_count", 0):
-            # Region color edits are baked into the current cache. Unlike global
-            # remaps, the pristine snapshot cannot reconstruct these edits under
-            # an override. Keep them intact until a replayable baseline exists.
+            # The pristine snapshot does not retain the local color edits
+            # underneath a recipe override.
             raise HTTPException(
                 status_code=409,
                 detail=(
@@ -6690,13 +6680,12 @@ def clear_recipe_override(
                     ),
                 )
 
+            override_masks = _resolve_clear_override_masks(
+                session_data, existing_overrides, (height, width)
+            )
             cleared_mask = np.zeros((height, width), dtype=bool)
             for entry in cleared_entries:
-                entry_mask = _resolve_override_entry_mask(
-                    session_data, entry, (height, width)
-                )
-                if entry_mask is not None:
-                    cleared_mask |= entry_mask
+                cleared_mask |= override_masks[str(entry["region_id"])]
             cleared_mask &= mask_solid_arr
 
             original_layers = int(original_matrix_arr.shape[2])
@@ -6736,13 +6725,9 @@ def clear_recipe_override(
             remaining_masks: list[tuple[dict[str, object], np.ndarray]] = []
             remaining_union = np.zeros((height, width), dtype=bool)
             for entry in remaining_entries:
-                entry_mask = _resolve_override_entry_mask(
-                    session_data, entry, (height, width)
-                )
-                if entry_mask is not None:
-                    effective_remaining = entry_mask & mask_solid_arr
-                    remaining_masks.append((entry, effective_remaining))
-                    remaining_union |= effective_remaining
+                effective_remaining = override_masks[str(entry["region_id"])] & mask_solid_arr
+                remaining_masks.append((entry, effective_remaining))
+                remaining_union |= effective_remaining
 
             dynamic_resynced = False
             if np.any(cleared_mask):

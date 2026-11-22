@@ -879,7 +879,8 @@ def test_clear_recipe_override_atomically_reverts_recipe_layer_images_and_3mf(
         assert clear_noop.json()["override_count"] == 0
 
 
-def test_clear_recipe_override_rejects_when_local_color_edit_cannot_be_restored() -> None:
+@pytest.mark.parametrize("failure", ["local_recolor", "missing_applied_mask"])
+def test_clear_recipe_override_rejects_when_it_cannot_restore_content(failure: str) -> None:
     client, store, _registry = _make_client()
     original = np.tile([1, 1, 0, 0, 0], (4, 8, 1)).astype(np.int32)
     rgb = np.tile([0, 183, 235], (4, 8, 1)).astype(np.uint8)
@@ -912,14 +913,15 @@ def test_clear_recipe_override_rejects_when_local_color_edit_cannot_be_restored(
         patch("api.routers.converter.replace.predict_recipe_color", side_effect=ValueError("No predictive runtime")),
         patch("api.routers.converter.replace._schedule_glb_build_best_effort"),
     ):
-        recolor = client.post(
-            "/api/convert/region-replace",
-            json={"session_id": sid, "replacement_color": "#FFD400"},
-        )
-        assert recolor.status_code == 200, recolor.text
-        recolored_rgb = store.get(sid)["preview_cache"]["matched_rgb"].copy()
-        assert not np.array_equal(recolored_rgb, rgb)
-        store.put(sid, "selected_region_masks", {"region-a": selected})
+        if failure == "local_recolor":
+            recolor = client.post(
+                "/api/convert/region-replace",
+                json={"session_id": sid, "replacement_color": "#FFD400"},
+            )
+            assert recolor.status_code == 200, recolor.text
+            recolored_rgb = store.get(sid)["preview_cache"]["matched_rgb"]
+            assert not np.array_equal(recolored_rgb, rgb)
+            store.put(sid, "selected_region_masks", {"region-a": selected})
 
         applied = client.post(
             "/api/convert/apply-recipe-override",
@@ -933,6 +935,13 @@ def test_clear_recipe_override_rejects_when_local_color_edit_cannot_be_restored(
             },
         )
         assert applied.status_code == 200, applied.text
+        if failure == "missing_applied_mask":
+            store.put(sid, "recipe_override_applied_masks", {})
+            store.put(sid, "selected_region_masks", {"region-a": ~selected})
+        expected_detail = {
+            "local_recolor": "existing local color edits",
+            "missing_applied_mask": "mask is missing or invalid",
+        }[failure]
         before = store.get(sid)
         before_rgb = before["preview_cache"]["matched_rgb"].copy()
         before_matrix = before["preview_cache"]["material_matrix"].copy()
@@ -947,7 +956,10 @@ def test_clear_recipe_override_rejects_when_local_color_edit_cannot_be_restored(
             },
         )
         assert refused.status_code == 409, refused.text
-        assert "existing local color edits" in refused.json()["detail"]
+        assert expected_detail in refused.json()["detail"]
+        receipt = client.get(f"/api/convert/editor-commit/{sid}/topaz-clear-local-color-regression")
+        assert receipt.status_code == 200, receipt.text
+        assert receipt.json()["status"] == "failed"
         current = store.get(sid)
         np.testing.assert_array_equal(current["preview_cache"]["matched_rgb"], before_rgb)
         np.testing.assert_array_equal(current["preview_cache"]["material_matrix"], before_matrix)
