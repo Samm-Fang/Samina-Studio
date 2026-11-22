@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <!-- Synthetic geometry; repository AGPL-3.0-only license. No external artwork. -->
+  <!-- Artwork spans [1, 99] x [1, 99] (2% total margin inside <=3% heuristic zone) -->
+  <path fill="#ff0000" d="M1 1H50V99H1Z"/>
+  <path fill="#0000ff" d="M50 1H99V99H50Z"/>
+</svg>

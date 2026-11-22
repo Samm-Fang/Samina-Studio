@@ -1384,9 +1384,9 @@ def test_generate_plate_single_native_svg_auto_z_with_margins_stroke_and_unlocke
     _objects, items, aabbs = _extract_merged_plate_world_aabbs(out_3mf)
     assert len(items) == 1
     b_min, b_max = aabbs[0]
-    # Natural 60x30 rect inside 80x40 viewBox at 40mm -> 30x15 (+grid bleed), stretched 1.5x Y -> 30x22.5,
-    # then rotated 90 deg -> ~22.725 x 30.15 centered at (135, 105).
-    np.testing.assert_allclose(b_max[:2] - b_min[:2], [22.725, 30.15], atol=0.35)
+    # Stroked 60x30 rect (stroke-width=4 -> 64x34 outer extent) inside 80x40 viewBox at 40mm
+    # -> 32.0x17.0 mm, stretched 1.5x Y -> 32.0x25.5 mm, rotated 90 deg -> 25.5x32.0 mm centered at (135, 105).
+    np.testing.assert_allclose(b_max[:2] - b_min[:2], [25.5, 32.0], atol=0.1)
     np.testing.assert_allclose((b_min[:2] + b_max[:2]) / 2.0, [135.0, 105.0], atol=0.15)
     assert b_min[2] == pytest.approx(0.0, abs=1e-5)
 

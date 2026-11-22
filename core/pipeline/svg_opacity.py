@@ -41,7 +41,7 @@ def _parse_alpha_value(value: object) -> float | None:
 
 def _is_partial_alpha(value: object) -> bool:
     alpha = _parse_alpha_value(value)
-    return alpha is not None and 0.0 <= alpha < 1.0
+    return alpha is not None and 0.0 < alpha < 1.0
 
 
 def _color_has_partial_alpha(value: object) -> bool:
@@ -54,12 +54,12 @@ def _color_has_partial_alpha(value: object) -> bool:
         hex_digits = lowered[1:]
         if len(hex_digits) == 4:
             try:
-                return int(hex_digits[3], 16) < 15
+                return 0 < int(hex_digits[3], 16) < 15
             except ValueError:
                 return False
         if len(hex_digits) == 8:
             try:
-                return int(hex_digits[6:8], 16) < 255
+                return 0 < int(hex_digits[6:8], 16) < 255
             except ValueError:
                 return False
 

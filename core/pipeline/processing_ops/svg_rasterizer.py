@@ -121,7 +121,8 @@ def rasterize_svg(
     target_width_mm: float,
     pixels_per_mm: float = 20.0,
     *,
-    crop_to_content: bool = True,
+    crop_to_content: bool = False,
+    scale_to_target: bool = False,
     _min_quality_px: int = 800,
     _max_longest_px: int | None = None,
     _max_total_pixels: int | None = None,
@@ -182,6 +183,7 @@ def rasterize_svg(
                 round(float(pixels_per_mm), 2),
                 svg_mtime,
                 bool(crop_to_content),
+                bool(scale_to_target),
                 min_quality_px,
                 max_longest_px,
                 max_total_pixels,
@@ -280,17 +282,25 @@ def rasterize_svg(
             _log.debug("Scaled to target: %sx%s px", out_w, out_h)
         _t_postprocess = time.perf_counter() - _t0
     else:
-        # Skip alpha-crop and scale-back: callers that need stable
-        # pixel→mm mapping (e.g. tile cover thumbnails on a large-format
-        # canvas) cannot tolerate the bounding-box shift.
-        # 跳过 alpha 裁切与缩回；需要稳定 像素↔毫米 映射的调用方（如大画幅
-        # tile 封面）拿到的就是 resvg 渲染出的完整画布。
-        _t_postprocess = 0.0
-        _log.debug(
-            "crop_to_content=False; returning full canvas %sx%s px",
-            img_final.shape[1],
-            img_final.shape[0],
-        )
+        _t0 = time.perf_counter()
+        if scale_to_target and render_width_px > target_width_px and target_width_px > 0:
+            scale_back = target_width_px / render_width_px
+            out_w = max(1, round(img_final.shape[1] * scale_back))
+            out_h = max(1, round(img_final.shape[0] * scale_back))
+            img_final = cv2.resize(img_final, (out_w, out_h), interpolation=cv2.INTER_AREA)
+            _log.debug(
+                "crop_to_content=False, scale_to_target=True; scaled full canvas to %sx%s px",
+                out_w,
+                out_h,
+            )
+            _t_postprocess = time.perf_counter() - _t0
+        else:
+            _t_postprocess = 0.0
+            _log.debug(
+                "crop_to_content=False; returning full canvas %sx%s px",
+                img_final.shape[1],
+                img_final.shape[0],
+            )
 
     _t_total = time.perf_counter() - _t0_total
     _log.debug(

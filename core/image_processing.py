@@ -238,9 +238,15 @@ class LuminaImageProcessor:
 
     def _load_svg(self, svg_path, target_width_mm, pixels_per_mm: float = 20.0):
         """Rasterize SVG input through shared svg_rasterizer helper.
-        通过 svg_rasterizer 辅助函数栅格化 SVG 输入。
+        通过 svg_rasterizer 辅助函数栅格化 SVG 输入（保留完整画布透明边距）。
         """
-        return rasterize_svg(svg_path, target_width_mm, pixels_per_mm)
+        return rasterize_svg(
+            svg_path,
+            target_width_mm,
+            pixels_per_mm,
+            crop_to_content=False,
+            scale_to_target=True,
+        )
 
     def _extract_wireframe_mask(self, rgb_arr, target_w, pixel_scale, wire_width_mm=0.6):
         """Extract wireframe mask through shared wireframe_extractor helper.
@@ -427,12 +433,33 @@ class LuminaImageProcessor:
         """Build process_image result payload.
         构建 process_image 方法的返回值。
         """
+        mask_solid = ~mask_transparent
+        canvas_width_mm = float(target_w) * float(px_scale)
+        canvas_height_mm = float(target_h) * float(px_scale)
+        if np.any(mask_solid):
+            solid_rows = np.flatnonzero(np.any(mask_solid, axis=1))
+            solid_cols = np.flatnonzero(np.any(mask_solid, axis=0))
+            content_min_x_mm = float(solid_cols[0]) * float(px_scale)
+            content_max_x_mm = float(solid_cols[-1] + 1) * float(px_scale)
+            content_min_y_mm = float(solid_rows[0]) * float(px_scale)
+            content_max_y_mm = float(solid_rows[-1] + 1) * float(px_scale)
+        else:
+            content_min_x_mm = 0.0
+            content_max_x_mm = canvas_width_mm
+            content_min_y_mm = 0.0
+            content_max_y_mm = canvas_height_mm
         result = {
             "matched_rgb": matched_rgb,
             "material_matrix": material_matrix,
-            "mask_solid": ~mask_transparent,
+            "mask_solid": mask_solid,
             "dimensions": (target_w, target_h),
             "pixel_scale": px_scale,
+            "canvas_width_mm": canvas_width_mm,
+            "canvas_height_mm": canvas_height_mm,
+            "content_min_x_mm": content_min_x_mm,
+            "content_max_x_mm": content_max_x_mm,
+            "content_min_y_mm": content_min_y_mm,
+            "content_max_y_mm": content_max_y_mm,
             "mode_info": {
                 "mode": modeling_mode,
                 "lut_match_mode": self.last_match_info.get("match_mode", "legacy"),

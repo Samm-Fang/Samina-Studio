@@ -1371,13 +1371,20 @@ async def convert_preview(
                 response_cache_fields = set(PREVIEW_RESPONSE_CACHE_FIELDS)
                 if worker_raw_preview_png_path and os.path.exists(worker_raw_preview_png_path):
                     response_cache_fields.discard("preview_rgba")
+                ref_metadata = worker_cache_artifact_ref.get("metadata") or {}
+                has_canvas_bounds = (
+                    isinstance(ref_metadata, dict)
+                    and "canvas_width_mm" in ref_metadata
+                    and "content_min_x_mm" in ref_metadata
+                )
                 if (
                     worker_response_palette is not None
                     and worker_gradient_region_id_map is not None
                 ):
-                    response_cache_fields.difference_update(
-                        {"matched_rgb", "mask_solid", "quantized_image"}
-                    )
+                    discard_fields = {"matched_rgb", "quantized_image"}
+                    if has_canvas_bounds:
+                        discard_fields.add("mask_solid")
+                    response_cache_fields.difference_update(discard_fields)
                 cache_data = hydrate_preview_cache(
                     worker_cache_artifact_ref,
                     fields=response_cache_fields,
@@ -1617,6 +1624,37 @@ async def convert_preview(
                         cache_with_originals,
                     )
                 )
+            if isinstance(cache_data, dict) and (
+                "canvas_width_mm" not in cache_data
+                or "content_min_x_mm" not in cache_data
+            ):
+                _cw_px = int(cache_data.get("target_w") or 0)
+                _ch_px = int(cache_data.get("target_h") or 0)
+                _cw_mm = float(cache_data.get("target_width_mm") or target_width_mm or 0.0)
+                if _cw_px > 0 and _ch_px > 0 and _cw_mm > 0.0:
+                    _px_scale = _cw_mm / float(_cw_px)
+                    _ch_mm = float(_ch_px) * _px_scale
+                    _ms = cache_data.get("mask_solid")
+                    if isinstance(_ms, np.ndarray) and _ms.ndim == 2 and np.any(_ms):
+                        _rows = np.flatnonzero(np.any(_ms, axis=1))
+                        _cols = np.flatnonzero(np.any(_ms, axis=0))
+                        _cmin_x = float(_cols[0]) * _px_scale
+                        _cmax_x = float(_cols[-1] + 1) * _px_scale
+                        _cmin_y = float(_rows[0]) * _px_scale
+                        _cmax_y = float(_rows[-1] + 1) * _px_scale
+                    else:
+                        _cmin_x, _cmax_x = 0.0, _cw_mm
+                        _cmin_y, _cmax_y = 0.0, _ch_mm
+                    cache_data.update(
+                        {
+                            "canvas_width_mm": _cw_mm,
+                            "canvas_height_mm": _ch_mm,
+                            "content_min_x_mm": _cmin_x,
+                            "content_max_x_mm": _cmax_x,
+                            "content_min_y_mm": _cmin_y,
+                            "content_max_y_mm": _cmax_y,
+                        }
+                    )
             if cache_session_value is not None:
                 renderer_metadata = (
                     cache_session_value.get("metadata")
@@ -1627,6 +1665,20 @@ async def convert_preview(
                     renderer_metadata["enable_smooth_vector_preview"] = bool(
                         enable_smooth_vector_preview
                     )
+                    if isinstance(cache_data, dict):
+                        for _bkey in (
+                            "canvas_width_mm",
+                            "canvas_height_mm",
+                            "content_min_x_mm",
+                            "content_max_x_mm",
+                            "content_min_y_mm",
+                            "content_max_y_mm",
+                            "vector_diagnostics",
+                            "vector_printability_warnings",
+                            "vector_diagnostics_nozzle_size",
+                        ):
+                            if _bkey in cache_data and _bkey not in renderer_metadata:
+                                renderer_metadata[_bkey] = cache_data[_bkey]
             store.put(session_id, "preview_cache", cache_session_value)
             schedule_visible_region_cache_prewarm(
                 session_id,
@@ -1856,6 +1908,16 @@ async def convert_preview(
                 },
             )
 
+            preview_warnings = list((svg_large_format_policy or {}).get("warnings", []))
+            vector_diagnostics: list[dict] = []
+            if isinstance(cache_data, dict):
+                raw_diags = cache_data.get("vector_diagnostics")
+                if isinstance(raw_diags, list):
+                    vector_diagnostics = list(raw_diags)
+                for _w in cache_data.get("vector_printability_warnings") or []:
+                    if isinstance(_w, str) and _w and _w not in preview_warnings:
+                        preview_warnings.append(_w)
+
             response = PreviewResponse(
                 session_id=session_id,
                 status="ok",
@@ -1867,7 +1929,8 @@ async def convert_preview(
                 palette=palette,
                 dimensions=dimensions,
                 contours=contours_data,
-                warnings=list((svg_large_format_policy or {}).get("warnings", [])),
+                warnings=preview_warnings,
+                vector_diagnostics=vector_diagnostics,
                 performance_timing=performance_timing,
                 **dynamic_result.model_dump(),
             )

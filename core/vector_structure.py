@@ -265,11 +265,21 @@ def resolve_structure_plan(
         svg_domain = None
     plan_scale = scale if svg_domain is not None else 1.0
     width = outline_width_mm / plan_scale
-    body = _prepare_footprint(
-        source, scale,
-        float(svg_domain.source_units_per_unit) if svg_domain is not None else 1.0,
-        return_working=svg_domain is not None,
-    )
+    if svg_domain is not None:
+        # Native SVG path: derive backing body directly from the authoritative
+        # optical union without SVG-unit contour closing, hole dropping, or
+        # +0.15 bloating so true small holes and exact mm dimensions survive.
+        if shapely.get_precision(source) == svg_domain.grid_size:
+            body = source
+        else:
+            try:
+                body = svg_domain.restore_precision(source)
+            except ValueError:
+                body = shapely.set_precision(source, svg_domain.grid_size)
+    else:
+        body = _prepare_footprint(
+            source, scale, 1.0, return_working=False,
+        )
     envelope = (
         body.buffer(width, join_style="mitre", mitre_limit=2.0)
         if outline_width_mm > 0 else body

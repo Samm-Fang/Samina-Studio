@@ -6,6 +6,26 @@ import { uploadImagePreview } from "../api/system";
 import { RAW_EXTENSIONS_CONVERTER } from "../stores/converter";
 
 const IMAGE_DECODE_TIMEOUT_MS = 30_000;
+const SVG_CSS_DPI = 96;
+
+function parseSvgAbsoluteLengthToPx(raw: string | null): number | null {
+  if (!raw) return null;
+  const match = /^\s*((?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(px|in|cm|mm|q|pt|pc)?\s*$/i.exec(raw);
+  if (!match) return null;
+  const num = Number(match[1]);
+  const unit = (match[2] ?? "px").toLowerCase();
+  const pxPerUnit: Record<string, number> = {
+    px: 1,
+    in: SVG_CSS_DPI,
+    cm: SVG_CSS_DPI / 2.54,
+    mm: SVG_CSS_DPI / 25.4,
+    q: SVG_CSS_DPI / 101.6,
+    pt: SVG_CSS_DPI / 72,
+    pc: 16,
+  };
+  const value = num * (pxPerUnit[unit] ?? 1);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
 
 /** Immutable original bytes, keyed by content; document/history only carry references. */
 export class ProjectAssets {
@@ -37,14 +57,30 @@ export async function readImageDimensions(file: File): Promise<Pick<SourceAsset,
     if (parsed.querySelector("parsererror") || parsed.documentElement.localName !== "svg") {
       throw new Error(`Invalid SVG: ${file.name}`);
     }
+    const explicitWidth = parseSvgAbsoluteLengthToPx(parsed.documentElement.getAttribute("width"));
+    const explicitHeight = parseSvgAbsoluteLengthToPx(parsed.documentElement.getAttribute("height"));
     const viewBox = parsed.documentElement.getAttribute("viewBox");
     if (viewBox !== null) {
       const values = viewBox.trim().split(/[\s,]+/).map(Number);
       if (values.length !== 4 || values.some(value => !Number.isFinite(value)) || values[2] <= 0 || values[3] <= 0) {
         throw new Error(`Invalid SVG viewport: ${file.name}`);
       }
-      const [x, y, width, height] = values;
-      return { width, height, viewport: { x, y, width, height } };
+      const [x, y, vbWidth, vbHeight] = values;
+      if (explicitWidth !== null && explicitHeight !== null) {
+        const vbRatio = vbHeight / vbWidth;
+        const explicitRatio = explicitHeight / explicitWidth;
+        if (Math.abs(explicitRatio - vbRatio) > 1e-6) {
+          return { width: explicitWidth, height: explicitHeight, viewport: { x, y, width: vbWidth, height: vbHeight } };
+        }
+      }
+      return { width: vbWidth, height: vbHeight, viewport: { x, y, width: vbWidth, height: vbHeight } };
+    }
+    if (explicitWidth !== null && explicitHeight !== null) {
+      return {
+        width: explicitWidth,
+        height: explicitHeight,
+        viewport: { x: 0, y: 0, width: explicitWidth, height: explicitHeight },
+      };
     }
   }
   const extension = file.name.toLowerCase().slice(file.name.lastIndexOf("."));

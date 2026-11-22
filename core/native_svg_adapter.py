@@ -6,11 +6,15 @@ from dataclasses import dataclass, field
 import importlib
 import hashlib
 from functools import lru_cache
+import io
 import os
 from pathlib import Path
+import re
+import tempfile
 import time
 from types import ModuleType
 from typing import Any
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import shapely
@@ -26,6 +30,196 @@ NATIVE_RESULT_SCHEMA_VERSION = 4
 _SOURCE_KIND_FILL = 0
 _SOURCE_KIND_STROKE = 1
 _SOURCE_KIND_COMPOSITE = 3
+
+_SVG_NAMESPACE_URI = "http://www.w3.org/2000/svg"
+_XLINK_NAMESPACE_URI = "http://www.w3.org/1999/xlink"
+ET.register_namespace("", _SVG_NAMESPACE_URI)
+ET.register_namespace("xlink", _XLINK_NAMESPACE_URI)
+
+_EDITOR_METADATA_NAMESPACE_URIS = frozenset(
+    {
+        "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
+        "http://www.inkscape.org/namespaces/inkscape",
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "http://creativecommons.org/ns#",
+        "http://web.resource.org/cc/",
+        "http://purl.org/dc/elements/1.1/",
+        "http://ns.adobe.com/AdobeIllustrator/10.0/",
+        "http://ns.adobe.com/Flows/1.0/",
+        "http://ns.adobe.com/Graphs/1.0/",
+        "http://ns.adobe.com/Variables/1.0/",
+        "http://ns.adobe.com/GenericCustomNamespace/1.0/",
+        "http://ns.adobe.com/Extensibility/1.0/",
+        "http://ns.adobe.com/SaveForWeb/1.0/",
+        "http://ns.adobe.com/XAP/1.0/",
+    }
+)
+_EDITOR_METADATA_PREFIXES = frozenset({"sodipodi", "inkscape", "rdf", "cc", "dc", "i"})
+_SANITIZER_TRIGGER_RE = re.compile(
+    rb"<!doctype|sodipodi|inkscape|rdf:|cc:|dc:|<metadata\b|ns\.adobe\.com|creativecommons\.org|purl\.org/dc",
+    flags=re.IGNORECASE,
+)
+
+
+def _split_xml_qname(name: str) -> tuple[str, str]:
+    if name.startswith("{") and "}" in name:
+        uri, local = name[1:].split("}", 1)
+        return uri, local
+    return "", name
+
+
+def _strip_safe_doctype(raw_bytes: bytes) -> tuple[bytes, bool]:
+    """Strip external/public/system DOCTYPE while preserving internal entity DTDs.
+
+    移除无内部实体的 DOCTYPE 声明；若包含 ``<!ENTITY`` 内部子集则原样保留，
+    交由原生引擎按既有 fail-closed 契约回退。
+    """
+    match = re.search(rb"<!doctype\b", raw_bytes, flags=re.IGNORECASE)
+    if match is None:
+        return raw_bytes, False
+
+    start = match.start()
+    idx = match.end()
+    length = len(raw_bytes)
+    quote: int | None = None
+    bracket_depth = 0
+    subset_start: int | None = None
+    subset_end: int | None = None
+
+    while idx < length:
+        byte = raw_bytes[idx]
+        if quote is not None:
+            if byte == quote:
+                quote = None
+        elif byte in (ord('"'), ord("'")):
+            quote = byte
+        elif byte == ord("["):
+            if bracket_depth == 0:
+                subset_start = idx + 1
+            bracket_depth += 1
+        elif byte == ord("]") and bracket_depth > 0:
+            bracket_depth -= 1
+            if bracket_depth == 0:
+                subset_end = idx
+        elif byte == ord(">") and bracket_depth == 0:
+            end = idx + 1
+            if subset_start is not None and subset_end is not None:
+                subset = raw_bytes[subset_start:subset_end]
+                if re.search(rb"<!entity\b", subset, flags=re.IGNORECASE):
+                    return raw_bytes, False
+            return raw_bytes[:start] + raw_bytes[end:], True
+        idx += 1
+
+    return raw_bytes, False
+
+
+def _is_editor_metadata_tag(tag: object) -> bool:
+    if not isinstance(tag, str):
+        return False
+    uri, local = _split_xml_qname(tag)
+    if uri in _EDITOR_METADATA_NAMESPACE_URIS:
+        return True
+    if (uri in ("", _SVG_NAMESPACE_URI)) and local.lower() == "metadata":
+        return True
+    if not uri and ":" in local:
+        prefix = local.split(":", 1)[0].lower()
+        if prefix in _EDITOR_METADATA_PREFIXES:
+            return True
+    return False
+
+
+def _is_editor_metadata_attr(name: str) -> bool:
+    uri, local = _split_xml_qname(name)
+    if uri in _EDITOR_METADATA_NAMESPACE_URIS:
+        return True
+    if not uri and ":" in local:
+        prefix = local.split(":", 1)[0].lower()
+        if prefix in _EDITOR_METADATA_PREFIXES:
+            return True
+    return False
+
+
+def _prune_editor_metadata(element: ET.Element) -> bool:
+    """Remove non-rendering editor metadata elements and attributes in-place."""
+    changed = False
+    for attr_name in list(element.attrib):
+        if _is_editor_metadata_attr(attr_name):
+            del element.attrib[attr_name]
+            changed = True
+
+    kept_children: list[ET.Element] = []
+    for child in list(element):
+        if _is_editor_metadata_tag(child.tag):
+            changed = True
+            continue
+        if _prune_editor_metadata(child):
+            changed = True
+        kept_children.append(child)
+    if len(kept_children) != len(element):
+        element[:] = kept_children
+    return changed
+
+
+def _sanitize_svg_bytes_for_native(raw_bytes: bytes) -> bytes | None:
+    """Strip DOCTYPE and non-rendering editor metadata without altering geometry.
+
+    在不改变任何几何、视口、样式、裁剪、变换与绘制顺序的前提下，清理
+    DOCTYPE 与编辑器私有元数据（sodipodi/inkscape/rdf/cc/dc/i/metadata）。
+    返回清理后的 UTF-8 字节；若无需修改或存在无法安全剥离的结构则返回 ``None``。
+    """
+    if not _SANITIZER_TRIGGER_RE.search(raw_bytes):
+        return None
+
+    stripped, doctype_removed = _strip_safe_doctype(raw_bytes)
+    has_editor_ns = False
+    try:
+        for _event, (prefix, uri) in ET.iterparse(
+            io.BytesIO(stripped),
+            events=("start-ns",),
+        ):
+            if uri in _EDITOR_METADATA_NAMESPACE_URIS or (
+                prefix.lower() in _EDITOR_METADATA_PREFIXES
+                and uri != _SVG_NAMESPACE_URI
+                and uri != _XLINK_NAMESPACE_URI
+            ):
+                has_editor_ns = True
+        root = ET.fromstring(stripped)
+    except (ET.ParseError, ValueError):
+        return stripped if doctype_removed else None
+
+    _root_uri, root_local = _split_xml_qname(str(root.tag))
+    if root_local.lower() != "svg":
+        return stripped if doctype_removed else None
+
+    metadata_removed = _prune_editor_metadata(root)
+    if not metadata_removed and not has_editor_ns:
+        return stripped if doctype_removed else None
+
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _prepare_native_svg_input_path(svg_path: str) -> tuple[str, str | None]:
+    """Return ``(effective_path, temp_path_to_cleanup)`` for native parsing."""
+    if not isinstance(svg_path, str) or not os.path.isfile(svg_path):
+        return svg_path, None
+    try:
+        raw_bytes = Path(svg_path).read_bytes()
+    except OSError:
+        return svg_path, None
+    sanitized = _sanitize_svg_bytes_for_native(raw_bytes)
+    if sanitized is None:
+        return svg_path, None
+    fd, temp_path = tempfile.mkstemp(prefix="lumina_native_svg_", suffix=".svg")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(sanitized)
+    except OSError:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        return svg_path, None
+    return temp_path, temp_path
 
 
 @dataclass(frozen=True)
@@ -910,13 +1104,23 @@ def analyze_native_svg(
             native_version="unavailable",
         )
     native_version = str(getattr(module, "__version__", "unknown"))
-    call_started = time.perf_counter()
-    result = module.analyze_svg(
-        svg_path,
-        target_width_mm,
-        tolerance_mm,
-        bool(expand_stroke_to_fill),
+    effective_svg_path, sanitized_temp_path = _prepare_native_svg_input_path(
+        svg_path
     )
+    call_started = time.perf_counter()
+    try:
+        result = module.analyze_svg(
+            effective_svg_path,
+            target_width_mm,
+            tolerance_mm,
+            bool(expand_stroke_to_fill),
+        )
+    finally:
+        if sanitized_temp_path is not None:
+            try:
+                os.unlink(sanitized_temp_path)
+            except OSError:
+                pass
     native_call_seconds = time.perf_counter() - call_started
 
     if result.status == "unsupported":

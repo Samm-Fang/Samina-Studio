@@ -656,14 +656,27 @@ def build_centered_layout_transform(
     rotation_deg: float = 0.0,
     scale_x: float = 1.0,
     scale_y: float = 1.0,
+    content_center_offset_xy: tuple[float, float] = (0.0, 0.0),
 ) -> tuple[float, ...]:
     """Build a 12-element 3MF row-vector affine transform for centre-anchored layout.
 
-    根据源局部包围盒与底面 Z，先绕源局部 XY 中心按 ``(scale_x, scale_y)`` 非等比缩放、
-    再逆时针旋转 ``rotation_deg``、底面贴合 ``z = 0``、中心落于盘坐标 ``(x_mm, y_mm)``
-    的 12 项 3MF 变换。
+    根据源局部包围盒与底面 Z，先绕声明画布中心（默认为源局部 XY 中心，传入
+    ``content_center_offset_xy=(ox, oy)`` 时为 ``(cx - ox, cy - oy)``）按
+    ``(scale_x, scale_y)`` 缩放、再逆时针旋转 ``rotation_deg``、底面贴合 ``z = 0``、
+    画布中心落于盘坐标 ``(x_mm, y_mm)`` 的 12 项 3MF 变换。
     """
-    values = (min_x, max_x, min_y, max_y, min_z, x_mm, y_mm, rotation_deg, scale_x, scale_y)
+    if (
+        not isinstance(content_center_offset_xy, (tuple, list))
+        or len(content_center_offset_xy) != 2
+    ):
+        raise MergedWriteError("content_center_offset_xy must be a 2-element (ox, oy) sequence")
+    ox = float(content_center_offset_xy[0])
+    oy = float(content_center_offset_xy[1])
+    values = (
+        min_x, max_x, min_y, max_y, min_z,
+        x_mm, y_mm, rotation_deg, scale_x, scale_y,
+        ox, oy,
+    )
     if (
         not all(math.isfinite(float(v)) for v in values)
         or max_x <= min_x
@@ -676,6 +689,8 @@ def build_centered_layout_transform(
     sy = float(scale_y)
     cx = (float(min_x) + float(max_x)) / 2.0
     cy = (float(min_y) + float(max_y)) / 2.0
+    anchor_x = cx - ox
+    anchor_y = cy - oy
     radians = math.radians(float(rotation_deg) % 360.0)
     cos_a = math.cos(radians)
     sin_a = math.sin(radians)
@@ -687,8 +702,8 @@ def build_centered_layout_transform(
     m01 = sx * sin_a
     m10 = -sy * sin_a
     m11 = sy * cos_a
-    tx = float(x_mm) - (m00 * cx + m10 * cy)
-    ty = float(y_mm) - (m01 * cx + m11 * cy)
+    tx = float(x_mm) - (m00 * anchor_x + m10 * anchor_y)
+    ty = float(y_mm) - (m01 * anchor_x + m11 * anchor_y)
     tz = -float(min_z)
     return (
         m00, m01, 0.0,
@@ -1752,6 +1767,8 @@ class MergedSlicer3MFWriter:
         options = n3mf.WriteOptions()
         options.vertex_precision = 9
         options.compact_xml = True
+        if hasattr(n3mf, "TriangleWriteMode"):
+            options.triangle_write_mode = n3mf.TriangleWriteMode.Keep
         n3mf.write_to_file(str(output_path), document, options)
 
 

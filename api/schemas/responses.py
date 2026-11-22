@@ -943,6 +943,18 @@ class PerformanceTimingResponse(BaseModel):
     overhead_ms: Optional[float] = None
 
 
+class VectorDiagnosticResponse(BaseModel):
+    """Localized vector printability diagnostic (non-destructive)."""
+
+    region_index: int
+    kind: str
+    min_width_mm: float
+    threshold_mm: float
+    bbox_mm: list[float] = Field(default_factory=list)
+    centroid_mm: list[float] = Field(default_factory=list)
+    message: str
+
+
 class PreviewResponse(DynamicMaterialResultResponse):
     """预览生成响应。"""
 
@@ -957,6 +969,7 @@ class PreviewResponse(DynamicMaterialResultResponse):
     dimensions: dict
     contours: Optional[dict[str, list[list[list[float]]]]] = None
     warnings: list[str] = Field(default_factory=list)
+    vector_diagnostics: list[VectorDiagnosticResponse] = Field(default_factory=list)
     performance_timing: Optional[PerformanceTimingResponse] = None
 
 
@@ -994,6 +1007,7 @@ class GenerateResponse(_NoPublic3mfDiskPathMixin):
     preview_3d_url: Optional[str] = None
     threemf_disk_path: Optional[str] = None
     warnings: list[str] = Field(default_factory=list)
+    vector_diagnostics: list[VectorDiagnosticResponse] = Field(default_factory=list)
     performance_timing: Optional[PerformanceTimingResponse] = None
     editor_content_revision: int | None = None
     selection_revision: int | None = None

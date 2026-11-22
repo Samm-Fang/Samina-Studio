@@ -2712,6 +2712,8 @@ async def _generate_validated_session_model(
         "glb_path": glb_path,
         "glb_reuses_preview_path": glb_reuses_preview_path,
         "status_msg": status_msg,
+        "x_mirrored": result.get("x_mirrored"),
+        "mirror_span_mm": result.get("mirror_span_mm"),
         "generated_color_card_svg": generated_color_card_svg,
         "session_material_source": session_material_source,
         "committed_content_revision": committed_content_revision,
@@ -2720,6 +2722,82 @@ async def _generate_validated_session_model(
         "worker_elapsed": worker_elapsed,
         "worker_pool_timing": worker_pool_timing,
     }
+
+
+def _resolve_session_vector_diagnostics(
+    session_data: dict[str, object],
+    request: object,
+) -> tuple[list[dict[str, object]], list[str]]:
+    """Return (vector_diagnostics, readable_warnings) for vector generation."""
+    raw_mode = getattr(request, "modeling_mode", None)
+    mode_value = str(getattr(raw_mode, "value", raw_mode) or "").strip().lower()
+    if mode_value != "vector":
+        return [], []
+
+    raw_cache = session_data.get("preview_cache")
+    cache_meta = (
+        get_preview_cache_metadata(raw_cache)
+        if isinstance(raw_cache, dict)
+        else {}
+    )
+    req_nozzle = str(getattr(request, "nozzle_size", "0.4") or "0.4").strip() or "0.4"
+    req_width = float(getattr(request, "target_width_mm", 0.0) or 0.0)
+    cached_diags = cache_meta.get("vector_diagnostics")
+    cached_nozzle = str(cache_meta.get("vector_diagnostics_nozzle_size") or "")
+    cached_width = float(cache_meta.get("target_width_mm") or 0.0)
+    from core.vector_printability import (
+        analyze_vector_printability,
+        format_vector_printability_warnings,
+    )
+
+    if (
+        isinstance(cached_diags, list)
+        and cached_nozzle == req_nozzle
+        and req_width > 0.0
+        and abs(cached_width - req_width) <= 1e-4
+    ):
+        diags = [dict(item) for item in cached_diags if isinstance(item, dict)]
+        cached_warnings = cache_meta.get("vector_printability_warnings")
+        if isinstance(cached_warnings, list):
+            warnings = [str(w) for w in cached_warnings if isinstance(w, str) and w]
+        else:
+            warnings = format_vector_printability_warnings(
+                diags, nozzle_size=req_nozzle
+            )
+        return diags, warnings
+
+    image_path = session_data.get("image_path")
+    if (
+        isinstance(image_path, str)
+        and image_path.lower().endswith(".svg")
+        and os.path.isfile(image_path)
+        and req_width > 0.0
+    ):
+        try:
+            from core import native_svg_adapter
+
+            outcome = native_svg_adapter.analyze_native_svg(
+                image_path,
+                req_width,
+                0.02,
+                expand_stroke_to_fill=True,
+            )
+            if isinstance(outcome, native_svg_adapter.NativeSvgGeometry):
+                diags = analyze_vector_printability(
+                    outcome, nozzle_size=req_nozzle
+                )
+                warnings = format_vector_printability_warnings(
+                    diags, nozzle_size=req_nozzle
+                )
+                return diags, warnings
+        except Exception:
+            pass
+    if isinstance(cached_diags, list):
+        diags = [dict(item) for item in cached_diags if isinstance(item, dict)]
+        return diags, format_vector_printability_warnings(
+            diags, nozzle_size=req_nozzle
+        )
+    return [], []
 
 
 @router.post("/generate")
@@ -2898,13 +2976,23 @@ async def convert_generate(
             color_mode=request.color_mode,
         )
 
+    vector_diagnostics, vector_warnings = _resolve_session_vector_diagnostics(
+        session_data,
+        request,
+    )
+    combined_warnings = list(placement_warnings)
+    for _vw in vector_warnings:
+        if _vw and _vw not in combined_warnings:
+            combined_warnings.append(_vw)
+
     return GenerateResponse(
         status="ok",
         message=status_msg or "Model generated",
         download_url=f"/api/files/{download_id}",
         preview_3d_url=preview_3d_url,
         threemf_disk_path=None,
-        warnings=placement_warnings,
+        warnings=combined_warnings,
+        vector_diagnostics=vector_diagnostics,
         performance_timing=performance_timing,
         editor_content_revision=committed_content_revision,
         selection_revision=committed_selection_revision,
@@ -3766,13 +3854,52 @@ def _align_plate_material_slots(
     return aligned
 
 
+def _resolve_plate_object_declared_canvas_mm(
+    *,
+    placement: PlateObjectPlacement,
+    bounds_xyz: tuple[float, float, float, float, float, float],
+    session_data: dict[str, object],
+) -> tuple[float, float, float, dict[str, object]]:
+    """Return (canvas_w_mm, canvas_h_mm, gen_ratio, cache_meta) for the generated 3MF."""
+    min_x, max_x, min_y, max_y, _min_z, _max_z = bounds_xyz
+    src_w = float(max_x) - float(min_x)
+    src_h = float(max_y) - float(min_y)
+
+    raw_cache = session_data.get("preview_cache")
+    cache_meta = (
+        get_preview_cache_metadata(raw_cache)
+        if isinstance(raw_cache, dict)
+        else {}
+    )
+    gen_w = float(getattr(placement.params, "target_width_mm", 0.0) or 0.0)
+    base_canvas_w = float(cache_meta.get("canvas_width_mm") or 0.0)
+    base_canvas_h = float(cache_meta.get("canvas_height_mm") or 0.0)
+    if not (base_canvas_w > 0.0 and base_canvas_h > 0.0):
+        cache_w = float(cache_meta.get("target_w") or 0.0)
+        cache_h = float(cache_meta.get("target_h") or 0.0)
+        base_target_w = float(cache_meta.get("target_width_mm") or gen_w or 0.0)
+        if cache_w > 0.0 and cache_h > 0.0 and base_target_w > 0.0:
+            base_canvas_w = base_target_w
+            base_canvas_h = base_target_w * (cache_h / cache_w)
+
+    if base_canvas_w > 0.0 and base_canvas_h > 0.0:
+        gen_ratio = (gen_w / base_canvas_w) if gen_w > 0.0 else 1.0
+        canvas_w_mm = base_canvas_w * gen_ratio
+        canvas_h_mm = base_canvas_h * gen_ratio
+    else:
+        gen_ratio = 1.0
+        canvas_w_mm = gen_w if gen_w > 0.0 else src_w
+        canvas_h_mm = src_h
+    return canvas_w_mm, canvas_h_mm, gen_ratio, cache_meta
+
+
 def _resolve_plate_object_scales(
     *,
     placement: PlateObjectPlacement,
     bounds_xyz: tuple[float, float, float, float, float, float],
     session_data: dict[str, object],
 ) -> tuple[float, float]:
-    """Resolve XY layout scales so unlocked aspect-ratio sizes match workbench geometry."""
+    """Resolve XY layout scales directly from declared canvas dimensions."""
     min_x, max_x, min_y, max_y, _min_z, _max_z = bounds_xyz
     src_w = float(max_x) - float(min_x)
     src_h = float(max_y) - float(min_y)
@@ -3781,36 +3908,101 @@ def _resolve_plate_object_scales(
     if src_w <= 0.0 or src_h <= 0.0 or req_w <= 0.0 or req_h <= 0.0:
         return 1.0, 1.0
 
-    raw_cache = session_data.get("preview_cache")
-    cache_meta = (
-        get_preview_cache_metadata(raw_cache)
-        if isinstance(raw_cache, dict)
-        else {}
+    canvas_w_mm, canvas_h_mm, _gen_ratio, _cache_meta = (
+        _resolve_plate_object_declared_canvas_mm(
+            placement=placement,
+            bounds_xyz=bounds_xyz,
+            session_data=session_data,
+        )
     )
-    cache_w = float(cache_meta.get("target_w") or 0.0)
-    cache_h = float(cache_meta.get("target_h") or 0.0)
-    if cache_w > 0.0 and cache_h > 0.0:
-        natural_w = req_w
-        natural_h = req_w * (cache_h / cache_w)
-    else:
-        natural_w = src_w
-        natural_h = src_h
-
-    additive_border = bool(placement.params.enable_outline or placement.params.add_loop)
-    tight_to_canvas = (
-        not additive_border
-        and abs(src_w - natural_w) <= max(0.5, 0.03 * natural_w)
-        and abs(src_h - natural_h) <= max(0.5, 0.03 * natural_h)
-    )
-    if tight_to_canvas:
-        return req_w / src_w, req_h / src_h
-
-    if (
-        abs(req_w - natural_w) <= 0.05
-        and abs(req_h - natural_h) <= 0.05
-    ):
+    if canvas_w_mm <= 0.0 or canvas_h_mm <= 0.0:
         return 1.0, 1.0
-    return req_w / natural_w, req_h / natural_h
+
+    scale_x = req_w / canvas_w_mm
+    scale_y = req_h / canvas_h_mm
+    if abs(scale_x - 1.0) <= 1e-4:
+        scale_x = 1.0
+    if abs(scale_y - 1.0) <= 1e-4:
+        scale_y = 1.0
+    return scale_x, scale_y
+
+
+def _resolve_plate_object_content_center_offset_xy(
+    *,
+    placement: PlateObjectPlacement,
+    bounds_xyz: tuple[float, float, float, float, float, float],
+    session_data: dict[str, object],
+    x_mirrored: object = None,
+) -> tuple[float, float]:
+    """Return (ox, oy) = (content_center - canvas_center) in source local 3D XY frame."""
+    if bool(getattr(placement.params, "add_loop", False)):
+        return (0.0, 0.0)
+
+    canvas_w_mm, canvas_h_mm, gen_ratio, cache_meta = (
+        _resolve_plate_object_declared_canvas_mm(
+            placement=placement,
+            bounds_xyz=bounds_xyz,
+            session_data=session_data,
+        )
+    )
+    if canvas_w_mm <= 0.0 or canvas_h_mm <= 0.0 or gen_ratio <= 0.0:
+        return (0.0, 0.0)
+
+    required_keys = (
+        "content_min_x_mm",
+        "content_max_x_mm",
+        "content_min_y_mm",
+        "content_max_y_mm",
+    )
+    if not all(k in cache_meta for k in required_keys):
+        return (0.0, 0.0)
+
+    base_canvas_w = canvas_w_mm / gen_ratio
+    base_canvas_h = canvas_h_mm / gen_ratio
+    content_min_x = float(cache_meta["content_min_x_mm"])
+    content_max_x = float(cache_meta["content_max_x_mm"])
+    content_min_y = float(cache_meta["content_min_y_mm"])
+    content_max_y = float(cache_meta["content_max_y_mm"])
+
+    content_cx = (content_min_x + content_max_x) * 0.5
+    content_cy = (content_min_y + content_max_y) * 0.5
+    canvas_cx = base_canvas_w * 0.5
+    canvas_cy = base_canvas_h * 0.5
+
+    ox_unmirrored = (content_cx - canvas_cx) * gen_ratio
+    oy_3d = (canvas_cy - content_cy) * gen_ratio
+
+    if isinstance(x_mirrored, bool):
+        is_mirrored = x_mirrored
+    else:
+        sm = str(
+            getattr(
+                placement.params.structure_mode,
+                "value",
+                placement.params.structure_mode,
+            )
+            or "\u5355\u9762"
+        )
+        cm = str(
+            getattr(
+                placement.params.color_mode,
+                "value",
+                placement.params.color_mode,
+            )
+            or ""
+        )
+        is_mirrored = (
+            ("\u5355\u9762" in sm or "Single" in sm)
+            and ("5-Color Extended" not in cm)
+            and not bool(getattr(placement.params, "enable_relief", False))
+        )
+
+    ox_3d = -ox_unmirrored if is_mirrored else ox_unmirrored
+    if abs(ox_3d) <= 1e-6:
+        ox_3d = 0.0
+    if abs(oy_3d) <= 1e-6:
+        oy_3d = 0.0
+    return (ox_3d, oy_3d)
 
 
 @router.post("/generate-plate")
@@ -3915,6 +4107,14 @@ async def convert_generate_plate(
                     bounds_xyz=bounds_xyz,
                     session_data=session_data,
                 )
+                content_center_offset_xy = (
+                    _resolve_plate_object_content_center_offset_xy(
+                        placement=placement,
+                        bounds_xyz=bounds_xyz,
+                        session_data=session_data,
+                        x_mirrored=entry["generated"].get("x_mirrored"),  # type: ignore[union-attr]
+                    )
+                )
                 transform_12 = build_centered_layout_transform(
                     min_x=min_x,
                     max_x=max_x,
@@ -3926,6 +4126,7 @@ async def convert_generate_plate(
                     rotation_deg=placement.rotation_deg,
                     scale_x=scale_x,
                     scale_y=scale_y,
+                    content_center_offset_xy=content_center_offset_xy,
                 )
             except MergedWriteError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -4038,6 +4239,18 @@ async def convert_generate_plate(
             color_mode=first_params.color_mode,
         )
 
+    plate_warnings = list(placement_warnings)
+    plate_vector_diagnostics: list[dict[str, object]] = []
+    for entry in generated_items:
+        _diags, _warns = _resolve_session_vector_diagnostics(
+            entry["generated"]["session_data"],  # type: ignore[index,arg-type]
+            entry["generated"]["request"],  # type: ignore[index]
+        )
+        plate_vector_diagnostics.extend(_diags)
+        for _w in _warns:
+            if _w and _w not in plate_warnings:
+                plate_warnings.append(_w)
+
     total_ms = round((time.perf_counter() - api_t0) * 1000, 3)
     return GenerateResponse(
         status="ok",
@@ -4045,7 +4258,8 @@ async def convert_generate_plate(
         download_url=f"/api/files/{download_id}",
         preview_3d_url=None,
         threemf_disk_path=None,
-        warnings=placement_warnings,
+        warnings=plate_warnings,
+        vector_diagnostics=plate_vector_diagnostics,
         performance_timing={"total_ms": total_ms},
     )
 

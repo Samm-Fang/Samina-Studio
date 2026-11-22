@@ -291,7 +291,6 @@ class VectorAnalysisTiler:
         if isinstance(domain, SvgCoordinateDomain):
             plan = getattr(self.analysis, "structure_plan", None)
             margin = (plan.outline_width_mm if isinstance(plan, VectorStructurePlan) else 0.0)
-            margin += 0.15 * domain.source_mm_per_unit
             grid = resolve_vector_writer_grid_mm(max(self.tile_width_mm, self.tile_height_mm) + margin)
             object.__setattr__(self, "_print_grid_mm", grid)
 

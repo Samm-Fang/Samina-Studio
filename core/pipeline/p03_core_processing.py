@@ -332,7 +332,15 @@ def _run_material_archive_branch(ctx: dict) -> dict:
                 ctx.get("svg_pixels_per_mm", SVG_PIXELS_PER_MM_DEFAULT)
             )
         try:
-            img = Image.fromarray(rasterize_svg(image_path, target_width_mm, pixels_per_mm=PIXELS_PER_MM))
+            img = Image.fromarray(
+                rasterize_svg(
+                    image_path,
+                    target_width_mm,
+                    pixels_per_mm=PIXELS_PER_MM,
+                    crop_to_content=False,
+                    scale_to_target=True,
+                )
+            )
         except ImportError:
             ctx["error"] = (
                 "[P03] SVG 光栅化需要 resvg-py，请执行 pip install resvg-py。"
@@ -1159,6 +1167,17 @@ def run(ctx: dict) -> dict:
     ctx['mask_solid'] = mask_solid
     ctx['target_w'] = target_w
     ctx['target_h'] = target_h
+    ctx['pixel_scale'] = result.get('pixel_scale', float(target_width_mm) / float(max(1, target_w)))
+    for _bounds_key in (
+        'canvas_width_mm',
+        'canvas_height_mm',
+        'content_min_x_mm',
+        'content_max_x_mm',
+        'content_min_y_mm',
+        'content_max_y_mm',
+    ):
+        if _bounds_key in result:
+            ctx[_bounds_key] = result[_bounds_key]
     ctx['debug_data'] = result.get('debug_data') if isinstance(result, dict) else None
     ctx['quantized_image'] = quantized_image
     if quantized_image is not None:

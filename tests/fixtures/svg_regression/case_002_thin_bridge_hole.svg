@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+  <!-- Synthetic geometry; repository AGPL-3.0-only license. No external artwork. -->
+  <!-- Solid red body [2,18]x[2,18] with true large evenodd hole [4,10]x[4,10] (6x6=36) and true small hole [13,13.4]x[13,13.4] (0.4x0.4=0.16 < 0.3 legacy filter) -->
+  <path fill="#ff0000" fill-rule="evenodd" d="M2 2H18V18H2Z M4 4H10V10H4Z M13 13H13.4V13.4H13Z"/>
+  <!-- Filled thin line: 0.04 x 16 units -->
+  <path fill="#00ff00" d="M22 2H22.04V18H22Z"/>
+  <!-- Stroked thin line: fill=none, stroke=#ff6600, stroke-width=0.12 -->
+  <path fill="none" stroke="#ff6600" stroke-width="0.12" d="M26 2V18"/>
+  <!-- Two solid blocks [29,34]x[2,7] and [29,34]x[13,18] joined by a narrow bridge [31.45,31.55]x[7,13] (0.10 units wide) -->
+  <path fill="#0000ff" d="M29 2H34V7H31.55V13H34V18H29V13H31.45V7H29Z"/>
+  <!-- Shared-edge adjacent color blocks along x=14 -->
+  <path fill="#ffff00" d="M2 22H14V32H2Z"/>
+  <path fill="#00ffff" d="M14 22H26V32H14Z"/>
+</svg>

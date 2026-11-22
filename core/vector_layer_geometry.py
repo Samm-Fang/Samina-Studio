@@ -857,8 +857,83 @@ def _expand_writer_degenerate_cap_faces(
             if split is not None:
                 break
         if split is None:
+            # Second pass: for positive-integer-area acute slivers that collapse
+            # in float32, attempt a diagonal flip across any shared edge with a
+            # non-degenerate neighbour while preserving exact integer area.
+            for raw_zero_index in degenerate_indices[::-1]:
+                zero_index = int(raw_zero_index)
+                if int(areas[zero_index]) == 0:
+                    continue
+                zero_face = output[zero_index]
+                for middle_position in range(3):
+                    middle = int(zero_face[middle_position])
+                    endpoints = [
+                        int(zero_face[position])
+                        for position in range(3)
+                        if position != middle_position
+                    ]
+                    first, second = endpoints
+                    candidate_faces = np.flatnonzero(
+                        np.sum(np.isin(output, endpoints), axis=1) == 2
+                    )
+                    candidate_faces = candidate_faces[
+                        (candidate_faces != zero_index)
+                        & (~degenerate[candidate_faces])
+                    ]
+                    for adjacent_index in candidate_faces:
+                        adjacent = output[int(adjacent_index)]
+                        opposite = next(
+                            int(index)
+                            for index in adjacent
+                            if int(index) not in {first, second}
+                        )
+                        replacement = np.asarray(
+                            [
+                                (first, middle, opposite),
+                                (middle, second, opposite),
+                            ],
+                            dtype=np.int64,
+                        )
+                        replacement_areas = _integer_triangle_signed_twice_area(
+                            vertices_2d,
+                            replacement,
+                            grid_mm=grid_mm,
+                        )
+                        replacement_writer_areas = _triangle_signed_twice_area(
+                            writer_vertices[replacement]
+                        )
+                        expected_twice_area = (
+                            abs(int(areas[int(adjacent_index)]))
+                            + abs(int(areas[zero_index]))
+                        )
+                        if (
+                            np.any(replacement_areas == 0)
+                            or np.any(replacement_writer_areas == 0.0)
+                            or int(np.sum(np.abs(replacement_areas), dtype=np.int64))
+                            != expected_twice_area
+                        ):
+                            continue
+                        split = (int(adjacent_index), replacement)
+                        split_zero_index = zero_index
+                        break
+                    if split is not None:
+                        break
+                if split is not None:
+                    break
+        if split is None:
             zero_index = int(degenerate_indices[0])
             if int(areas[zero_index]) != 0:
+                # All remaining degenerate faces have positive integer-grid area
+                # and no area-preserving diagonal flip exists (e.g., isolated
+                # ultra-thin valid triangle). Keep the canonical float64 mesh
+                # intact rather than deleting valid geometry or aborting export
+                # when 3MF writes precision-9 decimal coordinates with Keep mode.
+                if np.all(areas != 0):
+                    exact_areas = _triangle_signed_twice_area(
+                        np.asarray(vertices_2d, dtype=np.float64)[output]
+                    )
+                    if np.all(exact_areas != 0.0):
+                        return output
                 raise ValueError(
                     "Vector cap contains an unrepresentable float32 ear"
                 )

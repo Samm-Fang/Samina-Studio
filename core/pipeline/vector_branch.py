@@ -52,6 +52,10 @@ from core.pipeline.s08_auxiliary_meshes import (
     _coerce_preview_rgba,
 )
 from core.vector_structure import resolve_structure_plan
+from core.vector_printability import (
+    analyze_vector_printability,
+    format_vector_printability_warnings,
+)
 from core.preview_analysis_cache import preview_analysis_reuse_is_required
 from core.vector_layer_geometry import (
     VectorLayerGeometryPolicy,
@@ -1605,11 +1609,37 @@ def _run_vector_preview_branch(ctx: dict) -> dict:
             if dynamic_layer_active
             else ctx.get("color_layers")
         )
+        active_nozzle_size = ctx.get("nozzle_size", "0.4")
+        vector_diagnostics = analyze_vector_printability(
+            analysis,
+            nozzle_size=active_nozzle_size,
+        )
+        vector_printability_warnings = format_vector_printability_warnings(
+            vector_diagnostics,
+            nozzle_size=active_nozzle_size,
+        )
         cache = {
             "target_w": raster_cache["target_w"],
             "target_h": raster_cache["target_h"],
             "target_width_mm": target_width_mm,
             "pixel_scale": raster_cache["pixel_scale"],
+            "canvas_width_mm": raster_cache.get("canvas_width_mm", float(target_width_mm)),
+            "canvas_height_mm": raster_cache.get(
+                "canvas_height_mm",
+                float(raster_cache["target_h"]) * float(raster_cache["pixel_scale"]),
+            ),
+            "content_min_x_mm": raster_cache.get("content_min_x_mm", 0.0),
+            "content_max_x_mm": raster_cache.get(
+                "content_max_x_mm", float(target_width_mm)
+            ),
+            "content_min_y_mm": raster_cache.get("content_min_y_mm", 0.0),
+            "content_max_y_mm": raster_cache.get(
+                "content_max_y_mm",
+                float(raster_cache["target_h"]) * float(raster_cache["pixel_scale"]),
+            ),
+            "vector_diagnostics": vector_diagnostics,
+            "vector_printability_warnings": vector_printability_warnings,
+            "vector_diagnostics_nozzle_size": str(active_nozzle_size or "0.4"),
             "mask_solid": raster_cache["mask_solid"],
             "backing_mask": raster_cache.get("backing_mask"),
             "material_matrix": raster_cache["material_matrix"],
@@ -2497,6 +2527,39 @@ def _run_vector_branch(ctx: dict) -> dict:
                 # helper 已发 WARNING，这里把 enable_outline 规整成 False
                 # 防止下游误用。
                 ctx["enable_outline"] = False
+
+        active_nozzle_size = ctx.get("nozzle_size", "0.4")
+        vector_diagnostics = analyze_vector_printability(
+            analysis,
+            nozzle_size=active_nozzle_size,
+        )
+        ctx["vector_diagnostics"] = vector_diagnostics
+        ctx["vector_printability_warnings"] = format_vector_printability_warnings(
+            vector_diagnostics,
+            nozzle_size=active_nozzle_size,
+        )
+        export_transform_metadata = ctx.get("export_transform_metadata")
+        if isinstance(export_transform_metadata, dict):
+            structure_mode_val = str(
+                getattr(structure_mode, "value", structure_mode) or "Single-sided"
+            )
+            is_single_sided_vec = (
+                "\u5355\u9762" in structure_mode_val or "Single" in structure_mode_val
+            )
+            is_5color_vec = "5-Color Extended" in str(vec_color_mode)
+            x_mirrored_vec = (
+                is_single_sided_vec
+                and not is_5color_vec
+                and not bool(ctx.get("enable_relief", False))
+            )
+            export_transform_metadata.update(
+                {
+                    "x_mirrored": bool(x_mirrored_vec),
+                    "mirror_span_mm": float(
+                        float(analysis.bbox[2]) * float(analysis.scale_factor)
+                    ),
+                }
+            )
 
         need_2d_preview = bool(ctx.get("need_2d_preview", True))
         skip_heavy_preview = (

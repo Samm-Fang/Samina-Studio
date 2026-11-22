@@ -2154,6 +2154,9 @@ def _copy_vector_parse_clip_cache_entry(cache_entry):
             cache_entry.get("geometry_stage_timings") or {}
         ),
         "svg_coordinate_domain": cache_entry.get("svg_coordinate_domain"),
+        "unprintable_fragments": tuple(
+            cache_entry.get("unprintable_fragments") or ()
+        ),
     }
     domain = copied["svg_coordinate_domain"]
     if isinstance(domain, SvgCoordinateDomain):
@@ -2271,6 +2274,8 @@ class VectorAnalysis:
     material_solver_info: dict | None = None
     coordinate_domain: LayeredCoordinateDomain | None = None
     svg_coordinate_domain: SvgCoordinateDomain | None = None
+    unprintable_fragments: tuple = ()
+    print_projection_collapsed_regions: int = 0
 
     def __setstate__(self, state: dict) -> None:
         """Restore explicit topology precision after a cache/spawn round trip.
@@ -2833,20 +2838,187 @@ def _paint_raster_contours(
     return region.astype(bool)
 
 
-def _rasterize_geometry_roi_mask(
+def _rasterize_polygon_mask_plain(
+    poly,
+    *,
+    height: int,
+    width: int,
+    coord_scale: float | tuple[float, float],
+) -> tuple[slice, slice, np.ndarray] | None:
+    """Plain integer-truncated local polygon mask (exterior minus holes)."""
+    if isinstance(coord_scale, tuple):
+        scale_x, scale_y = float(coord_scale[0]), float(coord_scale[1])
+    else:
+        scale_x = scale_y = float(coord_scale)
+    ext_coords = np.asarray(poly.exterior.coords, dtype=np.float64)
+    if len(ext_coords) < 3:
+        return None
+    ext_pts = np.column_stack(
+        [ext_coords[:, 0] * scale_x, ext_coords[:, 1] * scale_y]
+    ).astype(np.int32)
+    x0 = max(0, int(ext_pts[:, 0].min()))
+    y0 = max(0, int(ext_pts[:, 1].min()))
+    x1 = min(width, int(ext_pts[:, 0].max()) + 1)
+    y1 = min(height, int(ext_pts[:, 1].max()) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    region = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+    origin = np.array([x0, y0], dtype=np.int32)
+    cv2.fillPoly(region, [ext_pts - origin], 255)
+    for interior in poly.interiors:
+        hole_coords = np.asarray(interior.coords, dtype=np.float64)
+        if len(hole_coords) < 3:
+            continue
+        hole_pts = np.column_stack(
+            [hole_coords[:, 0] * scale_x, hole_coords[:, 1] * scale_y]
+        ).astype(np.int32)
+        cv2.fillPoly(region, [hole_pts - origin], 0)
+    local = region.astype(bool)
+    if not np.any(local):
+        return None
+    return slice(y0, y1), slice(x0, x1), local
+
+
+def _rasterize_polygon_mask(
+    poly,
+    *,
+    height: int,
+    width: int,
+    coord_scale: float | tuple[float, float],
+    supersample: int | None = None,
+) -> tuple[slice, slice, np.ndarray] | None:
+    """Sub-pixel polygon membership mask preserving thin features and true holes.
+
+    Uses 4x supersampled center-subcell sampling for normal polygons. Only when
+    center-subcell sampling yields an empty mask on a positive-area polygon
+    (``poly.area > 0``), falls back to any covered subcell in the 4x4 subgrid
+    and finally to the single pixel containing ``poly.representative_point()``.
+    Never fills outside the polygon interior; interior holes stay transparent.
+    """
+    if poly is None or poly.is_empty:
+        return None
+    ext_coords = np.asarray(poly.exterior.coords, dtype=np.float64)
+    if len(ext_coords) < 3:
+        return None
+
+    if isinstance(coord_scale, tuple):
+        scale_x, scale_y = float(coord_scale[0]), float(coord_scale[1])
+    else:
+        scale_x = scale_y = float(coord_scale)
+
+    ss = _MASK_SUPERSAMPLE if supersample is None else int(supersample)
+    if ss <= 1:
+        return _rasterize_polygon_mask_plain(
+            poly, height=height, width=width, coord_scale=(scale_x, scale_y)
+        )
+
+    xs = ext_coords[:, 0] * scale_x
+    ys = ext_coords[:, 1] * scale_y
+    x0 = max(0, int(np.floor(xs.min())) - 1)
+    y0 = max(0, int(np.floor(ys.min())) - 1)
+    x1 = min(width, int(np.ceil(xs.max())) + 1)
+    y1 = min(height, int(np.ceil(ys.max())) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return None
+
+    bw = x1 - x0
+    bh = y1 - y0
+    sub = np.zeros((bh * ss, bw * ss), dtype=np.uint8)
+
+    def _sub_pts(coords: np.ndarray) -> np.ndarray | None:
+        if len(coords) < 3:
+            return None
+        pts = np.column_stack(
+            [
+                (coords[:, 0] * scale_x - x0) * ss,
+                (coords[:, 1] * scale_y - y0) * ss,
+            ]
+        )
+        return np.round(pts).astype(np.int32)
+
+    ext_sub = _sub_pts(ext_coords)
+    if ext_sub is None:
+        return None
+    cv2.fillPoly(sub, [ext_sub], 255)
+    for interior in poly.interiors:
+        hole_sub = _sub_pts(np.asarray(interior.coords, dtype=np.float64))
+        if hole_sub is not None:
+            cv2.fillPoly(sub, [hole_sub], 0)
+
+    off = ss // 2
+    local = sub[off::ss, off::ss][:bh, :bw].astype(bool)
+    if not np.any(local) and float(getattr(poly, "area", 0.0)) > 0.0:
+        local = sub.reshape(bh, ss, bw, ss).any(axis=(1, 3))
+        if not np.any(local):
+            rep = poly.representative_point()
+            rx = int(np.floor(float(rep.x) * scale_x)) - x0
+            ry = int(np.floor(float(rep.y) * scale_y)) - y0
+            if 0 <= ry < bh and 0 <= rx < bw:
+                local = np.zeros((bh, bw), dtype=bool)
+                local[ry, rx] = True
+    if not np.any(local):
+        return None
+    return slice(y0, y1), slice(x0, x1), local
+
+
+def _rasterize_geometry_roi_mask_subpixel(
     geom,
     *,
     canvas_shape: tuple[int, int],
     coord_scale: float | tuple[float, float],
 ) -> tuple[slice, slice, np.ndarray] | None:
+    """Rasterize polygonal geometry into a tight ROI aligned with _polygon_mask."""
+    height, width = (int(canvas_shape[0]), int(canvas_shape[1]))
+    masks: list[tuple[slice, slice, np.ndarray]] = []
+    for poly in _iter_raster_polygon_components(geom):
+        if poly.is_empty:
+            continue
+        poly_mask = _rasterize_polygon_mask(
+            poly,
+            height=height,
+            width=width,
+            coord_scale=coord_scale,
+        )
+        if poly_mask is not None and np.any(poly_mask[2]):
+            masks.append(poly_mask)
+    if not masks:
+        return None
+    if len(masks) == 1:
+        return masks[0]
+    y_start = min(int(ys.start) for ys, _xs, _m in masks)
+    y_stop = max(int(ys.stop) for ys, _xs, _m in masks)
+    x_start = min(int(xs.start) for _ys, xs, _m in masks)
+    x_stop = max(int(xs.stop) for _ys, xs, _m in masks)
+    combined = np.zeros((y_stop - y_start, x_stop - x_start), dtype=bool)
+    for ys, xs, local in masks:
+        combined[
+            ys.start - y_start : ys.stop - y_start,
+            xs.start - x_start : xs.stop - x_start,
+        ] |= local
+    return slice(y_start, y_stop), slice(x_start, x_stop), combined
+
+
+def _rasterize_geometry_roi_mask(
+    geom,
+    *,
+    canvas_shape: tuple[int, int],
+    coord_scale: float | tuple[float, float],
+    subpixel: bool = False,
+) -> tuple[slice, slice, np.ndarray] | None:
     """Rasterize inside a conservative pixel ROI.
 
-    The integer contours are identical to the legacy path. The one-pixel
-    padding is deliberately conservative so OpenCV edge coverage remains
-    unchanged after translating contours into local coordinates.
-
-    整数轮廓与旧实现完全一致，只把画布裁到带一像素余量的包围盒。
+    The integer contours preserve exact legacy coverage for normal polygons;
+    when ``subpixel=True`` or legacy integer fill yields an empty mask on a
+    positive-area thin feature, falls back to ``_rasterize_polygon_mask`` so
+    color/recipe overrides stay aligned with ``build_preview_cache``.
     """
+    if subpixel:
+        return _rasterize_geometry_roi_mask_subpixel(
+            geom,
+            canvas_shape=canvas_shape,
+            coord_scale=coord_scale,
+        )
+
     contours = _geometry_raster_contours(
         geom,
         coord_scale=coord_scale,
@@ -2876,6 +3048,14 @@ def _rasterize_geometry_roi_mask(
     )
     if roi_mask is None:
         return None
+    if not np.any(roi_mask) and float(getattr(geom, "area", 0.0)) > 0.0:
+        subpixel_roi = _rasterize_geometry_roi_mask_subpixel(
+            geom,
+            canvas_shape=canvas_shape,
+            coord_scale=coord_scale,
+        )
+        if subpixel_roi is not None:
+            return subpixel_roi
     return (
         slice(y_start, y_stop),
         slice(x_start, x_stop),
@@ -3463,6 +3643,19 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
         if edit_mask_arr is not None:
             effective_mask &= edit_mask_arr[y_slice, x_slice]
         if not np.any(effective_mask):
+            subpixel_roi = _rasterize_geometry_roi_mask(
+                geom,
+                canvas_shape=(h_px, w_px),
+                coord_scale=coord_scale,
+                subpixel=True,
+            )
+            if subpixel_roi is not None:
+                y_slice, x_slice, shape_mask = subpixel_roi
+                local_mask_solid = mask_arr[y_slice, x_slice]
+                effective_mask = np.logical_and(shape_mask, local_mask_solid)
+                if edit_mask_arr is not None:
+                    effective_mask &= edit_mask_arr[y_slice, x_slice]
+        if not np.any(effective_mask):
             return None
         metrics_out["effective_pixel_count"] += int(
             np.count_nonzero(effective_mask)
@@ -3837,7 +4030,7 @@ class VectorProcessor:
         self.coating_material = None
         self.enable_outline = False
         self.outline_width_mm = 0.0
-        self.expand_stroke_to_fill = False
+        self.expand_stroke_to_fill = True
         self.svg_hole_compensation_enabled = False
         self.svg_hole_max_area_mm2 = 0.5
         self.svg_hole_max_width_mm = 0.1
@@ -4612,7 +4805,8 @@ class VectorProcessor:
         _log.debug("Analyzing: %s", svg_path)
         stage_timings = {}
         svg_coordinate_domain = None
-        expand_stroke_to_fill = bool(getattr(self, "expand_stroke_to_fill", False))
+        unprintable_fragments: tuple = ()
+        expand_stroke_to_fill = bool(getattr(self, "expand_stroke_to_fill", True))
 
         # === Stage 1+2: Parse & Occlusion clip (with cache) ===
         cache_key = None
@@ -4652,6 +4846,9 @@ class VectorProcessor:
             scale_factor = cached_entry["scale_factor"]
             bbox = cached_entry["bbox"]
             svg_coordinate_domain = working_entry.get("svg_coordinate_domain")
+            unprintable_fragments = tuple(
+                working_entry.get("unprintable_fragments") or ()
+            )
             self.parse_warnings = list(
                 working_entry.get("parse_warnings") or []
             )
@@ -4699,6 +4896,9 @@ class VectorProcessor:
                 scale_factor = native_outcome.scale_factor
                 bbox = native_outcome.bbox
                 svg_coordinate_domain = native_outcome.svg_coordinate_domain
+                unprintable_fragments = tuple(
+                    getattr(native_outcome, "unprintable_fragments", ()) or ()
+                )
                 self.parse_warnings = []
                 stage_timings.update(native_outcome.stage_timings)
                 stage_timings["native_svg_s"] = native_attempt_seconds
@@ -4859,6 +5059,7 @@ class VectorProcessor:
                     "scale_factor": scale_factor,
                     "bbox": bbox,
                     "svg_coordinate_domain": svg_coordinate_domain,
+                    "unprintable_fragments": unprintable_fragments,
                     "parse_warnings": list(
                         getattr(self, "parse_warnings", None) or []
                     ),
@@ -5205,6 +5406,7 @@ class VectorProcessor:
             stage_timings=stage_timings,
             image_vectorizer_bounds=image_vectorizer_bounds,
             svg_coordinate_domain=svg_coordinate_domain,
+            unprintable_fragments=unprintable_fragments,
             material_dynamic_layer_info=getattr(
                 self.img_processor,
                 "dynamic_layer_info",
@@ -5353,10 +5555,20 @@ class VectorProcessor:
                 metrics=stage_timings,
             )
             stage_timings["print_projection_s"] = time.perf_counter() - projection_started
+            analysis.print_projection_collapsed_regions = int(
+                stage_timings.get("print_projection_collapsed_regions", 0) or 0
+            )
             matched_shapes = [
                 {**item, "print_geometry": geometry, PRINT_GRID_KEY: geometry_grid_mm}
                 for item, geometry in zip(matched_shapes, projected, strict=True)
             ]
+        elif prepared_grids:
+            analysis.print_projection_collapsed_regions = sum(
+                1
+                for item in matched_shapes
+                if item.get("print_geometry") is None
+                or getattr(item.get("print_geometry"), "is_empty", True)
+            )
 
         raw_silhouette = getattr(analysis, "silhouette", None)
         if raw_silhouette is not None and not getattr(
@@ -6107,7 +6319,8 @@ class VectorProcessor:
             h_px = max(1, int(round(h_px * ratio)))
             ppm = w_px / w_mm
 
-        canvas = np.full((h_px, w_px, 4), 255, dtype=np.uint8)
+        canvas = np.zeros((h_px, w_px, 4), dtype=np.uint8)
+        canvas[:, :, :3] = 255
 
         coord_scale = sf * ppm
 
@@ -6125,7 +6338,10 @@ class VectorProcessor:
                 slot_idx,
                 preview_colors.get(slot_names[slot_idx] if slot_idx < len(slot_names) else 0, [128, 128, 128, 255]),
             )
-            rgb_color = (int(rgba[0]), int(rgba[1]), int(rgba[2]))
+            pixel_rgba = np.array(
+                [int(rgba[0]), int(rgba[1]), int(rgba[2]), int(rgba[3])],
+                dtype=np.uint8,
+            )
 
             polys = []
             if geom.geom_type == "Polygon":
@@ -6138,24 +6354,17 @@ class VectorProcessor:
             for poly in polys:
                 if poly.is_empty:
                     continue
-                ext_coords = np.array(poly.exterior.coords)
-                pts = np.column_stack(
-                    [
-                        ext_coords[:, 0] * coord_scale,
-                        ext_coords[:, 1] * coord_scale,
-                    ]
-                ).astype(np.int32)
-                cv2.fillPoly(canvas, [pts], (*rgb_color, int(rgba[3])))
-
-                for interior in poly.interiors:
-                    hole_coords = np.array(interior.coords)
-                    hole_pts = np.column_stack(
-                        [
-                            hole_coords[:, 0] * coord_scale,
-                            hole_coords[:, 1] * coord_scale,
-                        ]
-                    ).astype(np.int32)
-                    cv2.fillPoly(canvas, [hole_pts], (255, 255, 255, 255))
+                mask_ref = _rasterize_polygon_mask(
+                    poly,
+                    height=h_px,
+                    width=w_px,
+                    coord_scale=coord_scale,
+                )
+                if mask_ref is None:
+                    continue
+                y_slice, x_slice, local = mask_ref
+                view = canvas[y_slice, x_slice]
+                view[local] = pixel_rgba
 
         return canvas
 
@@ -6304,88 +6513,13 @@ class VectorProcessor:
             return slice(y0, y1), slice(x0, x1), local
 
         def _polygon_mask(poly, height, width, scale):
-            """Rasterise one polygon footprint into a local membership mask.
-            将单个多边形栅格化为布尔归属掩膜。
-
-            Sub-pixel-accurate: the polygon (exterior minus interior holes)
-            is filled on a supersampled sub-grid restricted to the polygon's
-            pixel bounding box, then downsampled by sampling each output
-            pixel's *center* sub-cell. This decides ``mask_solid`` membership
-            by "is the pixel center inside the geometry", which fixes the 1px
-            seams that plain ``cv2.fillPoly`` left when float vertex
-            coordinates were truncated to ``int32`` at the base resolution
-            (a geometry-covered pixel whose center sat just inside the shape
-            could be dropped, surfacing as a "background area" hole in the
-            colour-adjust click flow and as air in the generated 3MF).
-
-            Boundary safety: the supersampled fill also subtracts interior
-            holes, and only the polygon's own bbox is touched, so the
-            transparent SVG background outside the silhouette can never be
-            over-filled. The sub-grid is confined to the bbox so cost stays
-            proportional to ``shape_area * ss^2`` instead of
-            ``full_grid * ss^2``.
-
-            亚像素精度栅格化：在多边形像素 bbox 内的超采样子网格上填充
-            （外环减去内洞），再按每个输出像素的"中心"子格降采样，使
-            ``mask_solid`` 的判据变为"像素中心是否落在几何内"。这修复了
-            原先把浮点顶点直接 ``int32`` 截断导致的 1px 缝（几何覆盖、
-            但被漏填，表现为颜色调整里点击破洞被判背景、3MF 里成空气）。
-            边界安全：填充同样扣除内洞，且只触碰多边形自身 bbox，绝不会
-            把轮廓外的透明背景误填实。
-            """
-            ext_coords = np.array(poly.exterior.coords)
-            if len(ext_coords) < 3:
-                return None
-
-            ss = _MASK_SUPERSAMPLE
-            if ss <= 1:
-                return _polygon_mask_plain(poly, height, width, scale)
-
-            # Pixel-space bbox of the polygon, clamped to the grid. The +1
-            # margin guards against boundary rounding at the bbox edge.
-            # 多边形的像素 bbox（夹到网格内）；+1 余量防止 bbox 边缘取整丢边。
-            xs = ext_coords[:, 0] * scale
-            ys = ext_coords[:, 1] * scale
-            x0 = max(0, int(np.floor(xs.min())) - 1)
-            y0 = max(0, int(np.floor(ys.min())) - 1)
-            x1 = min(width, int(np.ceil(xs.max())) + 1)
-            y1 = min(height, int(np.ceil(ys.max())) + 1)
-            if x1 <= x0 or y1 <= y0:
-                return None
-
-            bw = x1 - x0
-            bh = y1 - y0
-            sub = np.zeros((bh * ss, bw * ss), dtype=np.uint8)
-
-            def _sub_pts(coords):
-                # Map into the supersampled, bbox-local sub-grid.
-                # 映射到 bbox 局部的超采样子网格坐标。
-                p = np.column_stack(
-                    [
-                        (coords[:, 0] * scale - x0) * ss,
-                        (coords[:, 1] * scale - y0) * ss,
-                    ]
-                )
-                if len(p) < 3:
-                    return None
-                return np.round(p).astype(np.int32)
-
-            ext_sub = _sub_pts(ext_coords)
-            if ext_sub is None:
-                return None
-            cv2.fillPoly(sub, [ext_sub], 255)
-            for interior in poly.interiors:
-                hole_sub = _sub_pts(np.array(interior.coords))
-                if hole_sub is not None:
-                    cv2.fillPoly(sub, [hole_sub], 0)
-
-            # Center sub-cell of each output pixel decides membership.
-            # 取每个输出像素的中心子格判定归属。
-            off = ss // 2
-            local = sub[off::ss, off::ss][:bh, :bw].astype(bool)
-            if not np.any(local):
-                return None
-            return slice(y0, y1), slice(x0, x1), local
+            """Rasterise one polygon footprint into a local membership mask."""
+            return _rasterize_polygon_mask(
+                poly,
+                height=height,
+                width=width,
+                coord_scale=scale,
+            )
 
         structure = resolve_structure_plan(analysis)
         backing_geom = structure.in_units(structure.body, sf)
@@ -6505,11 +6639,54 @@ class VectorProcessor:
         if np.array_equal(material_matrix, original_material_matrix):
             material_matrix = original_material_matrix
 
+        canvas_origin_x_mm = float(analysis.bbox[0]) * sf
+        canvas_origin_y_mm = float(analysis.bbox[1]) * sf
+        canvas_width_mm = float(w_mm)
+        canvas_height_mm = float(h_mm)
+        svg_domain = getattr(analysis, "svg_coordinate_domain", None)
+        if isinstance(svg_domain, SvgCoordinateDomain):
+            vp = svg_domain.source_viewport_bounds
+            if vp is not None and len(vp) == 4 and vp[2] > 0.0 and vp[3] > 0.0:
+                vp_w_mm = float(vp[2]) * float(svg_domain.source_mm_per_unit)
+                vp_h_mm = float(vp[3]) * float(svg_domain.source_mm_per_unit)
+                if (
+                    math.isfinite(vp_w_mm)
+                    and math.isfinite(vp_h_mm)
+                    and vp_w_mm > 0.0
+                    and vp_h_mm > 0.0
+                ):
+                    canvas_width_mm = vp_w_mm
+                    canvas_height_mm = vp_h_mm
+                    canvas_origin_x_mm = float(vp[0]) * float(
+                        svg_domain.source_mm_per_unit
+                    )
+                    canvas_origin_y_mm = float(vp[1]) * float(
+                        svg_domain.source_mm_per_unit
+                    )
+        content_geom = _physical_backing_geometry(analysis)
+        if content_geom is not None and not getattr(content_geom, "is_empty", True):
+            cx0, cy0, cx1, cy1 = content_geom.bounds
+            content_min_x_mm = float(cx0) * sf - canvas_origin_x_mm
+            content_max_x_mm = float(cx1) * sf - canvas_origin_x_mm
+            content_min_y_mm = float(cy0) * sf - canvas_origin_y_mm
+            content_max_y_mm = float(cy1) * sf - canvas_origin_y_mm
+        else:
+            content_min_x_mm = 0.0
+            content_max_x_mm = canvas_width_mm
+            content_min_y_mm = 0.0
+            content_max_y_mm = canvas_height_mm
+
         return {
             "target_w": w_px,
             "target_h": h_px,
             "target_width_mm": w_mm,
             "pixel_scale": (w_mm / w_px) if w_px > 0 else 0.0,
+            "canvas_width_mm": canvas_width_mm,
+            "canvas_height_mm": canvas_height_mm,
+            "content_min_x_mm": content_min_x_mm,
+            "content_max_x_mm": content_max_x_mm,
+            "content_min_y_mm": content_min_y_mm,
+            "content_max_y_mm": content_max_y_mm,
             "matched_rgb": matched_rgb,
             "original_matched_rgb": height_identity_rgb,
             "height_identity_rgb": height_identity_rgb,
