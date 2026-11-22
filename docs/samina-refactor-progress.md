@@ -502,3 +502,15 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 - **未测/已知边界**：未执行实体硬件 3D 打印；未运行全量 4,000+ Vitest 及全量 8,500+ 后端集成测试（以本轮受影响全套定向 + smoke 套件和双样例真实 E2E + Bambu Studio 切片作为验证证据）；第三波审查留下的 3 项非阻塞 P2 细节（`_resolve_plate_object_scales` `<=3%` 透明边缘 `tight_to_canvas` 拉伸、悬停取色同 hex 碰撞、`applyImageEdit` 旋转后贴边预警提示）记录在案供后续迭代评估。
 - **AI 协助说明**：本轮开发、独立复审、回归执行与 E2E 验收由 Antigravity（协调器使用 Gemini 4 Neon，Swarm 核心架构/实现/审查 worker 使用 Gemini 4 Neon High/XHigh，外围 UI 审查/回归/E2E 准备使用 Gemini 4 Hydrogen High/Medium；末段因主额度剩余 15%，终轮回归执行 `qa-regression-runner` 与 E2E 封装 `e2e-prep` 切换至 Gemini 4 Argon Medium/High 完成）协助完成，所有测试统计、3MF 读回及 Bambu Studio 切片结果均来自本机真实命令输出。分支 `Samm-Fang/feat/studio-unified-export-transactions` 已就绪，交付 Topaz 独立复审并合并 `main`。
+
+## 2026-11-22：Topaz 独立复审第二轮交付
+
+从本地 `main` `5575bc62` 对照候选分支 `670795f7`，确认 `2805b6b1..670795f7` 仅更新计划和进度文档。最终验证代码为 `8c4c29bbbb971255f397bacedda82ae1c3a2766f`。
+
+- `371eb37f` 修复清除配方覆盖时抹掉同一区域已有局部换色的风险。现场复现中，接口返回 200，局部黄色被还原为青色。当前只要会话有局部换色记录，清除实际覆盖时先返回 409 并保留编辑内容。精确清除仍需一个能重放局部换色的基线，最后一步是套用配方时可用撤销。
+- `07f4a25c` 复用已提交配方遮罩解析。缺失或无效的已提交遮罩返回 409。两种拒绝路径均验证了失败回执、原像素、材料矩阵、配方与版本的保留。
+- `8c4c29bb` 修复窄窗口下堆叠悬浮卡片超出视口。实际渲染和定位按相同的可用宽度收缩，保留原有多层网格布局。
+- 最终后端定向 14 文件 349 项通过，后端 smoke 176 项通过。前端全量 4119 项通过，类型检查、生产构建和悬浮修复文件的 ESLint 均退出 0。
+- 初次后端全量在候选上运行至约三成后停止。独立挑出的 70 个失败在 `5575bc62` 和候选上逐项复现，包含已知两项伪 NPY canary，以及其他批量、拼图和预设测试。没有完成整个后端全集的基线差异比较。
+- 对 Antigravity 的三份原始 3MF 校验 SHA-256 并独立重切片，Bambu Studio 均退出 0，输出 11 层、1.60 mm。最终代码另复跑单对象自动/锁定 Z 和 PNG/SVG 混排、保存重开及真实切片。最终报告为 `C:/Users/Samm Fang/.codex/.chatgpt-projects/g-p-6aeb4df4e720819182d5ec00630f4b5b/material-color-optimization/.scratch/topaz-round2/e2e/out-review-seeded/round2_e2e_summary.json`。早期尝试遇到端口禁止绑定、初始预设和对象选择超时。一次尝试写入了共享本机设置，最后一次使用独立设置文件、预设和报告目录。
+- 尚未做实体打印。下一批优先建立可重放的局部编辑基线与冷重开回归，平行推进 P07 矢量细节与孔洞样例，之后验证 P06 两种颜色分配的实际结果。
