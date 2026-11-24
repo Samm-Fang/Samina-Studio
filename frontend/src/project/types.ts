@@ -52,10 +52,30 @@ export interface ObjectDocument {
   converterSettings?: ObjectConverterSettings;
 }
 
+export interface PinnedMaterialSnapshot {
+  profileId: string;
+  profileVersion: string;
+  directoryName: string;
+  materialName?: string;
+  opticalFingerprint?: string;
+  opticalParams?: Record<string, JsonValue>;
+  secondaryCalibration?: Record<string, JsonValue> | null;
+  displayRgb?: number[] | null;
+}
+
+export interface PlateMaterialSlot {
+  id: string;
+  directoryName?: string;
+  profileId: string;
+  profileVersion: string;
+  opticalFingerprint?: string;
+  pinnedSnapshot?: PinnedMaterialSnapshot;
+}
+
 export interface PlatePlan {
   widthMm: number;
   heightMm: number;
-  materialSlots: { id: string; profileId: string; profileVersion: string }[];
+  materialSlots: PlateMaterialSlot[];
   recipeLibraryVersion: string | null;
   /** Integer micrometres; empty means not configured, never exportable. */
   zBoundariesUm: number[];

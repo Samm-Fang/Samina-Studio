@@ -177,9 +177,72 @@ def _is_exact_mode_eligible(num_materials: int, layer_count: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
+_MUTABLE_MATERIAL_DESCRIPTOR_KEYS: frozenset[str] = frozenset(
+    {"name", "display_rgb", "estimated_rgb", "notes", "brand"}
+)
+
+
+def _normalize_material_descriptor(entry: Any) -> Any:
+    """Strip mutable display/label fields from a material descriptor dict."""
+    if not isinstance(entry, dict):
+        return entry
+    return {
+        key: value
+        for key, value in entry.items()
+        if key not in _MUTABLE_MATERIAL_DESCRIPTOR_KEYS
+    }
+
+
+def _normalize_canonical_materials(raw_materials: Any) -> Any:
+    """Normalize a ``canonical_materials`` list for backward-compatible comparison."""
+    if not isinstance(raw_materials, list):
+        return raw_materials
+    return [_normalize_material_descriptor(item) for item in raw_materials]
+
+
+def _normalize_serialized_descriptor(raw_json: Any) -> Any:
+    """Normalize a JSON-serialized descriptor or list of descriptors."""
+    if not isinstance(raw_json, str):
+        return raw_json
+    try:
+        parsed = json.loads(raw_json)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return raw_json
+    if isinstance(parsed, dict):
+        normalized = _normalize_material_descriptor(parsed)
+    elif isinstance(parsed, list):
+        normalized = _normalize_canonical_materials(parsed)
+    else:
+        return raw_json
+    return json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+
+
+def _normalize_cache_metadata_field(key: str, value: Any) -> Any:
+    if key == "canonical_materials":
+        return _normalize_canonical_materials(value)
+    if key == "key" and isinstance(value, dict):
+        normalized_key = dict(value)
+        if "palette_descriptor" in normalized_key:
+            normalized_key["palette_descriptor"] = _normalize_serialized_descriptor(
+                normalized_key["palette_descriptor"]
+            )
+        if "backing_material_descriptor" in normalized_key:
+            normalized_key["backing_material_descriptor"] = (
+                _normalize_serialized_descriptor(
+                    normalized_key["backing_material_descriptor"]
+                )
+            )
+        return normalized_key
+    return value
+
+
 def describe_material(mat: MaterialParams) -> dict[str, Any]:
     """Describe stable identity and effective Beer-Lambert parameters.
     描述稳定耗材身份与有效 Beer-Lambert 参数。
+
+    Excludes mutable display fields (``name``, ``display_rgb``, ``estimated_rgb``)
+    so renaming a material or editing its UI swatch color never invalidates
+    optical caches.
 
     Preserve the existing six-decimal cache equivalence for fitted parameters.
     保留拟合参数现有的六位小数缓存等价规则。
@@ -193,7 +256,9 @@ def describe_material(mat: MaterialParams) -> dict[str, Any]:
     """
     return {
         "directory_name": str(mat.directory_name),
-        "name": str(mat.name),
+        # Retain the legacy "name" key bound strictly to stable directory_name
+        # (never mutable mat.name) for callers expecting the historical schema.
+        "name": str(mat.directory_name),
         "E": [round(float(v), _PARAMETER_DECIMALS) for v in mat.E.tolist()],
         "k": [round(float(v), _PARAMETER_DECIMALS) for v in mat.k.tolist()],
         "C0_white": [
@@ -288,13 +353,18 @@ def default_cache_directory(cache_root: str | Path | None = None) -> Path:
 
 def _find_cache_record(directory: Path, expected: dict[str, Any]) -> Path | None:
     records = []
+    normalized_expected = {
+        key: _normalize_cache_metadata_field(key, value)
+        for key, value in expected.items()
+    }
     for meta_path in sorted(directory.glob("*.meta.json")):
         try:
             metadata = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             continue
         if isinstance(metadata, dict) and metadata.get("cache_id") and all(
-            metadata.get(key) == value for key, value in expected.items()
+            _normalize_cache_metadata_field(key, metadata.get(key)) == value
+            for key, value in normalized_expected.items()
         ):
             records.append(meta_path.with_name(
                 meta_path.name.removesuffix(".meta.json") + ".npz"
@@ -1117,7 +1187,9 @@ class MaterialSolverCache:
                 "MaterialSolverCache has no populated cells; rebuild the cache "
                 "before lookup. (缓存不含任何有效分桶，请先重建缓存)"
             )
-        if describe_palette(user_materials) != self.metadata["canonical_materials"]:
+        if _normalize_canonical_materials(
+            describe_palette(user_materials)
+        ) != _normalize_canonical_materials(self.metadata["canonical_materials"]):
             raise ValueError("User material descriptors do not match the cached palette")
 
         # ---- Exact mode: brute-force vectorised ΔE over full formula table ----
@@ -1404,7 +1476,9 @@ class MaterialSolverCache:
             raise ValueError(f"top_k must be positive, got {top_k}")
         if min_spacing < 0.0:
             raise ValueError(f"min_spacing must be non-negative, got {min_spacing}")
-        if describe_palette(user_materials) != self.metadata["canonical_materials"]:
+        if _normalize_canonical_materials(
+            describe_palette(user_materials)
+        ) != _normalize_canonical_materials(self.metadata["canonical_materials"]):
             raise ValueError("User material descriptors do not match the cached palette")
         if self.lab_centers.shape[0] == 0 and self.uniform_recipes.shape[0] == 0:
             return []
@@ -1540,7 +1614,9 @@ class MaterialSolverCache:
                 "MaterialSolverCache has no populated cells; rebuild the cache "
                 "before lookup_candidates. (缓存不含任何有效分桶)"
             )
-        if describe_palette(user_materials) != self.metadata["canonical_materials"]:
+        if _normalize_canonical_materials(
+            describe_palette(user_materials)
+        ) != _normalize_canonical_materials(self.metadata["canonical_materials"]):
             raise ValueError("User material descriptors do not match the cached palette")
 
         # Query more from KDTree than k to have room after merging uniform pool.
@@ -2398,7 +2474,11 @@ def load_material_solver_cache(
     expected = _solver_cache_parameters(
         materials, layer_count, layer_height_mm, substrate, grid_resolution
     )
-    if any(metadata.get(key) != value for key, value in expected.items()):
+    if any(
+        _normalize_cache_metadata_field(key, metadata.get(key))
+        != _normalize_cache_metadata_field(key, value)
+        for key, value in expected.items()
+    ):
         return None
     return MaterialSolverCache(
         lab_centers=lab_centers,
@@ -2452,7 +2532,11 @@ def find_any_cached_grid(
     for meta_path in sorted(cache_dir.glob("*.meta.json")):
         try:
             metadata = json.loads(meta_path.read_text(encoding="utf-8"))
-            if any(metadata.get(key) != value for key, value in expected.items()):
+            if any(
+                _normalize_cache_metadata_field(key, metadata.get(key))
+                != _normalize_cache_metadata_field(key, value)
+                for key, value in expected.items()
+            ):
                 continue
             grid = int(metadata["grid_resolution"])
         except (OSError, UnicodeDecodeError, ValueError, TypeError, KeyError):

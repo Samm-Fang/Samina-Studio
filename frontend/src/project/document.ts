@@ -27,7 +27,12 @@ export function validatePlate(plate: PlatePlan): void {
   positive(plate.heightMm, "plate height");
   unique(plate.materialSlots.map(slot => slot.id), "material slot");
   if (!["bottom-to-top", "top-to-bottom"].includes(plate.stackingDirection) ||
-      plate.materialSlots.some(slot => !slot.profileId || !slot.profileVersion) ||
+      plate.materialSlots.some(slot =>
+        !slot.profileId ||
+        !slot.profileVersion ||
+        (slot.directoryName !== undefined && !slot.directoryName.trim()) ||
+        (slot.opticalFingerprint !== undefined && typeof slot.opticalFingerprint !== "string") ||
+        (slot.pinnedSnapshot !== undefined && !jsonValue(slot.pinnedSnapshot))) ||
       (plate.recipeLibraryVersion !== null && typeof plate.recipeLibraryVersion !== "string") ||
       Object.values(plate.presets).some(value => value !== null && typeof value !== "string")) {
     throw new Error("Invalid plate material or preset reference");

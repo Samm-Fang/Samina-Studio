@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api.schemas.lut import PaletteEntrySchema
 from config import DEFAULT_PRINTER_ID, DEFAULT_SLICER_ID
+from core.single_stage.material_td_adapter import (
+    DEFAULT_TD_ADAPTER_ID,
+    SecondaryCalibrationInput,
+)
 
 
 class SingleStageKitGenerateRequest(BaseModel):
@@ -72,6 +79,17 @@ class GradientCardMaterialUpdateRequest(BaseModel):
             "Leave null or omit to keep the previously stored display color."
         ),
     )
+    display_rgb: list[int] | None = Field(
+        None,
+        description=(
+            "Optional UI display swatch sRGB [R, G, B] triplet in [0, 255]. "
+            "Decoupled from optical E/k parameters."
+        ),
+    )
+    notes: str | None = Field(
+        None,
+        description="Optional mutable user notes for this material archive.",
+    )
 
     @field_validator("material_name")
     @classmethod
@@ -89,7 +107,7 @@ class GradientCardMaterialUpdateRequest(BaseModel):
         cleaned = value.strip()
         return cleaned or None
 
-    @field_validator("estimated_rgb")
+    @field_validator("estimated_rgb", "display_rgb")
     @classmethod
     def validate_estimated_rgb(cls, value: list[int] | None) -> list[int] | None:
         if value is None:
@@ -294,3 +312,142 @@ class MaterialRegistryLocalUploadRequest(BaseModel):
         if not cleaned:
             raise ValueError("directory_name cannot be blank")
         return cleaned
+
+
+class MaterialSecondaryCalibrationRequest(BaseModel):
+    """Request model for creating a new secondary-calibration material version.
+    创建新的耗材参数二校版本请求模型。
+    """
+
+    calibrated_srgb: list[int] | None = Field(
+        None,
+        description="Calibrated color as [R, G, B] integers in [0, 255].",
+    )
+    calibrated_hex: str | None = Field(
+        None,
+        description="Calibrated color as #RRGGBB hex string.",
+    )
+    td_mm: float = Field(
+        ...,
+        description="Transmission distance (TD) in millimeters; must be finite and > 0.",
+    )
+    source_type: str = Field(
+        "vendor",
+        description="Source category: 'vendor' or 'instrument'.",
+    )
+    vendor_name: str | None = Field(
+        None,
+        description="Optional vendor/brand providing the TD specification.",
+    )
+    instrument: str | None = Field(
+        None,
+        description="Optional measurement instrument identifier (e.g. 'TD-1').",
+    )
+    batch_code: str | None = Field(
+        None,
+        description="Optional spool/batch code.",
+    )
+    notes: str | None = Field(
+        None,
+        description="Optional calibration notes.",
+    )
+    adapter_id: str = Field(
+        DEFAULT_TD_ADAPTER_ID,
+        description="Secondary calibration adapter ID.",
+    )
+    adapter_version: str | None = Field(
+        None,
+        description="Optional explicit adapter version.",
+    )
+
+    @field_validator("td_mm", mode="before")
+    @classmethod
+    def validate_td_mm(cls, value: Any) -> float:
+        if isinstance(value, bool):
+            raise ValueError("TD must be a finite positive number in mm (> 0)")
+        try:
+            td_float = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("TD must be a finite positive number in mm (> 0)") from exc
+        if not math.isfinite(td_float) or td_float <= 0.0:
+            raise ValueError("TD must be a finite positive number in mm (> 0)")
+        return td_float
+
+    @model_validator(mode="after")
+    def validate_calibration_input(self) -> "MaterialSecondaryCalibrationRequest":
+        validated = SecondaryCalibrationInput(
+            calibrated_srgb=self.calibrated_srgb,  # type: ignore[arg-type]
+            calibrated_hex=self.calibrated_hex,
+            td_mm=self.td_mm,
+            source_type=self.source_type,  # type: ignore[arg-type]
+            vendor_name=self.vendor_name,
+            instrument=self.instrument,
+            batch_code=self.batch_code,
+            notes=self.notes,
+        )
+        self.calibrated_srgb = list(validated.calibrated_srgb)
+        self.calibrated_hex = validated.calibrated_hex
+        self.td_mm = validated.td_mm
+        self.source_type = validated.source_type
+        self.vendor_name = validated.vendor_name
+        self.instrument = validated.instrument
+        self.batch_code = validated.batch_code
+        self.notes = validated.notes
+        return self
+
+
+class MaterialProfileVersionResponse(BaseModel):
+    """Public representation of one immutable MaterialProfileVersion record."""
+
+    schema_version: str = "1.0"
+    kind: str = "lumina_material_profile_version"
+    version_id: str
+    version_number: int
+    profile_id: str
+    directory_name: str
+    source: str
+    created_at: str
+    parent_version_id: str | None = None
+    is_active: bool = False
+    is_virtual: bool = False
+    has_secondary_calibration: bool = False
+    optical_sha256: str
+    optical_params: dict[str, Any]
+    secondary_calibration: dict[str, Any] | None = None
+
+
+class MaterialVersionListResponse(BaseModel):
+    """Response for listing material calibration versions."""
+
+    status: str
+    message: str
+    profile_id: str
+    directory_name: str
+    active_version_id: str
+    versions: list[MaterialProfileVersionResponse] = Field(default_factory=list)
+
+
+class MaterialSecondaryCalibrationResponse(BaseModel):
+    """Response for creating and activating a secondary calibration version."""
+
+    status: str
+    message: str
+    profile_id: str
+    directory_name: str
+    active_version_id: str
+    created_version: MaterialProfileVersionResponse
+    versions: list[MaterialProfileVersionResponse] = Field(default_factory=list)
+    material: dict[str, Any]
+
+
+class MaterialVersionActivateResponse(BaseModel):
+    """Response for activating an existing material calibration version."""
+
+    status: str
+    message: str
+    profile_id: str
+    directory_name: str
+    active_version_id: str
+    active_version: MaterialProfileVersionResponse
+    versions: list[MaterialProfileVersionResponse] = Field(default_factory=list)
+    material: dict[str, Any]

@@ -226,6 +226,27 @@ def _resolve_stage_a_params_path(material_dir: Path, archive_payload: dict[str, 
     return resolved
 
 
+def resolve_material_version_path(material_dir: Path, version_id: str) -> Path:
+    """Safely resolve ``<material_dir>/versions/<version_id>.json`` without traversal."""
+    cleaned = str(version_id or "").strip()
+    if (
+        not cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or _INVALID_WINDOWS_FILENAME.search(cleaned)
+    ):
+        raise ValueError(f"Invalid material version_id: {version_id!r}")
+    candidate = material_dir / "versions" / f"{cleaned}.json"
+    try:
+        resolved = candidate.resolve()
+        material_root = material_dir.resolve()
+        resolved.relative_to(material_root)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Invalid material version_id: {version_id!r}") from exc
+    return resolved
+
+
 def _saved_material_brand_from_archive_payload(
     archive_payload: dict[str, Any],
     relative_directory_name: str,

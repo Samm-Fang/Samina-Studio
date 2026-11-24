@@ -136,6 +136,12 @@ def _material_bundle_file_role(relative_path: Path, stage_a_relative_path: Path)
         return "material_archive"
     if relative_path.as_posix() == stage_a_relative_path.as_posix():
         return "stage_a_parameters"
+    if (
+        len(relative_path.parts) == 2
+        and relative_path.parts[0] == "versions"
+        and relative_path.suffix.lower() == ".json"
+    ):
+        return "material_version"
     return "sidecar"
 
 

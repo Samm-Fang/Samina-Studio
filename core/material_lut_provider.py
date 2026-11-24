@@ -16,9 +16,10 @@ the memo automatically.
 
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from config import MATERIALS_DIR
 from core import material_cache as _material_cache
@@ -49,37 +50,126 @@ _materials_lock = threading.Lock()
 _materials_memo: dict[tuple, list[MaterialParams]] = {}
 
 
+def _resolve_requested_version_id(
+    directory_name: str,
+    material_versions: dict[str, str] | None,
+) -> str | None:
+    if not isinstance(material_versions, dict):
+        return None
+    raw = material_versions.get(directory_name)
+    if raw is None:
+        raw = material_versions.get(str(directory_name).strip().replace("\\", "/"))
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _resolve_pinned_snapshot_bytes(
+    directory_name: str,
+    version_id: str | None,
+    pinned_optical_snapshots: dict[str, dict[str, Any]] | None,
+) -> bytes | None:
+    if not isinstance(pinned_optical_snapshots, dict):
+        return None
+    normalized = str(directory_name).strip().replace("\\", "/")
+    raw = pinned_optical_snapshots.get(directory_name)
+    if raw is None:
+        raw = pinned_optical_snapshots.get(normalized)
+    if raw is None and version_id:
+        raw = pinned_optical_snapshots.get(f"{normalized}@{version_id}")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return json.dumps(raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+
+
 def _material_archive_state(
     directory_names: list[str],
     materials_dir: str | None,
+    *,
+    material_versions: dict[str, str] | None = None,
+    pinned_optical_snapshots: dict[str, dict[str, Any]] | None = None,
 ) -> tuple:
-    """Read the small archive inputs so same-path replacements invalidate reuse.
-    读取小型档案输入，确保同路径覆盖也会使复用失效。
+    """Read the small archive and resolved-version inputs so replacements or
+    distinct versions of the same material directory never collide in memo.
+    读取小型档案与已解析版本输入，确保同路径覆盖或不同版本都不会在 memo 碰撞。
     """
     root = Path(materials_dir or MATERIALS_DIR)
     states = []
     for directory_name in directory_names:
         material_dir = root / directory_name
+        archive_bytes: bytes | None = None
         for filename in ("material.json", "stage_A_parameters.json"):
             try:
                 path = material_dir / filename
-                states.append((path.stat().st_mtime_ns, path.read_bytes()))
+                raw_bytes = path.read_bytes()
+                if filename == "material.json":
+                    archive_bytes = raw_bytes
+                states.append((path.stat().st_mtime_ns, raw_bytes))
             except OSError:
                 states.append(None)
+
+        requested_version = _resolve_requested_version_id(
+            directory_name, material_versions
+        )
+        effective_version = requested_version
+        if effective_version is None and archive_bytes is not None:
+            try:
+                archive_obj = json.loads(archive_bytes.decode("utf-8"))
+                raw_active = archive_obj.get("active_version_id")
+                if isinstance(raw_active, str) and raw_active.strip():
+                    effective_version = raw_active.strip()
+            except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+                effective_version = None
+
+        version_state: Any = None
+        if effective_version:
+            version_path = material_dir / "versions" / f"{effective_version}.json"
+            try:
+                version_state = (
+                    effective_version,
+                    version_path.stat().st_mtime_ns,
+                    version_path.read_bytes(),
+                )
+            except OSError:
+                version_state = (effective_version, None)
+        states.append(version_state)
+        states.append(
+            _resolve_pinned_snapshot_bytes(
+                directory_name,
+                requested_version,
+                pinned_optical_snapshots,
+            )
+        )
     return tuple(states)
 
 
 def _materials_key(
     directory_names: list[str],
     materials_dir: str | None,
+    *,
+    material_versions: dict[str, str] | None = None,
+    pinned_optical_snapshots: dict[str, dict[str, Any]] | None = None,
 ) -> tuple:
     """Build the memo key for a material-load request.
-    为一次耗材加载请求构建 memo 键，直接比较档案内容。
+    为一次耗材加载请求构建 memo 键，直接比较档案内容与版本选择。
     """
+    versions_key = tuple(
+        (str(name), _resolve_requested_version_id(name, material_versions))
+        for name in directory_names
+    )
     return (
         str(materials_dir or ""),
         tuple(directory_names),
-        _material_archive_state(directory_names, materials_dir),
+        versions_key,
+        _material_archive_state(
+            directory_names,
+            materials_dir,
+            material_versions=material_versions,
+            pinned_optical_snapshots=pinned_optical_snapshots,
+        ),
     )
 
 
@@ -88,6 +178,8 @@ def load_materials(
     *,
     materials_dir: str | None = None,
     use_cache: bool = True,
+    material_versions: dict[str, str] | None = None,
+    pinned_optical_snapshots: dict[str, dict[str, Any]] | None = None,
 ) -> list[MaterialParams]:
     """Load material archives for the hot path (memoized).
     为热路径加载耗材档案（带 memo 缓存）。
@@ -105,20 +197,37 @@ def load_materials(
             (按用户选择顺序的耗材目录名)
         materials_dir: Optional materials root override. (可选耗材根目录覆盖)
         use_cache: Set ``False`` to bypass and refresh the memo. (是否使用缓存)
+        material_versions: Optional mapping ``{directory_name: version_id}``.
+            (可选耗材目录到不可变版本 ID 的映射)
+        pinned_optical_snapshots: Optional fallback snapshots when pinned
+            version files are absent locally. (本地缺少版本文件时的光学快照回退)
 
     Returns:
         list[MaterialParams]: Loaded material parameters in order. (按序的耗材参数)
     """
-    key = _materials_key(directory_names, materials_dir)
+    key = _materials_key(
+        directory_names,
+        materials_dir,
+        material_versions=material_versions,
+        pinned_optical_snapshots=pinned_optical_snapshots,
+    )
     if use_cache:
         with _materials_lock:
             cached = _materials_memo.get(key)
         if cached is not None:
             return cached
 
-    loaded = _material_lut_synthesis.load_multiple_materials(
-        directory_names, materials_dir=materials_dir
-    )
+    if material_versions is None and pinned_optical_snapshots is None:
+        loaded = _material_lut_synthesis.load_multiple_materials(
+            directory_names, materials_dir=materials_dir
+        )
+    else:
+        loaded = _material_lut_synthesis.load_multiple_materials(
+            directory_names,
+            materials_dir=materials_dir,
+            material_versions=material_versions,
+            pinned_optical_snapshots=pinned_optical_snapshots,
+        )
 
     with _materials_lock:
         _materials_memo[key] = loaded

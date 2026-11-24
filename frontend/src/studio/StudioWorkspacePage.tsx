@@ -1,13 +1,16 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useStore } from "zustand";
+import { listGradientCardMaterials } from "../api/extractor";
+import type { SavedMaterialLibraryItem } from "../api/types";
 import BasicSettings from "../components/sections/BasicSettings";
 import Color2DOverlay from "../components/widget/Color2DOverlay";
 import Button from "../components/ui/Button";
 import { ConverterDropIntentBanner, useConverterDropRouting } from "../hooks/useConverterDropRouting";
 import { useConverterDataInit } from "../hooks/useConverterDataInit";
 import { useI18n } from "../i18n/context";
-import { getProjectWorkspace } from "../project/workspace";
+import { tRuntime } from "../i18n/runtime";
+import { getProjectWorkspace, inspectPlateMaterialUpgrades } from "../project/workspace";
 import { resolveWorkbenchExportPlan } from "../project/plateExport";
 import { useConverterStore } from "../stores/converter";
 import { useWidgetStore } from "../stores/widgetStore";
@@ -30,9 +33,10 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const recoveryCorrupt = useStore(workspace.ui, state => state.recoveryCorrupt);
   const saved = useStore(workspace.ui, state => state.saved);
   const recovery = useStore(workspace.ui, state => state.recovery);
-  const projectId = useStore(workspace.project, state => state.document.id);
-  const objects = useStore(workspace.project, state => state.document.objects);
-  const plate = useStore(workspace.project, state => state.document.plate);
+  const document = useStore(workspace.project, state => state.document);
+  const projectId = document.id;
+  const objects = document.objects;
+  const plate = document.plate;
   const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
   useCreativeDraftStore(state => state.entries);
   const objectCount = objects.length;
@@ -90,10 +94,55 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const [objectContainer, setObjectContainer] = useState<HTMLDivElement | null>(null);
   const [importOpen, setImportOpen] = useState(!imageFile && objectCount === 0);
   const [view, setView] = useState<"layout" | "preview">("layout");
+  const [materialLibrary, setMaterialLibrary] = useState<SavedMaterialLibraryItem[]>([]);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+
+  const hasPinnedMaterialSlots = plate.materialSlots.length > 0;
+  useEffect(() => {
+    if (!hasPinnedMaterialSlots) {
+      setMaterialLibrary([]);
+      return;
+    }
+    let cancelled = false;
+    void listGradientCardMaterials()
+      .then((response) => {
+        if (!cancelled) {
+          setMaterialLibrary(response.materials ?? []);
+        }
+      })
+      .catch(() => {
+        // Keep current pinned slot state usable when library check fails offline.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPinnedMaterialSlots, plate.materialSlots]);
+
+  const upgradeCandidates = useMemo(
+    () => inspectPlateMaterialUpgrades(document, materialLibrary),
+    [document, materialLibrary],
+  );
 
   return (
     <div className="studio-workspace" data-testid="studio-workspace">
       <ProjectToolbar onImport={() => setImportOpen(true)} />
+      {upgradeCandidates.length > 0 && (
+        <div
+          role="status"
+          data-testid="material-upgrade-available-banner"
+          className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-blue-500/30 bg-blue-500/10 px-4 py-2 text-xs text-blue-900 dark:text-blue-100"
+        >
+          <span>{t("plate_material_upgrade_banner")}</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            label={t("plate_material_upgrade_preview_btn")}
+            data-testid="open-material-upgrade-modal-btn"
+            disabled={busy}
+            onClick={() => setUpgradeModalOpen(true)}
+          />
+        </div>
+      )}
       {contentCommitStatus === "unknown" && (
         <div
           role="alert"
@@ -148,6 +197,27 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
       </div>
       <footer className="studio-statusbar">
         <span className="studio-device-label" title={bedLabel}>{bedLabel}</span>
+        {plate.materialSlots.length > 0 && (
+          <div
+            data-testid="plate-material-version-badges"
+            className="flex flex-wrap items-center gap-1 text-[11px]"
+          >
+            {plate.materialSlots.map((slot) => (
+              <span
+                key={slot.id}
+                data-testid={`plate-material-badge-${slot.id}`}
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[var(--studio-text)]"
+                style={{
+                  borderColor: "var(--surface-outline)",
+                  background: "var(--surface-panel)",
+                }}
+              >
+                <span className="max-w-24 truncate">{slot.directoryName ?? slot.profileId}</span>
+                <span className="font-mono font-semibold">{slot.profileVersion}</span>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="studio-operation-status" aria-live="polite">
           {busy ? (
             <span>{t("project_working")}</span>
@@ -181,6 +251,82 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
       <BasicSettings studioSlots={{ input: inputContainer, source: sourceContainer, object: objectContainer }} />
       <ConverterDropIntentBanner intent={dropImportIntent} />
       {color2DOverlayOpen && <Color2DOverlay />}
+      {upgradeModalOpen && upgradeCandidates.length > 0 && (
+        <div
+          data-testid="material-upgrade-impact-modal-overlay"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "var(--surface-scrim)" }}
+          onClick={() => setUpgradeModalOpen(false)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("plate_material_upgrade_modal_title")}
+            data-testid="material-upgrade-impact-modal"
+            className="flex max-h-[85vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-2xl border p-5 shadow-2xl"
+            style={{
+              borderColor: "var(--surface-outline)",
+              background: "var(--surface-panel-strong)",
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
+              {t("plate_material_upgrade_modal_title")}
+            </h3>
+            <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
+              {t("plate_material_upgrade_modal_desc")}
+            </p>
+            <ul className="grid gap-2">
+              {upgradeCandidates.map((candidate) => (
+                <li
+                  key={candidate.slotId}
+                  data-testid={`material-upgrade-candidate-${candidate.slotId}`}
+                  className="rounded-xl border p-3 text-xs"
+                  style={{
+                    borderColor: "var(--surface-outline)",
+                    background: "var(--surface-panel)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                    <span>{candidate.directoryName ?? candidate.profileId}</span>
+                    <span className="font-mono text-blue-600 dark:text-blue-400">
+                      {candidate.currentVersionId} → {candidate.latestVersionId}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                    {tRuntime("plate_material_upgrade_affected_objects", {
+                      count: candidate.affectedObjectNames.length,
+                    })}
+                    {candidate.affectedObjectNames.length > 0
+                      ? `: ${candidate.affectedObjectNames.join(", ")}`
+                      : ""}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button
+                data-testid="cancel-material-upgrade-btn"
+                label={t("plate_material_upgrade_cancel_btn")}
+                variant="secondary"
+                onClick={() => setUpgradeModalOpen(false)}
+                disabled={busy}
+              />
+              <Button
+                data-testid="confirm-material-upgrade-btn"
+                label={t("plate_material_upgrade_confirm_btn")}
+                variant="primary"
+                disabled={busy}
+                onClick={() => {
+                  void workspace.upgradePlateMaterials(upgradeCandidates, materialLibrary).then(() => {
+                    setUpgradeModalOpen(false);
+                  });
+                }}
+              />
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

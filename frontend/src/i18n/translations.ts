@@ -11351,4 +11351,238 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "光学层",
     en: "Optical",
   },
+  // P06 Color Allocation Modes & 4-Color Concepts
+  basic_color_allocation_mode_label: {
+    zh: "颜色分配策略",
+    en: "Color Allocation Mode",
+  },
+  basic_color_allocation_mode_hint: {
+    zh: "在固定色数预算下决定如何分配可打印配方：优先保住小面积高对比特征色，或优先平顺大面积渐变过渡。均不删减几何结构。",
+    en: "Controls how printable recipes are allocated under a color budget: preserve small high-contrast accents or smooth continuous gradients without altering geometry.",
+  },
+  basic_color_allocation_detail_hue: {
+    zh: "色块细节优先（色相范围优先）",
+    en: "Detail / Hue-Coverage Priority",
+  },
+  basic_color_allocation_gradient: {
+    zh: "颜色渐变优先",
+    en: "Gradient Priority",
+  },
+  basic_color_budget_label: {
+    zh: "输出配方/颜色预算",
+    en: "Output Recipe / Color Budget",
+  },
+  basic_color_budget_limit_toggle: {
+    zh: "限制输出配方数",
+    en: "Cap output recipes",
+  },
+  basic_color_budget_hint: {
+    zh: "限制最终输出的独立可打印配方/颜色数（不同于 K-Means 预量化聚类数与物理耗材槽位数）。",
+    en: "Caps the number of distinct printable output recipes/colors (independent of K-Means pre-quantization clusters and physical filament slots).",
+  },
+  basic_color_budget_distinction: {
+    zh: "独立于 K-Means 量化色数 ({quantize}) 与耗材槽位数 ({slots})",
+    en: "Distinct from K-Means clusters ({quantize}) and filament slots ({slots})",
+  },
+  basic_color_budget_unconstrained: {
+    zh: "不限（按量化与可用配方自动匹配）",
+    en: "Unconstrained (automatic from quantization & palette)",
+  },
+  palette_concept_source_color: {
+    zh: "原图色",
+    en: "Source Color",
+  },
+  palette_concept_target_color: {
+    zh: "目标色",
+    en: "Target Color",
+  },
+  palette_concept_predicted_color: {
+    zh: "预测匹配色",
+    en: "Predicted Print Color",
+  },
+  palette_concept_delta_e00: {
+    zh: "ΔE00",
+    en: "ΔE00",
+  },
+  palette_concept_recipe_id: {
+    zh: "配方",
+    en: "Recipe",
+  },
+  palette_local_constrained_badge: {
+    zh: "局部约束",
+    en: "Constrained",
+  },
+  palette_budget_shortage_title: {
+    zh: "颜色预算不足：已合并部分区域配方",
+    en: "Color Budget Shortage: Some Regions Merged",
+  },
+  palette_budget_shortage_summary: {
+    zh: "需要 {required} 个独立颜色区域，当前预算 {budget}（已输出 {distinct} 个配方）。",
+    en: "{required} distinct regions requested, budget is {budget} ({distinct} recipes allocated).",
+  },
+  palette_budget_conflict_lost_de00: {
+    zh: "对比度损失 ΔE00 {de00}",
+    en: "Lost contrast ΔE00 {de00}",
+  },
+  palette_budget_increase_btn: {
+    zh: "提高颜色预算至 {next}",
+    en: "Increase budget to {next}",
+  },
+  palette_budget_switch_detail_btn: {
+    zh: "切换至色块细节优先",
+    en: "Switch to Detail/Hue Priority",
+  },
+  palette_budget_switch_gradient_btn: {
+    zh: "切换至颜色渐变优先",
+    en: "Switch to Gradient Priority",
+  },
+  palette_budget_inspect_region_btn: {
+    zh: "定位区域",
+    en: "Inspect region",
+  },
+  // P08 Material Secondary Calibration & Version Pinning
+  mat_gradient_library_notes_label: {
+    zh: "备注",
+    en: "Notes",
+  },
+  mat_gradient_library_notes_placeholder: {
+    zh: "可选：记录批次、测色说明等（不重拟合光学参数）",
+    en: "Optional notes (batch, swatch remarks; does not refit optics)",
+  },
+  mat_secondary_cal_btn: {
+    zh: "参数二校",
+    en: "Secondary Calibration",
+  },
+  mat_secondary_cal_title: {
+    zh: "耗材参数二校（TD + sRGB 校准）",
+    en: "Material Secondary Calibration (TD + sRGB)",
+  },
+  mat_secondary_cal_disclosure: {
+    zh: "说明：参数二校基于 Stage A 梯度卡光学基线对 E/k 进行受控适配，不会覆盖原 Stage A 记录。物理精度仍以实测多厚度梯度样片为准。",
+    en: "Disclosure: Secondary calibration adapts Stage A E/k from sRGB + TD without altering the Stage A baseline; physical accuracy awaits measured multi-thickness gradient samples.",
+  },
+  mat_secondary_cal_color_label: {
+    zh: "校准目标 sRGB 颜色",
+    en: "Calibrated sRGB Color",
+  },
+  mat_secondary_cal_td_label: {
+    zh: "透射距离 TD (mm)",
+    en: "Transmission Distance TD (mm)",
+  },
+  mat_secondary_cal_td_placeholder: {
+    zh: "例如 1.8（必须 > 0）",
+    en: "e.g. 1.8 (must be > 0)",
+  },
+  mat_secondary_cal_td_invalid: {
+    zh: "TD 必须是大于 0 的有限数值（mm）",
+    en: "TD must be a finite positive number in mm (> 0)",
+  },
+  mat_secondary_cal_source_label: {
+    zh: "数据来源",
+    en: "Calibration Source",
+  },
+  mat_secondary_cal_source_vendor: {
+    zh: "厂商标定",
+    en: "Vendor",
+  },
+  mat_secondary_cal_source_instrument: {
+    zh: "仪器实测",
+    en: "Instrument",
+  },
+  mat_secondary_cal_vendor_label: {
+    zh: "厂商名称",
+    en: "Vendor Name",
+  },
+  mat_secondary_cal_instrument_label: {
+    zh: "仪器型号",
+    en: "Instrument",
+  },
+  mat_secondary_cal_batch_label: {
+    zh: "批次号",
+    en: "Batch Code",
+  },
+  mat_secondary_cal_save_btn: {
+    zh: "保存为新校准版本",
+    en: "Save as New Version",
+  },
+  mat_secondary_cal_save_success: {
+    zh: "已保存新的参数二校版本",
+    en: "Saved new secondary calibration version",
+  },
+  mat_secondary_cal_save_failed: {
+    zh: "保存参数二校失败",
+    en: "Failed to save secondary calibration",
+  },
+  mat_versions_section_title: {
+    zh: "版本历史 / 回退",
+    en: "Version History & Rollback",
+  },
+  mat_versions_loading: {
+    zh: "正在加载校准版本…",
+    en: "Loading calibration versions…",
+  },
+  mat_versions_unavailable: {
+    zh: "暂无版本历史记录",
+    en: "No version history available",
+  },
+  mat_versions_active_badge: {
+    zh: "当前生效",
+    en: "Active",
+  },
+  mat_versions_stage_a_badge: {
+    zh: "Stage A 基线",
+    en: "Stage A Baseline",
+  },
+  mat_versions_secondary_badge: {
+    zh: "参数二校",
+    en: "Secondary Cal",
+  },
+  mat_versions_activate_btn: {
+    zh: "回退 / 启用此版本",
+    en: "Rollback / Activate",
+  },
+  mat_versions_activate_success: {
+    zh: "已切换生效耗材版本",
+    en: "Activated selected material version",
+  },
+  mat_versions_activate_failed: {
+    zh: "切换耗材版本失败",
+    en: "Failed to activate material version",
+  },
+  plate_material_versions_label: {
+    zh: "已绑定耗材版本",
+    en: "Pinned Material Versions",
+  },
+  plate_material_upgrade_banner: {
+    zh: "材料有新校准版本 — 预览影响并升级",
+    en: "Newer material calibration versions available — preview impact and upgrade",
+  },
+  plate_material_upgrade_preview_btn: {
+    zh: "预览影响并升级",
+    en: "Preview & Upgrade",
+  },
+  plate_material_upgrade_modal_title: {
+    zh: "耗材校准版本升级影响预览",
+    en: "Material Calibration Upgrade Impact Preview",
+  },
+  plate_material_upgrade_modal_desc: {
+    zh: "升级将更新整盘耗材槽位绑定并在单一可撤销事务中标脏相关对象以重新计算匹配；对象位置尺寸、局部目标色编辑、配方约束和草稿将完整保留。",
+    en: "Upgrading updates the plate material slot bindings in a single undoable transaction and marks affected objects dirty for recomputation while preserving transforms, local edits, recipe overrides, and drafts.",
+  },
+  plate_material_upgrade_affected_objects: {
+    zh: "受影响对象（{count}）",
+    en: "Affected objects ({count})",
+  },
+  plate_material_upgrade_confirm_btn: {
+    zh: "确认升级盘面耗材",
+    en: "Confirm Plate Upgrade",
+  },
+  plate_material_upgrade_cancel_btn: {
+    zh: "暂不升级",
+    en: "Keep Pinned Versions",
+  },
+  recipe_export_secondary_material_compat_notice: {
+    zh: "当前配方使用了带版本绑定或参数二校的耗材档案；导出为传统 .lumina.json/分享卡后，旧版导入环境可能退回本地当前激活版本而非锁定快照。",
+    en: "This recipe uses version-pinned or secondary-calibrated material profiles; legacy share-card imports may fall back to the local active version instead of the pinned snapshot.",
+  },
 };

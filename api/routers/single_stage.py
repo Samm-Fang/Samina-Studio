@@ -28,9 +28,14 @@ from api.local_origin_guard import require_local_app_origin
 from api.schemas.single_stage import (
     GradientCardMaterialUpdateRequest,
     MaterialLibraryBulkExportRequest,
+    MaterialProfileVersionResponse,
     MaterialRecipePreviewRequest,
     MaterialRecipeSwatchRequest,
     MaterialRecipeSwatchResponse,
+    MaterialSecondaryCalibrationRequest,
+    MaterialSecondaryCalibrationResponse,
+    MaterialVersionActivateResponse,
+    MaterialVersionListResponse,
 )
 from api.schemas.responses import (
     GradientCardMaterialBulkExportResponse,
@@ -119,6 +124,12 @@ from core.single_stage import (
     list_saved_stage_a_material_archives,
     save_stage_a_material_archive,
     update_saved_stage_a_material_archive_metadata,
+)
+from core.single_stage.material_td_adapter import SecondaryCalibrationInput
+from core.single_stage.material_versions import (
+    activate_material_version,
+    create_secondary_calibration_version,
+    list_material_versions,
 )
 
 router = APIRouter(prefix="/api/extractor", tags=["Extractor"])
@@ -1529,8 +1540,12 @@ async def extractor_update_gradient_card_material(
         "material_name": payload.material_name,
         "brand": payload.brand,
     }
-    if payload.estimated_rgb is not None:
+    if payload.display_rgb is not None:
+        update_kwargs["display_rgb"] = payload.display_rgb
+    elif payload.estimated_rgb is not None:
         update_kwargs["estimated_rgb"] = payload.estimated_rgb
+    if "notes" in payload.model_fields_set:
+        update_kwargs["notes"] = payload.notes
     material_backup: MaterialDirectoryBackup | None = None
     material_backup = _create_material_directory_backup_or_raise(
         directory_name,
@@ -1875,6 +1890,163 @@ async def extractor_list_gradient_card_materials(
         status="ok",
         message=f"Loaded {len(response_items)} saved materials",
         materials=response_items,
+    )
+
+
+@router.get(
+    "/gradient-card-materials/{directory_name:path}/versions",
+    dependencies=[Depends(require_local_app_origin)],
+)
+async def extractor_list_gradient_card_material_versions(
+    directory_name: str,
+) -> MaterialVersionListResponse:
+    """List immutable calibration versions for a saved gradient-card material.
+    列出已保存梯度卡耗材的不可变校准版本历史。
+    """
+    try:
+        result = list_material_versions(directory_name=directory_name)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        _raise_internal_route_error(
+            exc,
+            context="Gradient card material versions list",
+            event="extractor_material_versions_list_failed",
+        )
+
+    log.info(
+        "Gradient card material versions listed",
+        extra={
+            "event": "extractor_material_versions_list_done",
+            "directory_name": result["directory_name"],
+            "active_version_id": result["active_version_id"],
+            "version_count": len(result["versions"]),
+        },
+    )
+    return MaterialVersionListResponse(
+        status="ok",
+        message=f"Loaded {len(result['versions'])} material calibration versions",
+        profile_id=result["profile_id"],
+        directory_name=result["directory_name"],
+        active_version_id=result["active_version_id"],
+        versions=[
+            MaterialProfileVersionResponse(**entry) for entry in result["versions"]
+        ],
+    )
+
+
+@router.post(
+    "/gradient-card-materials/{directory_name:path}/secondary-calibration",
+    dependencies=[Depends(require_local_app_origin)],
+)
+async def extractor_create_material_secondary_calibration(
+    directory_name: str,
+    payload: MaterialSecondaryCalibrationRequest,
+) -> MaterialSecondaryCalibrationResponse:
+    """Create and activate a new secondary calibration version (TD + sRGB).
+    创建并激活一个新的耗材参数二校版本（TD + 校准色值）。
+    """
+    try:
+        calibration_input = SecondaryCalibrationInput(
+            calibrated_srgb=payload.calibrated_srgb,  # type: ignore[arg-type]
+            calibrated_hex=payload.calibrated_hex,
+            td_mm=payload.td_mm,
+            source_type=payload.source_type,  # type: ignore[arg-type]
+            vendor_name=payload.vendor_name,
+            instrument=payload.instrument,
+            batch_code=payload.batch_code,
+            notes=payload.notes,
+        )
+        result = create_secondary_calibration_version(
+            directory_name=directory_name,
+            calibration_input=calibration_input,
+            adapter_id=payload.adapter_id,
+            adapter_version=payload.adapter_version,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        _raise_internal_route_error(
+            exc,
+            context="Gradient card material secondary calibration",
+            event="extractor_material_secondary_calibration_failed",
+        )
+
+    log.info(
+        "Gradient card material secondary calibration version created",
+        extra={
+            "event": "extractor_material_secondary_calibration_done",
+            "directory_name": result["directory_name"],
+            "active_version_id": result["active_version_id"],
+            "td_mm": calibration_input.td_mm,
+            "source_type": calibration_input.source_type,
+            "adapter_id": payload.adapter_id,
+        },
+    )
+    return MaterialSecondaryCalibrationResponse(
+        status="ok",
+        message="Secondary calibration version created and activated",
+        profile_id=result["profile_id"],
+        directory_name=result["directory_name"],
+        active_version_id=result["active_version_id"],
+        created_version=MaterialProfileVersionResponse(**result["created_version"]),
+        versions=[
+            MaterialProfileVersionResponse(**entry) for entry in result["versions"]
+        ],
+        material=public_material_response_item(result["material"]),
+    )
+
+
+@router.post(
+    "/gradient-card-materials/{directory_name:path}/versions/{version_id}/activate",
+    dependencies=[Depends(require_local_app_origin)],
+)
+async def extractor_activate_gradient_card_material_version(
+    directory_name: str,
+    version_id: str,
+) -> MaterialVersionActivateResponse:
+    """Activate an existing material calibration version (non-destructive rollback/switch).
+    激活已有的耗材校准版本（非破坏性切换或回退至基线）。
+    """
+    try:
+        result = activate_material_version(
+            directory_name=directory_name,
+            version_id=version_id,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        _raise_internal_route_error(
+            exc,
+            context="Gradient card material version activate",
+            event="extractor_material_version_activate_failed",
+        )
+
+    log.info(
+        "Gradient card material version activated",
+        extra={
+            "event": "extractor_material_version_activate_done",
+            "directory_name": result["directory_name"],
+            "active_version_id": result["active_version_id"],
+        },
+    )
+    return MaterialVersionActivateResponse(
+        status="ok",
+        message="Material calibration version activated",
+        profile_id=result["profile_id"],
+        directory_name=result["directory_name"],
+        active_version_id=result["active_version_id"],
+        active_version=MaterialProfileVersionResponse(**result["active_version"]),
+        versions=[
+            MaterialProfileVersionResponse(**entry) for entry in result["versions"]
+        ],
+        material=public_material_response_item(result["material"]),
     )
 
 

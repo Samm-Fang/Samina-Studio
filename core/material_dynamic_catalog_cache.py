@@ -22,7 +22,11 @@ import numpy as np
 
 from api.structured_logging import get_logger
 from core.material_cache import (
-    _find_cache_record, _legacy_material_enumeration_key, describe_material,
+    _find_cache_record,
+    _legacy_material_enumeration_key,
+    _normalize_cache_metadata_field,
+    _normalize_serialized_descriptor,
+    describe_material,
     default_cache_directory,
 )
 from core.material_candidate_cache import HYBRID_CANDIDATE_ALGORITHM_VERSION
@@ -156,14 +160,16 @@ def _serialized_palette(materials: list[MaterialParams]) -> str:
 
 
 def _legacy_dynamic_enumeration_key(material: MaterialParams) -> str:
-    """Preserve the historical dynamic recipe order, never cache identity.
+    """Preserve the historical dynamic recipe order, decoupled from mutable name.
 
     Equal optical results retain the same physical material choice. Cache
-    records instead compare the complete saved descriptors directly.
+    records compare the complete saved optical descriptors directly without
+    depending on mutable display labels.
     """
+    stable_directory_id = str(material.directory_name).strip().casefold()
     payload = {
-        "directory_name": str(material.directory_name).strip().casefold(),
-        "name": str(material.name).strip().casefold(),
+        "directory_name": stable_directory_id,
+        "name": stable_directory_id,
         "optical_fingerprint": _legacy_material_enumeration_key(material),
     }
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
@@ -616,7 +622,9 @@ def _validated_loaded_catalog(
 ) -> CachedDynamicCandidateCatalog:
     if metadata.get("schema_version") != DYNAMIC_CATALOG_SCHEMA_VERSION:
         _corruption("dynamic catalog schema version mismatch")
-    if metadata.get("key") != key.as_metadata():
+    if _normalize_cache_metadata_field(
+        "key", metadata.get("key")
+    ) != _normalize_cache_metadata_field("key", key.as_metadata()):
         _corruption("dynamic catalog key mismatch")
     if metadata.get("recipe_index_space") != "canonical":
         _corruption("dynamic catalog recipes are not canonical indices")
@@ -625,7 +633,16 @@ def _validated_loaded_catalog(
         _serialized_material(materials[int(user_index)])
         for user_index in canonical_to_user
     ]
-    if metadata.get("canonical_material_descriptors") != canonical_identities:
+    normalized_expected_identities = [
+        _normalize_serialized_descriptor(item) for item in canonical_identities
+    ]
+    raw_canonical_identities = metadata.get("canonical_material_descriptors")
+    normalized_canonical_identities = (
+        [_normalize_serialized_descriptor(item) for item in raw_canonical_identities]
+        if isinstance(raw_canonical_identities, list)
+        else raw_canonical_identities
+    )
+    if normalized_canonical_identities != normalized_expected_identities:
         _corruption("dynamic catalog canonical material identities are invalid")
 
     expected_dtypes = {
@@ -690,10 +707,12 @@ def _validated_loaded_catalog(
     if not 0 <= canonical_backing < len(materials):
         _corruption("dynamic catalog canonical backing index is invalid")
     if (
-        metadata.get("canonical_backing_material_descriptor")
-        != key.backing_material_descriptor
-        or canonical_identities[canonical_backing]
-        != key.backing_material_descriptor
+        _normalize_serialized_descriptor(
+            metadata.get("canonical_backing_material_descriptor")
+        )
+        != _normalize_serialized_descriptor(key.backing_material_descriptor)
+        or _normalize_serialized_descriptor(canonical_identities[canonical_backing])
+        != _normalize_serialized_descriptor(key.backing_material_descriptor)
     ):
         _corruption("dynamic catalog canonical backing identity is invalid")
     if not np.any(max_reachable):

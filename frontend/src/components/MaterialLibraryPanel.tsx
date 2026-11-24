@@ -11,13 +11,23 @@ import { CheckIcon } from "@heroicons/react/24/outline";
 import { apiErrorToVisibleMessage } from "../api/client";
 import { tRuntime } from "../i18n/runtime";
 import {
+  activateMaterialVersion,
+  createMaterialSecondaryCalibration,
+  listMaterialVersions,
+  updateMaterialArchiveMetadata,
+} from "../api/calibration";
+import {
   deleteGradientCardMaterial,
   exportGradientCardMaterials,
   importGradientCardMaterials,
   listGradientCardMaterials,
   updateGradientCardMaterial,
 } from "../api/extractor";
-import type { SavedMaterialLibraryItem } from "../api/types";
+import type {
+  MaterialProfileVersion,
+  MaterialSecondaryCalibrationRequest,
+  SavedMaterialLibraryItem,
+} from "../api/types";
 import { useWorkspaceMode } from "../hooks/useWorkspaceMode";
 import { useI18n } from "../i18n/context";
 import { useSingleStageStore } from "../stores/singleStageStore";
@@ -196,6 +206,12 @@ export default function MaterialLibraryPanel() {
   const [historyMaterial, setHistoryMaterial] = useState<SavedMaterialLibraryItem | null>(null);
   const [selectedDirectoryNames, setSelectedDirectoryNames] = useState<string[]>([]);
   const [editingMaterial, setEditingMaterial] = useState<SavedMaterialLibraryItem | null>(null);
+  const [secondaryCalMaterial, setSecondaryCalMaterial] = useState<SavedMaterialLibraryItem | null>(null);
+  const [pendingSecondaryCalDirectory, setPendingSecondaryCalDirectory] = useState<string | null>(null);
+  const [versionsByDirectory, setVersionsByDirectory] = useState<Record<string, MaterialProfileVersion[]>>({});
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsUnavailable, setVersionsUnavailable] = useState(false);
+  const [pendingActivateVersionId, setPendingActivateVersionId] = useState<string | null>(null);
   const [pinnedBrandGroupKeys, setPinnedBrandGroupKeys] = useState<string[]>(() => readBrandPreference(PINNED_BRANDS_STORAGE_KEY));
   const [brandOrder, setBrandOrder] = useState<string[]>(() => readBrandPreference(BRAND_ORDER_STORAGE_KEY));
   const [draggedBrand, setDraggedBrand] = useState<string | null>(null);
@@ -358,6 +374,7 @@ export default function MaterialLibraryPanel() {
       materialName: string;
       brand: string | null;
       estimatedRgb: [number, number, number];
+      notes?: string;
     }) => {
       if (!editingMaterial) {
         return;
@@ -372,13 +389,30 @@ export default function MaterialLibraryPanel() {
           brand: values.brand,
           estimatedRgb: values.estimatedRgb,
         });
-        const nextItem = normalizeLibraryItem(response.material);
+        let nextItem = normalizeLibraryItem(response.material);
+        let message = response.message;
+        const nextNotes = values.notes?.trim() ?? "";
+        const prevNotes = editingMaterial.notes?.trim() ?? "";
+        if (nextNotes !== prevNotes) {
+          const metaResp = await updateMaterialArchiveMetadata(directoryName, {
+            materialName: values.materialName,
+            brand: values.brand,
+            displayRgb: values.estimatedRgb,
+            notes: nextNotes || null,
+          });
+          if (metaResp.material) {
+            nextItem = normalizeLibraryItem(metaResp.material);
+          }
+          if (metaResp.message) {
+            message = metaResp.message;
+          }
+        }
         setMaterials((previous) =>
           previous.map((item) =>
             item.directory_name === directoryName ? nextItem : item,
           ),
         );
-        setSuccess(response.message || t("mat_gradient_library_edit_success"));
+        setSuccess(message || t("mat_gradient_library_edit_success"));
         setEditingMaterial(null);
       } catch (err) {
         setError(formatMaterialLibraryError(err, "mat_gradient_library_edit_failed", t));
@@ -387,6 +421,107 @@ export default function MaterialLibraryPanel() {
       }
     },
     [editingMaterial, t],
+  );
+
+  useEffect(() => {
+    if (!detailDirectory) {
+      setVersionsLoading(false);
+      setVersionsUnavailable(false);
+      return;
+    }
+    let cancelled = false;
+    setVersionsLoading(true);
+    setVersionsUnavailable(false);
+    void listMaterialVersions(detailDirectory)
+      .then((response) => {
+        if (cancelled) return;
+        setVersionsByDirectory((prev) => ({
+          ...prev,
+          [detailDirectory]: response.versions ?? [],
+        }));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setVersionsUnavailable(true);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setVersionsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailDirectory]);
+
+  const handleOpenSecondaryCalibrationDialog = useCallback((item: SavedMaterialLibraryItem) => {
+    setSecondaryCalMaterial(item);
+    setError(null);
+    setSuccess(null);
+  }, []);
+
+  const handleCloseSecondaryCalibrationDialog = useCallback(() => {
+    setSecondaryCalMaterial(null);
+  }, []);
+
+  const handleSaveSecondaryCalibration = useCallback(
+    async (payload: MaterialSecondaryCalibrationRequest) => {
+      if (!secondaryCalMaterial) {
+        return;
+      }
+      const directoryName = secondaryCalMaterial.directory_name;
+      setPendingSecondaryCalDirectory(directoryName);
+      setError(null);
+      setSuccess(null);
+      try {
+        const response = await createMaterialSecondaryCalibration(directoryName, payload);
+        const nextItem = normalizeLibraryItem(response.material);
+        setMaterials((previous) =>
+          previous.map((item) =>
+            item.directory_name === directoryName ? nextItem : item,
+          ),
+        );
+        setVersionsByDirectory((previous) => ({
+          ...previous,
+          [directoryName]: response.versions ?? [],
+        }));
+        setVersionsUnavailable(false);
+        setSuccess(response.message || t("mat_secondary_cal_save_success"));
+        setSecondaryCalMaterial(null);
+      } catch (err) {
+        setError(formatMaterialLibraryError(err, "mat_secondary_cal_save_failed", t));
+      } finally {
+        setPendingSecondaryCalDirectory(null);
+      }
+    },
+    [secondaryCalMaterial, t],
+  );
+
+  const handleActivateVersion = useCallback(
+    async (directoryName: string, versionId: string) => {
+      setPendingActivateVersionId(versionId);
+      setError(null);
+      setSuccess(null);
+      try {
+        const response = await activateMaterialVersion(directoryName, versionId);
+        const nextItem = normalizeLibraryItem(response.material);
+        setMaterials((previous) =>
+          previous.map((item) =>
+            item.directory_name === directoryName ? nextItem : item,
+          ),
+        );
+        setVersionsByDirectory((previous) => ({
+          ...previous,
+          [directoryName]: response.versions ?? [],
+        }));
+        setSuccess(response.message || t("mat_versions_activate_success"));
+      } catch (err) {
+        setError(formatMaterialLibraryError(err, "mat_versions_activate_failed", t));
+      } finally {
+        setPendingActivateVersionId(null);
+      }
+    },
+    [t],
   );
 
   const handleDeleteMaterial = useCallback(async (item: SavedMaterialLibraryItem) => {
@@ -496,11 +631,25 @@ export default function MaterialLibraryPanel() {
 
   const renderMaterialDetails = (item: SavedMaterialLibraryItem) => {
     const rgb = isRgbTriplet(item.estimated_rgb) ? item.estimated_rgb : null;
-    const busy = pendingDeleteDirectoryName === item.directory_name || pendingUpdateDirectoryName === item.directory_name;
+    const busy =
+      pendingDeleteDirectoryName === item.directory_name
+      || pendingUpdateDirectoryName === item.directory_name
+      || pendingSecondaryCalDirectory === item.directory_name;
+    const itemVersions = versionsByDirectory[item.directory_name] ?? [];
+    const sortedVersions = [...itemVersions].sort((a, b) => b.version_number - a.version_number);
     return (
       <div className="grid min-w-0 gap-5">
         <LibraryIdentity name={item.material_name} subtitle={`${getMaterialBrand(item) ?? t("mat_gradient_library_brand_unassigned")} · ${item.material_type?.trim() || t("mat_gradient_library_type_missing")}`} color={rgb ? toRgbCss(rgb) : undefined}>
           {item.sync_official && <span data-testid="material-library-official-badge" className="mt-2 block text-xs text-slate-500">{t("mat_sync_official_badge")}</span>}
+          {item.active_version_id && (
+            <span
+              data-testid="material-library-active-version-badge"
+              className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+            >
+              {item.active_version_id}
+              {item.has_secondary_calibration ? ` · ${t("mat_versions_secondary_badge")}` : ""}
+            </span>
+          )}
         </LibraryIdentity>
         <LibraryFields rows={[
           { label: t("mat_gradient_library_fit_error_label"), value: formatNumericValue(item.mean_delta_e, 2) },
@@ -516,13 +665,94 @@ export default function MaterialLibraryPanel() {
           { label: t("mat_gradient_library_created_at_label"), value: formatCreatedAt(item.created_at) },
           { label: t("mat_gradient_library_updated_at_label"), value: formatCreatedAt(item.updated_at) },
           { label: t("mat_gradient_library_directory_label"), value: item.directory_name, multiline: true },
+          ...(item.notes ? [{ label: t("mat_gradient_library_notes_label"), value: item.notes, multiline: true }] : []),
         ]} />
         <div className="grid grid-cols-2 gap-2">
           <Button label={t("mat_gradient_library_edit_btn")} variant="secondary" onClick={() => handleOpenEditDialog(item)} disabled={busy} />
+          <Button
+            data-testid="material-secondary-calibration-btn"
+            label={t("mat_secondary_cal_btn")}
+            variant="secondary"
+            onClick={() => handleOpenSecondaryCalibrationDialog(item)}
+            disabled={busy}
+          />
           <Button label={t("mat_gradient_library_reverify_btn")} variant="secondary" onClick={() => handleStartVerification(item)} disabled={busy} />
           <Button label={t("mat_gradient_library_show_history_btn")} variant="secondary" onClick={() => handleOpenHistoryDialog(item)} disabled={busy} />
-          <Button label={t("mat_gradient_library_delete_btn")} variant="secondary" tone="danger" onClick={() => void handleDeleteMaterial(item)} disabled={busy} loading={pendingDeleteDirectoryName === item.directory_name} />
+          <Button label={t("mat_gradient_library_delete_btn")} variant="secondary" tone="danger" onClick={() => void handleDeleteMaterial(item)} disabled={busy} loading={pendingDeleteDirectoryName === item.directory_name} className="col-span-2" />
         </div>
+
+        <section
+          data-testid="material-versions-section"
+          className={`${mutedSectionCardClass} grid gap-2.5 p-3`}
+        >
+          <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-600 dark:text-slate-300">
+            {t("mat_versions_section_title")}
+          </h4>
+          {versionsLoading ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t("mat_versions_loading")}</p>
+          ) : versionsUnavailable || sortedVersions.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t("mat_versions_unavailable")}</p>
+          ) : (
+            <ul className="grid gap-2">
+              {sortedVersions.map((ver) => {
+                const sec = ver.secondary_calibration;
+                const isActivating = pendingActivateVersionId === ver.version_id;
+                const sourceLabel = sec?.source_type === "instrument"
+                  ? t("mat_secondary_cal_source_instrument")
+                  : sec?.source_type === "vendor"
+                    ? t("mat_secondary_cal_source_vendor")
+                    : sec?.source_type;
+                return (
+                  <li
+                    key={ver.version_id}
+                    data-testid={`material-version-row-${ver.version_id}`}
+                    className={`${mutedSectionCardClass} grid gap-1.5 p-2.5 text-xs`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        {`v${ver.version_number} (${ver.version_id})`}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          {ver.has_secondary_calibration ? t("mat_versions_secondary_badge") : t("mat_versions_stage_a_badge")}
+                        </span>
+                        {ver.is_active && (
+                          <span
+                            data-testid={`material-version-active-${ver.version_id}`}
+                            className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                          >
+                            {t("mat_versions_active_badge")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {sec && (
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                        {typeof sec.td_mm === "number" && <span>{`TD: ${sec.td_mm.toFixed(2)} mm`}</span>}
+                        {sec.calibrated_hex && <span>{`sRGB: ${sec.calibrated_hex}`}</span>}
+                        {sourceLabel && <span>{sourceLabel}</span>}
+                        {sec.adapter_id && <span>{`${sec.adapter_id}${sec.adapter_version ? `@${sec.adapter_version}` : ""}`}</span>}
+                      </div>
+                    )}
+                    {!ver.is_active && (
+                      <div className="pt-1">
+                        <Button
+                          data-testid={`material-version-activate-${ver.version_id}`}
+                          label={t("mat_versions_activate_btn")}
+                          variant="secondary"
+                          size="sm"
+                          disabled={busy || Boolean(pendingActivateVersionId)}
+                          loading={isActivating}
+                          onClick={() => void handleActivateVersion(item.directory_name, ver.version_id)}
+                        />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       </div>
     );
   };
@@ -636,6 +866,15 @@ export default function MaterialLibraryPanel() {
           pending={pendingUpdateDirectoryName === editingMaterial.directory_name}
           onCancel={handleCloseEditDialog}
           onSave={handleSaveEditDialog}
+        />
+      ) : null}
+
+      {secondaryCalMaterial ? (
+        <MaterialSecondaryCalibrationDialog
+          item={secondaryCalMaterial}
+          pending={pendingSecondaryCalDirectory === secondaryCalMaterial.directory_name}
+          onCancel={handleCloseSecondaryCalibrationDialog}
+          onSave={handleSaveSecondaryCalibration}
         />
       ) : null}
 
@@ -949,6 +1188,7 @@ interface MaterialLibraryEditDialogProps {
     materialName: string;
     brand: string | null;
     estimatedRgb: [number, number, number];
+    notes?: string;
   }) => void;
 }
 
@@ -976,6 +1216,7 @@ function MaterialLibraryEditDialog({
   const [color, setColor] = useState<[number, number, number]>(initialColor);
   const [colorHex, setColorHex] = useState<string>(toHex(initialColor));
   const [colorHexError, setColorHexError] = useState<string | null>(null);
+  const [notes, setNotes] = useState(item.notes?.trim() || "");
 
   const handleColorPickerChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const parsed = parseHexColor(event.target.value);
@@ -1009,12 +1250,19 @@ function MaterialLibraryEditDialog({
     if (!trimmedName || colorHexError) {
       return;
     }
-    onSave({
+    const basePayload = {
       materialName: trimmedName,
       brand: brand.trim() || null,
-      estimatedRgb: [clampChannel(color[0]), clampChannel(color[1]), clampChannel(color[2])],
-    });
-  }, [brand, color, colorHexError, materialName, onSave]);
+      estimatedRgb: [clampChannel(color[0]), clampChannel(color[1]), clampChannel(color[2])] as [number, number, number],
+    };
+    const trimmedNotes = notes.trim();
+    const prevNotes = item.notes?.trim() || "";
+    onSave(
+      trimmedNotes !== prevNotes
+        ? { ...basePayload, notes: trimmedNotes }
+        : basePayload,
+    );
+  }, [brand, color, colorHexError, item.notes, materialName, notes, onSave]);
 
   return (
     <div
@@ -1117,6 +1365,19 @@ function MaterialLibraryEditDialog({
           )}
         </div>
 
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+            {t("mat_gradient_library_notes_label")}
+          </span>
+          <input
+            data-testid="material-library-edit-notes-input"
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder={t("mat_gradient_library_notes_placeholder")}
+            className={textInputClass}
+          />
+        </label>
+
         <div className={`${mutedSectionCardClass} px-4 py-3`}>
           <p className="text-xs font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
             {t("mat_gradient_library_directory_label")}
@@ -1141,6 +1402,291 @@ function MaterialLibraryEditDialog({
             loading={pending}
             className="w-full sm:w-auto"
             variant="primary"
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+interface MaterialSecondaryCalibrationDialogProps {
+  item: SavedMaterialLibraryItem;
+  pending: boolean;
+  onCancel: () => void;
+  onSave: (payload: MaterialSecondaryCalibrationRequest) => void;
+}
+
+function MaterialSecondaryCalibrationDialog({
+  item,
+  pending,
+  onCancel,
+  onSave,
+}: MaterialSecondaryCalibrationDialogProps) {
+  const { t } = useI18n();
+  const initialColor = useMemo<[number, number, number]>(() => {
+    const secColor = item.secondary_calibration_summary?.calibrated_srgb;
+    if (isRgbTriplet(secColor)) {
+      return [clampChannel(secColor[0]), clampChannel(secColor[1]), clampChannel(secColor[2])];
+    }
+    if (isRgbTriplet(item.estimated_rgb)) {
+      return [
+        clampChannel(item.estimated_rgb[0]),
+        clampChannel(item.estimated_rgb[1]),
+        clampChannel(item.estimated_rgb[2]),
+      ];
+    }
+    return DEFAULT_EDIT_COLOR;
+  }, [item.estimated_rgb, item.secondary_calibration_summary?.calibrated_srgb]);
+
+  const [color, setColor] = useState<[number, number, number]>(initialColor);
+  const [colorHex, setColorHex] = useState<string>(toHex(initialColor));
+  const [colorHexError, setColorHexError] = useState<string | null>(null);
+  const [tdInput, setTdInput] = useState<string>(
+    typeof item.secondary_calibration_summary?.td_mm === "number"
+      && item.secondary_calibration_summary.td_mm > 0
+      ? String(item.secondary_calibration_summary.td_mm)
+      : "2.0",
+  );
+  const [sourceType, setSourceType] = useState<"vendor" | "instrument">(
+    item.secondary_calibration_summary?.source_type === "instrument" ? "instrument" : "vendor",
+  );
+  const [vendorName, setVendorName] = useState<string>(
+    item.secondary_calibration_summary?.vendor_name ?? item.brand ?? "",
+  );
+  const [instrument, setInstrument] = useState<string>(
+    item.secondary_calibration_summary?.instrument ?? "",
+  );
+  const [batchCode, setBatchCode] = useState<string>(
+    item.secondary_calibration_summary?.batch_code ?? "",
+  );
+  const [notes, setNotes] = useState<string>(
+    item.secondary_calibration_summary?.notes ?? "",
+  );
+
+  const tdNumeric = Number(tdInput);
+  const tdValid = tdInput.trim() !== "" && Number.isFinite(tdNumeric) && tdNumeric > 0;
+  const tdError = tdValid ? null : t("mat_secondary_cal_td_invalid");
+
+  const handlePickerChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    const parsed = parseHexColor(event.target.value);
+    if (!parsed) return;
+    setColor(parsed);
+    setColorHex(toHex(parsed));
+    setColorHexError(null);
+  }, []);
+
+  const handleHexChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const raw = event.target.value;
+      setColorHex(raw);
+      const parsed = parseHexColor(raw);
+      if (parsed) {
+        setColor(parsed);
+        setColorHexError(null);
+      } else {
+        setColorHexError(t("mat_gradient_library_edit_color_invalid_hex"));
+      }
+    },
+    [t],
+  );
+
+  const handleSubmit = useCallback(() => {
+    if (!tdValid || Boolean(colorHexError)) {
+      return;
+    }
+    const normalizedHex = toHex(color);
+    onSave({
+      calibrated_srgb: [clampChannel(color[0]), clampChannel(color[1]), clampChannel(color[2])],
+      calibrated_hex: normalizedHex,
+      td_mm: tdNumeric,
+      source_type: sourceType,
+      vendor_name: vendorName.trim() || null,
+      instrument: instrument.trim() || null,
+      batch_code: batchCode.trim() || null,
+      notes: notes.trim() || null,
+    });
+  }, [batchCode, color, colorHexError, instrument, notes, onSave, sourceType, tdNumeric, tdValid, vendorName]);
+
+  return (
+    <div
+      data-testid="material-secondary-calibration-dialog"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: "var(--surface-scrim)" }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("mat_secondary_cal_title")}
+        className="relative flex max-h-[90vh] w-full max-w-lg flex-col gap-3.5 overflow-y-auto rounded-[28px] border p-4 shadow-2xl sm:p-5"
+        style={{
+          borderColor: "var(--surface-outline)",
+          background: "var(--surface-panel-strong)",
+        }}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
+              {t("mat_secondary_cal_title")}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {item.material_name} ({item.directory_name})
+            </p>
+          </div>
+          <CloseButton label={t("common_close")} onClick={onCancel} disabled={pending} />
+        </div>
+
+        <div
+          data-testid="secondary-calibration-disclosure"
+          className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          {t("mat_secondary_cal_disclosure")}
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+            {t("mat_secondary_cal_color_label")}
+          </span>
+          <div className="flex items-center gap-3">
+            <input
+              type="color"
+              data-testid="secondary-cal-color-picker"
+              value={toHex(color)}
+              onChange={handlePickerChange}
+              aria-label={t("mat_secondary_cal_color_label")}
+              className={colorPickerInputClass}
+            />
+            <input
+              type="text"
+              data-testid="secondary-cal-hex-input"
+              value={colorHex}
+              onChange={handleHexChange}
+              placeholder={t("mat_gradient_library_edit_color_hex_placeholder")}
+              className={textInputClass}
+              spellCheck={false}
+            />
+            <span
+              data-testid="secondary-cal-rgb-readout"
+              className="shrink-0 font-mono text-xs text-slate-600 dark:text-slate-300"
+            >
+              {`rgb(${color[0]}, ${color[1]}, ${color[2]})`}
+            </span>
+          </div>
+          {colorHexError && (
+            <p
+              data-testid="secondary-cal-hex-error"
+              className="text-xs font-medium text-rose-600 dark:text-rose-400"
+            >
+              {colorHexError}
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+              {t("mat_secondary_cal_td_label")}
+            </span>
+            <input
+              type="number"
+              step="0.1"
+              min="0.01"
+              data-testid="secondary-cal-td-input"
+              value={tdInput}
+              onChange={(event) => setTdInput(event.target.value)}
+              placeholder={t("mat_secondary_cal_td_placeholder")}
+              className={textInputClass}
+            />
+            {tdError && (
+              <p
+                data-testid="secondary-cal-td-error"
+                className="text-xs font-medium text-rose-600 dark:text-rose-400"
+              >
+                {tdError}
+              </p>
+            )}
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+              {t("mat_secondary_cal_source_label")}
+            </span>
+            <select
+              data-testid="secondary-cal-source-select"
+              value={sourceType}
+              onChange={(event) => setSourceType(event.target.value === "instrument" ? "instrument" : "vendor")}
+              className={textInputClass}
+            >
+              <option value="vendor">{t("mat_secondary_cal_source_vendor")}</option>
+              <option value="instrument">{t("mat_secondary_cal_source_instrument")}</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t("mat_secondary_cal_vendor_label")}
+            </span>
+            <input
+              data-testid="secondary-cal-vendor-input"
+              value={vendorName}
+              onChange={(event) => setVendorName(event.target.value)}
+              className={textInputClass}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t("mat_secondary_cal_instrument_label")}
+            </span>
+            <input
+              data-testid="secondary-cal-instrument-input"
+              value={instrument}
+              onChange={(event) => setInstrument(event.target.value)}
+              className={textInputClass}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              {t("mat_secondary_cal_batch_label")}
+            </span>
+            <input
+              data-testid="secondary-cal-batch-input"
+              value={batchCode}
+              onChange={(event) => setBatchCode(event.target.value)}
+              className={textInputClass}
+            />
+          </label>
+        </div>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            {t("mat_gradient_library_notes_label")}
+          </span>
+          <input
+            data-testid="secondary-cal-notes-input"
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder={t("mat_gradient_library_notes_placeholder")}
+            className={textInputClass}
+          />
+        </label>
+
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <Button
+            label={t("mat_gradient_library_edit_cancel_btn")}
+            variant="secondary"
+            onClick={onCancel}
+            disabled={pending}
+            className="w-full sm:w-auto"
+          />
+          <Button
+            data-testid="secondary-cal-save-btn"
+            label={t("mat_secondary_cal_save_btn")}
+            variant="primary"
+            onClick={handleSubmit}
+            disabled={!tdValid || Boolean(colorHexError)}
+            loading={pending}
+            className="w-full sm:w-auto"
           />
         </div>
       </section>

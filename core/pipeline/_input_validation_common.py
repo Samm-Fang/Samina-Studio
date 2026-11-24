@@ -181,8 +181,22 @@ def _apply_material_archive_branch(
         ctx["error"] = "[ERROR] No materials selected for material-archive mode"
         return "error"
 
+    material_versions = ctx.get("material_versions") or ctx.get(
+        "selected_material_versions"
+    )
+    pinned_optical_snapshots = ctx.get("pinned_optical_snapshots") or ctx.get(
+        "material_optical_snapshots"
+    )
+
     try:
-        materials = load_materials(selected_materials)
+        if material_versions is None and pinned_optical_snapshots is None:
+            materials = load_materials(selected_materials)
+        else:
+            materials = load_materials(
+                selected_materials,
+                material_versions=material_versions,
+                pinned_optical_snapshots=pinned_optical_snapshots,
+            )
     except (FileNotFoundError, ValueError) as exc:
         ctx["error"] = f"[ERROR] Failed to load materials: {exc}"
         return "error"
@@ -222,6 +236,11 @@ def _apply_material_archive_branch(
     ctx["layer_height_mm"] = material_layer_height
     ctx["material_base_channel_idx"] = base_channel_idx
     ctx["_material_params"] = materials
+    ctx["resolved_material_versions"] = {
+        material.directory_name: material.profile_version_id
+        for material in materials
+        if material.profile_version_id
+    }
     ctx["material_source"] = "material_archive"
 
     # Normalise the opt-in exhaustive-cache grid_resolution onto the ctx.

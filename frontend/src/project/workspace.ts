@@ -15,6 +15,7 @@ import {
   ModelingMode,
   type ConvertGenerateRequest,
   type ExportMaterialSelection,
+  type SavedMaterialLibraryItem,
 } from "../api/types";
 import {
   classifyImageEditMaskImpact,
@@ -26,9 +27,13 @@ import {
   type ImageEditMaskImpact,
 } from "../studio/imageEditorProcessor";
 import type {
+  JsonValue,
   LocalColorEdit,
   ObjectDocument,
   ObjectTransform,
+  PinnedMaterialSnapshot,
+  PlateMaterialSlot,
+  PlatePlan,
   ProjectCommand,
   ProjectDocument,
 } from "./types";
@@ -181,6 +186,8 @@ function capturePlatePresetKey(
     color_layers: converter.color_layers,
     layer_height_mm: converter.layer_height_mm,
     selectedMaterialDirNames: converter.selectedMaterialDirNames,
+    selectedMaterialVersions: converter.selectedMaterialVersions,
+    pinnedMaterialSnapshots: converter.pinnedMaterialSnapshots,
     materialLayerCount: converter.materialLayerCount,
     materialLayerHeightMm: converter.materialLayerHeightMm,
     materialBackingMaterialDirName: converter.materialBackingMaterialDirName,
@@ -209,6 +216,8 @@ function captureMaterialSourceKey(converter: ConverterState): string {
     color_layers: converter.color_layers,
     layer_height_mm: converter.layer_height_mm,
     selectedMaterialDirNames: converter.selectedMaterialDirNames,
+    selectedMaterialVersions: converter.selectedMaterialVersions,
+    pinnedMaterialSnapshots: converter.pinnedMaterialSnapshots,
     materialLayerCount: converter.materialLayerCount,
     materialLayerHeightMm: converter.materialLayerHeightMm,
     materialBackingMaterialDirName: converter.materialBackingMaterialDirName,
@@ -230,6 +239,8 @@ function captureLiveExportFingerprint(
     enable_outline: converter.enable_outline,
     outline_width: converter.outline_width,
     quantize_colors: converter.quantize_colors,
+    color_allocation_mode: converter.color_allocation_mode,
+    color_budget: converter.color_budget,
     hue_enable: converter.hue_enable,
     enable_coating: converter.enable_coating,
     coating_height_mm: converter.coating_height_mm,
@@ -308,6 +319,168 @@ export interface ApplyImageEditResult {
   migration: ImageEditMaskMigrationSummary;
 }
 
+export interface PlateMaterialUpgradeCandidate {
+  slotId: string;
+  directoryName: string;
+  materialName: string;
+  profileId: string;
+  currentVersionId: string;
+  latestVersionId: string;
+  opticalFingerprint?: string;
+  latestSummary?: SavedMaterialLibraryItem["secondary_calibration_summary"];
+  hasSecondaryCalibration: boolean;
+  affectedObjectIds: string[];
+  affectedObjectNames: string[];
+}
+
+function extractFingerprintFromVersionId(versionId: string): string | undefined {
+  const match = /(?:^ver_\d+_([a-f0-9]+)$|^legacy_([a-f0-9]+)$)/i.exec(versionId.trim());
+  return match?.[1] ?? match?.[2] ?? undefined;
+}
+
+function buildPinnedSnapshotFromLibraryItem(
+  item: SavedMaterialLibraryItem,
+  profileId: string,
+  profileVersion: string,
+): PinnedMaterialSnapshot {
+  const opticalFingerprint = extractFingerprintFromVersionId(profileVersion);
+  return {
+    profileId,
+    profileVersion,
+    directoryName: item.directory_name,
+    materialName: item.material_name,
+    ...(opticalFingerprint ? { opticalFingerprint } : {}),
+    displayRgb: (item.display_rgb ?? item.estimated_rgb) as JsonValue as number[],
+    secondaryCalibration: (item.secondary_calibration_summary ?? null) as Record<string, JsonValue> | null,
+  };
+}
+
+export function buildPlateMaterialSlots(
+  currentSlots: readonly PlateMaterialSlot[],
+  converter: Pick<
+    ConverterState,
+    "source_version" | "selectedMaterialDirNames" | "selectedMaterialVersions" | "pinnedMaterialSnapshots"
+  >,
+  libraryItems?: readonly SavedMaterialLibraryItem[],
+): PlateMaterialSlot[] {
+  if (converter.source_version !== "material" || converter.selectedMaterialDirNames.length === 0) {
+    return [];
+  }
+  const libraryByDir = new Map(
+    (libraryItems ?? []).map((item) => [item.directory_name, item]),
+  );
+  return converter.selectedMaterialDirNames.map((dirName, index) => {
+    const existing = currentSlots.find(
+      (slot) => slot.directoryName === dirName || slot.profileId === dirName,
+    );
+    const libItem = libraryByDir.get(dirName);
+    const profileId =
+      existing?.profileId ||
+      libItem?.profile_id ||
+      libItem?.material_profile_id ||
+      dirName;
+    const explicitVer = converter.selectedMaterialVersions?.[dirName]?.trim();
+    const existingConcreteVer =
+      existing?.profileVersion && existing.profileVersion !== "unversioned"
+        ? existing.profileVersion
+        : undefined;
+    const libVer = libItem?.active_version_id?.trim();
+    const profileVersion =
+      explicitVer ||
+      existingConcreteVer ||
+      libVer ||
+      existing?.profileVersion ||
+      "unversioned";
+
+    const snapshotFromConverter = converter.pinnedMaterialSnapshots?.[dirName] as unknown as
+      | PinnedMaterialSnapshot
+      | undefined;
+    const pinnedSnapshot =
+      snapshotFromConverter && snapshotFromConverter.profileVersion === profileVersion
+        ? structuredClone(snapshotFromConverter)
+        : existing?.pinnedSnapshot && existing.pinnedSnapshot.profileVersion === profileVersion
+          ? structuredClone(existing.pinnedSnapshot)
+          : libItem && (!libVer || libVer === profileVersion)
+            ? buildPinnedSnapshotFromLibraryItem(libItem, profileId, profileVersion)
+            : undefined;
+    const opticalFingerprint =
+      pinnedSnapshot?.opticalFingerprint ||
+      (existing?.profileVersion === profileVersion ? existing.opticalFingerprint : undefined) ||
+      extractFingerprintFromVersionId(profileVersion);
+
+    return {
+      id: existing?.id ?? `slot-${index}`,
+      directoryName: dirName,
+      profileId,
+      profileVersion,
+      ...(opticalFingerprint ? { opticalFingerprint } : {}),
+      ...(pinnedSnapshot ? { pinnedSnapshot } : {}),
+    };
+  });
+}
+
+function extractMaterialSlotMaps(slots: readonly PlateMaterialSlot[]): {
+  selectedMaterialVersions: Record<string, string>;
+  pinnedMaterialSnapshots: Record<string, Record<string, unknown>>;
+} {
+  const selectedMaterialVersions: Record<string, string> = {};
+  const pinnedMaterialSnapshots: Record<string, Record<string, unknown>> = {};
+  for (const slot of slots) {
+    const key = slot.directoryName ?? slot.profileId;
+    if (!key) continue;
+    if (slot.profileVersion && slot.profileVersion !== "unversioned") {
+      selectedMaterialVersions[key] = slot.profileVersion;
+    }
+    if (slot.pinnedSnapshot) {
+      pinnedMaterialSnapshots[key] = structuredClone(slot.pinnedSnapshot) as unknown as Record<string, unknown>;
+    }
+  }
+  return { selectedMaterialVersions, pinnedMaterialSnapshots };
+}
+
+export function inspectPlateMaterialUpgrades(
+  document: ProjectDocument,
+  libraryItems: readonly SavedMaterialLibraryItem[],
+): PlateMaterialUpgradeCandidate[] {
+  const byDir = new Map(libraryItems.map((item) => [item.directory_name, item]));
+  const byProfile = new Map<string, SavedMaterialLibraryItem>();
+  for (const item of libraryItems) {
+    const pid = item.profile_id ?? item.material_profile_id;
+    if (pid) byProfile.set(pid, item);
+  }
+  const plateSourceVersion = document.plate.converterSettings?.source?.source_version ?? "material";
+  const materialObjects = document.objects.filter((obj) => {
+    const objSource = obj.converterSettings?.source as { source_version?: string } | undefined;
+    const effectiveSource = objSource?.source_version ?? plateSourceVersion;
+    return effectiveSource === "material";
+  });
+  const affectedObjectIds = materialObjects.map((obj) => obj.id);
+  const affectedObjectNames = materialObjects.map((obj) => obj.name);
+
+  const candidates: PlateMaterialUpgradeCandidate[] = [];
+  for (const slot of document.plate.materialSlots) {
+    const libItem =
+      (slot.directoryName ? byDir.get(slot.directoryName) : undefined) ??
+      byProfile.get(slot.profileId);
+    if (!libItem || !libItem.active_version_id) continue;
+    if (libItem.active_version_id === slot.profileVersion) continue;
+    candidates.push({
+      slotId: slot.id,
+      directoryName: libItem.directory_name,
+      materialName: libItem.material_name,
+      profileId: libItem.profile_id ?? slot.profileId,
+      currentVersionId: slot.profileVersion,
+      latestVersionId: libItem.active_version_id,
+      opticalFingerprint: extractFingerprintFromVersionId(libItem.active_version_id),
+      latestSummary: libItem.secondary_calibration_summary ?? null,
+      hasSecondaryCalibration: Boolean(libItem.has_secondary_calibration),
+      affectedObjectIds,
+      affectedObjectNames,
+    });
+  }
+  return candidates;
+}
+
 export function createProjectWorkspace() {
   const state = useConverterStore.getState();
   const initialSettings = useSettingsStore.getState();
@@ -315,7 +488,8 @@ export function createProjectWorkspace() {
   const bed = resolvePlateBedDimensions(state, initialSettings, true);
   const project = createProjectStore(createProject(crypto.randomUUID(), tRuntime("project_untitled"), {
     widthMm: bed?.widthMm ?? 256, heightMm: bed?.heightMm ?? 256,
-    materialSlots: [], recipeLibraryVersion: null, zBoundariesUm: [], stackingDirection: "bottom-to-top",
+    materialSlots: buildPlateMaterialSlots([], state),
+    recipeLibraryVersion: null, zBoundariesUm: [], stackingDirection: "bottom-to-top",
     presets: { device: null, material: null, process: null }, converterSettings: parts.plate,
   }));
   const assets = new ProjectAssets();
@@ -451,20 +625,27 @@ export function createProjectWorkspace() {
       }
     }
     let nextConverterSettings = currentPlate.converterSettings;
+    let nextMaterialSlots = currentPlate.materialSlots;
     if (request.presets) {
+      const converterSnapshot = useConverterStore.getState();
       const syncedSettings = syncPlatePresetSettings(
         currentPlate.converterSettings,
         useSettingsStore.getState(),
-        useConverterStore.getState(),
+        converterSnapshot,
       );
       if (syncedSettings) {
         nextConverterSettings = syncedSettings;
       }
+      nextMaterialSlots = buildPlateMaterialSlots(
+        currentPlate.materialSlots,
+        converterSnapshot,
+      );
     }
     const nextPlate = {
       ...currentPlate,
       widthMm: nextWidthMm,
       heightMm: nextHeightMm,
+      materialSlots: nextMaterialSlots,
       converterSettings: nextConverterSettings,
     };
     if (JSON.stringify(nextPlate) === JSON.stringify(currentPlate)) {
@@ -561,15 +742,20 @@ export function createProjectWorkspace() {
     const nativeProfilesChanged =
       next.native_filament_profiles !== previous.native_filament_profiles ||
       next.nativeFilamentProfileScope !== previous.nativeFilamentProfileScope;
+    const materialBindingsChanged =
+      next.source_version !== previous.source_version ||
+      next.selectedMaterialDirNames !== previous.selectedMaterialDirNames ||
+      next.selectedMaterialVersions !== previous.selectedMaterialVersions ||
+      next.pinnedMaterialSnapshots !== previous.pinnedMaterialSnapshots;
     if (presetChanged) {
       lastPlatePresetKey = nextKey;
       markPlateExportStaleFromPresetChange();
     }
-    if (bedChanged || (presetChanged && nativeProfilesChanged)) {
+    if (bedChanged || (presetChanged && (nativeProfilesChanged || materialBindingsChanged))) {
       applyPlateSync({
         bed: bedChanged,
         preferPrinter: !bedLabelChanged,
-        presets: presetChanged && nativeProfilesChanged,
+        presets: presetChanged && (nativeProfilesChanged || materialBindingsChanged),
       });
     }
   });
@@ -722,11 +908,26 @@ export function createProjectWorkspace() {
     }
     internalPortLoadDepth += 1;
     try {
-      if (prepared) port.load(prepared);
-      else {
+      const slotMaps = extractMaterialSlotMaps(document.plate.materialSlots);
+      if (prepared) {
+        port.load(prepared);
+        useConverterStore.setState({
+          selectedMaterialVersions: slotMaps.selectedMaterialVersions,
+          pinnedMaterialSnapshots: slotMaps.pinnedMaterialSnapshots,
+          resolvedMaterialVersions: null,
+        });
+      } else {
         if (empty) applyConverterDevice(empty.recipe, empty.machineProfileId);
         useConverterStore.getState().setImageFile(null);
-        if (empty) useConverterStore.setState({ ...empty.restored.state, conversionParameterContext: "project" });
+        if (empty) {
+          useConverterStore.setState({
+            ...empty.restored.state,
+            selectedMaterialVersions: slotMaps.selectedMaterialVersions,
+            pinnedMaterialSnapshots: slotMaps.pinnedMaterialSnapshots,
+            resolvedMaterialVersions: null,
+            conversionParameterContext: "project",
+          });
+        }
       }
     } catch (error) {
       if (rollback) port.load(rollback);
@@ -750,7 +951,22 @@ export function createProjectWorkspace() {
 
   function moveHistory(direction: "undo" | "redo") {
     return perform(async () => {
+      const preFlushDoc = project.getState().document;
+      const preFlushPast = project.getState().past;
+      const preFlushFuture = project.getState().future;
       await bridge.flush();
+      if (
+        project.getState().past.length > preFlushPast.length &&
+        JSON.stringify(project.getState().document) === JSON.stringify(preFlushDoc)
+      ) {
+        // captureActive() unconditionally emits a transaction when an object is bound;
+        // drop a no-op flush so Undo/Redo steps directly to the real user history entry.
+        project.setState({
+          document: preFlushDoc,
+          past: preFlushPast,
+          future: preFlushFuture,
+        });
+      }
       const current = project.getState();
       const target = (direction === "undo" ? current.past : current.future).at(-1);
       if (target) await loadDocument(target, assets, () => project.getState()[direction]());
@@ -849,6 +1065,7 @@ export function createProjectWorkspace() {
         if (bridge.activeObjectId === null) {
           project.getState().execute({ type: "set-plate", plate: {
             ...project.getState().document.plate,
+            materialSlots: buildPlateMaterialSlots(project.getState().document.plate.materialSlots, current),
             converterSettings: splitConverterSettings(exportConverterRecipe(current, useSettingsStore.getState())).plate,
           } });
         }
@@ -1470,6 +1687,146 @@ export function createProjectWorkspace() {
           assets.replaceFrom(candidate.assets);
           project.getState().replace(candidate.document, candidate.history);
         });
+      });
+    },
+    syncMaterialLibraryBindings(libraryItems: readonly SavedMaterialLibraryItem[]) {
+      const currentDoc = project.getState().document;
+      const converter = useConverterStore.getState();
+      if (converter.source_version !== "material" || converter.selectedMaterialDirNames.length === 0) {
+        return;
+      }
+      const nextSlots = buildPlateMaterialSlots(currentDoc.plate.materialSlots, converter, libraryItems);
+      const nextMaps = extractMaterialSlotMaps(nextSlots);
+      const versionsChanged =
+        JSON.stringify(nextMaps.selectedMaterialVersions) !== JSON.stringify(converter.selectedMaterialVersions);
+      const snapshotsChanged =
+        JSON.stringify(nextMaps.pinnedMaterialSnapshots) !== JSON.stringify(converter.pinnedMaterialSnapshots);
+      const slotsChanged =
+        JSON.stringify(nextSlots) !== JSON.stringify(currentDoc.plate.materialSlots);
+      if (!versionsChanged && !snapshotsChanged && !slotsChanged) {
+        return;
+      }
+      internalPortLoadDepth += 1;
+      try {
+        if (versionsChanged || snapshotsChanged) {
+          useConverterStore.setState({
+            selectedMaterialVersions: nextMaps.selectedMaterialVersions,
+            pinnedMaterialSnapshots: nextMaps.pinnedMaterialSnapshots,
+          });
+        }
+        if (slotsChanged) {
+          const nextPlate: PlatePlan = {
+            ...currentDoc.plate,
+            materialSlots: nextSlots,
+            ...(currentDoc.plate.converterSettings?.source?.source_version === "material"
+              ? {
+                  converterSettings: {
+                    ...currentDoc.plate.converterSettings,
+                    source: {
+                      ...currentDoc.plate.converterSettings.source,
+                      ...(Object.keys(nextMaps.selectedMaterialVersions).length > 0
+                        ? { selected_material_versions: nextMaps.selectedMaterialVersions }
+                        : {}),
+                    },
+                  },
+                }
+              : {}),
+          };
+          validatePlate(nextPlate);
+          const nextDoc = freezeTree(structuredClone({ ...currentDoc, plate: nextPlate }));
+          project.setState({ document: nextDoc });
+        }
+        lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+      } finally {
+        internalPortLoadDepth -= 1;
+      }
+    },
+    upgradePlateMaterials(
+      upgrades: readonly PlateMaterialUpgradeCandidate[],
+      libraryItems?: readonly SavedMaterialLibraryItem[],
+    ) {
+      return perform(async () => {
+        if (upgrades.length === 0) return false;
+        const currentDoc = project.getState().document;
+        const upgradeBySlotId = new Map(upgrades.map((u) => [u.slotId, u]));
+        const upgradeByDir = new Map(upgrades.map((u) => [u.directoryName, u]));
+        const libraryByDir = new Map((libraryItems ?? []).map((item) => [item.directory_name, item]));
+
+        const nextSlots: PlateMaterialSlot[] = currentDoc.plate.materialSlots.map((slot) => {
+          const upgrade =
+            upgradeBySlotId.get(slot.id) ??
+            (slot.directoryName ? upgradeByDir.get(slot.directoryName) : undefined);
+          if (!upgrade) return structuredClone(slot);
+          const libItem = libraryByDir.get(upgrade.directoryName);
+          const nextProfileId = upgrade.profileId || slot.profileId;
+          const nextFingerprint =
+            upgrade.opticalFingerprint ?? extractFingerprintFromVersionId(upgrade.latestVersionId);
+          const nextSnapshot: PinnedMaterialSnapshot | undefined = libItem
+            ? buildPinnedSnapshotFromLibraryItem(libItem, nextProfileId, upgrade.latestVersionId)
+            : {
+                profileId: nextProfileId,
+                profileVersion: upgrade.latestVersionId,
+                directoryName: upgrade.directoryName,
+                materialName: upgrade.materialName,
+                ...(nextFingerprint ? { opticalFingerprint: nextFingerprint } : {}),
+                secondaryCalibration: (upgrade.latestSummary ?? null) as Record<string, JsonValue> | null,
+              };
+          return {
+            ...slot,
+            directoryName: upgrade.directoryName,
+            profileId: nextProfileId,
+            profileVersion: upgrade.latestVersionId,
+            ...(nextFingerprint ? { opticalFingerprint: nextFingerprint } : {}),
+            ...(nextSnapshot ? { pinnedSnapshot: nextSnapshot } : {}),
+          };
+        });
+
+        const nextMaps = extractMaterialSlotMaps(nextSlots);
+        const nextPlate: PlatePlan = {
+          ...currentDoc.plate,
+          materialSlots: nextSlots,
+          ...(currentDoc.plate.converterSettings?.source?.source_version === "material"
+            ? {
+                converterSettings: {
+                  ...currentDoc.plate.converterSettings,
+                  source: {
+                    ...currentDoc.plate.converterSettings.source,
+                    selected_material_versions: nextMaps.selectedMaterialVersions,
+                  },
+                },
+              }
+            : {}),
+        };
+        if (JSON.stringify(nextPlate) === JSON.stringify(currentDoc.plate)) {
+          return false;
+        }
+
+        // Single undoable set-plate transaction: project.store.execute marks objects dirty
+        // and preserves transforms, sources, local color edits, recipe overrides, and drafts.
+        project.getState().execute({ type: "set-plate", plate: nextPlate });
+
+        localInvalidationRevision += 1;
+        if (ui.getState().plateExport) {
+          artifactExternallyInvalidated = true;
+          ui.setState({ plateExportStale: true });
+        }
+
+        internalPortLoadDepth += 1;
+        try {
+          const live = useConverterStore.getState();
+          useConverterStore.setState({
+            selectedMaterialVersions: nextMaps.selectedMaterialVersions,
+            pinnedMaterialSnapshots: nextMaps.pinnedMaterialSnapshots,
+            resolvedMaterialVersions: null,
+            downloadUrl: null,
+            threemfDiskPath: null,
+            generateWarnings: [],
+            previewAutoRefreshPending: Boolean(live.imageFile && live.hasManualPreview),
+          });
+          lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+        } finally {
+          internalPortLoadDepth -= 1;
+        }
       });
     },
   };

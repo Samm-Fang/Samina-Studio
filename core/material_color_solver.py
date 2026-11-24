@@ -79,6 +79,11 @@ class MaterialParams:
     C0_white: np.ndarray  # (3,) float64, linear
     estimated_rgb: np.ndarray  # (3,) uint8
     material_type: str | None = None
+    profile_id: str | None = None
+    profile_version_id: str | None = None
+    display_rgb: np.ndarray | None = None
+    td_mm: float | None = None
+    adapter_version: str | None = None
 
 
 # ---------------------------------------------------------------------------

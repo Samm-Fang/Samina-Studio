@@ -18,6 +18,15 @@ from . import (
     material_registry_client,
     material_runs,
     material_sync,
+    material_td_adapter,
+    material_versions,
+)
+from .material_td_adapter import SecondaryCalibrationInput
+from .material_versions import (
+    MaterialProfileVersion,
+    activate_material_version,
+    create_secondary_calibration_version,
+    list_material_versions,
 )
 
 
@@ -143,11 +152,18 @@ def _material_summary_from_saved_archive(
         if isinstance(selection_value, dict):
             aggregation_selection = material_files._json_clone(selection_value)
     usage_payload = material_files._load_usage_payload(material_dir)
+    version_summary = material_versions.resolve_archive_version_summary(
+        material_dir,
+        payload,
+        relative_directory_name=relative_directory_name,
+    )
     return {
         "material_name": material_name,
         "directory_name": relative_directory_name,
         "brand": brand_value,
+        "notes": material_files._clean_optional_archive_text(payload.get("notes")),
         **picker_metadata,
+        **version_summary,
         "archive_path": str(archive_path),
         "stage_a_params_path": str(stage_a_params_path),
         "verification_count": verification_count,
@@ -214,11 +230,19 @@ def _saved_material_library_item_from_archive(
         relative_directory_name=relative_directory_name,
     )
     usage_payload = material_files._load_usage_payload(material_dir)
+    version_summary = material_versions.resolve_archive_version_summary(
+        material_dir,
+        archive_payload,
+        relative_directory_name=relative_directory_name,
+    )
+    display_rgb_values = version_summary.get("display_rgb") or estimated_rgb_values
     return {
         "material_name": material_name,
         "directory_name": relative_directory_name,
         "brand": brand_value,
+        "notes": material_files._clean_optional_archive_text(archive_payload.get("notes")),
         **picker_metadata,
+        **version_summary,
         "created_at": archive_payload.get("created_at"),
         "updated_at": archive_payload.get("updated_at")
         or archive_payload.get("created_at"),
@@ -226,7 +250,8 @@ def _saved_material_library_item_from_archive(
         "stage_a_params_path": (
             str(stage_a_path) if stage_a_path.exists() else None
         ),
-        "estimated_rgb": estimated_rgb_values,
+        "estimated_rgb": estimated_rgb_values or list(display_rgb_values),
+        "display_rgb": list(display_rgb_values),
         "layer_height_mm": material_summary.get("layer_height_mm"),
         "mean_delta_e": overall_validation.get("mean_delta_e"),
         "verification_count": verification_count,
@@ -457,6 +482,7 @@ def save_stage_a_material_archive(
 
 
 _ESTIMATED_RGB_UNSET: Any = object()
+_NOTES_UNSET: Any = object()
 
 
 def _validate_estimated_rgb_override(value: Sequence[int]) -> list[int]:
@@ -499,24 +525,19 @@ def update_saved_stage_a_material_archive_metadata(
     material_name: str,
     brand: str | None = None,
     estimated_rgb: Sequence[int] | Any = _ESTIMATED_RGB_UNSET,
+    display_rgb: Sequence[int] | Any = _ESTIMATED_RGB_UNSET,
+    notes: str | None | Any = _NOTES_UNSET,
     materials_dir: str | None = None,
 ) -> MaterialArchiveUpdateResult:
     """Update editable metadata on a saved Stage A material archive.
     更新已保存 Stage A 耗材档案的可编辑元数据。
 
-    Args:
-        directory_name: Saved material directory name. (已保存的耗材目录名)
-        material_name: Updated user-facing material name. (更新后的耗材名称)
-        brand: Updated optional brand label. (更新后的可选品牌标签)
-        estimated_rgb: Optional user-overridden display sRGB ``[R, G, B]``
-            triplet. Pass ``_ESTIMATED_RGB_UNSET`` (default) to leave the
-            previously stored value unchanged. (可选的用户覆盖显示 sRGB 三元组;
-            默认 ``_ESTIMATED_RGB_UNSET`` 时保留原值不变)
-        materials_dir: Optional materials root override. (可选的 materials 根目录覆盖)
-
-    Returns:
-        MaterialArchiveUpdateResult: Updated archive information. (更新结果)
+    Updates mutable metadata (``material_name``, ``brand``, ``notes``,
+    ``display_rgb``/``estimated_rgb``) in ``material.json`` without altering
+    optical parameters (``E``, ``k``, ``C0``) or ``active_version_id``.
     """
+    from core.material_lut_provider import clear_memo_caches
+
     cleaned_material_name = str(material_name).strip()
     if not cleaned_material_name:
         raise ValueError("material_name is required")
@@ -525,11 +546,12 @@ def update_saved_stage_a_material_archive_metadata(
         stripped_brand = brand.strip()
         cleaned_brand = stripped_brand or None
 
-    normalized_estimated_rgb: list[int] | None
-    if estimated_rgb is _ESTIMATED_RGB_UNSET:
-        normalized_estimated_rgb = None
+    rgb_override = display_rgb if display_rgb is not _ESTIMATED_RGB_UNSET else estimated_rgb
+    normalized_display_rgb: list[int] | None
+    if rgb_override is _ESTIMATED_RGB_UNSET:
+        normalized_display_rgb = None
     else:
-        normalized_estimated_rgb = _validate_estimated_rgb_override(estimated_rgb)
+        normalized_display_rgb = _validate_estimated_rgb_override(rgb_override)
 
     target_root = Path(materials_dir or material_files.MATERIALS_DIR)
     material_dir = material_files._resolve_material_dir(target_root, directory_name)
@@ -550,16 +572,26 @@ def update_saved_stage_a_material_archive_metadata(
         "Saved Stage A parameters are not valid UTF-8 JSON",
     )
 
+    previous_name = str(archive_payload.get("material_name") or "")
     updated_at = material_files._now_iso()
     archive_payload["material_name"] = cleaned_material_name
     archive_payload["brand"] = cleaned_brand
     archive_payload["updated_at"] = updated_at
-    if normalized_estimated_rgb is not None:
+    if notes is not _NOTES_UNSET:
+        if notes is None:
+            archive_payload["notes"] = None
+        elif isinstance(notes, str):
+            archive_payload["notes"] = notes.strip() or None
+        else:
+            raise ValueError("notes must be a string or None")
+    if normalized_display_rgb is not None:
+        archive_payload["display_rgb"] = list(normalized_display_rgb)
         material_summary = archive_payload.get("material_summary")
         if not isinstance(material_summary, dict):
             material_summary = {}
             archive_payload["material_summary"] = material_summary
-        material_summary["estimated_rgb"] = normalized_estimated_rgb
+        material_summary["display_rgb"] = list(normalized_display_rgb)
+        material_summary["estimated_rgb"] = list(normalized_display_rgb)
     fit_summary = archive_payload.get("fit_summary")
     if isinstance(fit_summary, dict):
         fit_summary["colors"] = [cleaned_material_name]
@@ -568,16 +600,20 @@ def update_saved_stage_a_material_archive_metadata(
         encoding="utf-8",
     )
 
-    updated_stage_a_payload = material_runs._update_stage_a_payload_material_name(
-        stage_a_payload,
-        cleaned_material_name,
-    )
-    stage_a_params_path.write_text(
-        json.dumps(updated_stage_a_payload, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    # Keep optical identity (E, k, C0, active_version_id, versions/) untouched.
+    # Only sync the display label inside stage_A_parameters.json if material_name changed.
+    if cleaned_material_name != previous_name:
+        updated_stage_a_payload = material_runs._update_stage_a_payload_material_name(
+            stage_a_payload,
+            cleaned_material_name,
+        )
+        stage_a_params_path.write_text(
+            json.dumps(updated_stage_a_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
     material_files._invalidate_material_library_cache(target_root)
+    clear_memo_caches()
     return MaterialArchiveUpdateResult(
         archive_path=str(archive_path),
         stage_a_params_path=str(stage_a_params_path),

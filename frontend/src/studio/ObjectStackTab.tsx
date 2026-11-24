@@ -167,6 +167,10 @@ export default function ObjectStackTab() {
     workspace.project,
     (state) => state.document.plate.zBoundariesUm,
   );
+  const plateMaterialSlots = useStore(
+    workspace.project,
+    (state) => state.document.plate.materialSlots,
+  );
 
   const activeObject = useMemo(
     () => projectObjects.find((obj) => obj.id === selectedObjectId) ?? null,
@@ -990,6 +994,36 @@ export default function ObjectStackTab() {
     </div>
   ) : null;
 
+  const materialVersionBadgesSection = plateMaterialSlots.length > 0 ? (
+    <div
+      data-testid="stack-material-version-badges"
+      className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-canvas)] px-3 py-2"
+    >
+      <div className="mb-1.5 text-[11px] font-semibold text-[var(--studio-muted)]">
+        {t("plate_material_versions_label")}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {plateMaterialSlots.map((slot) => (
+          <span
+            key={slot.id}
+            data-testid={`stack-material-version-badge-${slot.id}`}
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-0.5 text-[11px] text-[var(--studio-text)]"
+          >
+            <span className="max-w-28 truncate">{slot.directoryName ?? slot.profileId}</span>
+            <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+              {slot.profileVersion}
+            </span>
+            {slot.pinnedSnapshot?.secondaryCalibration && (
+              <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700 dark:text-amber-300">
+                {t("mat_versions_secondary_badge")}
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
+    </div>
+  ) : null;
+
   if (noActiveObjectInProject) {
     return (
       <section
@@ -998,6 +1032,7 @@ export default function ObjectStackTab() {
         aria-label={tt("stack_tab_title", "层堆叠", "Layer Stack")}
       >
         {converterErrorBanner}
+        {materialVersionBadgesSection}
         <div
           role="status"
           data-testid="stack-no-active-object"
@@ -1022,6 +1057,7 @@ export default function ObjectStackTab() {
         aria-label={tt("stack_tab_title", "层堆叠", "Layer Stack")}
       >
         {converterErrorBanner}
+        {materialVersionBadgesSection}
         <div
           role="status"
           data-testid="stack-empty-selection"
@@ -1291,6 +1327,7 @@ export default function ObjectStackTab() {
       </div>
 
       {converterErrorBanner}
+      {materialVersionBadgesSection}
 
       {resolvedStack.sampledStaleAgainstSettings && (
         <div

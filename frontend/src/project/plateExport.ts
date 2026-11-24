@@ -289,6 +289,7 @@ async function prepareObjectPlacementRequest(
   input: EditorInput,
   runtimeContext: PlateExportRuntimeContext,
   plateZBoundariesUm: number[],
+  plateMaterialSlots: PlatePlan["materialSlots"],
   sessionIds: string[],
 ): Promise<PlateObjectPlacementRequest> {
   const requestSettings = buildObjectRequestSettings(input, runtimeContext.settings);
@@ -307,9 +308,24 @@ async function prepareObjectPlacementRequest(
   const lutListFull = [...runtimeContext.catalog.lutListFull];
   const restored = restoreConverterRecipe(fullRecipe, lutListFull);
 
+  const slotVersions: Record<string, string> = {};
+  const slotSnapshots: Record<string, Record<string, unknown>> = {};
+  for (const slot of plateMaterialSlots) {
+    const key = slot.directoryName ?? slot.profileId;
+    if (!key) continue;
+    if (slot.profileVersion && slot.profileVersion !== "unversioned") {
+      slotVersions[key] = slot.profileVersion;
+    }
+    if (slot.pinnedSnapshot) {
+      slotSnapshots[key] = structuredClone(slot.pinnedSnapshot) as unknown as Record<string, unknown>;
+    }
+  }
+
   let objectState: ConverterState = {
     ...DEFAULT_STATE,
     ...restored.state,
+    ...(Object.keys(slotVersions).length > 0 ? { selectedMaterialVersions: slotVersions } : {}),
+    ...(Object.keys(slotSnapshots).length > 0 ? { pinnedMaterialSnapshots: slotSnapshots } : {}),
     lutListFull,
     legacyCatalogGroups: [...runtimeContext.catalog.legacyCatalogGroups],
     nativeBrandGroups: [...runtimeContext.catalog.nativeBrandGroups],
@@ -1145,6 +1161,7 @@ export async function executePlateExport(
         input,
         runtimeContext,
         plateZBoundariesUm,
+        snapshot.document.plate.materialSlots,
         sessionIds,
       );
       placements.push(placement);

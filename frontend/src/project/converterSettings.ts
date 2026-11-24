@@ -56,13 +56,30 @@ export function joinConverterSettings(object: ObjectDocument, plate: PlatePlan):
   const shared = plate.converterSettings;
   if (!local || !shared) throw new Error("Object converter settings are not initialized");
   if (Boolean(local.source) !== Boolean(shared.source)) throw new Error("Incomplete converter source settings");
+  let mergedSource =
+    shared.source && local.source ? { ...shared.source, ...local.source } : undefined;
+  if (mergedSource && mergedSource.source_version === "material" && plate.materialSlots.length > 0) {
+    const slotVersions: Record<string, string> = {};
+    for (const slot of plate.materialSlots) {
+      const key = slot.directoryName ?? slot.profileId;
+      if (key && slot.profileVersion && slot.profileVersion !== "unversioned") {
+        slotVersions[key] = slot.profileVersion;
+      }
+    }
+    if (Object.keys(slotVersions).length > 0) {
+      mergedSource = {
+        ...mergedSource,
+        selected_material_versions: slotVersions,
+      };
+    }
+  }
   return structuredClone({
     ...local.features,
     base: { ...local.base, ...shared.base,
       target_width_mm: object.transform.widthMm, target_height_mm: object.transform.heightMm },
     geometry: { ...local.geometry, ...shared.geometry },
     outline: { enable_outline: object.outline.enabled, outline_width: object.outline.widthMm },
-    ...(shared.source && local.source ? { source: { ...shared.source, ...local.source } } : {}),
+    ...(mergedSource ? { source: mergedSource } : {}),
     device: shared.device,
   });
 }
@@ -84,7 +101,7 @@ export function syncPlatePresetSettings(
   converterState: Pick<
     ConverterState,
     "native_filament_profiles" | "nativeFilamentProfileScope"
-  >,
+  > & Partial<Pick<ConverterState, "selectedMaterialDirNames" | "selectedMaterialVersions" | "source_version">>,
 ): PlateConverterSettings | undefined {
   if (!currentPlate) return undefined;
   const nativeFilamentProfiles = scopedNativeFilamentProfiles(
@@ -104,13 +121,26 @@ export function syncPlatePresetSettings(
     enable_base_layer_height_modifier: settings.enableBaseLayerHeightModifier,
     enable_wipe_tower_auto_placement: settings.enableWipeTowerAutoPlacement,
   };
-  const nextSource =
-    currentPlate.source && currentPlate.source.source_version === "material"
-      ? {
-          ...currentPlate.source,
-          material_delta_e00_tolerance: settings.materialDeltaE00Tolerance,
-        }
-      : currentPlate.source;
+  let nextSource = currentPlate.source;
+  if (nextSource && nextSource.source_version === "material") {
+    const dirs = converterState.selectedMaterialDirNames ?? nextSource.selected_material_dir_names;
+    const versions = converterState.selectedMaterialVersions;
+    const filteredVersions =
+      versions && dirs
+        ? Object.fromEntries(
+            dirs
+              .map((dir) => [dir, versions[dir]] as const)
+              .filter((entry): entry is readonly [string, string] => Boolean(entry[1])),
+          )
+        : undefined;
+    nextSource = {
+      ...nextSource,
+      ...(filteredVersions && Object.keys(filteredVersions).length > 0
+        ? { selected_material_versions: filteredVersions }
+        : {}),
+      material_delta_e00_tolerance: settings.materialDeltaE00Tolerance,
+    };
+  }
   return {
     ...currentPlate,
     ...(nextSource ? { source: nextSource } : {}),
