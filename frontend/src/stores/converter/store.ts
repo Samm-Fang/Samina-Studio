@@ -47,6 +47,7 @@ import { uploadImagePreview } from "../../api/system";
 import { closeSession } from "../../api/session";
 import type {
   AutoHeightMode,
+  ColorAllocationMode,
   ColorMode,
   DynamicMaterialResultResponse,
   FridgeMagnetItem,
@@ -1566,6 +1567,8 @@ function buildPreviewSessionResetState(
     largeFormatWarnings: [],
     largeFormatFailedTiles: [],
     palette: [],
+    colorAllocationDiagnostics: null,
+    resolvedMaterialVersions: null,
     materialDynamicRecipes: [],
     materialLayerBenefitCurve: [],
     materialLayerBenefitScope: "all_printable_pixels",
@@ -1973,6 +1976,9 @@ export const DEFAULT_STATE: ConverterState = {
   model_margin: null,
   selectedLutInfo: null,
   selectedMaterialDirNames: loadSelectedMaterialDirNames(),
+  selectedMaterialVersions: {},
+  pinnedMaterialSnapshots: {},
+  resolvedMaterialVersions: null,
   materialLayerCount: 5,
   materialLayerHeightMm: 0.08,
   materialBackingMaterialDirName: loadMaterialBackingMaterialDirName(),
@@ -1985,6 +1991,9 @@ export const DEFAULT_STATE: ConverterState = {
   materialLayerBenefitPixelCount: 0,
   quantize_colors: 48,
   quantize_colors_unlocked: false,
+  color_allocation_mode: "detail_hue_priority",
+  color_budget: null,
+  colorAllocationDiagnostics: null,
   high_precision_3d_preview: false,
   enable_cleanup: true,
   ...loadSvgHoleCompensationSettings(),
@@ -2995,6 +3004,28 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         ...buildPreviewSessionResetState(state, true),
       });
     },
+    setSelectedMaterialVersions: (versions: Record<string, string>) => {
+      const state = _get();
+      const next = { ...versions };
+      if (JSON.stringify(next) === JSON.stringify(state.selectedMaterialVersions)) {
+        return;
+      }
+      set({
+        selectedMaterialVersions: next,
+        ..._cancelMaterialSuggestionWork(),
+        ...buildPreviewSessionResetState(state, true),
+      });
+    },
+    setPinnedMaterialSnapshots: (snapshots: Record<string, Record<string, unknown>>) => {
+      const state = _get();
+      const next = structuredClone(snapshots);
+      if (JSON.stringify(next) === JSON.stringify(state.pinnedMaterialSnapshots)) {
+        return;
+      }
+      set({
+        pinnedMaterialSnapshots: next,
+      });
+    },
     setMaterialLayerCount: (count: number) => {
       const materialSuggestionReset = _cancelMaterialSuggestionWork();
       set((state) => {
@@ -3432,6 +3463,28 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       set({
         quantize_colors_unlocked: unlocked,
         quantize_colors: clampValue(state.quantize_colors, 8, upperBound),
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setColorAllocationMode: (mode: ColorAllocationMode) => {
+      const normalized: ColorAllocationMode =
+        mode === "gradient_priority" ? "gradient_priority" : "detail_hue_priority";
+      if (_get().color_allocation_mode === normalized) return;
+      set({
+        color_allocation_mode: normalized,
+        threemfDiskPath: null,
+        downloadUrl: null,
+      });
+    },
+    setColorBudget: (budget: number | null) => {
+      const normalized =
+        budget === null || !Number.isFinite(budget)
+          ? null
+          : clampValue(Math.round(budget), 1, 8192);
+      if (_get().color_budget === normalized) return;
+      set({
+        color_budget: normalized,
         threemfDiskPath: null,
         downloadUrl: null,
       });
@@ -7403,6 +7456,8 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
             match_mode: response.lut_match_mode ?? "legacy",
           },
           palette: normalizedPalette,
+          colorAllocationDiagnostics: response.color_allocation_diagnostics ?? null,
+          resolvedMaterialVersions: response.resolved_material_versions ?? null,
           ...dynamicMaterialResultState(response),
           ...(shouldResetHeightmapMapping
             ? clearedHeightmapUploadState()

@@ -26,7 +26,8 @@ export type ConversionRequestState = Pick<ConverterState,
   | "loop_offset_x" | "loop_offset_y" | "loop_position_preset" | "loop_width"
   | "materialLayerHeightMm" | "modelSurfaceEnabled" | "modelSurfaceFootprint" | "modelSurfaceModelFileId"
   | "modelSurfaceModelRotation" | "modelSurfacePlacement" | "modelSurfaceSelection" | "modeling_mode"
-  | "outline_width" | "quantize_colors" | "recipe_overrides" | "regionReplacementCount"
+  | "outline_width" | "quantize_colors" | "color_allocation_mode" | "color_budget"
+  | "recipe_overrides" | "regionReplacementCount"
   | "selectionDocument" | "separate_backing" | "source_version" | "spacer_thick"
   | "structure_mode" | "target_width_mm" | "use_lut_constrained" | "wire_height_mm"
   | "wire_width_mm"
@@ -69,6 +70,8 @@ function buildConversionInputParams(
     color_mode: normalizePublicColorMode(state.color_mode),
     modeling_mode: state.modeling_mode,
     quantize_colors: state.quantize_colors,
+    color_allocation_mode: state.color_allocation_mode ?? "detail_hue_priority",
+    color_budget: state.color_budget ?? null,
     high_precision_3d_preview: state.high_precision_3d_preview,
     enable_cleanup: state.enable_cleanup,
     enable_outline: state.enable_outline,

@@ -3,7 +3,8 @@ import type { ConverterState, ConverterActions } from "./converter/types";
 
 export const PRESET_OPTION_KEYS = {
   advanced: ["enable_cleanup", "separate_backing", "backingOutput", "use_lut_constrained",
-    "auto_dynamic_range", "high_precision_3d_preview", "hue_enable", "chroma_gate", "quantize_colors_unlocked"],
+    "auto_dynamic_range", "high_precision_3d_preview", "hue_enable", "chroma_gate", "quantize_colors_unlocked",
+    "color_allocation_mode", "color_budget"],
   outline: ["enable_outline", "outline_width"],
   coating: ["enable_coating", "coating_height_mm"],
 } as const;
@@ -86,6 +87,8 @@ export function captureConversionParameters(state: ConverterState): ConversionPa
     hue_enable: state.hue_enable,
     chroma_gate: state.chroma_gate,
     quantize_colors_unlocked: state.quantize_colors_unlocked,
+    color_allocation_mode: state.color_allocation_mode,
+    color_budget: state.color_budget,
     enable_outline: state.enable_outline,
     outline_width: state.outline_width,
     enable_coating: state.enable_coating,
@@ -124,6 +127,8 @@ function normalizeParameters(value: unknown): ConversionParameters | null {
   if (booleans.some(key => p[key] !== undefined && typeof p[key] !== "boolean") ||
       (p.backingOutput !== undefined && p.backingOutput !== "same_project" && p.backingOutput !== "separate_project") ||
       (p.chroma_gate !== undefined && !number("chroma_gate", 0, 50)) ||
+      (p.color_allocation_mode !== undefined && p.color_allocation_mode !== "detail_hue_priority" && p.color_allocation_mode !== "gradient_priority") ||
+      (p.color_budget !== undefined && p.color_budget !== null && (!number("color_budget", 1, 8192) || !Number.isInteger(p.color_budget))) ||
       (p.outline_width !== undefined && !number("outline_width", 0.5, 10))) return null;
   // Build a whitelist; never restore sessions, resource URLs, images, or edits.
   const keys: Array<keyof ConversionParameters> = ["source_version", "structure_mode", "size_axis", "size_mm",
@@ -187,6 +192,8 @@ export function applyConversionParameters(getState: () => ConverterState & Conve
   if (p.hue_enable !== undefined && getState().hue_enable !== p.hue_enable) state.setHueEnable(p.hue_enable);
   if (p.chroma_gate !== undefined && getState().chroma_gate !== p.chroma_gate) state.setChromaGate(p.chroma_gate);
   if (p.quantize_colors_unlocked !== undefined && getState().quantize_colors_unlocked !== p.quantize_colors_unlocked) state.setQuantizeColorsUnlocked(p.quantize_colors_unlocked);
+  if (p.color_allocation_mode !== undefined && getState().color_allocation_mode !== p.color_allocation_mode) state.setColorAllocationMode(p.color_allocation_mode);
+  if (p.color_budget !== undefined && getState().color_budget !== p.color_budget) state.setColorBudget(p.color_budget);
   if (p.enable_outline !== undefined && getState().enable_outline !== p.enable_outline) state.setEnableOutline(p.enable_outline);
   if (p.outline_width !== undefined && getState().outline_width !== p.outline_width) state.setOutlineWidth(p.outline_width);
   const ratio = getState().aspectRatio;

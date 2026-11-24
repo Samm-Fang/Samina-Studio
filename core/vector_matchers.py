@@ -129,6 +129,9 @@ class MaterialVectorMatcher:
         dynamic_max_layer_count: int | None = None,
         dynamic_delta_e00_tolerance: float = 0.5,
         backing_material_index: int = 0,
+        color_allocation_mode: str = "detail_hue_priority",
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
     ):
         """Use :meth:`from_materials` for normal construction.
 
@@ -182,6 +185,16 @@ class MaterialVectorMatcher:
         )
         self.dynamic_delta_e00_tolerance = float(dynamic_delta_e00_tolerance)
         self.backing_material_index = int(backing_material_index)
+        from core.color_allocation import normalize_color_allocation_mode
+
+        self.color_allocation_mode = normalize_color_allocation_mode(
+            color_allocation_mode
+        ).value
+        self.color_budget = int(color_budget) if color_budget is not None else None
+        self.local_color_constraints = (
+            list(local_color_constraints) if local_color_constraints else None
+        )
+        self._color_allocation_diagnostics: dict | None = None
         if self.dynamic_layer_count_enabled:
             # The vector extrusion depth must be the common physical maximum;
             # individual colours retain their shorter effective recipes in
@@ -231,6 +244,9 @@ class MaterialVectorMatcher:
         dynamic_max_layer_count: int | None = None,
         dynamic_delta_e00_tolerance: float = 0.5,
         backing_material_index: int = 0,
+        color_allocation_mode: str = "detail_hue_priority",
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
     ) -> "MaterialVectorMatcher":
         """Resolve / build the solver cache, then return a ready matcher.
 
@@ -292,6 +308,9 @@ class MaterialVectorMatcher:
             dynamic_max_layer_count=dynamic_max_layer_count,
             dynamic_delta_e00_tolerance=dynamic_delta_e00_tolerance,
             backing_material_index=backing_material_index,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
         )
 
     # ------------------------------------------------------------------
@@ -353,6 +372,12 @@ class MaterialVectorMatcher:
         """Return dynamic solver diagnostics without exposing mutable state."""
 
         return deepcopy(self._material_solver_info)
+
+    @property
+    def color_allocation_diagnostics(self) -> dict | None:
+        """Return dual-mode color allocation diagnostics without exposing mutable state."""
+
+        return deepcopy(self._color_allocation_diagnostics)
 
     def dynamic_metadata_for_fill(self, rgb) -> dict | None:
         """Return exact recipe metadata for one SVG fill, when available."""
@@ -626,6 +651,10 @@ class MaterialVectorMatcher:
                 for item in (clipped_shapes or [])
                 if isinstance(item, dict)
             )
+            self._apply_vector_color_allocation(
+                clipped_shapes,
+                scale_factor=scale_factor,
+            )
             return
 
         try:
@@ -674,6 +703,83 @@ class MaterialVectorMatcher:
                     self._coverage_by_fill.setdefault(key, 1)
         if self._coverage_by_fill:
             self._solve_dynamic_for_coverage()
+            self._apply_vector_color_allocation(
+                clipped_shapes,
+                scale_factor=scale_factor,
+            )
+
+    def _apply_vector_color_allocation(
+        self,
+        clipped_shapes,
+        *,
+        scale_factor: float,
+    ) -> None:
+        """Apply dual-mode budget allocation across solved vector fills using Shapely area + adjacency."""
+        if not clipped_shapes or self._matched_rgbs.shape[0] == 0:
+            return
+        from core.color_allocation import (
+            ColorAllocationMode,
+            allocate_vector_shapes,
+            extract_vector_region_features,
+            normalize_color_allocation_mode,
+        )
+
+        resolved_mode = normalize_color_allocation_mode(self.color_allocation_mode)
+        alloc_active = (
+            self.color_budget is not None
+            or resolved_mode == ColorAllocationMode.GRADIENT_PRIORITY
+            or bool(self.local_color_constraints)
+        )
+        regions = extract_vector_region_features(
+            clipped_shapes,
+            scale_factor=scale_factor,
+            local_constraints=self.local_color_constraints,
+        )
+        if not regions:
+            return
+
+        pref_indices = np.array(
+            [
+                int(self._exact_fill_indices.get(reg.target_rgb, self._exact_fill_indices.get(reg.source_rgb, 0)))
+                for reg in regions
+            ],
+            dtype=np.int32,
+        )
+        achievable_hint = None
+        if isinstance(self._dynamic_layer_info, dict):
+            achievable_hint = int(
+                self._dynamic_layer_info.get("candidate_count_after_dedup", 0) or 0
+            ) or None
+        elif self._solver_cache is not None:
+            achievable_hint = int(
+                getattr(self._solver_cache, "valid_cell_count", 0) or 0
+            ) or None
+
+        fill_map, diagnostics = allocate_vector_shapes(
+            clipped_shapes,
+            candidate_rgb=self._matched_rgbs,
+            candidate_recipes_top_to_bottom=self._recipes,
+            preferred_candidate_indices=pref_indices,
+            scale_factor=scale_factor,
+            mode=resolved_mode,
+            quantize_colors=max(1, len(regions)),
+            color_budget=self.color_budget,
+            filament_slot_count=max(1, len(self.materials)),
+            achievable_candidate_count=achievable_hint,
+            local_constraints=self.local_color_constraints,
+            preserve_preferred_when_unconstrained=not alloc_active,
+        )
+        self._color_allocation_diagnostics = diagnostics.to_dict()
+
+        if alloc_active and fill_map:
+            for key in list(self._cached.keys()):
+                if key in fill_map:
+                    alloc_rgb, alloc_recipe, _ = fill_map[key]
+                    self._cached[key] = (
+                        alloc_rgb.astype(np.uint8, copy=True),
+                        alloc_recipe.astype(np.int32, copy=True),
+                    )
+            self._rebuild_tables()
 
     @staticmethod
     def _normalize_rgb_key(rgb) -> tuple[int, int, int] | None:

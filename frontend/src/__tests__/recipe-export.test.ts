@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  RECIPE_EXPORT_DEGRADED_MATERIAL_VERSION,
   buildFullRecipe,
   exportConverterRecipe,
 } from "../recipe/exportRecipe";
@@ -51,6 +52,23 @@ describe("recipe/exportRecipe", () => {
       expect(recipe.base.auto_dynamic_range).toBe(true);
       expect(recipe.base.chroma_gate).toBe(20);
       expect(recipe.base.svg_pixels_per_mm).toBe(10);
+      expect(recipe.base.color_allocation_mode).toBe("detail_hue_priority");
+      expect(recipe.base.color_budget).toBeNull();
+    });
+
+    it("exports explicit color_allocation_mode, color_budget, and selected_material_versions for material source", () => {
+      const state = makeState({
+        source_version: "material",
+        selectedMaterialDirNames: ["Bambu/Red"],
+        selectedMaterialVersions: { "Bambu/Red": "v2" },
+        color_allocation_mode: "gradient_priority",
+        color_budget: 14,
+      });
+
+      const recipe = exportConverterRecipe(state, makeSettings(), "fp");
+      expect(recipe.base.color_allocation_mode).toBe("gradient_priority");
+      expect(recipe.base.color_budget).toBe(14);
+      expect(recipe.source?.selected_material_versions).toEqual({ "Bambu/Red": "v2" });
     });
 
     it("exports geometry parameters including loop", () => {
@@ -371,5 +389,47 @@ describe("recipe/exportRecipe", () => {
     source.payload.compression = 1;
     expect(recipe.recipe.workshop?.payload.compression).toBe(73);
     expect(JSON.stringify(recipe.recipe.workshop)).not.toContain("blob");
+  });
+
+  it("emits compatibility notice and degraded field when exporting versioned secondary-calibrated materials", async () => {
+    const converter = exportConverterRecipe(
+      makeState({
+        source_version: "material",
+        selectedMaterialDirNames: ["Bambu/Red"],
+        selectedMaterialVersions: { "Bambu/Red": "v2" },
+      }),
+      makeSettings(),
+      "fp",
+    );
+    const full = await buildFullRecipe(
+      converter,
+      { width: 64, height: 64, mime_type: "image/png" },
+      {
+        primary: {
+          filename: "test.png",
+          mime_type: "image/png",
+          byte_size: 3,
+          encoding: "base64",
+          payload_b64: "cG5n",
+        },
+      },
+      null,
+      {
+        materialLibrary: [
+          {
+            material_name: "Red",
+            directory_name: "Bambu/Red",
+            material_file_url: null,
+            estimated_rgb: [200, 20, 20],
+            active_version_id: "v2",
+            version_count: 2,
+            has_secondary_calibration: true,
+          },
+        ],
+      },
+    );
+
+    expect(full.compat.degraded_fields).toContain(RECIPE_EXPORT_DEGRADED_MATERIAL_VERSION);
+    expect(full.warnings.length).toBeGreaterThan(0);
   });
 });

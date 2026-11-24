@@ -144,9 +144,29 @@ def run(ctx: dict) -> dict:
         "material_dynamic_layer_info",
         "original_material_solver_info",
         "original_material_dynamic_layer_info",
+        "color_allocation_diagnostics",
+        "resolved_material_versions",
     ):
         if metadata_key in ctx:
             cache[metadata_key] = ctx[metadata_key]
+    cache["color_allocation_mode"] = ctx.get(
+        "color_allocation_mode", "detail_hue_priority"
+    )
+    cache["color_budget"] = ctx.get("color_budget")
+    if "material_versions" in ctx or "selected_material_versions" in ctx:
+        cache["selected_material_versions"] = (
+            ctx.get("material_versions") or ctx.get("selected_material_versions")
+        )
+    if (
+        "pinned_optical_snapshots" in ctx
+        or "material_optical_snapshots" in ctx
+        or "pinned_material_snapshots" in ctx
+    ):
+        cache["pinned_material_snapshots"] = (
+            ctx.get("pinned_optical_snapshots")
+            or ctx.get("material_optical_snapshots")
+            or ctx.get("pinned_material_snapshots")
+        )
     modeling_mode_value = getattr(modeling_mode, "value", modeling_mode)
     if modeling_mode_value == "pixel" or high_precision_3d_preview:
         try:

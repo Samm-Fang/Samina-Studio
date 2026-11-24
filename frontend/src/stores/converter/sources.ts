@@ -571,7 +571,7 @@ export function buildMaterialSourceParams(
     | "materialDynamicLayerCountEnabled"
     | "materialMinLayerCount"
     | "materialMaxLayerCount"
-  >,
+  > & Partial<Pick<ConverterState, "selectedMaterialVersions" | "pinnedMaterialSnapshots">>,
   settingsState: MaterialSourceSettings,
 ) {
   const materialGridResolution = settingsState.enableSolverCacheGridSelection
@@ -586,11 +586,31 @@ export function buildMaterialSourceParams(
     ? state.selectedMaterialDirNames.indexOf(resolvedBackingDirName)
     : -1;
   const printLayerCount = resolveMaterialPrintLayerCount(state);
+  const selectedMaterialVersions: Record<string, string> = {};
+  for (const dirName of state.selectedMaterialDirNames) {
+    const version = state.selectedMaterialVersions?.[dirName];
+    if (typeof version === "string" && version.trim()) {
+      selectedMaterialVersions[dirName] = version.trim();
+    }
+  }
+  const pinnedMaterialSnapshots: Record<string, Record<string, unknown>> = {};
+  for (const dirName of state.selectedMaterialDirNames) {
+    const snapshot = state.pinnedMaterialSnapshots?.[dirName];
+    if (snapshot && typeof snapshot === "object") {
+      pinnedMaterialSnapshots[dirName] = snapshot;
+    }
+  }
   return {
     source_kind: "legacy_single" as const,
     lut_name: "__material_archive__",
     material_source: "material_archive" as const,
     selected_materials: [...state.selectedMaterialDirNames],
+    ...(Object.keys(selectedMaterialVersions).length > 0
+      ? { selected_material_versions: selectedMaterialVersions }
+      : {}),
+    ...(Object.keys(pinnedMaterialSnapshots).length > 0
+      ? { pinned_material_snapshots: pinnedMaterialSnapshots }
+      : {}),
     material_layer_count: printLayerCount,
     material_layer_height_mm: state.materialLayerHeightMm,
     material_grid_resolution: materialGridResolution,

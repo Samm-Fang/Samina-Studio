@@ -33,74 +33,35 @@ def _snap_svg_to_fill_palette(
     mask_transparent: np.ndarray,
     quantize_budget: int,
     coverage_threshold: float = 0.99,
+    color_allocation_mode: str = "detail_hue_priority",
 ) -> np.ndarray:
     """Collapse a rasterized SVG into its true fill palette via KDTree snap.
-    将栅格化后的 SVG 还原到真实填充色板，避免抗锯齿过渡带产生杂色配方。
-
-    The SVG → resvg → numpy pipeline produces anti-aliased edges where
-    neighbouring fill colors linearly blend. Critically, when the SVG has
-    an opaque background, the AA blending happens entirely in RGB while
-    alpha stays at 255 — so an alpha-based heuristic cannot distinguish
-    fills from edge blends. Instead we exploit the fact that **real fills
-    cover large contiguous regions while AA pixels are spread thin** (each
-    unique blend RGB appears only at pixel-thick transitions).
-
-    Algorithm:
-
-    1. Build a histogram over visible (non-transparent) pixels: ``(unique
-       RGB, count)``.
-    2. Sort by count descending and take the smallest prefix whose
-       cumulative count covers ``coverage_threshold`` of visible pixels.
-       For SVGs with N pure fills, this prefix is exactly the N fills (AA
-       contributes <1% in aggregate). For gradient SVGs, the prefix grows
-       gracefully with the gradient's pixel count distribution.
-    3. Cap by ``quantize_budget`` so the user's quantize cap still binds.
-    4. KDTree-snap every visible pixel to its nearest selected fill.
-       Transparent pixels are reassigned to ``fill_palette[0]`` so they
-       don't pollute ``unique_colors`` (they'll be set to -1 in the
-       material matrix later anyway).
-
-    Args:
-        rgb_arr: ``(H, W, 3)`` uint8 RGB after rasterization (no alpha).
-        mask_transparent: ``(H, W)`` bool — pixels already classified as
-            transparent (``alpha < 10`` plus auto-bg results).
-        quantize_budget: Upper bound on resulting unique colors. The user's
-            ``quantize_colors`` setting from the request.
-        coverage_threshold: Cumulative pixel fraction that the fill palette
-            must explain. Defaults to 0.99 — empirically this captures all
-            real fills of a typical multi-color SVG while excluding the
-            sub-1% noise floor of anti-aliased edge blends.
-
-    Returns:
-        ``(H, W, 3)`` uint8 image with at most ``min(len(fill_palette),
-        quantize_budget)`` distinct RGB values.
+    将栅格化后的 SVG 还原到真实填充色板，避免抗锯齿过渡带产生杂色配方，同时保留小面积非抗锯齿真色块。
     """
     from scipy.spatial import KDTree
+    from core.color_allocation import select_svg_fill_palette_colors
 
     visible_mask = ~mask_transparent
     if not np.any(visible_mask):
         return rgb_arr.copy()
 
     visible_pixels = rgb_arr[visible_mask].reshape(-1, 3)
-    unique_rgb, counts = np.unique(visible_pixels, axis=0, return_counts=True)
-
-    # Sort by frequency descending. Real fills are dense; AA pixels are rare.
-    order = np.argsort(-counts)
-    unique_rgb = unique_rgb[order]
-    counts = counts[order]
-
-    total_visible = int(visible_pixels.shape[0])
-    cumulative = np.cumsum(counts)
-    coverage_cap = int(np.searchsorted(cumulative, total_visible * coverage_threshold)) + 1
-    fill_count = max(1, min(coverage_cap, int(quantize_budget), int(unique_rgb.shape[0])))
-    fill_palette = unique_rgb[:fill_count]
+    fill_palette = select_svg_fill_palette_colors(
+        rgb_arr=rgb_arr,
+        mask_transparent=mask_transparent,
+        quantize_budget=int(quantize_budget),
+        coverage_threshold=float(coverage_threshold),
+        mode=color_allocation_mode,
+    )
+    if fill_palette.shape[0] == 0:
+        return rgb_arr.copy()
 
     _log.debug(
-        "SVG fill palette: %d/%d unique RGB selected (coverage=%.3f, budget=%d)",
-        fill_count,
-        unique_rgb.shape[0],
+        "SVG fill palette: %d colors selected (coverage=%.3f, budget=%d, mode=%s)",
+        int(fill_palette.shape[0]),
         coverage_threshold,
         quantize_budget,
+        color_allocation_mode,
     )
 
     quantized_image = np.empty_like(rgb_arr)
@@ -245,6 +206,11 @@ def _run_material_archive_branch(ctx: dict) -> dict:
     layer_height_mm = float(ctx.get("layer_height_mm") or 0.08)
     substrate = str(ctx.get("material_substrate") or "white")
     requested_grid = int(ctx.get("grid_resolution") or DEFAULT_GRID_RESOLUTION)
+    hue_weight = float(ctx.get("hue_weight") or 0.0)
+    color_allocation_mode = ctx.get("color_allocation_mode", "detail_hue_priority")
+    raw_color_budget = ctx.get("color_budget")
+    color_budget = int(raw_color_budget) if raw_color_budget is not None else None
+    local_color_constraints = ctx.get("local_color_constraints")
 
     reused_analysis = None
     if dynamic_layer_count_enabled and bool(ctx.get("reuse_preview_analysis")):
@@ -516,6 +482,7 @@ def _run_material_archive_branch(ctx: dict) -> dict:
             rgb_arr=rgb_arr,
             mask_transparent=mask_transparent,
             quantize_budget=quantize_colors_n,
+            color_allocation_mode=color_allocation_mode,
         )
     elif modeling_mode_value == ModelingMode.PIXEL.value:
         visible_rgb = rgb_arr[mask_solid].reshape(-1, 3)
@@ -539,7 +506,22 @@ def _run_material_archive_branch(ctx: dict) -> dict:
     else:
         rgb_processed = apply_bilateral_filter(rgb_arr, 10)
         rgb_processed = apply_median_filter(rgb_processed, 0)
-        quantized_image = kmeans_quantize(rgb_processed, quantize_colors_n)
+        quantized_image = kmeans_quantize(
+            rgb_processed,
+            quantize_colors_n,
+            mask=mask_solid,
+        )
+        if color_budget is not None:
+            from core.color_allocation import recover_salient_minority_colors
+
+            quantized_image = recover_salient_minority_colors(
+                rgb_processed,
+                quantized_image,
+                mask_solid,
+                int(quantize_colors_n),
+                alpha_arr=alpha_arr,
+                mode=color_allocation_mode,
+            )
     if np.any(mask_solid):
         unique_colors = np.unique(quantized_image[mask_solid].reshape(-1, 3), axis=0)
     else:
@@ -648,8 +630,22 @@ def _run_material_archive_branch(ctx: dict) -> dict:
         cache_layer_count = int(getattr(cache, "layer_count", layer_count))
         cache_grid_resolution = int(getattr(cache, "grid_resolution", requested_grid))
         cache_valid_cell_count = int(getattr(cache, "valid_cell_count", 0))
+        lookup_kwargs: dict = {}
+        if hue_weight > 0.0:
+            try:
+                import inspect
+
+                sig = inspect.signature(cache.lookup)
+                accepts_kw = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in sig.parameters.values()
+                )
+                if accepts_kw or "hue_weight" in sig.parameters:
+                    lookup_kwargs["hue_weight"] = hue_weight
+            except (TypeError, ValueError):
+                pass
         matched_rgb_unique, recipes_unique, delta_e = cache.lookup(
-            unique_colors, materials
+            unique_colors, materials, **lookup_kwargs
         )
         solver_path = "cache"
         solver_meta = {
@@ -777,6 +773,7 @@ def _run_material_archive_branch(ctx: dict) -> dict:
         matched_rgb_unique, recipes_unique, delta_e = refine_fixed_material_matches(
             unique_colors, matched_rgb_unique, recipes_unique, delta_e,
             materials, layer_height_mm, substrate,
+            hue_weight=hue_weight,
         )
         solver_meta["matching_refinement"] = REFINEMENT_VERSION
 
@@ -794,22 +791,67 @@ def _run_material_archive_branch(ctx: dict) -> dict:
     if not dynamic_layer_count_enabled and recipes_unique.shape[1] > 1:
         recipes_unique = np.ascontiguousarray(recipes_unique[:, ::-1])
 
-    # ---- Map pixels ----
-    if unique_colors.shape[0] == 0:
+    # ---- Dual-mode color allocation & budget diagnostics ----
+    color_allocation_diagnostics: dict | None = None
+    if unique_colors.shape[0] > 0:
+        from core.color_allocation import (
+            ColorAllocationMode,
+            allocate_colors,
+            normalize_color_allocation_mode,
+        )
+
+        resolved_alloc_mode = normalize_color_allocation_mode(color_allocation_mode)
+        alloc_active = (
+            color_budget is not None
+            or resolved_alloc_mode == ColorAllocationMode.GRADIENT_PRIORITY
+            or bool(local_color_constraints)
+        )
+        achievable_count_hint = (
+            int(dynamic_layer_info.get("candidate_count_after_dedup", 0))
+            if isinstance(dynamic_layer_info, dict)
+            else int(solver_meta.get("valid_cell_count", 0))
+        )
+        alloc_result = allocate_colors(
+            quantized_image=quantized_image,
+            mask_solid=mask_solid,
+            unique_colors=unique_colors,
+            candidate_rgb=matched_rgb_unique,
+            candidate_recipes_top_to_bottom=recipes_unique,
+            preferred_candidate_indices=np.arange(unique_colors.shape[0], dtype=np.int32),
+            source_rgb=rgb_arr,
+            alpha_arr=alpha_arr,
+            mode=resolved_alloc_mode,
+            quantize_colors=int(quantize_colors_n),
+            color_budget=color_budget,
+            filament_slot_count=len(materials),
+            achievable_candidate_count=achievable_count_hint or int(unique_colors.shape[0]),
+            local_constraints=local_color_constraints,
+            preserve_preferred_when_unconstrained=not alloc_active,
+        )
+        color_allocation_diagnostics = alloc_result.diagnostics.to_dict()
+        solver_meta["color_allocation_diagnostics"] = color_allocation_diagnostics
+        if alloc_active:
+            quantized_image = alloc_result.quantized_image
+            unique_colors = alloc_result.unique_colors
+            matched_rgb_unique = alloc_result.matched_rgb_unique
+            recipes_unique = alloc_result.recipes_top_to_bottom_unique
+            matched_rgb = alloc_result.matched_rgb
+            material_matrix = alloc_result.material_matrix
+        else:
+            quantized_for_mapping = quantized_image
+            if np.any(mask_transparent):
+                quantized_for_mapping = quantized_image.copy()
+                quantized_for_mapping[mask_transparent] = unique_colors[0]
+            matched_rgb, material_matrix = map_pixels_to_materials(
+                quantized_for_mapping, unique_colors, matched_rgb_unique, recipes_unique,
+                target_h, target_w,
+            )
+    else:
         matched_rgb = np.zeros((target_h, target_w, 3), dtype=np.uint8)
         material_matrix = np.full(
             (target_h, target_w, layer_count),
             -1,
             dtype=np.int32,
-        )
-    else:
-        quantized_for_mapping = quantized_image
-        if np.any(mask_transparent):
-            quantized_for_mapping = quantized_image.copy()
-            quantized_for_mapping[mask_transparent] = unique_colors[0]
-        matched_rgb, material_matrix = map_pixels_to_materials(
-            quantized_for_mapping, unique_colors, matched_rgb_unique, recipes_unique,
-            target_h, target_w,
         )
 
     # ---- Isolated pixel cleanup (honours the user's ``enable_cleanup`` flag) ----
@@ -1009,6 +1051,15 @@ def _run_material_archive_branch(ctx: dict) -> dict:
         "max_delta_e": float(np.max(delta_e)) if delta_e.size else 0.0,
         **solver_meta,
     }
+    if color_allocation_diagnostics is not None:
+        ctx["color_allocation_diagnostics"] = color_allocation_diagnostics
+        preview_cache_ref = ctx.get("preview_cache")
+        if isinstance(preview_cache_ref, dict):
+            preview_cache_ref["color_allocation_diagnostics"] = color_allocation_diagnostics
+        else:
+            ctx["preview_cache"] = {
+                "color_allocation_diagnostics": color_allocation_diagnostics
+            }
     if dynamic_layer_count_enabled:
         ctx["original_material_solver_info"] = original_material_solver_info
     # mode_info is consumed by S04 (debug preview) and S12 (result assembly).
@@ -1077,6 +1128,9 @@ def run(ctx: dict) -> dict:
     use_lut_constrained = ctx.get('use_lut_constrained', False)
     auto_dynamic_range = ctx.get('auto_dynamic_range', False)
     svg_pixels_per_mm = ctx.get('svg_pixels_per_mm', SVG_PIXELS_PER_MM_DEFAULT)
+    color_allocation_mode = ctx.get('color_allocation_mode', 'detail_hue_priority')
+    color_budget = ctx.get('color_budget')
+    local_color_constraints = ctx.get('local_color_constraints')
 
     # ---- 核心处理 ----
     processor = LuminaImageProcessor(
@@ -1093,6 +1147,9 @@ def run(ctx: dict) -> dict:
         use_lut_constrained=use_lut_constrained,
         auto_dynamic_range=auto_dynamic_range,
         svg_pixels_per_mm=svg_pixels_per_mm,
+        color_allocation_mode=color_allocation_mode,
+        color_budget=color_budget,
+        local_color_constraints=local_color_constraints,
     )
     processor.enable_cleanup = enable_cleanup
 
@@ -1102,7 +1159,10 @@ def run(ctx: dict) -> dict:
         modeling_mode=modeling_mode,
         quantize_colors=quantize_colors,
         blur_kernel=0,
-        smooth_sigma=10
+        smooth_sigma=10,
+        color_allocation_mode=color_allocation_mode,
+        color_budget=color_budget,
+        local_color_constraints=local_color_constraints,
     )
 
     # ---- 提取结果 ----
@@ -1186,6 +1246,14 @@ def run(ctx: dict) -> dict:
             dtype=np.uint8,
         )
     ctx['lut_match_info'] = getattr(processor, 'last_match_info', None)
+    color_alloc_diag = result.get('color_allocation_diagnostics') if isinstance(result, dict) else None
+    if color_alloc_diag is not None:
+        ctx['color_allocation_diagnostics'] = color_alloc_diag
+        preview_cache_ref = ctx.get('preview_cache')
+        if isinstance(preview_cache_ref, dict):
+            preview_cache_ref['color_allocation_diagnostics'] = color_alloc_diag
+        else:
+            ctx['preview_cache'] = {'color_allocation_diagnostics': color_alloc_diag}
     _elapsed = time.perf_counter() - _t0
     ctx.setdefault('_preview_timings', {})['p03_s'] = _elapsed
     _log.debug("core_processing done: %.3fs", _elapsed)

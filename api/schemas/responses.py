@@ -7,7 +7,7 @@ All API endpoint response schemas are defined here.
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from api.schemas.dynamic_material import DynamicMaterialResultResponse
 from api.schemas.converter import RecipeOverrideItem, SelectionDocumentResponse
@@ -955,6 +955,25 @@ class VectorDiagnosticResponse(BaseModel):
     message: str
 
 
+class ColorAllocationDiagnosticsResponse(BaseModel):
+    """Structured diagnostics for dual-mode color allocation and budget conflicts."""
+
+    model_config = ConfigDict(extra="allow")
+
+    mode: str
+    quantize_colors: int
+    color_budget: int | None = None
+    filament_slot_count: int
+    distinct_output_recipes: int
+    achievable_candidate_count: int
+    required_distinct_regions: int
+    budget_shortage: bool = False
+    budget_conflict_regions: list[dict[str, Any]] = Field(default_factory=list)
+    remediation_hints: list[str] = Field(default_factory=list)
+    quality_metrics: dict[str, Any] = Field(default_factory=dict)
+    palette_entries: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class PreviewResponse(DynamicMaterialResultResponse):
     """预览生成响应。"""
 
@@ -971,6 +990,8 @@ class PreviewResponse(DynamicMaterialResultResponse):
     warnings: list[str] = Field(default_factory=list)
     vector_diagnostics: list[VectorDiagnosticResponse] = Field(default_factory=list)
     performance_timing: Optional[PerformanceTimingResponse] = None
+    color_allocation_diagnostics: Optional[ColorAllocationDiagnosticsResponse] = None
+    resolved_material_versions: Optional[dict[str, str]] = None
 
 
 class ColorReplaceResponse(DynamicMaterialResultResponse):

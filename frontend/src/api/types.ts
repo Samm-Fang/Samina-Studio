@@ -48,6 +48,46 @@ export type PuzzleSizingMode = "piece_size" | "grid" | "piece_count";
 export type PuzzleConnectorStyle = "classic" | "easy_cut";
 export type SourceKind = "legacy_single" | "legacy_multi" | "native_bundle";
 
+export type ColorAllocationMode = "detail_hue_priority" | "gradient_priority";
+
+export interface ColorAllocationConflictRegion {
+  region_id: number | string;
+  source_hex: string;
+  target_hex?: string | null;
+  merged_into_hex: string;
+  lost_contrast_de00: number;
+  area_ratio?: number;
+  bbox_px?: [number, number, number, number] | null;
+  reason: "budget_exceeded" | "gamut_indistinguishable" | "constraint_exceeds_budget" | string;
+}
+
+export interface ColorAllocationQualityMetrics {
+  min_de00?: number;
+  median_de00?: number;
+  p95_de00?: number;
+  max_de00?: number;
+  mean_de00?: number;
+  gradient_inversion_count?: number;
+  tonal_step_variance?: number;
+  aa_downweighted_pixel_ratio?: number;
+  elapsed_ms?: number;
+}
+
+export interface ColorAllocationDiagnostics {
+  mode: ColorAllocationMode;
+  quantize_colors: number;
+  color_budget: number | null;
+  filament_slot_count: number;
+  distinct_output_recipes: number;
+  achievable_candidate_count: number;
+  required_distinct_regions: number;
+  budget_shortage: boolean;
+  budget_conflict_regions: ColorAllocationConflictRegion[];
+  remediation_hints: string[];
+  quality_metrics: ColorAllocationQualityMetrics;
+  palette_entries?: Array<Record<string, unknown>>;
+}
+
 export interface LutSupportedMode {
   color_layers: number;
   layer_height_mm: number;
@@ -91,6 +131,8 @@ export type ConvertPreviewRequest = ConvertSourceSelection & {
   model_threshold?: number | null;
   model_margin?: number | null;
   quantize_colors: number;
+  color_allocation_mode?: ColorAllocationMode;
+  color_budget?: number | null;
   high_precision_3d_preview?: boolean;
   enable_smooth_vector_preview?: boolean;
   enable_cleanup: boolean;
@@ -105,6 +147,8 @@ export type ConvertPreviewRequest = ConvertSourceSelection & {
   is_dark?: boolean;
   material_source?: "lut" | "material_archive";
   selected_materials?: string[];
+  selected_material_versions?: Record<string, string>;
+  pinned_material_snapshots?: Record<string, Record<string, unknown>>;
   material_layer_count?: number;
   material_layer_height_mm?: number;
   material_grid_resolution?: number;
@@ -429,12 +473,20 @@ export interface ColorReplacementItem {
 
 // ========== Palette & Height Types ==========
 
-/** 调色板条目：量化原色、LUT 匹配色、像素统计 */
+/** 调色板条目：量化原色、LUT 匹配色、像素统计及四色概念字段 */
 export interface PaletteEntry {
   quantized_hex: string; // 量化原色
   matched_hex: string; // LUT 匹配色
   pixel_count: number; // 像素数量
   percentage: number; // 占比百分比
+  source_hex?: string;
+  target_hex?: string;
+  predicted_hex?: string;
+  delta_e00?: number | null;
+  recipe_id?: string | null;
+  recipe_top_to_bottom?: number[] | null;
+  is_local_constrained?: boolean;
+  collapsed_source_count?: number;
 }
 
 /** One exact cumulative dynamic-layer option for a target color. */
@@ -539,6 +591,8 @@ export interface PreviewResponse extends DynamicMaterialResultResponse {
   contours?: Record<string, number[][][]> | null; // hex -> list of contour polygons (world coords mm)
   warnings: string[];
   performance_timing?: PerformanceTiming | null;
+  color_allocation_diagnostics?: ColorAllocationDiagnostics | null;
+  resolved_material_versions?: Record<string, string> | null;
 }
 
 /** 大画幅生成请求，嵌套 ConvertGenerateRequest + 切片参数 */
@@ -1177,6 +1231,89 @@ export interface SavedMaterialVerificationHistoryItem {
   black_detected_orientation?: string | null;
 }
 
+export interface MaterialSecondaryCalibrationSummary {
+  calibrated_hex?: string | null;
+  calibrated_srgb?: number[] | null;
+  td_mm?: number | null;
+  source_type?: "vendor" | "instrument" | string | null;
+  vendor_name?: string | null;
+  instrument?: string | null;
+  batch_code?: string | null;
+  notes?: string | null;
+  adapter_id?: string | null;
+  adapter_version?: string | null;
+  confidence_level?: string | null;
+  approximation_disclosure?: string | null;
+}
+
+export interface MaterialSecondaryCalibrationRequest {
+  calibrated_srgb?: [number, number, number] | null;
+  calibrated_hex?: string | null;
+  td_mm: number;
+  source_type: "vendor" | "instrument";
+  vendor_name?: string | null;
+  instrument?: string | null;
+  batch_code?: string | null;
+  notes?: string | null;
+  adapter_id?: string;
+  adapter_version?: string | null;
+}
+
+export interface MaterialProfileVersion {
+  schema_version: string;
+  kind: string;
+  version_id: string;
+  version_number: number;
+  profile_id: string;
+  directory_name: string;
+  source: string;
+  created_at: string;
+  parent_version_id?: string | null;
+  is_active: boolean;
+  is_virtual: boolean;
+  has_secondary_calibration: boolean;
+  optical_sha256: string;
+  optical_params: {
+    E?: number[];
+    k?: number[];
+    C0_white?: number[];
+    C0_black?: number[];
+    layer_height_mm?: number;
+    [key: string]: unknown;
+  };
+  secondary_calibration?: MaterialSecondaryCalibrationSummary | null;
+}
+
+export interface MaterialVersionListResponse {
+  status: string;
+  message: string;
+  profile_id: string;
+  directory_name: string;
+  active_version_id: string;
+  versions: MaterialProfileVersion[];
+}
+
+export interface MaterialSecondaryCalibrationResponse {
+  status: string;
+  message: string;
+  profile_id: string;
+  directory_name: string;
+  active_version_id: string;
+  created_version: MaterialProfileVersion;
+  versions: MaterialProfileVersion[];
+  material: SavedMaterialLibraryItem;
+}
+
+export interface MaterialVersionActivateResponse {
+  status: string;
+  message: string;
+  profile_id: string;
+  directory_name: string;
+  active_version_id: string;
+  versions: MaterialProfileVersion[];
+  material: SavedMaterialLibraryItem;
+}
+
 export interface SavedMaterialLibraryItem {
   material_name: string;
   directory_name: string;
@@ -1185,6 +1322,13 @@ export interface SavedMaterialLibraryItem {
   material_type_source?: "archive" | "legacy_name" | null;
   material_product_id?: string | null;
   material_profile_id?: string | null;
+  profile_id?: string | null;
+  active_version_id?: string | null;
+  version_count?: number;
+  has_secondary_calibration?: boolean;
+  display_rgb?: number[] | null;
+  notes?: string | null;
+  secondary_calibration_summary?: MaterialSecondaryCalibrationSummary | null;
   contributor_name?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
@@ -1952,6 +2096,8 @@ export interface BatchConvertParams {
   db_names?: string[];
   material_source?: "lut" | "material_archive";
   selected_materials?: string[];
+  selected_material_versions?: Record<string, string>;
+  pinned_material_snapshots?: Record<string, Record<string, unknown>>;
   material_layer_count?: number;
   material_layer_height_mm?: number;
   material_grid_resolution?: number;
@@ -1970,6 +2116,8 @@ export interface BatchConvertParams {
   color_layers?: number;
   layer_height_mm?: number;
   quantize_colors: number;
+  color_allocation_mode?: ColorAllocationMode;
+  color_budget?: number | null;
   high_precision_3d_preview?: boolean;
   enable_cleanup: boolean;
   svg_pixels_per_mm?: number;

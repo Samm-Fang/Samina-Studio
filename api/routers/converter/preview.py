@@ -13,12 +13,12 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from PIL import Image
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from api.dependencies import get_file_registry, get_session_store, get_worker_pool
 from api.dynamic_material_response import dynamic_material_result_from_cache
@@ -42,6 +42,7 @@ from api.replacement_history import clear_replacement_history
 from api.schemas.converter import (
     BedSizeItem,
     BedSizeListResponse,
+    ColorAllocationMode,
     ColorReplacementItem,
     VectorPreviewRendererRequest,
     VectorPreviewRendererResponse,
@@ -49,6 +50,7 @@ from api.schemas.converter import (
 from api.schemas.lut import LutSourceSelection
 from api.schemas.responses import (
     AutoDetectColorsResponse,
+    ColorAllocationDiagnosticsResponse,
     CropResponse,
     HeightmapUploadResponse,
     PreviewResponse,
@@ -701,6 +703,102 @@ def _parse_preview_replacement_regions(
         ) from exc
 
 
+def _parse_selected_material_versions(
+    value: str | dict | None,
+) -> dict[str, str] | None:
+    """Parse optional JSON mapping of material directory -> immutable version ID."""
+    if value is None:
+        return None
+    parsed: object = value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="selected_material_versions must be a JSON object",
+            ) from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="selected_material_versions must be a JSON object",
+        )
+    try:
+        validated = TypeAdapter(dict[str, str]).validate_python(parsed)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="selected_material_versions must map material names to version strings",
+        ) from exc
+    normalized: dict[str, str] = {}
+    for raw_key, raw_ver in validated.items():
+        key = str(raw_key).strip()
+        ver = str(raw_ver).strip()
+        if not key or not ver:
+            raise HTTPException(
+                status_code=422,
+                detail="selected_material_versions keys and version IDs must be non-empty",
+            )
+        normalized[key] = ver
+    return normalized
+
+
+def _parse_pinned_material_snapshots(
+    value: str | dict | None,
+) -> dict[str, dict[str, Any]] | None:
+    """Parse optional JSON mapping of material directory -> pinned optical snapshot."""
+    if value is None:
+        return None
+    parsed: object = value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="pinned_material_snapshots must be a JSON object",
+            ) from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="pinned_material_snapshots must be a JSON object",
+        )
+    try:
+        validated = TypeAdapter(dict[str, dict[str, Any]]).validate_python(parsed)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="pinned_material_snapshots values must be JSON objects",
+        ) from exc
+    return {
+        str(k).strip(): dict(v)
+        for k, v in validated.items()
+        if str(k).strip()
+    }
+
+
+def _extract_color_allocation_diagnostics(
+    cache_data: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Extract color-allocation diagnostics from cache metadata or nested match info."""
+    if not isinstance(cache_data, dict):
+        return None
+    diag = cache_data.get("color_allocation_diagnostics")
+    if diag is None and isinstance(cache_data.get("lut_match_info"), dict):
+        diag = cache_data["lut_match_info"].get("color_allocation_diagnostics")
+    if diag is None and isinstance(cache_data.get("material_solver_info"), dict):
+        diag = cache_data["material_solver_info"].get("color_allocation_diagnostics")
+    if hasattr(diag, "to_dict"):
+        diag = diag.to_dict()
+    return dict(diag) if isinstance(diag, dict) else None
+
+
 @router.get("/bed-sizes", response_model=BedSizeListResponse)
 def get_bed_sizes() -> BedSizeListResponse:
     """Return all available printer bed sizes including printer models and custom sizes.
@@ -969,6 +1067,24 @@ async def convert_preview(
         None,
         description="耗材档案模式底板耗材索引（基于 selected_materials 的 0-based 索引）",
     ),
+    color_allocation_mode: str = Form(
+        "detail_hue_priority",
+        description="颜色重建与预算分配策略: detail_hue_priority | gradient_priority",
+    ),
+    color_budget: int | None = Form(
+        None,
+        ge=1,
+        le=8192,
+        description="输出配方/颜色预算上限",
+    ),
+    selected_material_versions: str | None = Form(
+        None,
+        description="按耗材目录名绑定的不可变校准版本映射 JSON",
+    ),
+    pinned_material_snapshots: str | None = Form(
+        None,
+        description="锁定耗材光学快照映射 JSON",
+    ),
     large_format_enabled: bool = Form(False, description="是否处于大画幅模式"),
     replacement_regions: str | None = Form(None, description="颜色替换列表 JSON"),
     surface_model_file_id: str | None = Form(None, description="Uploaded model file id for surface overlay"),
@@ -1018,6 +1134,27 @@ async def convert_preview(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     parsed_replacement_regions = _parse_preview_replacement_regions(
         replacement_regions,
+    )
+    try:
+        resolved_color_allocation_mode = ColorAllocationMode(
+            str(
+                color_allocation_mode
+                or ColorAllocationMode.DETAIL_HUE_PRIORITY.value
+            ).strip()
+        ).value
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Invalid color_allocation_mode: {color_allocation_mode!r}. "
+                "Expected 'detail_hue_priority' or 'gradient_priority'."
+            ),
+        ) from exc
+    parsed_selected_material_versions = _parse_selected_material_versions(
+        selected_material_versions,
+    )
+    parsed_pinned_material_snapshots = _parse_pinned_material_snapshots(
+        pinned_material_snapshots,
     )
 
     _selected_mats: list[str] | None = None
@@ -1248,6 +1385,10 @@ async def convert_preview(
             svg_hole_compensation_enabled,
             svg_hole_max_area_mm2,
             svg_hole_max_width_mm,
+            resolved_color_allocation_mode,
+            color_budget,
+            parsed_selected_material_versions,
+            parsed_pinned_material_snapshots,
         )
         _t_worker = time.perf_counter() - _worker_t0
         worker_completed = True
@@ -1676,9 +1817,28 @@ async def convert_preview(
                             "vector_diagnostics",
                             "vector_printability_warnings",
                             "vector_diagnostics_nozzle_size",
+                            "color_allocation_mode",
+                            "color_budget",
+                            "selected_material_versions",
+                            "pinned_material_snapshots",
+                            "resolved_material_versions",
+                            "color_allocation_diagnostics",
                         ):
                             if _bkey in cache_data and _bkey not in renderer_metadata:
                                 renderer_metadata[_bkey] = cache_data[_bkey]
+                    renderer_metadata.setdefault(
+                        "color_allocation_mode", resolved_color_allocation_mode
+                    )
+                    renderer_metadata.setdefault("color_budget", color_budget)
+                    if material_source == "material_archive":
+                        renderer_metadata.setdefault(
+                            "selected_material_versions",
+                            parsed_selected_material_versions,
+                        )
+                        renderer_metadata.setdefault(
+                            "pinned_material_snapshots",
+                            parsed_pinned_material_snapshots,
+                        )
             store.put(session_id, "preview_cache", cache_session_value)
             schedule_visible_region_cache_prewarm(
                 session_id,
@@ -1733,6 +1893,8 @@ async def convert_preview(
             store.put(session_id, "lut_db_names", list(request.db_names))
             store.put(session_id, "color_mode", color_mode)
             store.put(session_id, "modeling_mode", modeling_mode)
+            store.put(session_id, "color_allocation_mode", resolved_color_allocation_mode)
+            store.put(session_id, "color_budget", color_budget)
             store.put(session_id, "color_layers", color_layers)
             store.put(session_id, "layer_height_mm", layer_height_mm)
             store.put(session_id, "model_enable", model_enable)
@@ -1752,6 +1914,11 @@ async def convert_preview(
                 "material_delta_e00_tolerance",
                 material_delta_e00_tolerance,
             )
+            resolved_material_versions = (
+                cache_data.get("resolved_material_versions")
+                if isinstance(cache_data, dict)
+                else None
+            )
             if material_source == "material_archive":
                 store.put(session_id, "selected_materials", _selected_mats or [])
                 store.put(session_id, "material_layer_count", material_layer_count)
@@ -1765,6 +1932,25 @@ async def convert_preview(
                     session_id,
                     "material_backing_material_index",
                     _material_backing_index,
+                )
+                store.put(
+                    session_id,
+                    "selected_material_versions",
+                    parsed_selected_material_versions,
+                )
+                store.put(
+                    session_id,
+                    "pinned_material_snapshots",
+                    parsed_pinned_material_snapshots,
+                )
+                store.put(
+                    session_id,
+                    "resolved_material_versions",
+                    (
+                        dict(resolved_material_versions)
+                        if isinstance(resolved_material_versions, dict)
+                        else None
+                    ),
                 )
             store.put(session_id, "replacement_regions", parsed_replacement_regions or [])
             clear_replacement_history(session_id, store)
@@ -1918,6 +2104,18 @@ async def convert_preview(
                     if isinstance(_w, str) and _w and _w not in preview_warnings:
                         preview_warnings.append(_w)
 
+            raw_alloc_diag = _extract_color_allocation_diagnostics(cache_data)
+            alloc_diag_response = (
+                ColorAllocationDiagnosticsResponse.model_validate(raw_alloc_diag)
+                if raw_alloc_diag is not None
+                else None
+            )
+            resolved_versions_payload = (
+                dict(resolved_material_versions)
+                if isinstance(resolved_material_versions, dict) and resolved_material_versions
+                else None
+            )
+
             response = PreviewResponse(
                 session_id=session_id,
                 status="ok",
@@ -1932,6 +2130,8 @@ async def convert_preview(
                 warnings=preview_warnings,
                 vector_diagnostics=vector_diagnostics,
                 performance_timing=performance_timing,
+                color_allocation_diagnostics=alloc_diag_response,
+                resolved_material_versions=resolved_versions_payload,
                 **dynamic_result.model_dump(),
             )
             publication_succeeded = True

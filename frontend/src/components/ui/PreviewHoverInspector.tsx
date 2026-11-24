@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react"
 import { useI18n } from "../../i18n/context"
+import { useConverterStore } from "../../stores/converter"
 import type { HoverLayerColorSample } from "./previewHoverInspectorUtils"
 import { MAGNIFIER_SIZE_PX } from "./previewHoverInspectorUtils"
 import { getHoverInspectorLayout } from "./previewHoverInspectorUtils"
@@ -25,6 +26,16 @@ interface PreviewHoverInspectorProps {
   layerImagesLoading: boolean
   showMagnifier?: boolean
   showLayerDetails?: boolean
+  sourceHex?: string | null
+  targetHex?: string | null
+  predictedHex?: string | null
+  deltaE00?: number | null
+  recipeId?: string | null
+}
+
+function normalizeHoverHex(value: string | null | undefined): string | null {
+  const clean = (value ?? "").replace(/^#/, "").trim().toUpperCase()
+  return clean || null
 }
 
 export default function PreviewHoverInspector({
@@ -38,9 +49,46 @@ export default function PreviewHoverInspector({
   layerImagesLoading,
   showMagnifier = true,
   showLayerDetails = true,
+  sourceHex,
+  targetHex,
+  predictedHex,
+  deltaE00,
+  recipeId,
 }: PreviewHoverInspectorProps) {
   const { t, lang } = useI18n()
+  const palette = useConverterStore((s) => s.palette)
+  const colorRemapMap = useConverterStore((s) => s.colorRemapMap)
   const layerLayout = getHoverInspectorLayout(hoverLayerColors.length, showLayerDetails)
+
+  const normalizedSurface = normalizeHoverHex(surfaceHex)?.toLowerCase() ?? null
+  const matchedEntry = normalizedSurface
+    ? palette.find((entry) => {
+        const matched = entry.matched_hex.replace(/^#/, "").toLowerCase()
+        const predicted = entry.predicted_hex?.replace(/^#/, "").toLowerCase()
+        const remapped = colorRemapMap[entry.matched_hex]?.replace(/^#/, "").toLowerCase()
+        return matched === normalizedSurface || predicted === normalizedSurface || remapped === normalizedSurface
+      })
+    : undefined
+
+  const resolvedSourceHex = normalizeHoverHex(sourceHex ?? matchedEntry?.source_hex ?? matchedEntry?.quantized_hex)
+  const resolvedTargetHex = normalizeHoverHex(
+    targetHex ??
+      (matchedEntry ? (colorRemapMap[matchedEntry.matched_hex] ?? matchedEntry.target_hex ?? matchedEntry.quantized_hex) : null),
+  )
+  const resolvedPredictedHex = normalizeHoverHex(predictedHex ?? matchedEntry?.predicted_hex ?? matchedEntry?.matched_hex)
+  const resolvedDeltaE00 = deltaE00 ?? matchedEntry?.delta_e00 ?? null
+  const resolvedRecipeId =
+    recipeId ??
+    matchedEntry?.recipe_id ??
+    (matchedEntry?.recipe_top_to_bottom?.length ? matchedEntry.recipe_top_to_bottom.join("-") : null)
+  const showFourColorConcepts = Boolean(
+    sourceHex !== undefined ||
+      targetHex !== undefined ||
+      predictedHex !== undefined ||
+      deltaE00 !== undefined ||
+      recipeId !== undefined ||
+      matchedEntry,
+  )
 
   return (
     <div
@@ -102,6 +150,62 @@ export default function PreviewHoverInspector({
               {surfaceHex ? `#${surfaceHex}` : t("viewer_hover_transparent")}
             </span>
           </div>
+          {showFourColorConcepts && (
+            <div
+              data-testid="hover-four-color-concepts"
+              className="mt-1 space-y-0.5 border-t pt-1 text-[10px]"
+              style={{ borderColor: "var(--surface-outline)" }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span>{t("palette_concept_source_color")}</span>
+                <span className="inline-flex items-center gap-1 font-mono">
+                  {resolvedSourceHex && (
+                    <span
+                      className="h-2.5 w-2.5 rounded border"
+                      style={{ borderColor: "var(--surface-outline)", backgroundColor: `#${resolvedSourceHex}` }}
+                    />
+                  )}
+                  {resolvedSourceHex ? `#${resolvedSourceHex}` : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>{t("palette_concept_target_color")}</span>
+                <span className="inline-flex items-center gap-1 font-mono">
+                  {resolvedTargetHex && (
+                    <span
+                      className="h-2.5 w-2.5 rounded border"
+                      style={{ borderColor: "var(--surface-outline)", backgroundColor: `#${resolvedTargetHex}` }}
+                    />
+                  )}
+                  {resolvedTargetHex ? `#${resolvedTargetHex}` : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>{t("palette_concept_predicted_color")}</span>
+                <span className="inline-flex items-center gap-1 font-mono">
+                  {resolvedPredictedHex && (
+                    <span
+                      className="h-2.5 w-2.5 rounded border"
+                      style={{ borderColor: "var(--surface-outline)", backgroundColor: `#${resolvedPredictedHex}` }}
+                    />
+                  )}
+                  {resolvedPredictedHex ? `#${resolvedPredictedHex}` : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>{t("palette_concept_delta_e00")}</span>
+                <span className="font-mono tabular-nums">
+                  {typeof resolvedDeltaE00 === "number" && Number.isFinite(resolvedDeltaE00)
+                    ? resolvedDeltaE00.toFixed(2)
+                    : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>{t("palette_concept_recipe_id")}</span>
+                <span className="truncate font-mono">{resolvedRecipeId ?? "—"}</span>
+              </div>
+            </div>
+          )}
         </div>
 
         {showLayerDetails && (

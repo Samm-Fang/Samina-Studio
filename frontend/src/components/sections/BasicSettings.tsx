@@ -1,7 +1,7 @@
 import { useRef, useEffect, useMemo, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
-import { importProjectImages } from "../../project/workspace";
+import { getProjectWorkspace, importProjectImages } from "../../project/workspace";
 import { ScissorsIcon } from "@heroicons/react/24/outline";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -17,6 +17,7 @@ import {
   ColorMode,
   ModelingMode,
   StructureMode,
+  type ColorAllocationMode,
 } from "../../api/types";
 import { apiErrorToVisibleMessage } from "../../api/client";
 import type { SavedMaterialLibraryItem } from "../../api/types";
@@ -355,6 +356,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
     generatedLargeFormatWarnings,
     largeFormatFailedTiles,
     selectedMaterialDirNames,
+    selectedMaterialVersions,
     materialLayerCount,
     materialDynamicLayerCountEnabled,
     materialMinLayerCount,
@@ -366,6 +368,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
     setLayerHeightMm,
     setSourceVersion,
     setSelectedMaterialDirNames,
+    setSelectedMaterialVersions,
     setMaterialLayerCount,
     setMaterialDynamicLayerCountEnabled,
     setMaterialMinLayerCount,
@@ -423,6 +426,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
     generatedLargeFormatWarnings: s.largeFormatWarnings,
     largeFormatFailedTiles: s.largeFormatFailedTiles,
     selectedMaterialDirNames: s.selectedMaterialDirNames,
+    selectedMaterialVersions: s.selectedMaterialVersions,
     materialLayerCount: s.materialLayerCount,
     materialDynamicLayerCountEnabled: s.materialDynamicLayerCountEnabled,
     materialMinLayerCount: s.materialMinLayerCount,
@@ -434,6 +438,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
     setLayerHeightMm: s.setLayerHeightMm,
     setSourceVersion: s.setSourceVersion,
     setSelectedMaterialDirNames: s.setSelectedMaterialDirNames,
+    setSelectedMaterialVersions: s.setSelectedMaterialVersions,
     setMaterialLayerCount: s.setMaterialLayerCount,
     setMaterialDynamicLayerCountEnabled: s.setMaterialDynamicLayerCountEnabled,
     setMaterialMinLayerCount: s.setMaterialMinLayerCount,
@@ -860,6 +865,11 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
         setMaterialBackingMaterialDirName(backing.names[0] ?? null);
       }
     }
+    try {
+      getProjectWorkspace().syncMaterialLibraryBindings(materialLibrary);
+    } catch {
+      // Best-effort sync when workspace is initialized.
+    }
   }, [
     materialBackingMaterialDirName,
     materialLibrary,
@@ -873,10 +883,22 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false);
   const handleMaterialPickerConfirm = useCallback(
     (next: string[]) => {
+      const libraryByDir = new Map(materialLibrary.map((item) => [item.directory_name, item]));
+      const nextVersions: Record<string, string> = {};
+      for (const dirName of next) {
+        const pinned = selectedMaterialVersions[dirName];
+        const activeVer = libraryByDir.get(dirName)?.active_version_id;
+        if (pinned) {
+          nextVersions[dirName] = pinned;
+        } else if (activeVer) {
+          nextVersions[dirName] = activeVer;
+        }
+      }
+      setSelectedMaterialVersions(nextVersions);
       setSelectedMaterialDirNames(next);
       setMaterialPickerOpen(false);
     },
-    [setSelectedMaterialDirNames],
+    [materialLibrary, selectedMaterialVersions, setSelectedMaterialDirNames, setSelectedMaterialVersions],
   );
 
   // The beginner tour walks the user through the picker dialog. Entering its
@@ -1463,6 +1485,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
         ) : null}
 
         <QuantizeColorsControl />
+        <ColorAllocationControls />
       </Block>
       </>)}
 
@@ -1712,6 +1735,80 @@ function QuantizeColorsControl() {
         loading={autoDetectLoading}
         className="self-end"
       />
+    </div>
+  );
+}
+
+function ColorAllocationControls() {
+  const { t } = useI18n();
+  const colorAllocationMode = useConverterStore((s) => s.color_allocation_mode);
+  const colorBudget = useConverterStore((s) => s.color_budget);
+  const quantizeColors = useConverterStore((s) => s.quantize_colors);
+  const selectedMaterialCount = useConverterStore((s) =>
+    s.source_version === "material"
+      ? s.selectedMaterialDirNames.length
+      : (s.selectedLutInfo?.palette?.length ?? 0),
+  );
+  const setColorAllocationMode = useConverterStore((s) => s.setColorAllocationMode);
+  const setColorBudget = useConverterStore((s) => s.setColorBudget);
+
+  const allocationOptions = [
+    { label: t("basic_color_allocation_detail_hue"), value: "detail_hue_priority" },
+    { label: t("basic_color_allocation_gradient"), value: "gradient_priority" },
+  ];
+  const budgetLimited = colorBudget !== null;
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-[color:var(--surface-divider)] pt-3">
+      <div data-testid="color-allocation-mode-selector">
+        <RadioGroup
+          label={t("basic_color_allocation_mode_label")}
+          tooltip={t("basic_color_allocation_mode_hint")}
+          value={colorAllocationMode}
+          options={allocationOptions}
+          onChange={(value) => setColorAllocationMode(value as ColorAllocationMode)}
+        />
+      </div>
+      <div data-testid="color-budget-control" className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className={workstationFieldLabelClass}>{t("basic_color_budget_label")}</span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {t("basic_color_budget_distinction")
+              .replace("{quantize}", String(quantizeColors))
+              .replace("{slots}", String(selectedMaterialCount))}
+          </span>
+        </div>
+        <div data-testid="color-budget-toggle">
+          <Checkbox
+            label={t("basic_color_budget_limit_toggle")}
+            tooltip={t("basic_color_budget_hint")}
+            checked={budgetLimited}
+            onChange={(checked) => {
+              if (checked) {
+                setColorBudget(Math.min(16, Math.max(2, quantizeColors)));
+              } else {
+                setColorBudget(null);
+              }
+            }}
+          />
+        </div>
+        {budgetLimited ? (
+          <Slider
+            data-testid="color-budget-slider"
+            label={t("basic_color_budget_label")}
+            value={colorBudget}
+            min={1}
+            max={256}
+            inputMax={8192}
+            step={1}
+            onChange={(value) => setColorBudget(Math.round(value))}
+          />
+        ) : (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t("basic_color_budget_unconstrained")}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

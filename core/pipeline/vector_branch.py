@@ -1275,6 +1275,15 @@ def _build_vector_processor(ctx: dict, *, fallback_color_mode: str):
 
     layer_height_mm = _resolve_vector_layer_height_mm(ctx)
     has_hue_settings = "hue_weight" in ctx or "chroma_gate" in ctx
+    color_allocation_mode = ctx.get("color_allocation_mode", "detail_hue_priority")
+    raw_color_budget = ctx.get("color_budget")
+    color_budget = int(raw_color_budget) if raw_color_budget is not None else None
+    local_color_constraints = ctx.get("local_color_constraints")
+    has_alloc_settings = (
+        "color_allocation_mode" in ctx
+        or color_budget is not None
+        or bool(local_color_constraints)
+    )
     try:
         hue_weight = float(ctx.get("hue_weight") or 0.0)
     except (TypeError, ValueError):
@@ -1355,6 +1364,9 @@ def _build_vector_processor(ctx: dict, *, fallback_color_mode: str):
             dynamic_max_layer_count=dynamic_max_layer_count,
             dynamic_delta_e00_tolerance=dynamic_delta_e00_tolerance,
             backing_material_index=backing_material_index,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
         )
         _emit_vector_diag(
             extra={
@@ -1383,10 +1395,20 @@ def _build_vector_processor(ctx: dict, *, fallback_color_mode: str):
     actual_lut_path = ctx.get("actual_lut_path")
     processor_kwargs = {}
     if has_hue_settings:
-        processor_kwargs = {
-            "hue_weight": hue_weight,
-            "chroma_gate": chroma_gate,
-        }
+        processor_kwargs.update(
+            {
+                "hue_weight": hue_weight,
+                "chroma_gate": chroma_gate,
+            }
+        )
+    if has_alloc_settings:
+        processor_kwargs.update(
+            {
+                "color_allocation_mode": color_allocation_mode,
+                "color_budget": color_budget,
+                "local_color_constraints": local_color_constraints,
+            }
+        )
     processor = VectorProcessor(
         actual_lut_path,
         fallback_color_mode,
@@ -1679,7 +1701,32 @@ def _run_vector_preview_branch(ctx: dict) -> dict:
             "slot_names": list(analysis.slot_names),
             "debug_data": None,
             "quantized_image": raster_cache["quantized_image"],
+            "color_allocation_mode": ctx.get(
+                "color_allocation_mode", "detail_hue_priority"
+            ),
+            "color_budget": ctx.get("color_budget"),
+            "color_allocation_diagnostics": getattr(
+                analysis, "color_allocation_diagnostics", None
+            ),
         }
+        if "resolved_material_versions" in ctx:
+            cache["resolved_material_versions"] = dict(
+                ctx["resolved_material_versions"]
+            )
+        if "material_versions" in ctx or "selected_material_versions" in ctx:
+            cache["selected_material_versions"] = (
+                ctx.get("material_versions") or ctx.get("selected_material_versions")
+            )
+        if (
+            "pinned_optical_snapshots" in ctx
+            or "material_optical_snapshots" in ctx
+            or "pinned_material_snapshots" in ctx
+        ):
+            cache["pinned_material_snapshots"] = (
+                ctx.get("pinned_optical_snapshots")
+                or ctx.get("material_optical_snapshots")
+                or ctx.get("pinned_material_snapshots")
+            )
         if dynamic_layer_active:
             cache["material_dynamic_layer_info"] = deepcopy(dynamic_layer_info)
             cache["original_material_dynamic_layer_info"] = deepcopy(
@@ -1738,6 +1785,16 @@ def _run_vector_preview_branch(ctx: dict) -> dict:
             ctx["original_material_solver_info"] = cache[
                 "original_material_solver_info"
             ]
+        vec_alloc_diag = getattr(analysis, "color_allocation_diagnostics", None)
+        if vec_alloc_diag is not None:
+            ctx["color_allocation_diagnostics"] = vec_alloc_diag
+            preview_cache_ref = ctx.get("preview_cache")
+            if isinstance(preview_cache_ref, dict):
+                preview_cache_ref["color_allocation_diagnostics"] = vec_alloc_diag
+            else:
+                ctx["preview_cache"] = {
+                    "color_allocation_diagnostics": vec_alloc_diag
+                }
 
         # Quick-preview GLBs contain only static colour/backing geometry.
         # The UI owns the live Outline overlay so spacer, structure mode, and

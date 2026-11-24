@@ -15,9 +15,10 @@ import { buildAssetEntry } from "./utils";
 import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import type { ConverterState } from "../stores/converter/store";
 import type { SettingsState } from "../stores/settingsStore";
-import type { ColorReplacementItem } from "../api/types";
+import type { ColorReplacementItem, SavedMaterialLibraryItem } from "../api/types";
 import type { WorkshopRecipeSource } from "../workshop/types";
 import { svgHoleCompensationOptions } from "../constants/svgHoleCompensation";
+import { tRuntime } from "../i18n/runtime";
 import { scopedNativeFilamentProfiles } from "../stores/converter/nativeMaterialSelection";
 import {
   cloneDynamicMaterialRecipe,
@@ -164,6 +165,8 @@ export function exportConverterRecipe(
       target_height_mm: state.target_height_mm,
       quantize_colors: state.quantize_colors,
       quantize_colors_unlocked: state.quantize_colors_unlocked,
+      color_allocation_mode: state.color_allocation_mode ?? "detail_hue_priority",
+      color_budget: state.color_budget ?? null,
       high_precision_3d_preview: state.high_precision_3d_preview,
       enable_cleanup: state.enable_cleanup,
       svg_pixels_per_mm: settings.svgPixelsPerMm,
@@ -187,6 +190,15 @@ export function exportConverterRecipe(
       model_threshold: state.model_threshold,
       model_margin: state.model_margin,
       selected_material_dir_names: [...state.selectedMaterialDirNames],
+      ...(isMaterialSource && Object.keys(state.selectedMaterialVersions ?? {}).length > 0
+        ? {
+            selected_material_versions: Object.fromEntries(
+              state.selectedMaterialDirNames
+                .map((dir) => [dir, state.selectedMaterialVersions?.[dir]] as const)
+                .filter((entry): entry is readonly [string, string] => Boolean(entry[1])),
+            ),
+          }
+        : {}),
       material_layer_count: state.materialLayerCount,
       material_layer_height_mm: state.materialLayerHeightMm,
       material_backing_material_dir_name: state.materialBackingMaterialDirName,
@@ -326,6 +338,46 @@ export function exportConverterRecipe(
   };
 }
 
+export const RECIPE_EXPORT_DEGRADED_MATERIAL_VERSION = "source.material_profile_version";
+
+export interface RecipeMaterialCompatibilityReport {
+  hasVersionedSecondaryMaterial: boolean;
+  degradedFields: string[];
+  warnings: string[];
+}
+
+export function inspectRecipeMaterialCompatibility(
+  converterRecipe: ConverterRecipe,
+  options?: {
+    materialLibrary?: SavedMaterialLibraryItem[];
+    selectedMaterialVersions?: Record<string, string>;
+  },
+): RecipeMaterialCompatibilityReport {
+  const source = converterRecipe.source;
+  if (!source || source.source_version !== "material") {
+    return { hasVersionedSecondaryMaterial: false, degradedFields: [], warnings: [] };
+  }
+  const boundVersions =
+    options?.selectedMaterialVersions ?? source.selected_material_versions ?? {};
+  const libraryByDir = new Map(
+    (options?.materialLibrary ?? []).map((item) => [item.directory_name, item]),
+  );
+  const selectedDirs = source.selected_material_dir_names ?? [];
+  const hasBoundVersion = selectedDirs.some((dir) => Boolean(boundVersions[dir]));
+  const hasSecondaryInLibrary = selectedDirs.some((dir) => {
+    const item = libraryByDir.get(dir);
+    return Boolean(item?.has_secondary_calibration || (item?.version_count ?? 1) > 1);
+  });
+  if (!hasBoundVersion && !hasSecondaryInLibrary) {
+    return { hasVersionedSecondaryMaterial: false, degradedFields: [], warnings: [] };
+  }
+  return {
+    hasVersionedSecondaryMaterial: true,
+    degradedFields: [RECIPE_EXPORT_DEGRADED_MATERIAL_VERSION],
+    warnings: [tRuntime("recipe_export_secondary_material_compat_notice")],
+  };
+}
+
 /**
  * Build a full LuminaRecipe from components.
  * 从各组件构建完整 LuminaRecipe。
@@ -334,6 +386,7 @@ export function exportConverterRecipe(
  * @param cover - Cover image metadata.
  * @param assets - Primary and optional heightmap asset entries.
  * @param workshopSource - Optional matrix-only workshop restore source.
+ * @param compatOptions - Optional material library/version context for compat notices.
  * @returns The complete editable LuminaRecipe.
  */
 export async function buildFullRecipe(
@@ -341,7 +394,12 @@ export async function buildFullRecipe(
   cover: RecipeCover,
   assets: RecipeAssets,
   workshopSource?: WorkshopRecipeSource | null,
+  compatOptions?: {
+    materialLibrary?: SavedMaterialLibraryItem[];
+    selectedMaterialVersions?: Record<string, string>;
+  },
 ): Promise<LuminaRecipe> {
+  const compatReport = inspectRecipeMaterialCompatibility(converterRecipe, compatOptions);
   return {
     format: RECIPE_FORMAT,
     schema_version: RECIPE_SCHEMA_VERSION,
@@ -358,8 +416,11 @@ export async function buildFullRecipe(
     },
     compat: {
       min_schema_version: RECIPE_SCHEMA_VERSION,
+      ...(compatReport.degradedFields.length > 0
+        ? { degraded_fields: compatReport.degradedFields }
+        : {}),
     },
-    warnings: [],
+    warnings: compatReport.warnings,
   };
 
 }

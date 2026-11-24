@@ -1,5 +1,7 @@
 """Translate generation requests into the existing worker parameter contract."""
 
+from copy import deepcopy
+
 from api.schemas.converter import ConvertGenerateRequest
 
 
@@ -35,6 +37,18 @@ def build_common_generation_params(request: ConvertGenerateRequest) -> dict:
         "backing_output": request.backing_output,
         "hue_weight": request.hue_weight,
         "chroma_gate": request.chroma_gate,
+        "color_allocation_mode": request.color_allocation_mode.value,
+        "color_budget": request.color_budget,
+        "material_versions": (
+            dict(request.selected_material_versions)
+            if request.selected_material_versions is not None
+            else None
+        ),
+        "pinned_optical_snapshots": (
+            deepcopy(request.pinned_material_snapshots)
+            if request.pinned_material_snapshots is not None
+            else None
+        ),
         "printer_id": request.printer_id,
         "slicer": request.slicer,
         "nozzle_size": request.nozzle_size,

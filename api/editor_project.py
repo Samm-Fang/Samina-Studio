@@ -117,6 +117,26 @@ def _binding(session: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
             "base_channel_idx": int(base_index),
             "layer_order": "Top2Bottom",
         }
+    resolved_versions = (
+        session.get("resolved_material_versions")
+        if isinstance(session.get("resolved_material_versions"), dict)
+        else cache.get("resolved_material_versions")
+    )
+    selected_versions = (
+        session.get("selected_material_versions")
+        if isinstance(session.get("selected_material_versions"), dict)
+        else cache.get("selected_material_versions")
+    )
+    color_allocation_mode = str(
+        cache.get("color_allocation_mode")
+        or session.get("color_allocation_mode")
+        or "detail_hue_priority"
+    )
+    color_budget = (
+        cache.get("color_budget")
+        if "color_budget" in cache
+        else session.get("color_budget")
+    )
     return {
         "source_sha256": _source_sha256(session),
         "width": cache.get("target_w"),
@@ -130,7 +150,42 @@ def _binding(session: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
         "palette": metadata.get("palette", {}),
         "base_channel_idx": metadata.get("base_channel_idx", 0),
         "layer_order": metadata.get("layer_order", "Top2Bottom"),
+        "color_allocation_mode": color_allocation_mode,
+        "color_budget": color_budget,
+        "selected_material_versions": (
+            dict(selected_versions)
+            if isinstance(selected_versions, dict) and selected_versions
+            else None
+        ),
+        "resolved_material_versions": (
+            dict(resolved_versions)
+            if isinstance(resolved_versions, dict) and resolved_versions
+            else None
+        ),
     }
+
+
+def _bindings_compatible(saved: dict[str, Any], current: dict[str, Any]) -> bool:
+    """Compare bindings while falling back safely when new keys are absent in legacy checkpoints."""
+    optional_defaults: dict[str, Any] = {
+        "color_allocation_mode": "detail_hue_priority",
+        "color_budget": None,
+        "selected_material_versions": None,
+        "resolved_material_versions": None,
+    }
+    for key in set(saved) | set(current):
+        if key in optional_defaults:
+            if key not in saved:
+                if key == "resolved_material_versions":
+                    continue
+                if current.get(key) != optional_defaults[key]:
+                    return False
+                continue
+            if saved.get(key) != current.get(key):
+                return False
+        elif (key in saved) != (key in current) or saved.get(key) != current.get(key):
+            return False
+    return True
 
 
 def _validate_codec(value: Any) -> None:
@@ -279,7 +334,7 @@ def decode_editor_project(payload: bytes, session: dict[str, Any]) -> dict[str, 
     try:
         document = _read_checkpoint_document(payload)
         cache = _cache(session)
-        if document["binding"] != _binding(session, cache):
+        if not _bindings_compatible(document["binding"], _binding(session, cache)):
             raise ValueError("Project edit source or coordinates do not match the current preview")
         _validate_codec(document["checkpoint"])
         checkpoint = decode_session_value(document["checkpoint"])

@@ -474,6 +474,11 @@ def worker_generate_preview(
     svg_hole_compensation_enabled: bool = False,
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
+    color_allocation_mode: str = "detail_hue_priority",
+    color_budget: int | None = None,
+    material_versions: dict[str, str] | None = None,
+    pinned_optical_snapshots: dict[str, dict] | None = None,
+    local_color_constraints: list[dict] | None = None,
 ) -> dict:
     """Execute preview generation in a worker process.
     在工作进程中执行预览生成。
@@ -599,6 +604,11 @@ def worker_generate_preview(
             material_max_layer_count=material_max_layer_count,
             material_delta_e00_tolerance=material_delta_e00_tolerance,
             replacement_regions=replacement_regions,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
+            material_versions=material_versions,
+            pinned_optical_snapshots=pinned_optical_snapshots,
         )
     except (
         ValueError,
@@ -925,6 +935,10 @@ def worker_batch_convert_item(
     enable_outline: bool = False,
     outline_width: float = 2.0,
     plate_z_boundaries_um: list[int] | None = None,
+    color_allocation_mode: str = "detail_hue_priority",
+    color_budget: int | None = None,
+    material_versions: dict[str, str] | None = None,
+    pinned_optical_snapshots: dict[str, dict] | None = None,
 ) -> dict:
     """Execute a single batch conversion item in a worker process.
     在工作进程中执行单个批量转换项。
@@ -1082,6 +1096,10 @@ def worker_batch_convert_item(
         outline_width=outline_width,
         plate_z_boundaries_um=plate_z_boundaries_um,
         batch_preview=True,
+        color_allocation_mode=color_allocation_mode,
+        color_budget=color_budget,
+        material_versions=material_versions,
+        pinned_optical_snapshots=pinned_optical_snapshots,
     )
 
     # Conversion failure surfaces as no 3MF; keep the legacy contract

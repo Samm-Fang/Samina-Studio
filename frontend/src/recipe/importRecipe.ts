@@ -655,6 +655,16 @@ function restoreConverterContent(
     quantize_colors: conv.base.quantize_colors,
     quantize_colors_unlocked:
       conv.base.quantize_colors_unlocked ?? conv.base.quantize_colors > 256,
+    color_allocation_mode:
+      conv.base.color_allocation_mode === "gradient_priority"
+        ? "gradient_priority"
+        : "detail_hue_priority",
+    color_budget:
+      typeof conv.base.color_budget === "number" &&
+      Number.isFinite(conv.base.color_budget) &&
+      conv.base.color_budget >= 1
+        ? Math.min(8192, Math.round(conv.base.color_budget))
+        : null,
     high_precision_3d_preview: Boolean(conv.base.high_precision_3d_preview),
     enable_cleanup: conv.base.enable_cleanup,
     ...svgCompensation,
@@ -671,6 +681,7 @@ function restoreConverterContent(
     model_threshold: source?.model_threshold ?? null,
     model_margin: source?.model_margin ?? null,
     selectedMaterialDirNames: [...(source?.selected_material_dir_names ?? [])],
+    selectedMaterialVersions: { ...(source?.selected_material_versions ?? {}) },
     materialLayerCount: source?.material_layer_count ?? 5,
     materialLayerHeightMm: source?.material_layer_height_mm ?? 0.08,
     materialBackingMaterialDirName: source?.material_backing_material_dir_name ?? null,

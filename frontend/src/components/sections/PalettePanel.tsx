@@ -45,6 +45,21 @@ interface PaletteItemProps {
   onHeightChange: (h: number) => void;
 }
 
+function formatHex6(value: string | null | undefined): string {
+  const clean = (value ?? "").replace(/^#/, "").trim().toUpperCase();
+  return clean ? `#${clean}` : "—";
+}
+
+function formatRecipeLabel(entry: PaletteEntry): string {
+  if (entry.recipe_id && entry.recipe_id.trim()) {
+    return entry.recipe_id.trim();
+  }
+  if (Array.isArray(entry.recipe_top_to_bottom) && entry.recipe_top_to_bottom.length > 0) {
+    return entry.recipe_top_to_bottom.join("-");
+  }
+  return "—";
+}
+
 function PaletteItem({
   entry,
   dynamicRecipe,
@@ -58,8 +73,16 @@ function PaletteItem({
   onHeightChange,
 }: PaletteItemProps) {
   const { t } = useI18n();
-  const displayHex = remappedHex ?? entry.matched_hex;
+  const sourceHex = (entry.source_hex ?? entry.quantized_hex).replace(/^#/, "");
+  const targetHex = (remappedHex ?? entry.target_hex ?? entry.quantized_hex).replace(/^#/, "");
+  const predictedHex = (entry.predicted_hex ?? entry.matched_hex).replace(/^#/, "");
+  const displayHex = remappedHex ?? predictedHex;
   const isRemapped = !!remappedHex;
+  const recipeLabel = formatRecipeLabel(entry);
+  const deltaE00Text =
+    typeof entry.delta_e00 === "number" && Number.isFinite(entry.delta_e00)
+      ? entry.delta_e00.toFixed(2)
+      : null;
   const dynamicAccessibleText = dynamicRecipe
     ? [
         `${t("palette_dynamic_actual_layers")} ${dynamicRecipe.actual_layer_count}`,
@@ -71,7 +94,14 @@ function PaletteItem({
       ]
         .join("，")
     : "";
-  const accessibleLabel = `${t("lut_grid_color_label").replace("{hex}", entry.matched_hex)}，${entry.percentage.toFixed(1)}%${isRemapped ? `，${t("palette_replaced_label").replace("{hex}", `#${remappedHex}`)}` : ""}${dynamicAccessibleText ? `，${dynamicAccessibleText}` : ""}`;
+  const conceptAccessibleText = [
+    `${t("palette_concept_source_color")} ${formatHex6(sourceHex)}`,
+    `${t("palette_concept_target_color")} ${formatHex6(targetHex)}`,
+    `${t("palette_concept_predicted_color")} ${formatHex6(predictedHex)}`,
+    deltaE00Text ? `${t("palette_concept_delta_e00")} ${deltaE00Text}` : "",
+    recipeLabel !== "—" ? `${t("palette_concept_recipe_id")} ${recipeLabel}` : "",
+  ].filter(Boolean).join(" · ");
+  const accessibleLabel = `${t("lut_grid_color_label").replace("{hex}", entry.matched_hex)}，${entry.percentage.toFixed(1)}%${isRemapped ? `，${t("palette_replaced_label").replace("{hex}", `#${remappedHex}`)}` : ""}，${conceptAccessibleText}${dynamicAccessibleText ? `，${dynamicAccessibleText}` : ""}`;
 
   // Border priority: isFreeColor > isRemapped > default
   const borderClass = isFreeColor
@@ -86,6 +116,7 @@ function PaletteItem({
       <div
         role="button"
         tabIndex={0}
+        data-testid={`palette-item-${entry.matched_hex}`}
         aria-label={accessibleLabel}
         aria-pressed={isSelected}
         onClick={onSelect}
@@ -104,11 +135,16 @@ function PaletteItem({
         <span
           className={`inline-block h-[clamp(1.4rem,2vw,1.75rem)] w-[clamp(1.4rem,2vw,1.75rem)] rounded-md ${borderClass}`}
           style={{ backgroundColor: `#${displayHex}` }}
-          title={`#${displayHex}`}
+          title={conceptAccessibleText}
         />
         <span className="text-[clamp(0.55rem,0.75vw,0.625rem)] tabular-nums leading-none text-slate-500 dark:text-slate-400">
           {entry.percentage.toFixed(1)}%
         </span>
+        {(deltaE00Text !== null || recipeLabel !== "—") && (
+          <span className="max-w-full truncate font-mono text-[9px] leading-none text-slate-500 dark:text-slate-400">
+            {deltaE00Text ? `ΔE ${deltaE00Text}` : recipeLabel}
+          </span>
+        )}
         {dynamicRecipe && (
           <DynamicMaterialRecipeMetrics recipe={dynamicRecipe} />
         )}
@@ -121,6 +157,7 @@ function PaletteItem({
     <div
       role="button"
       tabIndex={0}
+      data-testid={`palette-item-${entry.matched_hex}`}
       aria-label={accessibleLabel}
       aria-pressed={isSelected}
       onClick={onSelect}
@@ -141,7 +178,7 @@ function PaletteItem({
         <span
           className={`inline-block h-[clamp(1.25rem,1.7vw,1.5rem)] w-[clamp(1.25rem,1.7vw,1.5rem)] shrink-0 rounded-md ${borderClass}`}
           style={{ backgroundColor: `#${displayHex}` }}
-          title={`#${displayHex}`}
+          title={conceptAccessibleText}
         />
         <span className="truncate text-[clamp(0.55rem,0.75vw,0.625rem)] tabular-nums text-slate-500 dark:text-slate-400">
           {entry.percentage.toFixed(1)}%
@@ -307,6 +344,12 @@ export default function PalettePanel({
   const toggleFreeColor = useConverterStore((s) => s.toggleFreeColor);
   const clearFreeColors = useConverterStore((s) => s.clearFreeColors);
   const regionReplacementCount = useConverterStore((s) => s.regionReplacementCount);
+  const colorAllocationDiagnostics = useConverterStore((s) => s.colorAllocationDiagnostics);
+  const colorAllocationMode = useConverterStore((s) => s.color_allocation_mode);
+  const colorBudget = useConverterStore((s) => s.color_budget);
+  const setColorAllocationMode = useConverterStore((s) => s.setColorAllocationMode);
+  const setColorBudget = useConverterStore((s) => s.setColorBudget);
+  const setSelectedColor = useConverterStore((s) => s.setSelectedColor);
   const selectedColorList = Array.from(selectedColors);
   const selectAllRecipeRegionIds =
     selectionMode === 'select-all' &&
@@ -421,36 +464,180 @@ export default function PalettePanel({
         >
           {/* Toolbar: selected color detail + grouped action buttons */}
           <div className="shrink-0 flex flex-col gap-1.5">
-            {/* Inline selected color swatches */}
-            {selectedColor && (() => {
+            {/* Inline selected color swatches — 4-color concept separation */}
+            {(() => {
+              const inspectedHex =
+                selectedColor ??
+                activeSelectAllColorHex ??
+                selectedRegions[0]?.colorHex ??
+                null;
+              if (!inspectedHex) return null;
+              const selectedHexNorm = inspectedHex.replace(/^#/, "").toLowerCase();
               const selectedEntry = palette.find(
-                (e) => e.matched_hex === selectedColor
+                (e) => e.matched_hex.replace(/^#/, "").toLowerCase() === selectedHexNorm
               );
               if (!selectedEntry) return null;
-              const remapped = colorRemapMap[selectedColor];
+              const remapped =
+                colorRemapMap[inspectedHex] ??
+                colorRemapMap[selectedHexNorm] ??
+                colorRemapMap[selectedHexNorm.toUpperCase()];
+              const sourceHex = (selectedEntry.source_hex ?? selectedEntry.quantized_hex).replace(/^#/, "");
+              const targetHex = (remapped ?? selectedEntry.target_hex ?? selectedEntry.quantized_hex).replace(/^#/, "");
+              const predictedHex = (selectedEntry.predicted_hex ?? selectedEntry.matched_hex).replace(/^#/, "");
+              const deltaE00Value =
+                typeof selectedEntry.delta_e00 === "number" && Number.isFinite(selectedEntry.delta_e00)
+                  ? selectedEntry.delta_e00.toFixed(2)
+                  : "—";
+              const recipeText = formatRecipeLabel(selectedEntry);
               return (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className="inline-block h-5 w-5 shrink-0 rounded-md border border-slate-300/80 dark:border-slate-600/80"
-                    style={{ backgroundColor: `#${selectedEntry.quantized_hex}` }}
-                    title={`${t("palette_quantized")}: #${selectedEntry.quantized_hex}`}
-                  />
-                  <span className="text-[10px] text-slate-400">{"\u2192"}</span>
-                  <span
-                    className="inline-block h-5 w-5 shrink-0 rounded-md border border-slate-300/80 dark:border-slate-600/80"
-                    style={{ backgroundColor: `#${selectedEntry.matched_hex}` }}
-                    title={`${t("palette_matched")}: #${selectedEntry.matched_hex}`}
-                  />
-                  {remapped && (
-                    <>
-                      <span className="text-[10px] text-slate-400">{"\u2192"}</span>
+                <div
+                  data-testid="palette-four-color-inspector"
+                  className={cx(wellPadClass, "flex flex-col gap-1.5 text-[11px]")}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1" data-testid="palette-concept-source">
                       <span
-                        className="inline-block h-5 w-5 shrink-0 rounded-md border-2 border-yellow-500"
-                        style={{ backgroundColor: `#${remapped}` }}
-                        title={`${t("palette_replaced_label")}: #${remapped}`}
+                        className="inline-block h-4 w-4 shrink-0 rounded border border-slate-300/80 dark:border-slate-600/80"
+                        style={{ backgroundColor: `#${sourceHex}` }}
                       />
-                    </>
+                      <span className="text-slate-500 dark:text-slate-400">{t("palette_concept_source_color")}:</span>
+                      <span className="font-mono font-medium">{formatHex6(sourceHex)}</span>
+                    </span>
+                    <span className="text-[10px] text-slate-400">{"\u2192"}</span>
+                    <span className="inline-flex items-center gap-1" data-testid="palette-concept-target">
+                      <span
+                        className="inline-block h-4 w-4 shrink-0 rounded border border-slate-300/80 dark:border-slate-600/80"
+                        style={{ backgroundColor: `#${targetHex}` }}
+                      />
+                      <span className="text-slate-500 dark:text-slate-400">{t("palette_concept_target_color")}:</span>
+                      <span className="font-mono font-medium">{formatHex6(targetHex)}</span>
+                    </span>
+                    <span className="text-[10px] text-slate-400">{"\u2192"}</span>
+                    <span className="inline-flex items-center gap-1" data-testid="palette-concept-predicted">
+                      <span
+                        className="inline-block h-4 w-4 shrink-0 rounded border border-slate-300/80 dark:border-slate-600/80"
+                        style={{ backgroundColor: `#${predictedHex}` }}
+                      />
+                      <span className="text-slate-500 dark:text-slate-400">{t("palette_concept_predicted_color")}:</span>
+                      <span className="font-mono font-medium">{formatHex6(predictedHex)}</span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-600 dark:text-slate-300">
+                    <span className="tabular-nums" data-testid="palette-concept-delta-e00">
+                      {t("palette_concept_delta_e00")}: <strong>{deltaE00Value}</strong>
+                    </span>
+                    <span className="font-mono" data-testid="palette-concept-recipe-id">
+                      {t("palette_concept_recipe_id")}: <strong>{recipeText}</strong>
+                    </span>
+                    {selectedEntry.is_local_constrained && (
+                      <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                        {t("palette_local_constrained_badge")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* P06 Budget Shortage Conflict Banner */}
+            {colorAllocationDiagnostics?.budget_shortage && (() => {
+              const nextBudget = Math.max(
+                (colorBudget ?? colorAllocationDiagnostics.distinct_output_recipes) + 2,
+                colorAllocationDiagnostics.required_distinct_regions || 4,
+              );
+              const nextMode =
+                colorAllocationMode === "gradient_priority"
+                  ? "detail_hue_priority"
+                  : "gradient_priority";
+              return (
+                <div
+                  role="alert"
+                  data-testid="color-budget-shortage-banner"
+                  className="flex flex-col gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-950 dark:text-amber-100"
+                >
+                  <div className="font-semibold">{t("palette_budget_shortage_title")}</div>
+                  <p className="text-[11px] opacity-90">
+                    {t("palette_budget_shortage_summary")
+                      .replace("{required}", String(colorAllocationDiagnostics.required_distinct_regions))
+                      .replace("{budget}", String(colorAllocationDiagnostics.color_budget ?? colorAllocationDiagnostics.distinct_output_recipes))
+                      .replace("{distinct}", String(colorAllocationDiagnostics.distinct_output_recipes))}
+                  </p>
+                  {colorAllocationDiagnostics.budget_conflict_regions.length > 0 && (
+                    <ul className="flex flex-col gap-1">
+                      {colorAllocationDiagnostics.budget_conflict_regions.map((region) => {
+                        const mergedHexNoHash = region.merged_into_hex.replace(/^#/, "").toLowerCase();
+                        return (
+                          <li
+                            key={String(region.region_id)}
+                            data-testid="budget-conflict-region-item"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[11px]"
+                            style={{
+                              borderColor: "var(--surface-outline)",
+                              background: "var(--surface-panel)",
+                            }}
+                          >
+                            <span className="inline-flex flex-wrap items-center gap-1.5 font-mono">
+                              <span
+                                className="inline-block h-3 w-3 rounded border border-black/15"
+                                style={{ backgroundColor: region.source_hex }}
+                              />
+                              <span>{region.source_hex}</span>
+                              <span>{"\u2192"}</span>
+                              <span
+                                className="inline-block h-3 w-3 rounded border border-black/15"
+                                style={{ backgroundColor: region.merged_into_hex }}
+                              />
+                              <span>{region.merged_into_hex}</span>
+                              <span className="font-sans text-[10px] text-amber-800 dark:text-amber-200">
+                                ({t("palette_budget_conflict_lost_de00").replace("{de00}", region.lost_contrast_de00.toFixed(2))})
+                              </span>
+                            </span>
+                            <Button
+                              label={t("palette_budget_inspect_region_btn")}
+                              size="sm"
+                              variant="secondary"
+                              data-testid={`remediation-inspect-region-${region.region_id}`}
+                              onClick={() => {
+                                const matchingEntry = palette.find(
+                                  (entry) =>
+                                    entry.matched_hex.replace(/^#/, "").toLowerCase() === mergedHexNoHash ||
+                                    entry.quantized_hex.replace(/^#/, "").toLowerCase() === region.source_hex.replace(/^#/, "").toLowerCase(),
+                                );
+                                setSelectedColor(matchingEntry ? matchingEntry.matched_hex : mergedHexNoHash);
+                              }}
+                            />
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
+                  {colorAllocationDiagnostics.remediation_hints.length > 0 && (
+                    <ul className="list-disc pl-4 text-[11px] opacity-90">
+                      {colorAllocationDiagnostics.remediation_hints.map((hint, idx) => (
+                        <li key={idx}>{hint}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <Button
+                      label={t("palette_budget_increase_btn").replace("{next}", String(nextBudget))}
+                      size="sm"
+                      variant="secondary"
+                      data-testid="remediation-increase-budget-btn"
+                      onClick={() => setColorBudget(nextBudget)}
+                    />
+                    <Button
+                      label={t(
+                        nextMode === "detail_hue_priority"
+                          ? "palette_budget_switch_detail_btn"
+                          : "palette_budget_switch_gradient_btn",
+                      )}
+                      size="sm"
+                      variant="secondary"
+                      data-testid="remediation-switch-mode-btn"
+                      onClick={() => setColorAllocationMode(nextMode)}
+                    />
+                  </div>
                 </div>
               );
             })()}

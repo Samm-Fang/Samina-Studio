@@ -51,6 +51,23 @@ function validateConverterShape(recipe: Record<string, unknown>, version: number
     throw new Error("Invalid recipe: custom 3MF template ID");
   }
   if (
+    base.color_allocation_mode !== undefined &&
+    base.color_allocation_mode !== "detail_hue_priority" &&
+    base.color_allocation_mode !== "gradient_priority"
+  ) {
+    throw new Error("Invalid recipe: color allocation mode");
+  }
+  if (
+    base.color_budget !== undefined &&
+    base.color_budget !== null &&
+    (typeof base.color_budget !== "number" ||
+      !Number.isInteger(base.color_budget) ||
+      base.color_budget < 1 ||
+      base.color_budget > 8192)
+  ) {
+    throw new Error("Invalid recipe: color budget");
+  }
+  if (
     !isRecord(base.lut) ||
     typeof base.lut.name !== "string" ||
     typeof base.lut.color_mode !== "string" ||

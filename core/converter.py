@@ -365,6 +365,11 @@ def convert_image_to_3d(
     svg_hole_max_width_mm: float = 0.1,
     batch_preview: bool = False,
     plate_z_boundaries_um: Optional[List[int]] = None,
+    color_allocation_mode: str = "detail_hue_priority",
+    color_budget: Optional[int] = None,
+    local_color_constraints: Optional[List[Dict]] = None,
+    material_versions: Optional[Dict[str, str]] = None,
+    pinned_optical_snapshots: Optional[Dict[str, Dict]] = None,
 ):
     """Main conversion function: Convert image to 3D model.
     主要转换函数：将图像转换为 3D 模型。
@@ -553,6 +558,11 @@ def convert_image_to_3d(
         "svg_hole_max_area_mm2": svg_hole_max_area_mm2,
         "svg_hole_max_width_mm": svg_hole_max_width_mm,
         "batch_preview": batch_preview,
+        "color_allocation_mode": color_allocation_mode,
+        "color_budget": color_budget,
+        "local_color_constraints": local_color_constraints,
+        "material_versions": material_versions,
+        "pinned_optical_snapshots": pinned_optical_snapshots,
     }
     ctx = build_image_model_context(progress=progress, **ctx)
     _raise_dynamic_material_pipeline_error(ctx)
@@ -602,6 +612,12 @@ def generate_preview_cached(
     svg_hole_compensation_enabled: bool = False,
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
+    *,
+    color_allocation_mode: str = "detail_hue_priority",
+    color_budget: Optional[int] = None,
+    local_color_constraints: Optional[List[Dict]] = None,
+    material_versions: Optional[Dict[str, str]] = None,
+    pinned_optical_snapshots: Optional[Dict[str, Dict]] = None,
 ):
     """Generate preview and cache data. Thin wrapper, delegates to coordinator.
     生成预览图和缓存数据。薄包装函数，委托给 coordinator。
@@ -668,6 +684,11 @@ def generate_preview_cached(
         "svg_hole_compensation_enabled": svg_hole_compensation_enabled,
         "svg_hole_max_area_mm2": svg_hole_max_area_mm2,
         "svg_hole_max_width_mm": svg_hole_max_width_mm,
+        "color_allocation_mode": color_allocation_mode,
+        "color_budget": color_budget,
+        "local_color_constraints": local_color_constraints,
+        "material_versions": material_versions,
+        "pinned_optical_snapshots": pinned_optical_snapshots,
     }
 
     ctx = run_preview_pipeline(ctx)
@@ -811,6 +832,11 @@ def generate_final_model(
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
     plate_z_boundaries_um: Optional[List[int]] = None,
+    color_allocation_mode: str = "detail_hue_priority",
+    color_budget: Optional[int] = None,
+    local_color_constraints: Optional[List[Dict]] = None,
+    material_versions: Optional[Dict[str, str]] = None,
+    pinned_optical_snapshots: Optional[Dict[str, Dict]] = None,
 ):
     """Wrapper function for generating final model.
     包装函数，用于生成最终模型。
@@ -1033,6 +1059,11 @@ def generate_final_model(
         cover_source_path=cover_source_path,
         export_transform_metadata=export_transform_metadata,
         plate_z_boundaries_um=plate_z_boundaries_um,
+        color_allocation_mode=color_allocation_mode,
+        color_budget=color_budget,
+        local_color_constraints=local_color_constraints,
+        material_versions=material_versions,
+        pinned_optical_snapshots=pinned_optical_snapshots,
     )
 
 

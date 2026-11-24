@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from enum import Enum
 from math import ceil
-from typing import Dict, List, Literal, Optional, Set, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -163,6 +163,15 @@ class FridgeMagnetShape(str, Enum):
 
     ROUND = "round"
     RECT = "rect"
+
+
+class ColorAllocationMode(str, Enum):
+    """Color reconstruction and output-budget allocation priority mode.
+    颜色重建与输出预算分配策略模式。
+    """
+
+    DETAIL_HUE_PRIORITY = "detail_hue_priority"
+    GRADIENT_PRIORITY = "gradient_priority"
 
 
 # ========== Models ==========
@@ -358,6 +367,24 @@ class ConvertPreviewRequest(LutSourceSelection, SvgHoleCompensationOptions):
     )
     hue_weight: float = Field(0.0, ge=0.0, le=1.0, description="色相保护权重 (0=纯色差, 0.5=推荐, 1.0=最强)")
     chroma_gate: float = Field(15.0, ge=0.0, le=50.0, description="暗色彩度门槛 (0=禁用, 15=默认)")
+    color_allocation_mode: ColorAllocationMode = Field(
+        ColorAllocationMode.DETAIL_HUE_PRIORITY,
+        description="颜色重建与预算分配策略 (detail_hue_priority | gradient_priority)",
+    )
+    color_budget: int | None = Field(
+        default=None,
+        ge=1,
+        le=8192,
+        description="输出配方/颜色预算上限（None 表示不限预算）",
+    )
+    selected_material_versions: dict[str, str] | None = Field(
+        default=None,
+        description="按耗材目录名绑定的不可变校准版本 ID 映射",
+    )
+    pinned_material_snapshots: dict[str, dict[str, Any]] | None = Field(
+        default=None,
+        description="离线或版本文件缺失时用于回退的锁定光学参数快照",
+    )
     material_backing_material_index: int | None = Field(
         None,
         ge=0,
@@ -563,6 +590,24 @@ class ConvertGenerateRequest(LutSourceSelection, SvgHoleCompensationOptions):
     )
     hue_weight: float = Field(0.0, ge=0.0, le=1.0, description="色相保护权重 (0=纯色差, 0.5=推荐, 1.0=最强)")
     chroma_gate: float = Field(15.0, ge=0.0, le=50.0, description="暗色彩度门槛 (0=禁用, 15=默认)")
+    color_allocation_mode: ColorAllocationMode = Field(
+        ColorAllocationMode.DETAIL_HUE_PRIORITY,
+        description="颜色重建与预算分配策略 (detail_hue_priority | gradient_priority)",
+    )
+    color_budget: int | None = Field(
+        default=None,
+        ge=1,
+        le=8192,
+        description="输出配方/颜色预算上限（None 表示不限预算）",
+    )
+    selected_material_versions: dict[str, str] | None = Field(
+        default=None,
+        description="按耗材目录名绑定的不可变校准版本 ID 映射",
+    )
+    pinned_material_snapshots: dict[str, dict[str, Any]] | None = Field(
+        default=None,
+        description="离线或版本文件缺失时用于回退的锁定光学参数快照",
+    )
     material_backing_material_index: int | None = Field(
         None,
         ge=0,

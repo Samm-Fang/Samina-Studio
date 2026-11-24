@@ -80,6 +80,8 @@ describe("recipe round-trip properties", () => {
       backing_infill_density_percent: fc.integer({ min: 5, max: 100 }),
       enable_wipe_tower_auto_placement: fc.boolean(),
       quantize_colors: fc.integer({ min: 2, max: 128 }),
+      color_allocation_mode: fc.constantFrom("detail_hue_priority", "gradient_priority" as const),
+      color_budget: fc.option(fc.integer({ min: 2, max: 64 }), { nil: null }),
       high_precision_3d_preview: fc.boolean(),
       enable_cleanup: fc.boolean(),
       hue_enable: fc.boolean(),
@@ -239,6 +241,8 @@ describe("recipe round-trip properties", () => {
         expect(restored.target_width_mm).toBe(overrides.target_width_mm);
         expect(restored.target_height_mm).toBe(overrides.target_height_mm);
         expect(restored.quantize_colors).toBe(overrides.quantize_colors);
+        expect(restored.color_allocation_mode).toBe(overrides.color_allocation_mode);
+        expect(restored.color_budget).toBe(overrides.color_budget);
         expect(restored.high_precision_3d_preview).toBe(overrides.high_precision_3d_preview);
         expect(restored.enable_cleanup).toBe(overrides.enable_cleanup);
         expect(restored.hue_enable).toBe(overrides.hue_enable);

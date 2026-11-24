@@ -208,6 +208,9 @@ def run(ctx: dict) -> dict:
     use_lut_constrained = ctx.get('use_lut_constrained', False)
     auto_dynamic_range = ctx.get('auto_dynamic_range', False)
     svg_pixels_per_mm = ctx.get('svg_pixels_per_mm', SVG_PIXELS_PER_MM_DEFAULT)
+    color_allocation_mode = ctx.get('color_allocation_mode', 'detail_hue_priority')
+    color_budget = ctx.get('color_budget')
+    local_color_constraints = ctx.get('local_color_constraints')
 
     # Load LUT metadata for palette info
     lut_metadata = None
@@ -249,6 +252,9 @@ def run(ctx: dict) -> dict:
                 use_lut_constrained=use_lut_constrained,
                 auto_dynamic_range=auto_dynamic_range,
                 svg_pixels_per_mm=svg_pixels_per_mm,
+                color_allocation_mode=color_allocation_mode,
+                color_budget=color_budget,
+                local_color_constraints=local_color_constraints,
             )
             processor.enable_cleanup = enable_cleanup
         except Exception as e:
@@ -301,6 +307,9 @@ def run(ctx: dict) -> dict:
             use_lut_constrained=use_lut_constrained,
             auto_dynamic_range=auto_dynamic_range,
             svg_pixels_per_mm=svg_pixels_per_mm,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
         )
         processor.enable_cleanup = enable_cleanup
 
@@ -310,7 +319,10 @@ def run(ctx: dict) -> dict:
             modeling_mode=modeling_mode,
             quantize_colors=quantize_colors,
             blur_kernel=blur_kernel,
-            smooth_sigma=smooth_sigma
+            smooth_sigma=smooth_sigma,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
         )
     except Exception as e:
         ctx['error'] = f"[ERROR] Image processing failed: {e}"

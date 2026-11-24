@@ -16,6 +16,7 @@
 
 import type {
   CoatingMaterialReference,
+  ColorAllocationMode,
   BackingOutput,
   DynamicMaterialRecipe,
   FridgeMagnetItem,
@@ -59,6 +60,8 @@ export interface ConverterRecipeBase {
   quantize_colors: number;
   /** Preserve whether the editor allows the extended quantization range. */
   quantize_colors_unlocked?: boolean;
+  color_allocation_mode?: ColorAllocationMode;
+  color_budget?: number | null;
   high_precision_3d_preview?: boolean;
   enable_cleanup: boolean;
   svg_pixels_per_mm?: number;
@@ -232,6 +235,7 @@ export interface ConverterRecipeSource {
   model_threshold: number | null;
   model_margin: number | null;
   selected_material_dir_names: string[];
+  selected_material_versions?: Record<string, string>;
   material_layer_count: number;
   material_layer_height_mm: number;
   material_backing_material_dir_name: string | null;

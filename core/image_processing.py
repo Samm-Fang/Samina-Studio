@@ -107,6 +107,9 @@ class LuminaImageProcessor:
         use_lut_constrained: bool = False,
         auto_dynamic_range: bool = False,
         svg_pixels_per_mm: float = SVG_PIXELS_PER_MM_DEFAULT,
+        color_allocation_mode: str = "detail_hue_priority",
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
     ):
         """Initialize image processor.
         加载 LUT 文件并初始化图像处理器。
@@ -118,7 +121,12 @@ class LuminaImageProcessor:
             use_lut_constrained: 启用 LUT-Constrained K-Means 量化
             auto_dynamic_range: 启用自动动态范围压缩（实验性，仅作用于 L*）
             svg_pixels_per_mm: 高保真 SVG 光栅化采样密度（px/mm）
+            color_allocation_mode: 颜色分配策略 (detail_hue_priority / gradient_priority)
+            color_budget: 输出配方数量预算上限（None 表示不限）
+            local_color_constraints: 可选的局部魔棒颜色/配方约束列表
         """
+        from core.color_allocation import normalize_color_allocation_mode
+
         self.lut_path = lut_path
         self.color_mode = color_mode
         self.hue_weight = float(hue_weight)
@@ -132,10 +140,16 @@ class LuminaImageProcessor:
         self.use_lut_constrained = bool(use_lut_constrained)
         self.auto_dynamic_range = bool(auto_dynamic_range)
         self.svg_pixels_per_mm = normalize_svg_pixels_per_mm(svg_pixels_per_mm)
+        self.color_allocation_mode = normalize_color_allocation_mode(color_allocation_mode).value
+        self.color_budget = int(color_budget) if color_budget is not None else None
+        self.local_color_constraints = list(local_color_constraints) if local_color_constraints else None
         self.hue_matcher = None
         self.enable_cleanup = True
         self._last_unique_colors = 0
         self._last_pixel_skip_count = 0
+        self._last_alpha_arr = None
+        self._last_mask_transparent = None
+        self._last_color_allocation_diagnostics = None
         lut_data = self._load_lut_data()
         self._apply_lut_data(lut_data)
         self.last_match_info = self._build_initial_match_info()
@@ -262,15 +276,36 @@ class LuminaImageProcessor:
         quantize_colors,
         blur_kernel=0,
         smooth_sigma=10,
+        *,
+        color_allocation_mode: str | None = None,
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
     ):
         """Main image processing method.
         主要图像处理方法。
 
         Returns:
             dict with matched_rgb, material_matrix, mask_solid, dimensions,
-                 pixel_scale, mode_info, quantized_image, debug_data
+                 pixel_scale, mode_info, quantized_image, debug_data,
+                 color_allocation_diagnostics
         """
+        from core.color_allocation import normalize_color_allocation_mode
+
         started = time.perf_counter()
+        active_mode = (
+            normalize_color_allocation_mode(color_allocation_mode).value
+            if color_allocation_mode is not None
+            else self.color_allocation_mode
+        )
+        active_budget = (
+            int(color_budget) if color_budget is not None else self.color_budget
+        )
+        active_constraints = (
+            list(local_color_constraints)
+            if local_color_constraints is not None
+            else self.local_color_constraints
+        )
+        self._last_color_allocation_diagnostics = None
         self._log_processing_started(modeling_mode, blur_kernel, smooth_sigma, target_width_mm)
         img, target_w, target_h, px_scale, blur_kernel, smooth_sigma = self._load_and_resize_image(
             image_path, target_width_mm, modeling_mode, blur_kernel, smooth_sigma
@@ -278,7 +313,17 @@ class LuminaImageProcessor:
         rgb_arr, mask_transparent = self._extract_rgba_arrays(img)
         rgb_arr = self._maybe_apply_auto_dynamic_range(rgb_arr)
         matched_rgb, material_matrix, debug_data = self._run_mode_pipeline(
-            modeling_mode, rgb_arr, target_h, target_w, quantize_colors, blur_kernel, smooth_sigma
+            modeling_mode,
+            rgb_arr,
+            target_h,
+            target_w,
+            quantize_colors,
+            blur_kernel,
+            smooth_sigma,
+            mask_transparent=mask_transparent,
+            color_allocation_mode=active_mode,
+            color_budget=active_budget,
+            local_color_constraints=active_constraints,
         )
         matched_rgb, material_matrix = self._apply_cleanup(modeling_mode, matched_rgb, material_matrix)
         # Result contract keys: 'matched_rgb', 'material_matrix', 'mask_solid',
@@ -393,6 +438,8 @@ class LuminaImageProcessor:
         img_arr = np.array(img)
         rgb_arr, alpha_arr = img_arr[:, :, :3], img_arr[:, :, 3]
         mask_transparent = alpha_arr < 10
+        self._last_alpha_arr = alpha_arr
+        self._last_mask_transparent = mask_transparent
         transparent_count = int(np.sum(mask_transparent))
         self._last_pixel_skip_count = transparent_count
         log.debug(
@@ -406,16 +453,46 @@ class LuminaImageProcessor:
         return rgb_arr, mask_transparent
 
     def _run_mode_pipeline(
-        self, modeling_mode, rgb_arr, target_h, target_w, quantize_colors, blur_kernel, smooth_sigma
+        self,
+        modeling_mode,
+        rgb_arr,
+        target_h,
+        target_w,
+        quantize_colors,
+        blur_kernel,
+        smooth_sigma,
+        *,
+        mask_transparent=None,
+        color_allocation_mode: str | None = None,
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
     ):
         """Run processing pipeline for current modeling mode.
         运行当前建模模式的处理流程。
         """
         if modeling_mode == ModelingMode.HIGH_FIDELITY:
             return self._process_high_fidelity_mode(
-                rgb_arr, target_h, target_w, quantize_colors, blur_kernel, smooth_sigma
+                rgb_arr,
+                target_h,
+                target_w,
+                quantize_colors,
+                blur_kernel,
+                smooth_sigma,
+                mask_transparent=mask_transparent,
+                color_allocation_mode=color_allocation_mode,
+                color_budget=color_budget,
+                local_color_constraints=local_color_constraints,
             )
-        matched_rgb, material_matrix = self._process_pixel_mode(rgb_arr, target_h, target_w)
+        matched_rgb, material_matrix = self._process_pixel_mode(
+            rgb_arr,
+            target_h,
+            target_w,
+            mask_transparent=mask_transparent,
+            quantize_colors=quantize_colors,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
+        )
         return matched_rgb, material_matrix, None
 
     def _build_process_result(
@@ -448,6 +525,10 @@ class LuminaImageProcessor:
             content_max_x_mm = canvas_width_mm
             content_min_y_mm = 0.0
             content_max_y_mm = canvas_height_mm
+        if self._last_color_allocation_diagnostics is not None:
+            self.last_match_info["color_allocation_diagnostics"] = dict(
+                self._last_color_allocation_diagnostics
+            )
         result = {
             "matched_rgb": matched_rgb,
             "material_matrix": material_matrix,
@@ -466,6 +547,11 @@ class LuminaImageProcessor:
             },
             "lut_match_info": dict(self.last_match_info),
             "quantized_image": debug_data["quantized_image"] if debug_data else rgb_arr.copy(),
+            "color_allocation_diagnostics": (
+                dict(self._last_color_allocation_diagnostics)
+                if self._last_color_allocation_diagnostics is not None
+                else None
+            ),
         }
         if debug_data is not None:
             result["debug_data"] = debug_data
@@ -600,7 +686,124 @@ class LuminaImageProcessor:
         )
         return target_w, target_h, pixel_scale
 
-    def _process_high_fidelity_mode(self, rgb_arr, target_h, target_w, quantize_colors, blur_kernel, smooth_sigma):
+    def _resolve_filament_slot_count(self) -> int:
+        try:
+            conf = ColorSystem.get(self.color_mode)
+            slots = conf.get("slots") if isinstance(conf, dict) else None
+            if slots:
+                return len(slots)
+        except Exception:
+            pass
+        if getattr(self, "ref_stacks", None) is not None and self.ref_stacks.size > 0:
+            return max(1, int(np.max(self.ref_stacks)) + 1)
+        return 4
+
+    def _apply_lut_color_allocation(
+        self,
+        *,
+        quantized_image: np.ndarray,
+        source_rgb: np.ndarray,
+        unique_colors: np.ndarray,
+        unique_match,
+        matched_rgb: np.ndarray,
+        material_matrix: np.ndarray,
+        mask_transparent: np.ndarray | None,
+        quantize_colors: int,
+        color_allocation_mode: str | None,
+        color_budget: int | None,
+        local_color_constraints: list[dict] | None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        from core.color_allocation import (
+            ColorAllocationMode,
+            allocate_colors,
+            normalize_color_allocation_mode,
+        )
+
+        h, w = quantized_image.shape[:2]
+        if mask_transparent is not None and mask_transparent.shape == (h, w):
+            mask_solid = ~np.asarray(mask_transparent, dtype=bool)
+        else:
+            mask_solid = np.ones((h, w), dtype=bool)
+
+        alpha_arr = self._last_alpha_arr
+        if alpha_arr is not None and alpha_arr.shape != (h, w):
+            alpha_arr = None
+
+        resolved_mode = normalize_color_allocation_mode(
+            color_allocation_mode if color_allocation_mode is not None else self.color_allocation_mode
+        )
+        effective_budget = color_budget if color_budget is not None else self.color_budget
+        effective_constraints = (
+            local_color_constraints
+            if local_color_constraints is not None
+            else self.local_color_constraints
+        )
+        allocation_active = (
+            effective_budget is not None
+            or resolved_mode == ColorAllocationMode.GRADIENT_PRIORITY
+            or bool(effective_constraints)
+        )
+
+        filament_slots = self._resolve_filament_slot_count()
+
+        if isinstance(unique_match, dict):
+            # Predictive runtime path: collect solved (matched_rgb, recipe) candidates
+            pred_rgb = np.asarray(unique_match.get("matched_rgb", np.zeros((0, 3), dtype=np.uint8)), dtype=np.uint8)
+            pred_recipes = np.asarray(unique_match.get("recipes", np.zeros((0, self.layer_count), dtype=np.int32)), dtype=np.int32)
+            if pred_rgb.shape[0] == 0:
+                return matched_rgb, material_matrix, quantized_image
+            cand_rgb = pred_rgb
+            cand_recipes = pred_recipes
+            pref_indices = np.arange(len(unique_colors), dtype=np.int32)
+            total_achievable = max(len(cand_rgb), int(len(self.lut_rgb)))
+        else:
+            idx_arr = np.asarray(unique_match, dtype=np.int32).reshape(-1)
+            if allocation_active:
+                cand_rgb = self.lut_rgb
+                cand_recipes = self.ref_stacks
+                pref_indices = idx_arr
+            else:
+                cand_rgb = self.lut_rgb[idx_arr] if idx_arr.size > 0 else np.zeros((0, 3), dtype=np.uint8)
+                cand_recipes = self.ref_stacks[idx_arr] if idx_arr.size > 0 else np.zeros((0, self.layer_count), dtype=np.int32)
+                pref_indices = np.arange(len(idx_arr), dtype=np.int32)
+            total_achievable = int(len(self.lut_rgb))
+
+        alloc_res = allocate_colors(
+            quantized_image=quantized_image,
+            mask_solid=mask_solid,
+            unique_colors=unique_colors,
+            candidate_rgb=cand_rgb,
+            candidate_recipes_top_to_bottom=cand_recipes,
+            preferred_candidate_indices=pref_indices,
+            source_rgb=source_rgb,
+            alpha_arr=alpha_arr,
+            mode=resolved_mode,
+            quantize_colors=int(quantize_colors),
+            color_budget=effective_budget,
+            filament_slot_count=filament_slots,
+            achievable_candidate_count=total_achievable,
+            local_constraints=effective_constraints,
+            preserve_preferred_when_unconstrained=not allocation_active,
+        )
+        self._last_color_allocation_diagnostics = alloc_res.diagnostics.to_dict()
+        if allocation_active:
+            return alloc_res.matched_rgb, alloc_res.material_matrix, alloc_res.quantized_image
+        return matched_rgb, material_matrix, quantized_image
+
+    def _process_high_fidelity_mode(
+        self,
+        rgb_arr,
+        target_h,
+        target_w,
+        quantize_colors,
+        blur_kernel,
+        smooth_sigma,
+        *,
+        mask_transparent=None,
+        color_allocation_mode: str | None = None,
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
+    ):
         """高保真模式处理流程：bilateral -> median -> kmeans -> lut match。
         High-fidelity mode image processing with filtering, quantization and LUT matching.
 
@@ -608,7 +811,13 @@ class LuminaImageProcessor:
             tuple: (matched_rgb, material_matrix, debug_data)
         """
         quantized_image, unique_colors, rgb_processed = self._prepare_high_fidelity_images(
-            rgb_arr, quantize_colors, blur_kernel, smooth_sigma
+            rgb_arr,
+            quantize_colors,
+            blur_kernel,
+            smooth_sigma,
+            mask_transparent=mask_transparent,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
         )
         unique_indices = self._match_high_fidelity_unique_colors(unique_colors)
         matched_rgb, material_matrix = map_pixels_to_lut(
@@ -621,12 +830,35 @@ class LuminaImageProcessor:
             target_w,
             self.layer_count,
         )
+        matched_rgb, material_matrix, quantized_image = self._apply_lut_color_allocation(
+            quantized_image=quantized_image,
+            source_rgb=rgb_processed,
+            unique_colors=unique_colors,
+            unique_match=unique_indices,
+            matched_rgb=matched_rgb,
+            material_matrix=material_matrix,
+            mask_transparent=mask_transparent,
+            quantize_colors=quantize_colors,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
+        )
         debug_data = self._build_high_fidelity_debug_data(
             quantized_image, unique_colors, rgb_processed, blur_kernel, smooth_sigma
         )
         return matched_rgb, material_matrix, debug_data
 
-    def _prepare_high_fidelity_images(self, rgb_arr, quantize_colors, blur_kernel, smooth_sigma):
+    def _prepare_high_fidelity_images(
+        self,
+        rgb_arr,
+        quantize_colors,
+        blur_kernel,
+        smooth_sigma,
+        *,
+        mask_transparent=None,
+        color_allocation_mode: str | None = None,
+        color_budget: int | None = None,
+    ):
         """Run filtering + quantization and compute unique colors."""
         log.debug(
             "Edge-preserving processing started",
@@ -638,15 +870,49 @@ class LuminaImageProcessor:
             "Sharpening skipped",
             extra={"event": "image_sharpening_skipped", "reason": "reduce_noise"},
         )
+        h, w = rgb_processed.shape[:2]
+        if mask_transparent is None:
+            last_mask = getattr(self, "_last_mask_transparent", None)
+            if last_mask is not None and getattr(last_mask, "shape", None) == (h, w):
+                mask_transparent = last_mask
+        quantize_mask = (
+            ~np.asarray(mask_transparent, dtype=bool)
+            if (mask_transparent is not None and not self.use_lut_constrained)
+            else None
+        )
         quantized_image = kmeans_quantize(
-            rgb_processed, quantize_colors,
+            rgb_processed,
+            quantize_colors,
+            mask=quantize_mask,
             lut_lab=self.lut_lab if self.use_lut_constrained else None,
             lut_rgb=self.lut_rgb if self.use_lut_constrained else None,
             lut_tree=self.kdtree if self.use_lut_constrained else None,
             use_lut_constrained=self.use_lut_constrained,
         )
+        effective_mode = (
+            color_allocation_mode if color_allocation_mode is not None else self.color_allocation_mode
+        )
+        effective_budget = color_budget if color_budget is not None else self.color_budget
+        if effective_budget is not None and not self.use_lut_constrained:
+            from core.color_allocation import recover_salient_minority_colors
+
+            solid_mask = quantize_mask if quantize_mask is not None else np.ones((h, w), dtype=bool)
+            alpha_arr = self._last_alpha_arr
+            if alpha_arr is not None and alpha_arr.shape != (h, w):
+                alpha_arr = None
+            quantized_image = recover_salient_minority_colors(
+                rgb_processed,
+                quantized_image,
+                solid_mask,
+                int(quantize_colors),
+                alpha_arr=alpha_arr,
+                mode=effective_mode,
+            )
         t0 = time.perf_counter()
-        unique_colors = _unique_rgb_rows_fast(quantized_image.reshape(-1, 3))
+        if quantize_mask is not None and np.any(quantize_mask):
+            unique_colors = _unique_rgb_rows_fast(quantized_image[quantize_mask].reshape(-1, 3))
+        else:
+            unique_colors = _unique_rgb_rows_fast(quantized_image.reshape(-1, 3))
         self._last_unique_colors = int(len(unique_colors))
         log.debug(
             "Unique colors extracted",
@@ -726,7 +992,18 @@ class LuminaImageProcessor:
             "filter_settings": {"blur_kernel": blur_kernel, "smooth_sigma": smooth_sigma},
         }
 
-    def _process_pixel_mode(self, rgb_arr, target_h, target_w):
+    def _process_pixel_mode(
+        self,
+        rgb_arr,
+        target_h,
+        target_w,
+        *,
+        mask_transparent=None,
+        quantize_colors: int = 48,
+        color_allocation_mode: str | None = None,
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
+    ):
         """像素模式：去重颜色后匹配 LUT，不做平滑处理。
         Pixel art mode: deduplicate colors then match, no smoothing.
 
@@ -748,6 +1025,19 @@ class LuminaImageProcessor:
             target_h,
             target_w,
             self.layer_count,
+        )
+        matched_rgb, material_matrix, _ = self._apply_lut_color_allocation(
+            quantized_image=rgb_arr,
+            source_rgb=rgb_arr,
+            unique_colors=unique_colors,
+            unique_match=unique_match,
+            matched_rgb=matched_rgb,
+            material_matrix=material_matrix,
+            mask_transparent=mask_transparent,
+            quantize_colors=quantize_colors,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
         )
         self._log_pixel_mode_step("complete")
         return matched_rgb, material_matrix

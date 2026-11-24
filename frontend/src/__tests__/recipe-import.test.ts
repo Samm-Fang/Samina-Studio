@@ -836,6 +836,33 @@ describe("recipe/importRecipe", () => {
         );
       },
     );
+
+    it.each([1, 2, 3, 4, 5])(
+      "defaults color_allocation_mode and color_budget safely when importing legacy v%s cards",
+      (schemaVersion) => {
+        const recipe = createTestRecipe({ schema_version: schemaVersion });
+        const result = restoreConverterRecipe(recipe, LOCAL_LUTS);
+        expect(result.state.color_allocation_mode).toBe("detail_hue_priority");
+        expect(result.state.color_budget).toBeNull();
+      },
+    );
+
+    it("restores explicit color_allocation_mode, color_budget, and selected_material_versions", () => {
+      const recipe = createTestRecipe({ schema_version: 5 });
+      recipe.recipe.converter!.base.color_allocation_mode = "gradient_priority";
+      recipe.recipe.converter!.base.color_budget = 16;
+      enableDynamicMaterial(recipe);
+      recipe.recipe.converter!.source!.selected_material_versions = {
+        "brand/red": "v2",
+      };
+
+      const result = restoreConverterRecipe(recipe, LOCAL_LUTS);
+      expect(result.state.color_allocation_mode).toBe("gradient_priority");
+      expect(result.state.color_budget).toBe(16);
+      expect(result.state.selectedMaterialVersions).toEqual({
+        "brand/red": "v2",
+      });
+    });
   });
 });
 

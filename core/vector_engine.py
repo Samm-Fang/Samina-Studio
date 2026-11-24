@@ -2272,6 +2272,7 @@ class VectorAnalysis:
     matched_rgb_override_metrics: dict = field(default_factory=dict)
     material_dynamic_layer_info: dict | None = None
     material_solver_info: dict | None = None
+    color_allocation_diagnostics: dict | None = None
     coordinate_domain: LayeredCoordinateDomain | None = None
     svg_coordinate_domain: SvgCoordinateDomain | None = None
     unprintable_fragments: tuple = ()
@@ -3980,6 +3981,9 @@ class VectorProcessor:
         *,
         hue_weight: float = 0.0,
         chroma_gate: float = 15.0,
+        color_allocation_mode: str = "detail_hue_priority",
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
     ):
         """Initialize the LUT-backed SVG vector processor.
 
@@ -3994,7 +3998,12 @@ class VectorProcessor:
                 image processor. 色相保护强度，传给共用图像处理器。
             chroma_gate: Chroma threshold for dark-color protection.
                 暗色保护的彩度门槛。
+            color_allocation_mode: Color allocation strategy.
+            color_budget: Optional distinct output recipe budget cap.
+            local_color_constraints: Optional local color/recipe constraints.
         """
+        from core.color_allocation import normalize_color_allocation_mode
+
         self.color_mode = color_mode
         _log.debug("Initializing Native Vector Engine (%s)...", color_mode)
 
@@ -4004,8 +4013,18 @@ class VectorProcessor:
             color_mode,
             hue_weight=hue_weight,
             chroma_gate=chroma_gate,
+            color_allocation_mode=color_allocation_mode,
+            color_budget=color_budget,
+            local_color_constraints=local_color_constraints,
         )
         self._init_runtime_defaults()
+        self.color_allocation_mode = normalize_color_allocation_mode(
+            color_allocation_mode
+        ).value
+        self.color_budget = int(color_budget) if color_budget is not None else None
+        self.local_color_constraints = (
+            list(local_color_constraints) if local_color_constraints else None
+        )
 
         _log.debug("Initialized with %s LUT colors", len(self.img_processor.ref_stacks))
 
@@ -4035,10 +4054,24 @@ class VectorProcessor:
         self.svg_hole_max_area_mm2 = 0.5
         self.svg_hole_max_width_mm = 0.1
         self.layer_height_mm = float(PrinterConfig.LAYER_HEIGHT)
+        self.color_allocation_mode = str(
+            getattr(self.img_processor, "color_allocation_mode", "detail_hue_priority")
+            or "detail_hue_priority"
+        )
+        raw_budget = getattr(self.img_processor, "color_budget", None)
+        self.color_budget = int(raw_budget) if raw_budget is not None else None
+        raw_constraints = getattr(self.img_processor, "local_color_constraints", None)
+        self.local_color_constraints = list(raw_constraints) if raw_constraints else None
 
     @classmethod
     def from_img_processor(
-        cls, img_processor, color_mode: str
+        cls,
+        img_processor,
+        color_mode: str,
+        *,
+        color_allocation_mode: str | None = None,
+        color_budget: int | None = None,
+        local_color_constraints: list[dict] | None = None,
     ) -> "VectorProcessor":
         """Build a ``VectorProcessor`` around a pre-built color matcher.
 
@@ -4061,10 +4094,20 @@ class VectorProcessor:
         Returns:
             A configured ``VectorProcessor`` ready for ``analyze_svg``.
         """
+        from core.color_allocation import normalize_color_allocation_mode
+
         instance = cls.__new__(cls)
         instance.color_mode = color_mode
         instance.img_processor = img_processor
         instance._init_runtime_defaults()
+        if color_allocation_mode is not None:
+            instance.color_allocation_mode = normalize_color_allocation_mode(
+                color_allocation_mode
+            ).value
+        if color_budget is not None:
+            instance.color_budget = int(color_budget)
+        if local_color_constraints is not None:
+            instance.local_color_constraints = list(local_color_constraints)
         _log.debug(
             "Initialized Vector Engine via injected matcher (%s)",
             color_mode,
@@ -5391,6 +5434,120 @@ class VectorProcessor:
         }
         _log.debug(stroke_policy_message, extra=stroke_policy_extra)
 
+        color_allocation_diagnostics = getattr(
+            self.img_processor,
+            "color_allocation_diagnostics",
+            None,
+        )
+        if color_allocation_diagnostics is None and matched_shapes:
+            from core.color_allocation import (
+                ColorAllocationMode,
+                allocate_vector_shapes,
+                extract_vector_region_features,
+                normalize_color_allocation_mode,
+            )
+
+            resolved_vec_mode = normalize_color_allocation_mode(
+                getattr(self, "color_allocation_mode", "detail_hue_priority")
+            )
+            vec_budget = getattr(self, "color_budget", None)
+            vec_constraints = getattr(self, "local_color_constraints", None)
+            vec_alloc_active = (
+                vec_budget is not None
+                or resolved_vec_mode == ColorAllocationMode.GRADIENT_PRIORITY
+                or bool(vec_constraints)
+            )
+            lut_rgb_arr = np.asarray(
+                getattr(self.img_processor, "lut_rgb", np.zeros((0, 3), dtype=np.uint8)),
+                dtype=np.uint8,
+            )
+            ref_stacks_arr = np.asarray(
+                getattr(self.img_processor, "ref_stacks", np.zeros((0, num_layers), dtype=np.int32)),
+                dtype=np.int32,
+            )
+            if lut_rgb_arr.shape[0] > 0 and ref_stacks_arr.shape[0] == lut_rgb_arr.shape[0]:
+                vec_regions = extract_vector_region_features(
+                    clipped_shapes,
+                    scale_factor=scale_factor,
+                    local_constraints=vec_constraints,
+                )
+                matched_lut_by_rgb: dict[tuple[int, int, int], int] = {}
+                for m_item in matched_shapes:
+                    m_col = m_item.get("match_color") or m_item.get("color")
+                    if m_col is not None and "lut_idx" in m_item:
+                        try:
+                            key = (int(m_col[0]), int(m_col[1]), int(m_col[2]))
+                            matched_lut_by_rgb.setdefault(key, int(m_item["lut_idx"]))
+                        except (TypeError, IndexError, ValueError):
+                            pass
+                if vec_regions:
+                    if vec_alloc_active:
+                        cand_rgb_vec = lut_rgb_arr
+                        cand_recipes_vec = ref_stacks_arr
+                        pref_idx_vec = np.array(
+                            [
+                                matched_lut_by_rgb.get(
+                                    reg.target_rgb,
+                                    matched_lut_by_rgb.get(reg.source_rgb, 0),
+                                )
+                                for reg in vec_regions
+                            ],
+                            dtype=np.int32,
+                        )
+                    else:
+                        used_indices = [
+                            matched_lut_by_rgb.get(
+                                reg.target_rgb,
+                                matched_lut_by_rgb.get(reg.source_rgb, 0),
+                            )
+                            for reg in vec_regions
+                        ]
+                        cand_rgb_vec = lut_rgb_arr[used_indices]
+                        cand_recipes_vec = ref_stacks_arr[used_indices]
+                        pref_idx_vec = np.arange(len(vec_regions), dtype=np.int32)
+
+                    fill_map, vec_diag = allocate_vector_shapes(
+                        clipped_shapes,
+                        candidate_rgb=cand_rgb_vec,
+                        candidate_recipes_top_to_bottom=cand_recipes_vec,
+                        preferred_candidate_indices=pref_idx_vec,
+                        scale_factor=scale_factor,
+                        mode=resolved_vec_mode,
+                        quantize_colors=max(1, len(vec_regions)),
+                        color_budget=vec_budget,
+                        filament_slot_count=max(1, int(num_channels)),
+                        achievable_candidate_count=int(lut_rgb_arr.shape[0]),
+                        local_constraints=vec_constraints,
+                        preserve_preferred_when_unconstrained=not vec_alloc_active,
+                    )
+                    color_allocation_diagnostics = vec_diag.to_dict()
+                    if vec_alloc_active and fill_map:
+                        for m_item in matched_shapes:
+                            raw_q = m_item.get("match_color") or m_item.get("color")
+                            if raw_q is None:
+                                continue
+                            try:
+                                q_key = (int(raw_q[0]), int(raw_q[1]), int(raw_q[2]))
+                            except (TypeError, IndexError, ValueError):
+                                continue
+                            if q_key in fill_map:
+                                alloc_rgb, alloc_rec, alloc_idx = fill_map[q_key]
+                                alloc_rgb_tuple = (
+                                    int(alloc_rgb[0]),
+                                    int(alloc_rgb[1]),
+                                    int(alloc_rgb[2]),
+                                )
+                                norm_rec = _normalise_cached_stack_for_vector_recipe(
+                                    alloc_rec,
+                                    target_layers=min(int(num_layers), len(alloc_rec)),
+                                    num_channels=num_channels,
+                                )
+                                m_item["matched_rgb"] = alloc_rgb_tuple
+                                m_item["height_identity_rgb"] = alloc_rgb_tuple
+                                m_item["recipe"] = norm_rec
+                                m_item["original_recipe"] = list(norm_rec)
+                                m_item["lut_idx"] = int(alloc_idx)
+
         return VectorAnalysis(
             shape_data=shape_data,
             clipped_shapes=clipped_shapes,
@@ -5417,6 +5574,7 @@ class VectorProcessor:
                 "material_solver_info",
                 None,
             ),
+            color_allocation_diagnostics=color_allocation_diagnostics,
         )
 
     def build_mesh(
@@ -6696,6 +6854,9 @@ class VectorProcessor:
             "material_matrix": material_matrix,
             "original_material_matrix": original_material_matrix,
             "preview_rgba": preview_rgba,
+            "color_allocation_diagnostics": getattr(
+                analysis, "color_allocation_diagnostics", None
+            ),
         }
 
     # ── Stage 2: Occlusion clipping (Chroma-style) ───────────────────────

@@ -41,6 +41,7 @@ from api.preview_cache_artifacts import (
 from api.replacement_history import replacement_history_lock
 from api.schemas.converter import (
     CoatingMaterialReference,
+    ColorAllocationMode,
     ColorMode,
     ConvertGenerateRequest,
     LargeFormatConvertGenerateRequest,
@@ -48,6 +49,10 @@ from api.schemas.converter import (
     ModelingMode,
     PlateGenerateRequest,
     StructureMode,
+)
+from .preview import (
+    _parse_pinned_material_snapshots,
+    _parse_selected_material_versions,
 )
 from api.schemas.lut import LutSourceSelection
 from api.schemas.responses import (
@@ -1152,7 +1157,136 @@ def _preview_analysis_params_match(
                 cache, key, getattr(request, key), kind="float",
             ):
                 return False, f"param_mismatch:{key}"
+    mismatch_reason = _color_allocation_or_version_cache_mismatch(
+        cache=cache,
+        request=request,
+        session_material_source=session_material_source,
+    )
+    if mismatch_reason is not None:
+        return False, mismatch_reason
     return True, "params_match"
+
+
+def _color_allocation_or_version_cache_mismatch(
+    *,
+    cache: dict,
+    request: ConvertGenerateRequest,
+    session_material_source: str,
+) -> str | None:
+    """Return a mismatch reason if allocation mode, budget, or material versions invalidate *cache*."""
+    cached_alloc_mode = cache.get(
+        "color_allocation_mode",
+        ColorAllocationMode.DETAIL_HUE_PRIORITY.value,
+    )
+    if str(_enum_value(cached_alloc_mode) or ColorAllocationMode.DETAIL_HUE_PRIORITY.value) != str(
+        _enum_value(request.color_allocation_mode)
+    ):
+        return "param_mismatch:color_allocation_mode"
+
+    cached_budget = cache.get("color_budget", None)
+    if cached_budget != request.color_budget:
+        return "param_mismatch:color_budget"
+
+    if str(session_material_source or "lut") == "material_archive":
+        req_versions = request.selected_material_versions
+        cached_selected = cache.get("selected_material_versions")
+        cached_resolved = cache.get("resolved_material_versions")
+        if req_versions is not None:
+            if not req_versions:
+                if cached_selected:
+                    return "param_mismatch:selected_material_versions"
+            elif isinstance(cached_resolved, dict):
+                if any(
+                    cached_resolved.get(mat_dir) != req_ver
+                    for mat_dir, req_ver in req_versions.items()
+                ):
+                    return "param_mismatch:selected_material_versions"
+                if isinstance(cached_selected, dict) and set(cached_selected) - set(req_versions):
+                    return "param_mismatch:selected_material_versions"
+            elif cached_selected != req_versions:
+                return "param_mismatch:selected_material_versions"
+        elif cached_selected is not None:
+            return "param_mismatch:selected_material_versions"
+
+        req_snapshots = request.pinned_material_snapshots
+        cached_snapshots = cache.get("pinned_material_snapshots")
+        if req_snapshots is not None and cached_snapshots != req_snapshots:
+            return "param_mismatch:pinned_material_snapshots"
+
+    return None
+
+
+def _resolve_session_color_allocation_and_version_settings(
+    session_data: dict[str, object],
+    request: ConvertGenerateRequest,
+) -> ConvertGenerateRequest:
+    """Inherit omitted color-allocation / material-version settings from preview session."""
+    updates: dict[str, object] = {}
+    if (
+        "color_allocation_mode" not in request.model_fields_set
+        and session_data.get("color_allocation_mode") is not None
+    ):
+        try:
+            updates["color_allocation_mode"] = ColorAllocationMode(
+                str(session_data["color_allocation_mode"]).strip()
+            )
+        except ValueError:
+            pass
+    if (
+        "color_budget" not in request.model_fields_set
+        and "color_budget" in session_data
+    ):
+        updates["color_budget"] = session_data.get("color_budget")
+    if (
+        "selected_material_versions" not in request.model_fields_set
+        and session_data.get("selected_material_versions") is not None
+    ):
+        sess_versions = session_data.get("selected_material_versions")
+        if isinstance(sess_versions, dict):
+            updates["selected_material_versions"] = dict(sess_versions)
+    if (
+        "pinned_material_snapshots" not in request.model_fields_set
+        and session_data.get("pinned_material_snapshots") is not None
+    ):
+        sess_snaps = session_data.get("pinned_material_snapshots")
+        if isinstance(sess_snaps, dict):
+            updates["pinned_material_snapshots"] = deepcopy(sess_snaps)
+    return request.model_copy(update=updates) if updates else request
+
+
+def _resolve_effective_plate_material_versions(
+    session_data: dict[str, object],
+    request: ConvertGenerateRequest,
+) -> dict[str, str]:
+    """Return effective material version map for a plate object."""
+    effective: dict[str, str] = {}
+    for raw_map in (
+        session_data.get("selected_material_versions"),
+        session_data.get("resolved_material_versions"),
+    ):
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                if k is not None and v is not None:
+                    effective[str(k)] = str(v)
+    if request.selected_material_versions is not None:
+        for k, v in request.selected_material_versions.items():
+            if k is not None and v is not None:
+                effective[str(k)] = str(v)
+    return effective
+
+
+def _resolve_effective_plate_pinned_snapshots(
+    session_data: dict[str, object],
+    request: ConvertGenerateRequest,
+) -> dict[str, dict]:
+    """Return effective pinned optical snapshot map for a plate object."""
+    effective: dict[str, dict] = {}
+    raw_session = session_data.get("pinned_material_snapshots")
+    if isinstance(raw_session, dict):
+        effective.update(deepcopy(raw_session))
+    if request.pinned_material_snapshots is not None:
+        effective.update(deepcopy(request.pinned_material_snapshots))
+    return effective
 
 
 def _require_large_format_cached_analysis_semantics(
@@ -2025,6 +2159,9 @@ async def _generate_validated_session_model(
             detail="Whole-plate layout export does not support model-surface overlay sessions.",
         )
     cache, cache_ref = _require_preview_cache_for_generate(session_data)
+    request = _resolve_session_color_allocation_and_version_settings(
+        session_data, request
+    )
     validate_export_device_selection(
         printer_id=request.printer_id,
         slicer=request.slicer,
@@ -2368,10 +2505,22 @@ async def _generate_validated_session_model(
             dynamic_max_layer_count=dynamic_material_settings[2],
             invalid_detail=STANDARD_CACHED_ANALYSIS_INVALID_DETAIL,
         )
+    material_cache_invalidated = (
+        _color_allocation_or_version_cache_mismatch(
+            cache=cache,
+            request=request,
+            session_material_source=str(session_material_source or "lut"),
+        )
+        is not None
+    )
+    material_archive_reuses_cache = (
+        session_material_source == "material_archive"
+        and not material_cache_invalidated
+    )
     should_forward_cached_analysis = (
         reuse_preview_analysis
         or request.use_cached_matched_rgb
-        or session_material_source == "material_archive"
+        or material_archive_reuses_cache
     )
     if (should_forward_cached_analysis or recipe_overrides) and (
         request.svg_hole_compensation_enabled
@@ -2388,7 +2537,7 @@ async def _generate_validated_session_model(
             preview_color_layers=session_data.get("color_layers", _MISSING),
             preview_layer_height_mm=session_data.get("layer_height_mm", _MISSING),
         )
-    require_cached_material_analysis = session_material_source == "material_archive"
+    require_cached_material_analysis = material_archive_reuses_cache
     log.debug(
         "Cached matched RGB input state resolved: use_cached_matched_rgb=%s, has_replacement_regions=%s",
         request.use_cached_matched_rgb,
@@ -3145,6 +3294,30 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
                     status_code=422,
                     detail=f"Object '{item.name}' setting '{key}' conflicts with the shared plate configuration.",
                 )
+        if (
+            params.selected_material_versions is not None
+            and first.selected_material_versions is not None
+            and dict(params.selected_material_versions) != dict(first.selected_material_versions)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Object '{item.name}' setting 'selected_material_versions' conflicts "
+                    "with the shared plate configuration."
+                ),
+            )
+        if (
+            params.pinned_material_snapshots is not None
+            and first.pinned_material_snapshots is not None
+            and dict(params.pinned_material_snapshots) != dict(first.pinned_material_snapshots)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Object '{item.name}' setting 'pinned_material_snapshots' conflicts "
+                    "with the shared plate configuration."
+                ),
+            )
         _validate_plate_placement_bounds(
             item=item,
             plate_width_mm=body.plate_width_mm,
@@ -3621,6 +3794,8 @@ def _validate_plate_shared_session_source(
     first_name, first_session, first_req = sessions[0]
     first_source = str(first_session.get("material_source") or "lut")
     first_materials = list(first_session.get("selected_materials") or [])  # type: ignore[arg-type]
+    first_versions = _resolve_effective_plate_material_versions(first_session, first_req)
+    first_snapshots = _resolve_effective_plate_pinned_snapshots(first_session, first_req)
     first_lut_path = str(first_session.get("lut_path") or "")
     first_color_mode = str(first_req.color_mode.value)
     first_layers, first_layer_h = _resolve_plate_effective_layer_schedule(
@@ -3640,6 +3815,24 @@ def _validate_plate_shared_session_source(
                 raise HTTPException(
                     status_code=422,
                     detail=f"Object '{obj_name}' selected_materials conflicts with the shared plate palette.",
+                )
+            versions = _resolve_effective_plate_material_versions(session_data, req)
+            if versions != first_versions:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Object '{obj_name}' selected_material_versions conflicts with '{first_name}' "
+                        "on the same plate."
+                    ),
+                )
+            snapshots = _resolve_effective_plate_pinned_snapshots(session_data, req)
+            if snapshots != first_snapshots:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Object '{obj_name}' pinned_material_snapshots conflicts with '{first_name}' "
+                        "on the same plate."
+                    ),
                 )
         else:
             lut_path = str(session_data.get("lut_path") or "")
@@ -3678,8 +3871,14 @@ def _resolve_plate_canonical_base_slot_names(
         selected_materials = list(session_data.get("selected_materials") or [])  # type: ignore[arg-type]
         if not selected_materials:
             return []
+        effective_versions = _resolve_effective_plate_material_versions(session_data, params)
+        effective_snapshots = _resolve_effective_plate_pinned_snapshots(session_data, params)
         try:
-            materials = load_materials(selected_materials)
+            materials = load_materials(
+                selected_materials,
+                material_versions=effective_versions or None,
+                pinned_optical_snapshots=effective_snapshots or None,
+            )
             return list(build_material_slot_names(materials))
         except Exception:
             return []
@@ -5363,6 +5562,9 @@ async def convert_generate_large_format(
             detail=LARGE_FORMAT_MODEL_SURFACE_UNSUPPORTED_DETAIL,
         )
     cache, cache_ref = _require_preview_cache_for_generate(session_data)
+    request = _resolve_session_color_allocation_and_version_settings(
+        session_data, request
+    )
     validate_export_device_selection(
         printer_id=request.printer_id,
         slicer=request.slicer,
@@ -6097,6 +6299,10 @@ async def convert_batch(
     backing_output: Literal["same_project", "separate_project"] = Form("same_project"),
     enable_outline: bool = Form(False, description="启用外边框"),
     outline_width: float = Form(2.0, ge=0.5, le=10.0, allow_inf_nan=False, description="外边框宽度 (mm)"),
+    color_allocation_mode: str = Form("detail_hue_priority", description="Color allocation mode"),
+    color_budget: int | None = Form(None, ge=1, le=8192, description="Optional distinct color recipe budget"),
+    selected_material_versions: str | None = Form(None, description="JSON map of material directory to version ID"),
+    pinned_material_snapshots: str | None = Form(None, description="JSON map of material key to pinned optical snapshot"),
 ) -> BatchResponse:
     """Batch-convert multiple images via process pool.
     通过进程池批量转换多张图像。
@@ -6202,6 +6408,21 @@ async def convert_batch(
                 temp_native_bundle_path = resolved_lut_path
 
     try:
+        try:
+            resolved_color_allocation_mode = ColorAllocationMode(
+                str(color_allocation_mode).strip()
+            ).value
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid color_allocation_mode: {color_allocation_mode}",
+            ) from exc
+        parsed_selected_material_versions = _parse_selected_material_versions(
+            selected_material_versions
+        )
+        parsed_pinned_material_snapshots = _parse_pinned_material_snapshots(
+            pinned_material_snapshots
+        )
         try:
             selected_native_profiles = TypeAdapter(dict[str, str]).validate_json(
                 native_filament_profiles or "{}",
@@ -6400,6 +6621,11 @@ async def convert_batch(
         selected_coating_material,
         enable_outline,
         outline_width,
+        None,
+        resolved_color_allocation_mode,
+        color_budget,
+        parsed_selected_material_versions,
+        parsed_pinned_material_snapshots,
     )
     batch_size = max(1, int(pool.max_workers))
     workers_completed = False

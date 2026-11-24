@@ -6,6 +6,8 @@ import type {
   BatchResponse,
   BackingOutput,
   BedSizeItem,
+  ColorAllocationDiagnostics,
+  ColorAllocationMode,
   ColorMode,
   ColorReplacementItem,
   ConvertGenerateRequest,
@@ -221,6 +223,9 @@ export interface ConverterState {
 
   // Material-archive mode
   selectedMaterialDirNames: string[];
+  selectedMaterialVersions: Record<string, string>;
+  pinnedMaterialSnapshots: Record<string, Record<string, unknown>>;
+  resolvedMaterialVersions: Record<string, string> | null;
   materialLayerCount: number;
   materialLayerHeightMm: number;
   materialBackingMaterialDirName: string | null;
@@ -235,6 +240,9 @@ export interface ConverterState {
   // 高级设置
   quantize_colors: number;
   quantize_colors_unlocked: boolean;
+  color_allocation_mode: ColorAllocationMode;
+  color_budget: number | null;
+  colorAllocationDiagnostics: ColorAllocationDiagnostics | null;
   high_precision_3d_preview: boolean;
   enable_cleanup: boolean;
   svg_hole_compensation_enabled: boolean;
@@ -546,6 +554,8 @@ export interface ConverterActions {
   setModelMargin: (value: number | null) => void;
   setQuantizeColors: (colors: number) => void;
   setQuantizeColorsUnlocked: (unlocked: boolean) => void;
+  setColorAllocationMode: (mode: ColorAllocationMode) => void;
+  setColorBudget: (budget: number | null) => void;
   setHighPrecision3dPreview: (enabled: boolean) => void;
   setEnableCleanup: (enabled: boolean) => void;
   setSvgHoleCompensationEnabled: (enabled: boolean) => void;
@@ -866,6 +876,8 @@ export interface ConverterActions {
   applyMultiRegionPixelReplace: (targetHex: string) => Promise<void>;
   setSourceVersion: (version: SourceVersion) => void;
   setSelectedMaterialDirNames: (names: string[]) => void;
+  setSelectedMaterialVersions: (versions: Record<string, string>) => void;
+  setPinnedMaterialSnapshots: (snapshots: Record<string, Record<string, unknown>>) => void;
   setMaterialLayerCount: (count: number) => void;
   setMaterialDynamicLayerCountEnabled: (enabled: boolean) => void;
   setMaterialMinLayerCount: (count: number) => void;
