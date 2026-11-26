@@ -514,3 +514,52 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - 初次后端全量在候选上运行至约三成后停止。独立挑出的 70 个失败在 `5575bc62` 和候选上逐项复现，包含已知两项伪 NPY canary，以及其他批量、拼图和预设测试。没有完成整个后端全集的基线差异比较。
 - 对 Antigravity 的三份原始 3MF 校验 SHA-256 并独立重切片，Bambu Studio 均退出 0，输出 11 层、1.60 mm。最终代码另复跑单对象自动/锁定 Z 和 PNG/SVG 混排、保存重开及真实切片。最终报告为 `C:/Users/Samm Fang/.codex/.chatgpt-projects/g-p-6aeb4df4e720819182d5ec00630f4b5b/material-color-optimization/.scratch/topaz-round2/e2e/out-review-seeded/round2_e2e_summary.json`。早期尝试遇到端口禁止绑定、初始预设和对象选择超时。一次尝试写入了共享本机设置，最后一次使用独立设置文件、预设和报告目录。
 - 尚未做实体打印。下一批优先建立可重放的局部编辑基线与冷重开回归，平行推进 P07 矢量细节与孔洞样例，之后验证 P06 两种颜色分配的实际结果。
+
+## 2026-11-26–2026-11-27：第三轮三步并行交付（P02/P05/P12 事务、P07 矢量可靠性、P06 双模式与 P08 版本绑定）
+
+基于 `main`（`84140ec1`）创建主题分支 **`Samm-Fang/feat/round3-transactions-vector-color`**，按 Swarm 分波并行推进（Wave 1 并行交付 Step 1 编辑/恢复事务与桌面可重复回归 + Step 2 P07 矢量 8 阶段审计与修复 → Wave 2 并行交付 Step 3 P06 双颜色分配模式 + P08 校准版本绑定与 TD 适配器 → Wave 3 独立审查员复审并定向加固 → 最终代码 HEAD `433ca031afac69b5a8a10a553f65185cb71b6205` 全套回归与三样例 Bambu Studio 实切验收）。未触及 `main`、未推送，未修改或清理 `.agents/`。
+
+### 1. 本轮提交清单与核心改动
+
+1. **`a2133f6f` — `feat(editor): preserve local color edits on clear-recipe-override and harden recovery transactions`（Step 1 核心，P02/P05/P12）**
+   - **清除配方精确保留局部换色**：在 `api/preview_cache_artifacts.py`、`api/routers/converter/replace.py` 与 `api/editor_project.py` 引入惰性影子基线（`recipe_override_base_{matched_rgb,material_matrix,quantized_image}`），覆盖全部 5 条局部换色路由同步更新，并在 `POST /api/convert/clear-recipe-override` 按精确遮罩恢复覆盖前局部换色结果（含深层收缩 RGB 修复、动态重算同步、裁剪/90° 旋转迁移与无影子基线旧项目的安全 409 拒绝）。
+   - **恢复事务与保存失败硬化**：修复 `prepareRecipeExport` 在 `contentCommitStatus === "unknown"` 下的死锁并为编辑动作增加 fail-fast 门禁；`workspace.ts` 增加 `syncDocumentInPlace` 修复 `applyImageEdit` 丢失裁剪前撤销基线；`electron/generated-file-save.cjs` 同时允许 `.samina.json` / `.lumina.json` 并放宽项目保存上限至 512 MiB；覆盖丢回执、Electron/浏览器保存失败提示与损坏 IndexedDB 恢复清理。
+
+2. **`98482acd` + `b5fdb2c9` + `b3ed631b` + `433ca031` — 可重复桌面工作台 E2E 回归套件（Step 1 回归）**
+   - 将第二轮两份桌面样例（单件自动/锁定 Z、PNG+SVG 混排全生命周期）与新增第三份样例（`sample3_edit_recovery_chain`：同项目串起局部换色 → 套用配方覆盖 → 清除覆盖保留局部换色 → 裁剪+90° 旋转 → 撤销恢复裁剪前状态 → `.samina.json` 保存 → 新上下文冷重开 → 清选区后二次局部换色+解锁尺寸旋转+锁定 Z → 导出 3MF → 源会话关闭后下载校验 → 3MF 探针与 Bambu Studio 切片）升级为仓库内可重复运行回归：`scripts/workbench_e2e/`、`scripts/run_workbench_e2e.py` 与 `tests/test_workbench_e2e_regression.py`（`@pytest.mark.release`，临时空闲端口、隔离 `LUMINA_SETTINGS_PATH`/`LUMINA_OUTPUT_DIR`/`LUMINA_LOG_DIR`/`LUMINA_WORKSHOP_DATA_DIR` 与 `user_settings.json` mtime/SHA-256 零触碰断言）。
+
+3. **`1399bed2` — `fix(vector): preserve thin/bridge/hole fidelity, printability warnings, and transparent-edge sizing`（Step 2，P07）**
+   - **8 阶段最早丢失定位与修复**：以同时含细填充线、细描边线、窄连接桥、大小真实孔洞及共边色块的合成样例 `tests/fixtures/svg_regression/case_002_thin_bridge_hole.svg`（及 Inkscape 变体与 2%/15%/非对称留白样例）为基准，新增 `scripts/audit_svg_8stage.py` 逐阶段定位并修复：Stage 1 Inkscape `<!DOCTYPE>`/元数据净化、默认 `expand_stroke_to_fill=True`、`opacity="0"` 透明归类；Stage 2 & 7 零外扩/保留真实小孔的原生背板；Stage 3 子网格覆盖光栅化与透明孔洞预览；Stage 5–8 `TriangleWriteMode.Keep`、狭长三角形对角线翻转及 `core/vector_printability.py` 本地化可打印性告警（`vector_diagnostics` + `warnings`）。
+   - **透明边缘统一尺寸契约**：透传 `canvas_width_mm`/`content_*_mm` 元数据，移除 `generate.py::_resolve_plate_object_scales` 中 `<=3%` 静默拉伸启发式，在 `build_centered_layout_transform` 引入 `content_center_offset_xy`，统一光栅/矢量/导入边界语义。
+
+4. **`01497ea9` — `feat(color): add detail/hue-coverage and gradient color allocation modes with budget diagnostics`（Step 3，P06）**
+   - 新增 `core/color_allocation.py` 实现 `detail_hue_priority`（细节/色相覆盖优先）与 `gradient_priority`（渐变顺滑优先）双模式、不改 `mask_solid` 的抗锯齿边缘降权，以及结构化预算诊断（`budget_shortage`、`budget_conflict_regions`、`remediation_hints`）；打通光栅/矢量管线、API schema、分享卡导入导出、工作台设置/调色板/悬停检查器 UI 与 `scripts/benchmark_color_allocation_modes.py`。
+
+5. **`534b3a4c` — `feat(materials): add immutable calibration versions, TD adapter interface, and project version binding`（Step 3，P08）**
+   - 新增 `core/single_stage/{material_td_adapter,material_versions}.py`：严格 `td_mm > 0` 校验、可插拔 `SecondaryCalibrationAdapter` 接口与 `td_srgb_constrained_v1`（明确标注 `confidence_level="approximate_pending_sample_validation"`）、不可变 `versions/<version_id>.json` 快照与虚拟旧基线、ZIP 导入导出；解耦光学缓存键与可变显示名/显示色；新增版本查询/激活/二校 API，以及前端耗材库版本回滚 UI、`PlatePlan.materialSlots` 项目版本固定与单步可撤销整盘升级流（`workspace.upgradePlateMaterials()`）。
+
+6. **`82154e84` — `fix(round3): address independent review findings`（Wave 3 独立复审加固）**
+   - 闭环两名独立审查员发现的全部 P0/P1/P2 问题：修复 LUT 高保真透明白底 `IndexError`、`replace.py` 7 处与 `export_material_selection.py` 固定耗材版本快照透传、`vector_branch.py`/`generate.py` `x_mirrored` 保护、`p04_cache_building.py` 复制 6 项画布/内容边界键、`preview.py` FastAPI `FieldInfo` 默认值解包与预计算载荷 `mask_solid` 丢弃、`workspace.ts` 升级前刷盘实时编辑与保留 `savedDocument`、`MaterialLibraryPanel` 弹窗滚动及 `BasicSettings` 批确认等。
+
+### 2. 最终代码 HEAD（`433ca031`）及同批次实跑验证证据
+
+- **静态检查与语法**：`git diff --check 84140ec1..433ca031` 退出 `0`；63 个改动/新增 `.py` 文件 `ast.parse` 退出 `0`；`frontend/` 下 `tsc -b --pretty false`、`vite build`（2207 modules）与 41 个改动/新增 TS/TSX 文件 `eslint` 均退出 `0`（0 errors, 0 warnings）。
+- **后端单测与日志质量**：
+  - Round 3 定向 25 文件：`589 passed, 1 warning`（退出 `0`）；源会话关闭后下载 TTL 存活回归 `1 passed`；
+  - 后端 smoke（`pytest tests -m smoke -q`）：`176 passed, 8415 deselected`（退出 `0`）；
+  - 日志质量（`scripts/log_quality_check.py --mode fast`）：`RESULT: PASS`（`progress/log_audit_fast_20261126_163555.json`）。
+- **Electron 与前端单测**：
+  - `node --test electron/__tests__/generated-file-save.test.cjs`：`8/8 passed`；
+  - Vitest 17 个受影响测试文件（`.scratch/round3-final-vitest.json`）：`43/43 suites, 299/299 tests passed`。
+- **P07 多尺寸 8 阶段矢量审计与 Bambu Studio 02.09.01.70 实切**（`.scratch/round3-p07-final/audit_report.json`）：
+  - `case_002_thin_bridge_hole.svg` 在 `20 / 40 / 80 / 120 mm × 0.4 / 0.2 mm` 共 8 组全部通过（`"all_passed": true`），3MF 读回 XY 精确 `[16,15]/[32,30]/[64,60]/[96,90] mm`、`manifold=True`、可打印性告警随尺寸与喷嘴收敛（0.4 mm: 4/4/3/3；0.2 mm: 4/3/2/1），8 组 Bambu Studio 切片全部成功。
+- **P06 双模式对比基准**（`.scratch/round3-p06-comparison.json`）：
+  - 同 5 耗材 3125 候选配方与 `4/6/8` 预算下：角色图 `<0.8%` 蓝眼区域在 `detail_hue_priority` 下 `eye_de00=7.68`、`eye_vs_hair_min_de00=36.67`、`eye_vs_outline_de00=31.27`（`gradient_priority` 下眼睛被并入轮廓 `eye_vs_outline_de00=0.0`），而 `gradient_priority` 在发丝与灰度渐变上 `gradient_inversion_count=0` 且 `tonal_step_variance` 显著更低（如 8 预算发丝 `1.32` vs `8.54`，4 预算灰度 `2.56` vs `24.52`）；抗锯齿图 `mask_solid_unchanged=true`；`3/6` 不可行预算返回 `budget_shortage=true`、`conflict_count=3` 与 2 条可执行修正建议。
+- **三份桌面工作台 E2E 与 Bambu Studio 02.09.01.70 实切（HEAD `433ca031`）**：
+  - `.venv\Scripts\python.exe scripts/run_workbench_e2e.py --out-dir .scratch/round3-e2e-final --require-slice`：退出 `0`，`"all_passed": true`，`repo_user_settings_untouched: true`，临时端口与进程树彻底清理（`api_listening_after: false`、`web_listening_after: false`）。其中 `sample3` 实测局部换色 `#173676`（B2T `[4,4,1,4,2,1]`）→ 配方覆盖 `#C12E1F`（`[2,2,2,2,2,1]`）→ 清除覆盖精确恢复 `#173676`（`[4,4,1,4,2,1]`）→ 裁剪+90° 旋转（`60×37.5` → `30×48 mm`）→ 项目撤销恢复 → 冷重开续编 → 导出 3MF 读回与 Bambu Studio 实切全通过。
+  - `.venv\Scripts\python.exe -m pytest tests/test_workbench_e2e_regression.py -m release -v --basetemp=.scratch/pytest-round3-e2e`：**`1 passed in 98.45s`**。
+
+### 3. 已知边界与 AI 协助披露
+
+- **已知边界**：未进行实体硬件 3D 打印；P08 二次校准公式 `td_srgb_constrained_v1` 已完成接口/版本固定/升级回滚与边界测试，但其物理光学精度（`approximate_pending_sample_validation`）按要求留待有实测黑白底梯度样本后校准验收；未运行全量 4,000+ Vitest 及 8,500+ 后端全集测试（以本轮受影响全套定向、smoke、日志检查、8 阶段矢量实切及 3 样例桌面 E2E 实切作为验收证据）。
+- **AI 协助说明**：本轮并行开发、独立复审与回归验收由 Antigravity Swarm 协助完成（严格按路由策略：核心架构/算法与深度审查使用 Gemini 4 Neon High/Medium 及 Gemini 4 Argon High；测试、前端 UI、E2E、QA 与文档由 Gemini 4 Hydrogen High 完成），全部测试统计、3MF 读回与 Bambu Studio 切片结果均来自本机真实命令输出。分支 `Samm-Fang/feat/round3-transactions-vector-color` 已就绪，移交 Topaz 独立复审并合并 `main`。
