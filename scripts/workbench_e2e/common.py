@@ -544,15 +544,15 @@ def read_stack_tab_rows(page: Any) -> dict[str, Any]:
     swatch_el = page.get_by_test_id("stack-selection-swatch")
     source_el = page.get_by_test_id("stack-recipe-source")
     rows_data = page.evaluate(
-        """() => {
+        r"""() => {
             const list = document.querySelector('[data-testid="stack-layer-list"]');
             if (!list) return [];
             return Array.from(list.querySelectorAll('li')).map((li) => {
                 const idx = Number(li.getAttribute('data-physical-slice-index'));
                 const role = li.getAttribute('data-slice-role') || '';
                 const optIdx = li.getAttribute('data-optical-layer-index');
-                const text = (li.textContent || '').trim();
-                const extMatch = text.match(/\\bE(\\d+)\\b/);
+                const text = (li.innerText || li.textContent || '').trim();
+                const extMatch = text.match(/(?:^|[^A-Za-z])E(\d+)(?=\D|$)/);
                 const swatch = li.querySelector('[data-testid^="stack-layer-swatch-"], span[style*="background-color"]');
                 return {
                     physical_slice_index: Number.isFinite(idx) ? idx : null,

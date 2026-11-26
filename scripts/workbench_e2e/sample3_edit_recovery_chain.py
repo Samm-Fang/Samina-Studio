@@ -292,14 +292,8 @@ def run_sample(
         summary["tf_after_reopen"] = tf_after_reopen
         summary["steps"].append("cold_reopened_in_fresh_context")
 
-        # 8. Continue editing after cold reopen: transform + 2nd local color edit (top_right_yellow -> Red) + Locked Z
-        ec.unlock_aspect_ratio(page2)
-        ec.set_transform_field(page2, "X (mm)", "95")
-        ec.set_transform_field(page2, "Y (mm)", "115")
-        ec.set_transform_field(page2, "宽度 (mm)", "45")
-        ec.set_transform_field(page2, "高度 (mm)", "35")
-        ec.set_transform_field(page2, "旋转", "30")
-
+        # 8. Continue editing after cold reopen: restore checkpoint & apply 2nd local color edit
+        # (top_right_yellow -> Red) at saved 60mm grid, then apply unlocked layout transform + Locked Z
         summary["local_edit_2_after_reopen"] = ec.apply_local_recolor(
             page2,
             img_width_px=320.0,
@@ -311,6 +305,13 @@ def run_sample(
             fallback_palette_index=1,
             trigger_preview=True,
         )
+
+        ec.unlock_aspect_ratio(page2)
+        ec.set_transform_field(page2, "X (mm)", "95")
+        ec.set_transform_field(page2, "Y (mm)", "115")
+        ec.set_transform_field(page2, "宽度 (mm)", "45")
+        ec.set_transform_field(page2, "高度 (mm)", "35")
+        ec.set_transform_field(page2, "旋转", "30")
 
         page2.get_by_role("tab", name="堆叠").click()
         page2.wait_for_timeout(300)
