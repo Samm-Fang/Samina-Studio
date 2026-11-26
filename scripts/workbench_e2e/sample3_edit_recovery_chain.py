@@ -304,6 +304,7 @@ def run_sample(
             out_screenshot=out_dir / "sample3_step8_reopened_recolor.png",
             fallback_palette_index=1,
             trigger_preview=True,
+            clear_existing_selection=True,
         )
 
         page2.locator(".studio-inspector-tabs [role='tab']").first.click()

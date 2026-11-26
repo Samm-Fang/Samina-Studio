@@ -590,6 +590,7 @@ def apply_local_recolor(
     out_screenshot: Path | None = None,
     fallback_palette_index: int = 2,
     trigger_preview: bool = True,
+    clear_existing_selection: bool = False,
 ) -> dict[str, Any]:
     """Open Preview -> Color2DOverlay, click normalized (u, v), and replace with ``target_hex``."""
     if trigger_preview:
@@ -627,6 +628,11 @@ def apply_local_recolor(
         timeout=25_000,
     )
     page.wait_for_timeout(1200)
+    if clear_existing_selection:
+        clear_sel_btn = page.get_by_role("button", name="全不选", exact=False)
+        if clear_sel_btn.count() > 0 and clear_sel_btn.first.is_visible():
+            clear_sel_btn.first.click()
+            page.wait_for_timeout(600)
     cbox = container.bounding_box()
     assert cbox is not None
 
