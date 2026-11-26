@@ -306,6 +306,8 @@ def run_sample(
             trigger_preview=True,
         )
 
+        page2.locator(".studio-inspector-tabs [role='tab']").first.click()
+        page2.wait_for_timeout(200)
         ec.unlock_aspect_ratio(page2)
         ec.set_transform_field(page2, "X (mm)", "95")
         ec.set_transform_field(page2, "Y (mm)", "115")
