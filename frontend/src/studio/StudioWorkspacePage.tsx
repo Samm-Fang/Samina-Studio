@@ -318,8 +318,10 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
                 variant="primary"
                 disabled={busy}
                 onClick={() => {
-                  void workspace.upgradePlateMaterials(upgradeCandidates, materialLibrary).then(() => {
-                    setUpgradeModalOpen(false);
+                  void workspace.upgradePlateMaterials(upgradeCandidates, materialLibrary).then((ok) => {
+                    if (ok) {
+                      setUpgradeModalOpen(false);
+                    }
                   });
                 }}
               />

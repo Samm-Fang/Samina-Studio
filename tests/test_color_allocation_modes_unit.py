@@ -663,3 +663,40 @@ def test_cross_pipeline_native_svg_material_and_lut(
     assert analysis_lut.color_allocation_diagnostics["distinct_output_recipes"] <= 4
     preview_cache = VectorProcessor.build_preview_cache(analysis_lut)
     assert preview_cache["color_allocation_diagnostics"] == analysis_lut.color_allocation_diagnostics
+
+
+def test_high_fidelity_process_image_transparent_white_background_no_index_error(
+    tmp_path: Path,
+    synthetic_gamut,
+) -> None:
+    _materials, cand_rgb, _cand_recipes = synthetic_gamut
+    lut_path = _write_synthetic_4color_lut(tmp_path / "test_lut.npy", cand_rgb)
+
+    size = 64
+    rgb = np.full((size, size, 3), (255, 255, 255), dtype=np.uint8)
+    alpha = np.zeros((size, size), dtype=np.uint8)
+    rgb[16:48, 16:48] = (40, 80, 180)
+    alpha[16:48, 16:48] = 255
+    img_path = _write_rgba_png(tmp_path / "transparent_white_bg.png", rgb, alpha)
+
+    proc = LuminaImageProcessor(
+        str(lut_path),
+        "4-Color (RYBW)",
+        color_allocation_mode="detail_hue_priority",
+        color_budget=4,
+    )
+    proc.enable_cleanup = False
+    res = proc.process_image(
+        str(img_path),
+        target_width_mm=6.4,
+        modeling_mode=ModelingMode.HIGH_FIDELITY,
+        quantize_colors=8,
+    )
+
+    mask_solid = res["mask_solid"]
+    material_matrix = res["material_matrix"]
+    assert mask_solid.shape == (size, size)
+    assert np.all(~mask_solid[alpha == 0])
+    assert np.all(mask_solid[alpha == 255])
+    assert np.all(material_matrix[~mask_solid] == -1)
+    assert np.all(material_matrix[mask_solid] >= 0)

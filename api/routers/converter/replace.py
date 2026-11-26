@@ -517,6 +517,23 @@ def _preview_cache_transaction_with_history(
             transaction.__exit__(None, None, None)
 
 
+def _load_session_materials(session_data: dict, selected_materials):
+    """Load session materials honoring pinned versions and optical snapshots."""
+    material_versions = (
+        session_data.get("selected_material_versions")
+        or session_data.get("resolved_material_versions")
+    )
+    pinned_snapshots = session_data.get("pinned_material_snapshots")
+    kwargs: dict[str, object] = {}
+    if material_versions:
+        kwargs["material_versions"] = material_versions
+    if pinned_snapshots:
+        kwargs["pinned_optical_snapshots"] = pinned_snapshots
+    if kwargs:
+        return load_multiple_materials(selected_materials, **kwargs)
+    return load_multiple_materials(selected_materials)
+
+
 def _recalc_matched_rgb_for_padded_pixels(
     *,
     updated_rgb,
@@ -529,7 +546,7 @@ def _recalc_matched_rgb_for_padded_pixels(
     import numpy as np
     selected_materials = session_data.get('selected_materials') or []
     try:
-        materials = load_multiple_materials(selected_materials)
+        materials = _load_session_materials(session_data, selected_materials)
     except Exception:
         return
     recipes = material_matrix[non_override_mask, :]
@@ -1144,7 +1161,7 @@ def _sync_material_archive_matrix_for_diff(
         return
 
     try:
-        materials = load_multiple_materials(selected_materials)
+        materials = _load_session_materials(session_data, selected_materials)
     except (FileNotFoundError, OSError, TypeError, ValueError) as exc:
         if dynamic_enabled:
             from core.material_dynamic_solver import DynamicMaterialCandidateError
@@ -3833,7 +3850,7 @@ def region_requantize(
                 detail="Session has no selected materials for material-archive mode.",
             )
         try:
-            materials = load_multiple_materials(list(selected_materials))
+            materials = _load_session_materials(session_data, list(selected_materials))
         except (FileNotFoundError, OSError, TypeError, ValueError) as exc:
             _raise_region_requantize_error(
                 exc,
@@ -5076,7 +5093,7 @@ def predict_recipe(
             # 替代之前仅返回最顶层颜色的简单兜底。
             selected_materials = session_data.get("selected_materials") or []
             try:
-                materials = load_multiple_materials(selected_materials)
+                materials = _load_session_materials(session_data, selected_materials)
                 prediction_recipe = list(request.recipe)
                 prediction_recipe_order = request.layer_order
                 if bool(
@@ -5851,7 +5868,7 @@ def apply_recipe_override(
                 if is_material_archive:
                     selected_materials = session_data.get("selected_materials") or []
                     try:
-                        materials = load_multiple_materials(selected_materials)
+                        materials = _load_session_materials(session_data, selected_materials)
                         prediction_recipe = (
                             dynamic_manual_recipe["print_recipe_top_to_bottom"]
                             if dynamic_manual_recipe is not None
@@ -6639,7 +6656,7 @@ def _predict_override_replay_rgb(
         selected_materials = session_data.get("selected_materials") or []
         if isinstance(selected_materials, list) and selected_materials and recipe_t2b:
             try:
-                materials = load_multiple_materials(selected_materials)
+                materials = _load_session_materials(session_data, selected_materials)
                 if all(0 <= int(ch) < len(materials) for ch in recipe_t2b):
                     recipe_b2t = convert_recipe_between_orders(
                         recipe_t2b, "Top2Bottom", "Bottom2Top"
@@ -7157,7 +7174,7 @@ def clear_recipe_override(
                 ):
                     selected_materials = session_data.get("selected_materials") or []
                     if selected_materials:
-                        materials = load_multiple_materials(selected_materials)
+                        materials = _load_session_materials(session_data, selected_materials)
                         backing_index = _resolve_material_backing_index(
                             selected_materials,
                             session_data.get("material_backing_material_index"),

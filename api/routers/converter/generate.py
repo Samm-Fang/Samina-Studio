@@ -4190,9 +4190,13 @@ def _resolve_plate_object_content_center_offset_xy(
             )
             or ""
         )
+        is_material_archive_obj = (
+            str(getattr(placement.params, "material_source", "") or "lut")
+            == "material_archive"
+        )
         is_mirrored = (
             ("\u5355\u9762" in sm or "Single" in sm)
-            and ("5-Color Extended" not in cm)
+            and (is_material_archive_obj or "5-Color Extended" not in cm)
             and not bool(getattr(placement.params, "enable_relief", False))
         )
 

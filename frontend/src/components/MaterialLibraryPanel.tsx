@@ -1274,7 +1274,7 @@ function MaterialLibraryEditDialog({
         role="dialog"
         aria-modal="true"
         aria-label={t("mat_gradient_library_edit_title")}
-        className="relative flex w-full max-w-lg flex-col gap-4 overflow-hidden rounded-[28px] border p-4 shadow-2xl sm:p-5"
+        className="relative flex max-h-[90vh] w-full max-w-lg flex-col gap-4 overflow-y-auto rounded-[28px] border p-4 shadow-2xl sm:p-5"
         style={{
           borderColor: "var(--surface-outline)",
           background: "var(--surface-panel-strong)",

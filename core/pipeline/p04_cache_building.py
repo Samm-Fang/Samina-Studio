@@ -146,6 +146,12 @@ def run(ctx: dict) -> dict:
         "original_material_dynamic_layer_info",
         "color_allocation_diagnostics",
         "resolved_material_versions",
+        "canvas_width_mm",
+        "canvas_height_mm",
+        "content_min_x_mm",
+        "content_max_x_mm",
+        "content_min_y_mm",
+        "content_max_y_mm",
     ):
         if metadata_key in ctx:
             cache[metadata_key] = ctx[metadata_key]

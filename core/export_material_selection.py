@@ -72,7 +72,25 @@ def _source_materials(
 ) -> list[dict[str, Any]]:
     source = source_context if source_context is not None else params
     if source.get("material_source") == "material_archive":
-        materials = load_materials(list(source.get("selected_materials") or []))
+        material_versions = (
+            source.get("selected_material_versions")
+            or source.get("resolved_material_versions")
+            or params.get("selected_material_versions")
+        )
+        pinned_snapshots = (
+            source.get("pinned_material_snapshots")
+            or params.get("pinned_material_snapshots")
+        )
+        load_kwargs: dict[str, Any] = {}
+        if material_versions:
+            load_kwargs["material_versions"] = material_versions
+        if pinned_snapshots:
+            load_kwargs["pinned_optical_snapshots"] = pinned_snapshots
+        materials = (
+            load_materials(list(source.get("selected_materials") or []), **load_kwargs)
+            if load_kwargs
+            else load_materials(list(source.get("selected_materials") or []))
+        )
         names = build_material_slot_names(materials)
         colours = build_material_preview_colors(materials)
         types = {name: material.material_type for name, material in zip(names, materials)}

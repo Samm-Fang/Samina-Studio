@@ -428,10 +428,15 @@ def wait_for_workspace_idle(page: Any, timeout_ms: int = 20_000) -> None:
 
 
 def configure_classic_rybw_and_no_crop(page: Any) -> None:
-    classic_btn = page.get_by_role("button", name="经典 LUT")
-    if classic_btn.count() > 0 and classic_btn.first.is_visible():
-        classic_btn.first.click()
+    classic_label = page.locator("label", has_text="经典 LUT")
+    if classic_label.count() > 0 and classic_label.first.is_visible():
+        classic_label.first.click()
         page.wait_for_timeout(300)
+    else:
+        classic_btn = page.get_by_role("button", name="经典 LUT")
+        if classic_btn.count() > 0 and classic_btn.first.is_visible():
+            classic_btn.first.click()
+            page.wait_for_timeout(300)
 
     lut_trigger = page.get_by_test_id("lut-picker-trigger")
     lut_trigger.wait_for(state="visible", timeout=10_000)

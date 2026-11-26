@@ -286,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--web-port", type=int, default=0, help="Vite dev port (0 = free ephemeral loopback port)")
     parser.add_argument(
         "--out-dir",
-        default=str(ec.REPO_ROOT / "output" / "workbench_e2e"),
+        default=str(ec.REPO_ROOT / ".scratch" / "workbench_e2e"),
         help="Isolated output directory for logs, settings, fixtures, 3MFs, and reports",
     )
     parser.add_argument(

@@ -1135,6 +1135,16 @@ async def convert_preview(
     parsed_replacement_regions = _parse_preview_replacement_regions(
         replacement_regions,
     )
+    from pydantic.fields import FieldInfo as _FastApiFieldInfo
+
+    if isinstance(color_allocation_mode, _FastApiFieldInfo):
+        color_allocation_mode = color_allocation_mode.default
+    if isinstance(color_budget, _FastApiFieldInfo):
+        color_budget = color_budget.default
+    if isinstance(selected_material_versions, _FastApiFieldInfo):
+        selected_material_versions = selected_material_versions.default
+    if isinstance(pinned_material_snapshots, _FastApiFieldInfo):
+        pinned_material_snapshots = pinned_material_snapshots.default
     try:
         resolved_color_allocation_mode = ColorAllocationMode(
             str(
@@ -1512,20 +1522,13 @@ async def convert_preview(
                 response_cache_fields = set(PREVIEW_RESPONSE_CACHE_FIELDS)
                 if worker_raw_preview_png_path and os.path.exists(worker_raw_preview_png_path):
                     response_cache_fields.discard("preview_rgba")
-                ref_metadata = worker_cache_artifact_ref.get("metadata") or {}
-                has_canvas_bounds = (
-                    isinstance(ref_metadata, dict)
-                    and "canvas_width_mm" in ref_metadata
-                    and "content_min_x_mm" in ref_metadata
-                )
                 if (
                     worker_response_palette is not None
                     and worker_gradient_region_id_map is not None
                 ):
-                    discard_fields = {"matched_rgb", "quantized_image"}
-                    if has_canvas_bounds:
-                        discard_fields.add("mask_solid")
-                    response_cache_fields.difference_update(discard_fields)
+                    response_cache_fields.difference_update(
+                        {"matched_rgb", "quantized_image", "mask_solid"}
+                    )
                 cache_data = hydrate_preview_cache(
                     worker_cache_artifact_ref,
                     fields=response_cache_fields,

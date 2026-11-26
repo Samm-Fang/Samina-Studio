@@ -218,6 +218,11 @@ def run_sample(
         editor_ws.wait_for(state="visible", timeout=15_000)
         editor_ws.get_by_test_id("image-editor-preview-canvas").wait_for(state="visible", timeout=15_000)
 
+        geom_tool_btn = editor_ws.get_by_role("button", name="裁剪与几何")
+        geom_tool_btn.wait_for(state="visible", timeout=10_000)
+        geom_tool_btn.click()
+        editor_ws.get_by_test_id("rotate-cw-90-btn").wait_for(state="visible", timeout=10_000)
+
         editor_ws.locator("label", has_text="左边距 X").locator("input").fill("0")
         editor_ws.locator("label", has_text="上边距 Y").locator("input").fill("0")
         editor_ws.locator("label", has_text="宽度 W").locator("input").fill("80")

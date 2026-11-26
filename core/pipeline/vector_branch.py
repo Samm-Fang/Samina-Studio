@@ -2603,7 +2603,10 @@ def _run_vector_branch(ctx: dict) -> dict:
             is_single_sided_vec = (
                 "\u5355\u9762" in structure_mode_val or "Single" in structure_mode_val
             )
-            is_5color_vec = "5-Color Extended" in str(vec_color_mode)
+            is_5color_vec = (
+                str(ctx.get("material_source") or "lut") != "material_archive"
+                and "5-Color Extended" in str(vec_color_mode)
+            )
             x_mirrored_vec = (
                 is_single_sided_vec
                 and not is_5color_vec

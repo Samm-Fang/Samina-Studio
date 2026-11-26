@@ -894,8 +894,20 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
           nextVersions[dirName] = activeVer;
         }
       }
-      setSelectedMaterialVersions(nextVersions);
-      setSelectedMaterialDirNames(next);
+      const applySelection = () => {
+        setSelectedMaterialVersions(nextVersions);
+        setSelectedMaterialDirNames(next);
+      };
+      try {
+        const ws = getProjectWorkspace() as { runPlatePresetBatch?: (fn: () => void) => void } | undefined;
+        if (typeof ws?.runPlatePresetBatch === "function") {
+          ws.runPlatePresetBatch(applySelection);
+        } else {
+          applySelection();
+        }
+      } catch {
+        applySelection();
+      }
       setMaterialPickerOpen(false);
     },
     [materialLibrary, selectedMaterialVersions, setSelectedMaterialDirNames, setSelectedMaterialVersions],

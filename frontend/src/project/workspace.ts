@@ -1734,11 +1734,25 @@ export function createProjectWorkspace() {
           };
           validatePlate(nextPlate);
           const nextDoc = freezeTree(structuredClone({ ...currentDoc, plate: nextPlate }));
-          project.setState({ document: nextDoc });
+          project.setState({
+            document: nextDoc,
+            ...(project.getState().savedDocument === currentDoc ? { savedDocument: nextDoc } : {}),
+          });
         }
         lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
       } finally {
         internalPortLoadDepth -= 1;
+      }
+    },
+    runPlatePresetBatch<T>(fn: () => T): T {
+      platePresetBatchDepth += 1;
+      try {
+        return fn();
+      } finally {
+        platePresetBatchDepth = Math.max(0, platePresetBatchDepth - 1);
+        if (platePresetBatchDepth === 0) {
+          flushPendingPlateSync();
+        }
       }
     },
     upgradePlateMaterials(
@@ -1747,6 +1761,8 @@ export function createProjectWorkspace() {
     ) {
       return perform(async () => {
         if (upgrades.length === 0) return false;
+        await adoptCurrentEditor();
+        await bridge.flush();
         const currentDoc = project.getState().document;
         const upgradeBySlotId = new Map(upgrades.map((u) => [u.slotId, u]));
         const upgradeByDir = new Map(upgrades.map((u) => [u.directoryName, u]));

@@ -820,8 +820,16 @@ class LuminaImageProcessor:
             color_budget=color_budget,
         )
         unique_indices = self._match_high_fidelity_unique_colors(unique_colors)
+        quantized_for_mapping = quantized_image
+        if (
+            mask_transparent is not None
+            and len(unique_colors) > 0
+            and np.any(mask_transparent)
+        ):
+            quantized_for_mapping = quantized_image.copy()
+            quantized_for_mapping[np.asarray(mask_transparent, dtype=bool)] = unique_colors[0]
         matched_rgb, material_matrix = map_pixels_to_lut(
-            quantized_image,
+            quantized_for_mapping,
             unique_colors,
             unique_indices,
             self.lut_rgb,

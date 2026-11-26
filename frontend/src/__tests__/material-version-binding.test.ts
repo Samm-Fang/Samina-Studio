@@ -20,6 +20,7 @@ import { useSingleStageStore } from "../stores/singleStageStore";
 import { useWidgetStore } from "../stores/widgetStore";
 import { exportConverterRecipe } from "../recipe/exportRecipe";
 import { encodeProjectArchive } from "../project/archive";
+import { hasUnsavedChanges } from "../project/store";
 import {
   createProjectWorkspace,
   getProjectWorkspace,
@@ -608,5 +609,252 @@ describe("P08 material secondary calibration, version pinning, and single-undo p
     await waitFor(() => {
       expect(screen.queryByTestId("material-upgrade-available-banner")).toBeNull();
     });
+  });
+
+  it("flushes unflushed live converter edits before upgradePlateMaterials so a single undo reverts to v1", async () => {
+    const matV2 = makeMaterialV2();
+    const workspace = createProjectWorkspace();
+
+    const svgFile = new File(
+      ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="red"/></svg>'],
+      "badge.svg",
+      { type: "image/svg+xml" },
+    );
+    const assetId = await workspace.assets.add(svgFile);
+    const source: SourceAsset = {
+      id: assetId,
+      sha256: assetId,
+      filename: "badge.svg",
+      mimeType: "image/svg+xml",
+      byteLength: svgFile.size,
+      kind: "svg",
+      width: 100,
+      height: 100,
+    };
+    const converterRecipe = exportConverterRecipe(
+      {
+        ...DEFAULT_STATE,
+        source_version: "material",
+        selectedMaterialDirNames: ["Bambu/Matte Red"],
+        selectedMaterialVersions: { "Bambu/Matte Red": "v1" },
+        quantize_colors: 16,
+      } as ConverterState,
+      useSettingsStore.getState(),
+      "",
+    );
+    const split = splitConverterSettings(converterRecipe);
+    const objA: ObjectDocument = {
+      id: "obj-a",
+      sourceId: assetId,
+      name: "Badge A",
+      placement: "plate",
+      transform: {
+        xMm: 20,
+        yMm: 20,
+        widthMm: 80,
+        heightMm: 80,
+        rotationDeg: 0,
+        lockAspectRatio: true,
+      },
+      outline: { enabled: false, widthMm: 2.0 },
+      workingImage: { assetId, revision: 1 },
+      colorEdits: [],
+      toolDrafts: {},
+      editorCheckpointAssetId: null,
+      converterSettings: {
+        ...split.object,
+        heightmapAssetId: null,
+        workshopSource: null,
+      },
+    };
+
+    workspace.project.getState().execute({
+      type: "import",
+      sources: [source],
+      objects: [objA],
+    });
+    workspace.project.getState().execute({
+      type: "set-plate",
+      plate: {
+        ...workspace.project.getState().document.plate,
+        converterSettings: split.plate,
+        materialSlots: [
+          {
+            id: "Bambu/Matte Red",
+            directoryName: "Bambu/Matte Red",
+            profileId: "prof-red-01",
+            profileVersion: "v1",
+            opticalFingerprint: "fp-v1",
+            pinnedSnapshot: {
+              directoryName: "Bambu/Matte Red",
+              profileId: "prof-red-01",
+              profileVersion: "v1",
+              displayRgb: [210, 40, 40],
+            },
+          },
+        ],
+      },
+    });
+
+    const encoded = await encodeProjectArchive(
+      workspace.project.getState().document,
+      workspace.assets,
+    );
+    workspace.disposeRuntime();
+
+    const reopened = createProjectWorkspace();
+    const opened = await reopened.open(
+      new File([encoded], "active-live-edits.samina.json", { type: "application/json" }),
+      () => true,
+    );
+    expect(opened).toBe(true);
+    expect(reopened.bridge.activeObjectId).toBe("obj-a");
+    expect(reopened.project.getState().past).toHaveLength(0);
+
+    // Make unflushed live converter edits on the active object before upgrading plate materials.
+    useConverterStore.getState().setQuantizeColors(10);
+    useConverterStore.getState().setEnableOutline(true);
+    useConverterStore.getState().setOutlineWidth(1.2);
+    expect(reopened.project.getState().document.objects[0]?.outline.enabled).toBe(false);
+    expect(reopened.project.getState().past).toHaveLength(0);
+
+    const upgrades = inspectPlateMaterialUpgrades(reopened.project.getState().document, [matV2]);
+    expect(upgrades).toHaveLength(1);
+    const upgraded = await reopened.upgradePlateMaterials(upgrades, [matV2]);
+    expect(upgraded).toBe(true);
+
+    // Live edits were flushed before the v2 set-plate transaction.
+    const afterUpgrade = reopened.project.getState().document;
+    expect(afterUpgrade.plate.materialSlots[0]?.profileVersion).toBe("v2");
+    expect(afterUpgrade.objects[0]?.outline).toEqual({ enabled: true, widthMm: 1.2 });
+    expect(afterUpgrade.objects[0]?.converterSettings?.base.quantize_colors).toBe(10);
+    expect(reopened.project.getState().past.map((d) => d.plate.materialSlots[0]?.profileVersion)).toEqual([
+      "v1",
+      "v1",
+    ]);
+
+    // A single undo reverts the plate back to v1 while preserving the flushed live edits.
+    const undone = await reopened.undo();
+    expect(undone).toBe(true);
+    expect(reopened.ui.getState().error).toBeNull();
+    const afterUndo = reopened.project.getState().document;
+    expect(afterUndo.plate.materialSlots[0]?.profileVersion).toBe("v1");
+    expect(afterUndo.plate.materialSlots[0]?.pinnedSnapshot?.profileVersion).toBe("v1");
+    expect(afterUndo.objects[0]?.outline).toEqual({ enabled: true, widthMm: 1.2 });
+    expect(afterUndo.objects[0]?.converterSettings?.base.quantize_colors).toBe(10);
+    expect(useConverterStore.getState().selectedMaterialVersions).toEqual({
+      "Bambu/Matte Red": "v1",
+    });
+    expect(useConverterStore.getState().enable_outline).toBe(true);
+    expect(useConverterStore.getState().outline_width).toBe(1.2);
+    expect(useConverterStore.getState().quantize_colors).toBe(10);
+    reopened.disposeRuntime();
+  });
+
+  it("keeps hasUnsavedChanges false when hydrating unpinned slots on a freshly opened legacy archive and batches material picker updates", async () => {
+    const matV1 = makeMaterialV1();
+    const workspace = createProjectWorkspace();
+
+    const svgFile = new File(
+      ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="red"/></svg>'],
+      "legacy.svg",
+      { type: "image/svg+xml" },
+    );
+    const assetId = await workspace.assets.add(svgFile);
+    const source: SourceAsset = {
+      id: assetId,
+      sha256: assetId,
+      filename: "legacy.svg",
+      mimeType: "image/svg+xml",
+      byteLength: svgFile.size,
+      kind: "svg",
+      width: 100,
+      height: 100,
+    };
+    const converterRecipe = exportConverterRecipe(
+      {
+        ...DEFAULT_STATE,
+        source_version: "material",
+        selectedMaterialDirNames: ["Bambu/Matte Red"],
+      } as ConverterState,
+      useSettingsStore.getState(),
+      "",
+    );
+    const split = splitConverterSettings(converterRecipe);
+    const objA: ObjectDocument = {
+      id: "obj-legacy",
+      sourceId: assetId,
+      name: "Legacy Badge",
+      placement: "plate",
+      transform: {
+        xMm: 20,
+        yMm: 20,
+        widthMm: 80,
+        heightMm: 80,
+        rotationDeg: 0,
+        lockAspectRatio: true,
+      },
+      outline: { enabled: false, widthMm: 2.0 },
+      workingImage: { assetId, revision: 1 },
+      colorEdits: [],
+      toolDrafts: {},
+      editorCheckpointAssetId: null,
+      converterSettings: {
+        ...split.object,
+        heightmapAssetId: null,
+        workshopSource: null,
+      },
+    };
+    workspace.project.getState().execute({
+      type: "import",
+      sources: [source],
+      objects: [objA],
+    });
+    workspace.project.getState().execute({
+      type: "set-plate",
+      plate: {
+        ...workspace.project.getState().document.plate,
+        converterSettings: split.plate,
+        materialSlots: [
+          {
+            id: "Bambu/Matte Red",
+            directoryName: "Bambu/Matte Red",
+            profileId: "prof-red-01",
+            profileVersion: "unversioned",
+          },
+        ],
+      },
+    });
+    const encoded = await encodeProjectArchive(
+      workspace.project.getState().document,
+      workspace.assets,
+    );
+    workspace.disposeRuntime();
+
+    const reopened = createProjectWorkspace();
+    const opened = await reopened.open(
+      new File([encoded], "legacy-unpinned.samina.json", { type: "application/json" }),
+      () => true,
+    );
+    expect(opened).toBe(true);
+    expect(hasUnsavedChanges(reopened.project.getState())).toBe(false);
+
+    reopened.syncMaterialLibraryBindings([matV1]);
+    expect(reopened.project.getState().document.plate.materialSlots[0]?.profileVersion).toBe("v1");
+    expect(hasUnsavedChanges(reopened.project.getState())).toBe(false);
+
+    const pastBeforeBatch = reopened.project.getState().past.length;
+    reopened.runPlatePresetBatch(() => {
+      useConverterStore.getState().setSelectedMaterialVersions({
+        "Bambu/Matte Red": "v1",
+        "Bambu/Matte White": "v1",
+      });
+      useConverterStore.getState().setSelectedMaterialDirNames([
+        "Bambu/Matte Red",
+        "Bambu/Matte White",
+      ]);
+    });
+    expect(reopened.project.getState().past.length).toBe(pastBeforeBatch + 1);
+    reopened.disposeRuntime();
   });
 });
