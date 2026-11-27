@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ModelingMode } from "../api/types";
 import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
-import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
+import { DEFAULT_SETTINGS, SAMINA_SETTINGS_STORAGE_KEY, useSettingsStore } from "../stores/settingsStore";
 
 const DOWNLOAD_URL = "/api/files/generated-3mf";
 const DISK_PATH = "E:/tmp/generated.3mf";
@@ -29,7 +29,7 @@ describe("preserve uploaded filename setting", () => {
 
     useSettingsStore.getState().setPreserveUploadFilenameFor3mf(true);
 
-    const raw = localStorage.getItem("lumina-settings");
+    const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
     expect(raw).toBeTruthy();
     const persisted = JSON.parse(raw ?? "{}");
     expect(persisted.state.preserveUploadFilenameFor3mf).toBe(true);

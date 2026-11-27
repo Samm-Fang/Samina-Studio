@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import * as fc from "fast-check";
-import { useSettingsStore, DEFAULT_SETTINGS } from "../stores/settingsStore";
+import { useSettingsStore, DEFAULT_SETTINGS, SAMINA_SETTINGS_STORAGE_KEY } from "../stores/settingsStore";
 import type { SettingsState } from "../stores/settingsStore";
 
 // ========== Constants ==========
@@ -61,7 +61,7 @@ describe("P5: Printer Model Selection Persistence Round-Trip", () => {
 
         useSettingsStore.getState().setPrinterModel(printerId);
 
-        const raw = localStorage.getItem("lumina-settings");
+        const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
         expect(raw).not.toBeNull();
 
         const parsed = JSON.parse(raw!);
@@ -89,7 +89,7 @@ describe("P5: Printer Model Selection Persistence Round-Trip", () => {
 
           expect(useSettingsStore.getState().printerModel).toBe(lastId);
 
-          const raw = localStorage.getItem("lumina-settings");
+          const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
           expect(raw).not.toBeNull();
           const persisted: SettingsState = JSON.parse(raw!).state;
           expect(persisted.printerModel).toBe(lastId);

@@ -848,14 +848,30 @@ export default function CreativeCustomPage({
       setActionError(label("请先导入或选择一个对象。", "Import or select an object first."));
       return;
     }
-    setActionError(null);
-    setActionStatus(null);
-    setApplying(true);
+    const lockedZPlan = workspace.project.getState().document.plate.zBoundariesUm;
     const entry = useCreativeDraftStore.getState().entries[currentKey];
-    const previousConfirmed = entry?.confirmed ?? null;
     const draftToApply = entry
       ? entry.draft
       : readToolSnapshotFromConverter(activeTool, useConverterStore.getState());
+    const draftEnablesEffect =
+      activeTool === "puzzle"
+        ? Boolean((draftToApply as PuzzleDraftSnapshot).puzzleEnabled)
+        : activeTool === "relief"
+          ? Boolean((draftToApply as ReliefDraftSnapshot).enable_relief)
+          : Boolean((draftToApply as CloisonneDraftSnapshot).enable_cloisonne);
+    if (lockedZPlan.length > 0 && draftEnablesEffect) {
+      setActionError(
+        label(
+          "当前打印盘已锁定物理 Z 计划，无法直接应用拼图/浮雕/掐丝；请先在工作台「堆叠」页解锁 Z 计划或关闭此效果。",
+          "The active plate has a locked physical Z plan incompatible with Puzzle/Relief/Cloisonné. Unlock the plate Z plan in the Stack tab or disable this effect.",
+        ),
+      );
+      return;
+    }
+    setActionError(null);
+    setActionStatus(null);
+    setApplying(true);
+    const previousConfirmed = entry?.confirmed ?? null;
     try {
       hydratingRef.current = true;
       try {
@@ -937,6 +953,8 @@ export default function CreativeCustomPage({
   );
 
   const busy = workspaceBusy || applying || switchingObject;
+  const plateZBoundariesUm = useStore(workspace.project, (s) => s.document.plate.zBoundariesUm);
+  const lockedZPlanConflict = plateZBoundariesUm.length > 0 && effectEnabled;
   const activeObjectDisplayName =
     activeObject?.name ?? imageFile?.name ?? label("当前工作图", "Current artwork");
 
@@ -1138,6 +1156,19 @@ export default function CreativeCustomPage({
             className="min-h-0 flex-1 overflow-auto overscroll-contain p-3"
             data-testid="creative-parameters-scroll"
           >
+            {lockedZPlanConflict ? (
+              <div className="mb-3" data-testid="creative-z-plan-warning">
+                <StatusBanner
+                  tone="warning"
+                  title={label("全盘 Z 计划冲突", "Locked Plate Z-Plan Conflict")}
+                >
+                  {label(
+                    "当前打印盘已锁定物理 Z 计划；启用此创意效果会与锁定 Z 计划冲突，请先在工作台「堆叠」页解锁 Z 计划后再应用。",
+                    "The active plate has a locked physical Z plan. Unlock it in the Stack tab before applying this creative effect.",
+                  )}
+                </StatusBanner>
+              </div>
+            ) : null}
             {activeTool === "puzzle" ? <PuzzleSettings /> : null}
             {activeTool === "relief" ? <ReliefSettings /> : null}
             {activeTool === "cloisonne" ? <CloisonneSettings /> : null}

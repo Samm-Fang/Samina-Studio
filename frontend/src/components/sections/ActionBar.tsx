@@ -7,7 +7,12 @@ import Checkbox from "../ui/Checkbox"
 import { useSettingsStore } from "../../stores/settingsStore"
 import { cardDividerClass } from "../ui/panelPrimitives"
 import BatchResultSummary from "../ui/BatchResultSummary"
-import LayerMaskViewerDialog, { type LayerMaskViewerDialogLayer } from "../ui/LayerMaskViewerDialog"
+import LayerMaskViewerDialog, {
+  type LayerMaskViewerDiagnosticRegion,
+  type LayerMaskViewerDialogLayer,
+  type LayerMaskViewerMode,
+  type LayerMaskViewerOverallStatus,
+} from "../ui/LayerMaskViewerDialog"
 import BedSizeSelector from "./BedSizeSelector"
 import SlicerSelector from "./SlicerSelector"
 import { StatusBanner } from "../ui/panelPrimitives"
@@ -96,7 +101,21 @@ function resolveRecipeExportError(error: unknown, t: (key: string) => string): s
   return t("recipe_export_error_unknown")
 }
 
-export default function ActionBar({ outputContainer }: { outputContainer?: HTMLElement | null } = {}) {
+export interface ActionBarExternalViewerRequest {
+  nonce: number
+  mode?: LayerMaskViewerMode
+  diagnosticId?: string | null
+}
+
+export interface ActionBarProps {
+  outputContainer?: HTMLElement | null
+  externalViewerRequest?: ActionBarExternalViewerRequest | null
+}
+
+export default function ActionBar({
+  outputContainer,
+  externalViewerRequest = null,
+}: ActionBarProps = {}) {
   const { t } = useI18n()
   const workspace = useWorkspaceMode()
   const projectWorkspace = getProjectWorkspace()
@@ -112,9 +131,16 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const plateExport = useStore(projectWorkspace.ui, (s) => s.plateExport)
   const plateExportStale = useStore(projectWorkspace.ui, (s) => s.plateExportStale)
   const projectBusy = useStore(projectWorkspace.ui, (s) => s.busy)
+  const objectDerived = useStore(projectWorkspace.project, (s) =>
+    selectedObjectId ? s.derived[selectedObjectId] ?? null : null,
+  )
   // Subscribe to creative draft changes so confirmed vs unapplied tool flags re-evaluate immediately.
   useCreativeDraftStore((s) => s.entries)
+  const [viewerOpen, setViewerOpen] = useState(false)
+  const [viewerMode, setViewerMode] = useState<LayerMaskViewerMode>("layers")
   const [zoomedLayerIdx, setZoomedLayerIdx] = useState<number | null>(null)
+  const [activeDiagnosticId, setActiveDiagnosticId] = useState<string | null>(null)
+  const lastExternalViewerNonceRef = useRef<number | null>(null)
   const fetchedLayerSourceRef = useRef<string | null>(null)
 
   const imageFile = useConverterStore((s) => s.imageFile)
@@ -136,12 +162,21 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   const isLoading = useConverterStore((s) => s.isLoading)
   const isGenerating = useConverterStore((s) => s.isGenerating)
   const replacePreviewLoading = useConverterStore((s) => s.replacePreviewLoading)
+  const previewAutoRefreshPending = useConverterStore((s) => s.previewAutoRefreshPending)
   const contentCommitStatus = useConverterStore((s) => s.contentCommitStatus)
   const reconcileUnknownContentCommit = useConverterStore((s) => s.reconcileUnknownContentCommit)
   const error = useConverterStore((s) => s.error)
   const previewImageUrl = useConverterStore((s) => s.previewImageUrl)
   const previewBaseImageUrl = useConverterStore((s) => s.previewBaseImageUrl)
   const puzzleOverlayUrl = useConverterStore((s) => s.puzzleOverlayUrl)
+  const previewPixelWidth = useConverterStore((s) => s.previewPixelWidth)
+  const previewPixelHeight = useConverterStore((s) => s.previewPixelHeight)
+  const previewWidthMm = useConverterStore((s) => s.preview_width_mm)
+  const previewHeightMm = useConverterStore((s) => s.preview_height_mm)
+  const targetWidthMm = useConverterStore((s) => s.target_width_mm)
+  const targetHeightMm = useConverterStore((s) => s.target_height_mm)
+  const colorAllocationDiagnostics = useConverterStore((s) => s.colorAllocationDiagnostics)
+  const vectorDiagnostics = useConverterStore((s) => s.vectorDiagnostics)
   const submitPreview = useConverterStore((s) => s.submitPreview)
   const openNativeMaterialSelection = useConverterStore((s) => s.openNativeMaterialSelection)
   const nativeMaterialSelectionLoading = useConverterStore((s) => s.nativeMaterialSelectionLoading)
@@ -415,7 +450,155 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
     sourceVersion,
     spacerThick,
   ])
-  const hasPreview = !!previewDisplayUrl && !!sessionId
+  const activeObject = useMemo(
+    () => projectObjects.find((obj) => obj.id === selectedObjectId) ?? null,
+    [projectObjects, selectedObjectId],
+  )
+  const noActiveObjectInProject =
+    projectObjects.length > 0 && selectedObjectId === null && imageFile === null
+  const hasPreview = !!previewDisplayUrl && !!sessionId && !noActiveObjectInProject
+
+  const isObjectDerivedStale = Boolean(
+    selectedObjectId &&
+      objectDerived?.status === "dirty" &&
+      Object.keys(objectDerived.artifacts ?? {}).length > 0,
+  )
+  const isLayerKeyStale = Boolean(
+    layerImagesSourceKey !== null &&
+      layerImagesSourceKey !== layerImagesCurrentKey &&
+      !layerImagesLoading,
+  )
+  const isPreviewStale = Boolean(
+    hasPreview &&
+      (previewAutoRefreshPending || isObjectDerivedStale || isLayerKeyStale),
+  )
+  const overallStatus: LayerMaskViewerOverallStatus =
+    isLoading || replacePreviewLoading
+      ? "loading"
+      : error
+        ? "failed"
+        : !hasPreview
+          ? "unmatched"
+          : isPreviewStale
+            ? "stale"
+            : "ready"
+  const overallStatusMessage =
+    overallStatus === "failed" && error
+      ? t(error)
+      : overallStatus === "stale"
+        ? t("viewer_overall_stale_banner")
+        : overallStatus === "loading"
+          ? t("viewer_overall_status_loading")
+          : overallStatus === "unmatched"
+            ? t("viewer_overall_status_unmatched")
+            : null
+
+  const diagnosticRegions = useMemo<LayerMaskViewerDiagnosticRegion[]>(() => {
+    const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
+    const items: LayerMaskViewerDiagnosticRegion[] = []
+
+    const conflictRegions = colorAllocationDiagnostics?.budget_conflict_regions ?? []
+    for (const region of conflictRegions) {
+      let normalizedBox: { x0: number; y0: number; x1: number; y1: number } | null = null
+      if (
+        Array.isArray(region.bbox_px) &&
+        region.bbox_px.length >= 4 &&
+        previewPixelWidth &&
+        previewPixelWidth > 0 &&
+        previewPixelHeight &&
+        previewPixelHeight > 0
+      ) {
+        const [bx0, by0, bx1, by1] = region.bbox_px
+        if ([bx0, by0, bx1, by1].every((n) => typeof n === "number" && Number.isFinite(n))) {
+          normalizedBox = {
+            x0: clamp01(bx0 / previewPixelWidth),
+            y0: clamp01(by0 / previewPixelHeight),
+            x1: clamp01(bx1 / previewPixelWidth),
+            y1: clamp01(by1 / previewPixelHeight),
+          }
+        }
+      }
+      items.push({
+        id: `p06-${String(region.region_id)}`,
+        kind: "budget_conflict",
+        title: `${region.source_hex} → ${region.merged_into_hex}`,
+        detail: t("palette_budget_conflict_lost_de00").replace(
+          "{de00}",
+          region.lost_contrast_de00.toFixed(2),
+        ),
+        normalizedBox,
+        targetHex: region.target_hex ?? region.source_hex,
+        predictedHex: region.merged_into_hex,
+      })
+    }
+
+    const physW =
+      (previewWidthMm && previewWidthMm > 0 ? previewWidthMm : null) ??
+      (activeObject && activeObject.transform.widthMm > 0 ? activeObject.transform.widthMm : null) ??
+      (targetWidthMm > 0 ? targetWidthMm : null)
+    const physH =
+      (previewHeightMm && previewHeightMm > 0 ? previewHeightMm : null) ??
+      (activeObject && activeObject.transform.heightMm > 0 ? activeObject.transform.heightMm : null) ??
+      (targetHeightMm > 0 ? targetHeightMm : null) ??
+      (physW && previewPixelWidth && previewPixelHeight && previewPixelWidth > 0 && previewPixelHeight > 0
+        ? physW * (previewPixelHeight / previewPixelWidth)
+        : null)
+
+    vectorDiagnostics.forEach((diag, idx) => {
+      let normalizedBox: { x0: number; y0: number; x1: number; y1: number } | null = null
+      if (
+        Array.isArray(diag.bbox_mm) &&
+        diag.bbox_mm.length >= 4 &&
+        physW &&
+        physW > 0 &&
+        physH &&
+        physH > 0
+      ) {
+        const [mx0, my0, mx1, my1] = diag.bbox_mm
+        if (
+          [mx0, my0, mx1, my1].every((n) => typeof n === "number" && Number.isFinite(n)) &&
+          (mx1 > mx0 || my1 > my0)
+        ) {
+          normalizedBox = {
+            x0: clamp01(mx0 / physW),
+            y0: clamp01(my0 / physH),
+            x1: clamp01(mx1 / physW),
+            y1: clamp01(my1 / physH),
+          }
+        }
+      }
+      items.push({
+        id: `p07-${diag.kind}-${diag.region_index}-${idx}`,
+        kind: "vector_printability",
+        title: `${diag.kind} #${diag.region_index}`,
+        detail: diag.message,
+        normalizedBox,
+      })
+    })
+
+    return items
+  }, [
+    activeObject,
+    colorAllocationDiagnostics?.budget_conflict_regions,
+    previewHeightMm,
+    previewPixelHeight,
+    previewPixelWidth,
+    previewWidthMm,
+    t,
+    targetHeightMm,
+    targetWidthMm,
+    vectorDiagnostics,
+  ])
+
+  const zPlanSummary = useMemo(() => {
+    if (activeLayerImages.length === 0) return null
+    const first = activeLayerImages[0]?.zRangeLabel
+    const last = activeLayerImages[activeLayerImages.length - 1]?.zRangeLabel
+    if (first && last && first !== last) {
+      return `${first} … ${last}`
+    }
+    return first ?? last ?? null
+  }, [activeLayerImages])
 
   useEffect(() => {
     if (!sessionId || !layerImagesCurrentKey) {
@@ -454,8 +637,23 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
   ])
 
   useEffect(() => {
+    setViewerOpen(false)
     setZoomedLayerIdx(null)
+    setActiveDiagnosticId(null)
   }, [sessionId, selectedObjectId, projectEpoch, workingImageRevision, layerImagesCurrentKey])
+
+  useEffect(() => {
+    if (
+      !externalViewerRequest ||
+      externalViewerRequest.nonce === lastExternalViewerNonceRef.current
+    ) {
+      return
+    }
+    lastExternalViewerNonceRef.current = externalViewerRequest.nonce
+    setViewerMode(externalViewerRequest.mode ?? "overall")
+    setActiveDiagnosticId(externalViewerRequest.diagnosticId ?? null)
+    setViewerOpen(true)
+  }, [externalViewerRequest])
 
   useEffect(() => {
     setZoomedLayerIdx((previous) => {
@@ -464,7 +662,10 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
       }
       return activeLayerImages[previous] ? previous : null
     })
-  }, [activeLayerImages])
+    if (viewerMode === "layers" && activeLayerImages.length === 0) {
+      setViewerOpen(false)
+    }
+  }, [activeLayerImages, viewerMode])
 
   return (
     <div className="flex flex-col gap-3">
@@ -618,12 +819,107 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
 
       <BedSizeSelector />
 
+      {!batchMode && (
+        <div className="flex flex-col gap-2">
+          <div
+            data-testid="preview-overall-status-banner"
+            data-status={overallStatus}
+            data-owned-key={layerImagesCurrentKey ?? ""}
+            role="status"
+            className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+              overallStatus === "failed"
+                ? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300"
+                : overallStatus === "stale"
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                  : overallStatus === "loading"
+                    ? "border-sky-500/35 bg-sky-500/10 text-sky-800 dark:text-sky-200"
+                    : "border-slate-300/60 bg-slate-100/60 text-slate-700 dark:border-slate-700/60 dark:bg-slate-800/40 dark:text-slate-200"
+            }`}
+          >
+            <span className="min-w-0 truncate">
+              {overallStatus === "ready"
+                ? t("viewer_overall_status_ready")
+                : overallStatusMessage}
+            </span>
+          </div>
+          <Button
+            label={t("viewer_overall_open_btn")}
+            variant="secondary"
+            data-testid="open-overall-preview-btn"
+            onClick={() => {
+              setActiveDiagnosticId(null)
+              setViewerMode("overall")
+              setViewerOpen(true)
+            }}
+            className="w-full"
+          />
+          {diagnosticRegions.length > 0 && (
+            <div className="flex flex-col gap-1.5" data-testid="preview-diagnostics-list">
+              <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {t("viewer_diag_strip_title")} ({diagnosticRegions.length})
+              </div>
+              {diagnosticRegions.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid="preview-diagnostic-item"
+                  data-diagnostic-id={item.id}
+                  onClick={() => {
+                    setActiveDiagnosticId(item.id)
+                    setViewerMode("overall")
+                    setViewerOpen(true)
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors hover:bg-amber-500/10"
+                  style={{
+                    borderColor: "var(--surface-outline)",
+                    background: "var(--surface-panel)",
+                  }}
+                  title={item.detail}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                      {item.kind === "budget_conflict"
+                        ? t("viewer_diag_budget_badge")
+                        : t("viewer_diag_vector_badge")}
+                    </span>
+                    <span className="truncate font-medium">{item.title}</span>
+                  </span>
+                  <span className="shrink-0 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                    {t("viewer_diag_locate_btn")}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <LayerMaskViewerDialog
-        open={zoomedLayerIdx !== null && !!activeLayerImages[zoomedLayerIdx]}
+        open={
+          viewerOpen &&
+          (viewerMode === "overall" ||
+            (zoomedLayerIdx !== null && !!activeLayerImages[zoomedLayerIdx]))
+        }
+        mode={viewerMode}
+        onChangeMode={setViewerMode}
+        overallPreviewUrl={hasPreview ? previewDisplayUrl : null}
+        overallStatus={overallStatus}
+        overallStatusMessage={overallStatusMessage}
+        snapshotMeta={{
+          objectName: activeObject?.name ?? imageFile?.name ?? null,
+          sourceKey: layerImagesCurrentKey,
+          zPlanSummary,
+        }}
+        diagnosticRegions={diagnosticRegions}
+        activeDiagnosticId={activeDiagnosticId}
+        onSelectDiagnostic={setActiveDiagnosticId}
         layers={activeLayerImages}
         activeIndex={zoomedLayerIdx}
         onChangeIndex={setZoomedLayerIdx}
-        onClose={() => setZoomedLayerIdx(null)}
+        onClose={() => {
+          setViewerOpen(false)
+          setActiveDiagnosticId(null)
+        }}
         isCompact={workspace.isCompact}
       />
 
@@ -640,7 +936,12 @@ export default function ActionBar({ outputContainer }: { outputContainer?: HTMLE
               <div
                 key={layer.layer_index}
                 className="group flex cursor-pointer flex-col items-center gap-1"
-                onClick={() => setZoomedLayerIdx(idx)}
+                onClick={() => {
+                  setActiveDiagnosticId(null)
+                  setZoomedLayerIdx(idx)
+                  setViewerMode("layers")
+                  setViewerOpen(true)
+                }}
               >
                 <div className="relative w-full overflow-hidden rounded-lg border border-slate-200/70 dark:border-slate-700/70">
                   <img

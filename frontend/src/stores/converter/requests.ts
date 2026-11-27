@@ -188,6 +188,48 @@ export function buildPreviewParams(
     ...buildSurfaceParams(state),
   };
 }
+import { usePresetStore } from "../presetStore";
+import { BUILTIN_PROCESS_PRESETS, BUILTIN_PROCESS_PRESET_STANDARD_ID } from "../../project/effectiveExportParams";
+
+function resolveActiveProcessExportPayload(settings: {
+  processPresetId?: string | null;
+  processSettingsOverrides?: Record<string, string> | null;
+}): {
+  process_preset_id?: string;
+  process_settings_overrides?: Record<string, string>;
+} {
+  let presetId = settings.processPresetId ?? undefined;
+  let overrides = settings.processSettingsOverrides ?? undefined;
+  if (presetId === undefined && overrides === undefined) {
+    const presetState = usePresetStore.getState();
+    const active = presetState.getActiveProcessPreset();
+    const isBuiltin = BUILTIN_PROCESS_PRESETS.some((p) => p.id === active.id);
+    if (isBuiltin) {
+      presetId = active.id;
+      if (Object.keys(presetState.activeProcessOverrides).length > 0) {
+        overrides = { ...presetState.activeProcessOverrides };
+      }
+    } else {
+      // Custom user process preset: materialize its settings as overrides on top of standard
+      // so the backend resolver receives the exact portable settings without needing user DB lookup.
+      presetId = BUILTIN_PROCESS_PRESET_STANDARD_ID;
+      overrides = {
+        ...active.settings,
+        ...presetState.activeProcessOverrides,
+      };
+    }
+  }
+  const hasExplicitPreset =
+    Boolean(presetId) && presetId !== BUILTIN_PROCESS_PRESET_STANDARD_ID;
+  const hasOverrides = Boolean(overrides && Object.keys(overrides).length > 0);
+  return {
+    ...(hasExplicitPreset || hasOverrides
+      ? { process_preset_id: presetId || BUILTIN_PROCESS_PRESET_STANDARD_ID }
+      : {}),
+    ...(hasOverrides ? { process_settings_overrides: { ...overrides } } : {}),
+  };
+}
+
 export function buildGenerateParams(
   state: ConversionRequestState,
   settings: ConversionRequestSettings,
@@ -240,6 +282,12 @@ export function buildGenerateParams(
     ),
     selection_revision:
       state.selectionDocument?.selection_revision ?? undefined,
+    ...resolveActiveProcessExportPayload(
+      settings as ConversionRequestSettings & {
+        processPresetId?: string | null;
+        processSettingsOverrides?: Record<string, string> | null;
+      },
+    ),
     ...buildSurfaceParams(state),
   } as const;
 }

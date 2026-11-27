@@ -5,11 +5,23 @@ import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
 import { registerPlatePresetBatchListener } from "../stores/converter/generationActions";
 import type { ConverterState } from "../stores/converter/types";
 import { DEFAULT_SETTINGS, useSettingsStore, type SettingsState } from "../stores/settingsStore";
+import { usePresetStore } from "../stores/presetStore";
+import { BUILTIN_PROCESS_PRESETS, BUILTIN_PROCESS_PRESET_STANDARD_ID } from "./effectiveExportParams";
 import { exportConverterRecipe } from "../recipe/exportRecipe";
 import { restoreConverterParameters } from "../recipe/importRecipe";
 import { isSvgImageFile } from "../utils/imageRotation";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
-import { saveGeneratedFile, type SaveOutcome } from "../utils/saveGeneratedFile";
+import { saveGeneratedFile, saveGeneratedFileWithMeta, type SaveGeneratedFileResult } from "../utils/saveGeneratedFile";
+import {
+  importLuminaFileToSaminaProject,
+  type LuminaImportReport,
+} from "./luminaImport";
+import {
+  analyzeLuminaCompatExport,
+  buildLuminaCompatExportArtifact,
+  type LuminaCompatDiffManifest,
+  type LuminaCompatExportTarget,
+} from "./luminaCompatExport";
 import { tRuntime } from "../i18n/runtime";
 import {
   ModelingMode,
@@ -69,6 +81,15 @@ import { decodeProjectArchive, encodeProjectArchive } from "./archive";
 import { createRecoveryStorage } from "./recovery";
 import type { RecoveryCheckpoint } from "./recovery";
 import { createModelTextureWorkspace } from "../modelTexture/workspace";
+import {
+  hydrateCreativeDraftsFromDocument,
+  serializeObjectCreativeDrafts,
+} from "../studio/creativeDraftStore";
+import {
+  buildLargeFormatTilingCommand,
+  type LargeFormatTileConfig,
+  type LargeFormatTilingResult,
+} from "./largeFormatTiling";
 
 const WINDOWS_RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const MAX_PROJECT_FILENAME_BASE_LENGTH = 140;
@@ -135,6 +156,20 @@ function resolvePlateBedDimensions(
 function capturePlateRuntimeContext(): PlateExportRuntimeContext {
   const converter = useConverterStore.getState();
   const settings = useSettingsStore.getState();
+  const presetState = usePresetStore.getState();
+  const activeProcess = presetState.getActiveProcessPreset();
+  const isBuiltinProcess = BUILTIN_PROCESS_PRESETS.some((p) => p.id === activeProcess.id);
+  const processPresetId = isBuiltinProcess
+    ? activeProcess.id
+    : BUILTIN_PROCESS_PRESET_STANDARD_ID;
+  const processSettingsOverrides = isBuiltinProcess
+    ? Object.keys(presetState.activeProcessOverrides).length > 0
+      ? { ...presetState.activeProcessOverrides }
+      : null
+    : {
+        ...activeProcess.settings,
+        ...presetState.activeProcessOverrides,
+      };
   return {
     settings: {
       printerModel: settings.printerModel,
@@ -151,6 +186,8 @@ function capturePlateRuntimeContext(): PlateExportRuntimeContext {
       solverCacheGridResolution: settings.solverCacheGridResolution,
       enableSmoothVectorPreview: settings.enableSmoothVectorPreview,
       theme: settings.theme,
+      processPresetId,
+      processSettingsOverrides,
     },
     catalog: {
       lutListFull: converter.lutListFull,
@@ -165,6 +202,8 @@ function capturePlatePresetKey(
   converter: ConverterState,
   settings: SettingsState,
 ): string {
+  const presetState = usePresetStore.getState();
+  const activeProcess = presetState.getActiveProcessPreset();
   return JSON.stringify({
     printerModel: settings.printerModel,
     slicerSoftware: settings.slicerSoftware,
@@ -177,6 +216,9 @@ function capturePlatePresetKey(
     materialDeltaE00Tolerance: settings.materialDeltaE00Tolerance,
     enableSolverCacheGridSelection: settings.enableSolverCacheGridSelection,
     solverCacheGridResolution: settings.solverCacheGridResolution,
+    activeProcessPresetId: activeProcess.id,
+    activeProcessSettings: activeProcess.settings,
+    activeProcessOverrides: presetState.activeProcessOverrides,
     source_version: converter.source_version,
     lut_name: converter.lut_name,
     lut_names: converter.lut_names,
@@ -560,6 +602,15 @@ export function createProjectWorkspace() {
     recovery: RecoveryCheckpoint | null;
     plateExport: PlateExportArtifact | null;
     plateExportStale: boolean;
+    lastImportReport: LuminaImportReport | null;
+    saveConflict: {
+      filePath: string;
+      diskMtimeMs: number | null;
+      diskSha256: string;
+      pendingFilename: string;
+      pendingBlob: Blob;
+      pendingDocument: ProjectDocument;
+    } | null;
   }>(() => ({
     busy: false,
     error: null,
@@ -570,7 +621,10 @@ export function createProjectWorkspace() {
     recovery: null,
     plateExport: null,
     plateExportStale: false,
+    lastImportReport: null,
+    saveConflict: null,
   }));
+  let lastSavedFileMeta: { filePath: string; mtimeMs: number | null; sha256: string } | null = null;
   const recoveryStorage = createRecoveryStorage();
   let recoveryEnabled = false;
   let recoveryReady = false;
@@ -760,6 +814,18 @@ export function createProjectWorkspace() {
     }
   });
 
+  const unsubscribePresets = usePresetStore.subscribe(() => {
+    const nextKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+    if (internalPortLoadDepth > 0) {
+      lastPlatePresetKey = nextKey;
+      return;
+    }
+    if (nextKey !== lastPlatePresetKey) {
+      lastPlatePresetKey = nextKey;
+      markPlateExportStaleFromPresetChange();
+    }
+  });
+
   const unsubscribeProject = project.subscribe((next, previous) => {
     const currentExport = ui.getState().plateExport;
     if (currentExport) {
@@ -807,8 +873,29 @@ export function createProjectWorkspace() {
     }
   });
 
+  async function flushCreativeDraftsIntoDocument(): Promise<void> {
+    const currentDoc = project.getState().document;
+    for (const obj of currentDoc.objects) {
+      const serialized = await serializeObjectCreativeDrafts(currentDoc.id, obj.id, assets);
+      const existingCreative = obj.toolDrafts?.creativeDrafts ?? null;
+      if (JSON.stringify(serialized) === JSON.stringify(existingCreative)) continue;
+      const nextToolDrafts: Record<string, JsonValue> = { ...(obj.toolDrafts ?? {}) };
+      if (serialized) {
+        nextToolDrafts.creativeDrafts = serialized;
+      } else {
+        delete nextToolDrafts.creativeDrafts;
+      }
+      project.getState().syncDocumentInPlace({
+        type: "edit-object",
+        objectId: obj.id,
+        changes: { toolDrafts: nextToolDrafts },
+      });
+    }
+  }
+
   async function persistRecovery() {
     if (!recoveryEnabled || !recoveryReady || ui.getState().recovery) return;
+    await flushCreativeDraftsIntoDocument();
     const { document, past, future } = project.getState();
     if (document.objects.length === 0 && past.length === 0) return;
     const archive = await encodeProjectArchive(document, assets, { past, future });
@@ -945,6 +1032,7 @@ export function createProjectWorkspace() {
       internalPortLoadDepth -= 1;
     }
     commit();
+    hydrateCreativeDraftsFromDocument(document, nextAssets);
     bridge.clearBinding();
     if (target) bridge.bindCurrentObject(target.id);
   }
@@ -1643,18 +1731,30 @@ export function createProjectWorkspace() {
       unsubscribeArtifactInvalidator();
       unsubscribeSettings();
       unsubscribeConverter();
+      unsubscribePresets();
       unsubscribeProject();
     },
     save() {
       return perform(async () => {
         await adoptCurrentEditor();
         await bridge.flush();
+        await flushCreativeDraftsIntoDocument();
         const { document, past, future } = project.getState();
         const blob = await encodeProjectArchive(document, assets, { past, future });
         const safeName = sanitizeProjectFilenameBase(document.name);
-        let outcome: SaveOutcome;
+        const filename = `${safeName}.samina.json`;
+        let outcome: SaveGeneratedFileResult;
         try {
-          outcome = await saveGeneratedFile(blob, `${safeName}.samina.json`, "project");
+          outcome = await saveGeneratedFileWithMeta(blob, filename, "project", {
+            returnMetadata: true,
+            ...(lastSavedFileMeta
+              ? {
+                  expectedFilePath: lastSavedFileMeta.filePath,
+                  expectedMtimeMs: lastSavedFileMeta.mtimeMs,
+                  expectedSha256: lastSavedFileMeta.sha256,
+                }
+              : {}),
+          });
         } catch (error) {
           if (
             error instanceof Error &&
@@ -1664,16 +1764,100 @@ export function createProjectWorkspace() {
           }
           throw error;
         }
-        if (outcome === "saved") {
+        if (outcome.status === "conflict") {
+          ui.setState({
+            saved: false,
+            saveConflict: {
+              filePath: outcome.filePath,
+              diskMtimeMs: outcome.diskMtimeMs,
+              diskSha256: outcome.diskSha256,
+              pendingFilename: filename,
+              pendingBlob: blob,
+              pendingDocument: document,
+            },
+          });
+          return false;
+        }
+        if (outcome.status === "saved") {
+          if (outcome.filePath && outcome.sha256) {
+            lastSavedFileMeta = {
+              filePath: outcome.filePath,
+              mtimeMs: outcome.mtimeMs ?? null,
+              sha256: outcome.sha256,
+            };
+          }
           project.getState().markSaved(document);
-          ui.setState({ saved: true });
-        } else if (outcome === "canceled") {
+          ui.setState({ saved: true, saveConflict: null });
+        } else if (outcome.status === "canceled") {
           ui.setState({ saved: false });
           return false;
         } else {
           ui.setState({ saved: false });
         }
       });
+    },
+    resolveSaveConflict(action: "overwrite" | "save-as" | "cancel") {
+      return perform(async () => {
+        const conflict = ui.getState().saveConflict;
+        if (!conflict) return false;
+        if (action === "cancel") {
+          ui.setState({ saveConflict: null });
+          return false;
+        }
+        const filename =
+          action === "save-as"
+            ? conflict.pendingFilename.replace(/\.samina\.json$/i, "-copy.samina.json")
+            : conflict.pendingFilename;
+        const outcome = await saveGeneratedFileWithMeta(
+          conflict.pendingBlob,
+          filename,
+          "project",
+          {
+            returnMetadata: true,
+            forceOverwrite: action === "overwrite",
+          },
+        );
+        if (outcome.status === "saved") {
+          if (outcome.filePath && outcome.sha256) {
+            lastSavedFileMeta = {
+              filePath: outcome.filePath,
+              mtimeMs: outcome.mtimeMs ?? null,
+              sha256: outcome.sha256,
+            };
+          }
+          project.getState().markSaved(conflict.pendingDocument);
+          ui.setState({ saved: true, saveConflict: null });
+          return;
+        }
+        if (outcome.status === "canceled") {
+          return false;
+        }
+        ui.setState({ saveConflict: null });
+      });
+    },
+    async splitObjectIntoLargeFormatTiles(
+      objectId: string,
+      config: LargeFormatTileConfig,
+    ): Promise<LargeFormatTilingResult | null> {
+      let tilingResult: LargeFormatTilingResult | null = null;
+      const ok = await perform(async () => {
+        await adoptCurrentEditor();
+        await bridge.flush();
+        const currentDoc = project.getState().document;
+        const sourceObj = currentDoc.objects.find((o) => o.id === objectId);
+        if (!sourceObj) {
+          throw new Error("Selected object no longer exists");
+        }
+        const built = await buildLargeFormatTilingCommand(
+          sourceObj,
+          currentDoc.plate,
+          assets,
+          config,
+        );
+        project.getState().execute(built.command);
+        tilingResult = built;
+      });
+      return ok ? tilingResult : null;
     },
     open(file: File, confirmReplace: () => boolean) {
       return perform(async () => {
@@ -1683,10 +1867,73 @@ export function createProjectWorkspace() {
         await bridge.flush();
         if ((project.getState().document.objects.length > 0 || project.getState().document.modelTexture) &&
           hasUnsavedChanges(project.getState()) && !confirmReplace()) return false;
+        lastSavedFileMeta = null;
         await loadDocument(candidate.document, candidate.assets, () => {
           assets.replaceFrom(candidate.assets);
           project.getState().replace(candidate.document, candidate.history);
+          ui.setState({ lastImportReport: null, saveConflict: null });
         });
+      });
+    },
+    importLumina(file: File, confirmReplace: () => boolean) {
+      return perform(async () => {
+        const lutListFull = useConverterStore.getState().lutListFull;
+        const currentPlate = project.getState().document.plate;
+        const imported = await importLuminaFileToSaminaProject(file, lutListFull, {
+          plateWidthMm: currentPlate.widthMm,
+          plateHeightMm: currentPlate.heightMm,
+        });
+        await adoptCurrentEditor();
+        await bridge.flush();
+        if (
+          (project.getState().document.objects.length > 0 || project.getState().document.modelTexture) &&
+          hasUnsavedChanges(project.getState()) &&
+          !confirmReplace()
+        ) {
+          return false;
+        }
+        lastSavedFileMeta = null;
+        await loadDocument(imported.document, imported.assets, () => {
+          assets.replaceFrom(imported.assets);
+          project.getState().replace(imported.document, { past: [], future: [] });
+          ui.setState({ lastImportReport: imported.report, saveConflict: null, saved: false });
+        });
+      });
+    },
+    clearImportReport() {
+      ui.setState({ lastImportReport: null });
+    },
+    analyzeLuminaCompat(target: LuminaCompatExportTarget): LuminaCompatDiffManifest {
+      const state = project.getState();
+      const presetState = usePresetStore.getState();
+      return analyzeLuminaCompatExport(state.document, assets, {
+        target,
+        selectedObjectId: state.selectedObjectId,
+        activeProcessPresetId: presetState.activeProcessPresetId,
+        activeProcessOverridesCount: Object.keys(presetState.activeProcessOverrides).length,
+      });
+    },
+    exportLuminaCompat(
+      target: LuminaCompatExportTarget,
+      options: { exportReport?: boolean } = {},
+    ) {
+      return perform(async () => {
+        // Flush active edits into a read-only copy without modifying the live project's saved state.
+        await adoptCurrentEditor();
+        await bridge.flush();
+        const state = project.getState();
+        const presetState = usePresetStore.getState();
+        const artifact = await buildLuminaCompatExportArtifact(state.document, assets, {
+          target,
+          selectedObjectId: state.selectedObjectId,
+          activeProcessPresetId: presetState.activeProcessPresetId,
+          activeProcessOverridesCount: Object.keys(presetState.activeProcessOverrides).length,
+        });
+        const outcome = await saveGeneratedFile(artifact.blob, artifact.filename, artifact.purpose);
+        if (outcome === "canceled") return false;
+        if (options.exportReport) {
+          await saveGeneratedFile(artifact.reportBlob, artifact.reportFilename, "compat-report");
+        }
       });
     },
     syncMaterialLibraryBindings(libraryItems: readonly SavedMaterialLibraryItem[]) {

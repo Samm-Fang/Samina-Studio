@@ -40,6 +40,7 @@ import type {
   SelectionDocumentResponse,
   SelectionMutationRequest,
   StructureMode,
+  VectorDiagnosticItem,
   VirtualMaterial,
 } from "../../api/types";
 import { type ImageRotationDegrees } from "../../utils/imageRotation";
@@ -243,6 +244,7 @@ export interface ConverterState {
   color_allocation_mode: ColorAllocationMode;
   color_budget: number | null;
   colorAllocationDiagnostics: ColorAllocationDiagnostics | null;
+  vectorDiagnostics: VectorDiagnosticItem[];
   high_precision_3d_preview: boolean;
   enable_cleanup: boolean;
   svg_hole_compensation_enabled: boolean;

@@ -3,7 +3,46 @@ import { applyProjectCommand, validateDocument } from "./document";
 import type { DerivedResult, ProjectCommand, ProjectDocument, ProjectHistory, TaskIdentity } from "./types";
 
 export const HISTORY_MAX_STEPS = 100;
-export const HISTORY_MAX_BYTES = 32 * 1024 * 1024;
+/** 256 MiB deduplicated asset + document history budget (plan.md §15.3). */
+export const HISTORY_MAX_ASSET_BYTES = 256 * 1024 * 1024;
+/** Retain backward-compatible export alias pointing to the 256 MiB budget. */
+export const HISTORY_MAX_BYTES = HISTORY_MAX_ASSET_BYTES;
+
+function collectReferencedAssetSizes(
+  documents: readonly ProjectDocument[],
+  assetSizesById?: ReadonlyMap<string, number>,
+): number {
+  let docBytes = 2; // JSON array brackets
+  const seenAssets = new Set<string>();
+  let assetBytes = 0;
+  for (let i = 0; i < documents.length; i += 1) {
+    const doc = documents[i];
+    docBytes += new TextEncoder().encode(JSON.stringify(doc)).byteLength + (i > 0 ? 1 : 0);
+    if (assetSizesById) {
+      for (const source of doc.sources) {
+        if (!seenAssets.has(source.sha256)) {
+          seenAssets.add(source.sha256);
+          assetBytes += assetSizesById.get(source.sha256) ?? source.byteLength ?? 0;
+        }
+      }
+      for (const obj of doc.objects) {
+        const ids = [
+          obj.workingImage.assetId,
+          obj.editorCheckpointAssetId,
+          obj.converterSettings?.heightmapAssetId,
+          ...obj.colorEdits.map((edit) => edit.maskAssetId),
+        ];
+        for (const id of ids) {
+          if (id && !seenAssets.has(id)) {
+            seenAssets.add(id);
+            assetBytes += assetSizesById.get(id) ?? 0;
+          }
+        }
+      }
+    }
+  }
+  return docBytes + assetBytes;
+}
 
 export function validateProjectHistory(history: ProjectHistory, projectId: string): void {
   for (const entries of [history.past, history.future]) {
@@ -31,14 +70,64 @@ function snapshot(document: ProjectDocument): ProjectDocument {
   return freezeTree(structuredClone(document));
 }
 
-function boundedHistory(documents: ProjectDocument[]): ProjectDocument[] {
+interface BoundedHistoryResult {
+  entries: ProjectDocument[];
+  truncatedCount: number;
+  estimatedBytes: number;
+}
+
+function boundedHistoryWithStats(
+  documents: ProjectDocument[],
+  assetSizesById?: ReadonlyMap<string, number>,
+): BoundedHistoryResult {
+  const stepTrimmed = documents.length > HISTORY_MAX_STEPS ? documents.length - HISTORY_MAX_STEPS : 0;
   const kept = documents.slice(-HISTORY_MAX_STEPS);
-  let bytes = 2; // JSON array brackets count toward the archive validation budget.
+  let docBytes = 2; // JSON array brackets count toward the archive validation budget.
+  const seenAssets = new Set<string>();
+  let assetBytes = 0;
+
+  const addDocumentAssets = (doc: ProjectDocument) => {
+    for (const source of doc.sources) {
+      if (!seenAssets.has(source.sha256)) {
+        seenAssets.add(source.sha256);
+        assetBytes += assetSizesById?.get(source.sha256) ?? source.byteLength ?? 0;
+      }
+    }
+    if (assetSizesById) {
+      for (const obj of doc.objects) {
+        const ids = [
+          obj.workingImage.assetId,
+          obj.editorCheckpointAssetId,
+          obj.converterSettings?.heightmapAssetId,
+          ...obj.colorEdits.map((edit) => edit.maskAssetId),
+        ];
+        for (const id of ids) {
+          if (id && !seenAssets.has(id)) {
+            seenAssets.add(id);
+            assetBytes += assetSizesById.get(id) ?? 0;
+          }
+        }
+      }
+    }
+  };
+
   for (let index = kept.length - 1; index >= 0; index--) {
-    bytes += new TextEncoder().encode(JSON.stringify(kept[index])).byteLength + (index < kept.length - 1 ? 1 : 0);
-    if (bytes > HISTORY_MAX_BYTES) return kept.slice(index + 1);
+    docBytes += new TextEncoder().encode(JSON.stringify(kept[index])).byteLength + (index < kept.length - 1 ? 1 : 0);
+    addDocumentAssets(kept[index]);
+    if (docBytes + assetBytes > HISTORY_MAX_BYTES) {
+      const sliced = kept.slice(index + 1);
+      return {
+        entries: sliced,
+        truncatedCount: stepTrimmed + (index + 1),
+        estimatedBytes: collectReferencedAssetSizes(sliced, assetSizesById),
+      };
+    }
   }
-  return kept;
+  return {
+    entries: kept,
+    truncatedCount: stepTrimmed,
+    estimatedBytes: docBytes + assetBytes,
+  };
 }
 
 interface ProjectState {
@@ -47,6 +136,8 @@ interface ProjectState {
   selectedObjectId: string | null;
   past: ProjectDocument[];
   future: ProjectDocument[];
+  historyTruncatedTotal: number;
+  historyEstimatedBytes: number;
   generations: Record<string, number>;
   derived: Record<string, DerivedResult>;
   savedDocument: ProjectDocument | null;
@@ -99,7 +190,7 @@ export function createProjectStore(initial: ProjectDocument) {
       document: first,
       projectEpoch: 0,
       selectedObjectId: null,
-      past: [], future: [], savedDocument: null,
+      past: [], future: [], historyTruncatedTotal: 0, historyEstimatedBytes: 0, savedDocument: null,
       generations: Object.fromEntries(first.objects.map(object => [object.id, ++clock])),
       derived: Object.fromEntries(first.objects.map(object => [object.id, {
         status: "dirty", task: null, artifacts: {}, error: null,
@@ -108,7 +199,14 @@ export function createProjectStore(initial: ProjectDocument) {
         const current = get();
         const changed = applyProjectCommand(current.document, command);
         if (changed === current.document) return;
-        set({ ...reconcile(snapshot(changed)), past: boundedHistory([...current.past, current.document]), future: [] });
+        const nextPast = boundedHistoryWithStats([...current.past, current.document]);
+        set({
+          ...reconcile(snapshot(changed)),
+          past: nextPast.entries,
+          future: [],
+          historyTruncatedTotal: current.historyTruncatedTotal + nextPast.truncatedCount,
+          historyEstimatedBytes: nextPast.estimatedBytes,
+        });
       },
       syncDocumentInPlace(command) {
         const current = get();
@@ -126,19 +224,43 @@ export function createProjectStore(initial: ProjectDocument) {
         const current = get();
         const previous = current.past.at(-1);
         if (!previous) return;
-        set({ ...reconcile(previous), past: current.past.slice(0, -1), future: boundedHistory([...current.future, current.document]) });
+        const nextFuture = boundedHistoryWithStats([...current.future, current.document]);
+        set({
+          ...reconcile(previous),
+          past: current.past.slice(0, -1),
+          future: nextFuture.entries,
+          historyTruncatedTotal: current.historyTruncatedTotal + nextFuture.truncatedCount,
+          historyEstimatedBytes: collectReferencedAssetSizes([...current.past.slice(0, -1), ...nextFuture.entries]),
+        });
       },
       redo() {
         const current = get();
         const next = current.future.at(-1);
         if (!next) return;
-        set({ ...reconcile(next), past: boundedHistory([...current.past, current.document]), future: current.future.slice(0, -1) });
+        const nextPast = boundedHistoryWithStats([...current.past, current.document]);
+        set({
+          ...reconcile(next),
+          past: nextPast.entries,
+          future: current.future.slice(0, -1),
+          historyTruncatedTotal: current.historyTruncatedTotal + nextPast.truncatedCount,
+          historyEstimatedBytes: collectReferencedAssetSizes([...nextPast.entries, ...current.future.slice(0, -1)]),
+        });
       },
       replace(document, history = { past: [], future: [] }) {
         const restored = snapshot(document);
         validateProjectHistory(history, restored.id);
-        set({ ...reconcile(restored, true), projectEpoch: get().projectEpoch + 1, selectedObjectId: null,
-          past: history.past.map(snapshot), future: history.future.map(snapshot), savedDocument: restored });
+        const restoredPast = history.past.map(snapshot);
+        const restoredFuture = history.future.map(snapshot);
+        set({
+          ...reconcile(restored, true),
+          projectEpoch: get().projectEpoch + 1,
+          selectedObjectId: null,
+          past: restoredPast,
+          future: restoredFuture,
+          historyTruncatedTotal: 0,
+          historyEstimatedBytes: collectReferencedAssetSizes([...restoredPast, ...restoredFuture]),
+          savedDocument: restored,
+        });
       },
       markSaved(captured) {
         // A save that finishes after switching projects must not update the new project.

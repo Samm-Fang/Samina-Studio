@@ -26,6 +26,8 @@ interface PreviewHoverInspectorProps {
   layerImagesLoading: boolean
   showMagnifier?: boolean
   showLayerDetails?: boolean
+  surfaceLabelKey?: "viewer_hover_surface_color" | "viewer_hover_predicted_color"
+  showColorConcepts?: boolean
   sourceHex?: string | null
   targetHex?: string | null
   predictedHex?: string | null
@@ -49,6 +51,8 @@ export default function PreviewHoverInspector({
   layerImagesLoading,
   showMagnifier = true,
   showLayerDetails = true,
+  surfaceLabelKey = "viewer_hover_surface_color",
+  showColorConcepts = false,
   sourceHex,
   targetHex,
   predictedHex,
@@ -60,7 +64,9 @@ export default function PreviewHoverInspector({
   const colorRemapMap = useConverterStore((s) => s.colorRemapMap)
   const layerLayout = getHoverInspectorLayout(hoverLayerColors.length, showLayerDetails)
 
-  const normalizedSurface = normalizeHoverHex(surfaceHex)?.toLowerCase() ?? null
+  const normalizedSurfaceUpper = normalizeHoverHex(surfaceHex)
+  const normalizedSurface = normalizedSurfaceUpper?.toLowerCase() ?? null
+  const isTransparentHole = normalizedSurface === null
   const matchedEntry = normalizedSurface
     ? palette.find((entry) => {
         const matched = entry.matched_hex.replace(/^#/, "").toLowerCase()
@@ -75,20 +81,26 @@ export default function PreviewHoverInspector({
     targetHex ??
       (matchedEntry ? (colorRemapMap[matchedEntry.matched_hex] ?? matchedEntry.target_hex ?? matchedEntry.quantized_hex) : null),
   )
-  const resolvedPredictedHex = normalizeHoverHex(predictedHex ?? matchedEntry?.predicted_hex ?? matchedEntry?.matched_hex)
+  const resolvedPredictedHex = normalizeHoverHex(
+    predictedHex ??
+      matchedEntry?.predicted_hex ??
+      matchedEntry?.matched_hex ??
+      (showColorConcepts && !isTransparentHole ? normalizedSurfaceUpper : null),
+  )
   const resolvedDeltaE00 = deltaE00 ?? matchedEntry?.delta_e00 ?? null
   const resolvedRecipeId =
     recipeId ??
     matchedEntry?.recipe_id ??
     (matchedEntry?.recipe_top_to_bottom?.length ? matchedEntry.recipe_top_to_bottom.join("-") : null)
-  const showFourColorConcepts = Boolean(
-    sourceHex !== undefined ||
-      targetHex !== undefined ||
-      predictedHex !== undefined ||
-      deltaE00 !== undefined ||
-      recipeId !== undefined ||
-      matchedEntry,
+  const hasExplicitConcept = Boolean(
+    normalizeHoverHex(sourceHex) ||
+      normalizeHoverHex(targetHex) ||
+      normalizeHoverHex(predictedHex) ||
+      (typeof deltaE00 === "number" && Number.isFinite(deltaE00)) ||
+      (recipeId !== undefined && recipeId !== null && String(recipeId).trim().length > 0),
   )
+  const showFourColorConcepts =
+    !isTransparentHole && Boolean(showColorConcepts || matchedEntry || hasExplicitConcept)
 
   return (
     <div
@@ -138,7 +150,7 @@ export default function PreviewHoverInspector({
             <span className="font-mono">({pixelX}, {pixelY})</span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span>{t("viewer_hover_surface_color")}</span>
+            <span>{t(surfaceLabelKey)}</span>
             <span className="inline-flex items-center gap-1.5 font-mono">
               <span
                 className="h-3 w-3 rounded border"

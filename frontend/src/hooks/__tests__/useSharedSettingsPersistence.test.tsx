@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserSettings } from "../../api/types";
+import { SAMINA_SETTINGS_STORAGE_KEY } from "../../stores/settingsStore";
 
 vi.mock("../../api/system", () => ({
   getSettings: vi.fn(),
@@ -122,7 +123,7 @@ describe("useSharedSettingsPersistence", () => {
 
   it("copies existing origin-local preferences into shared storage", async () => {
     localStorage.setItem(
-      "lumina-settings",
+      SAMINA_SETTINGS_STORAGE_KEY,
       JSON.stringify({
         state: { language: "zh", theme: "light" },
         version: 1,

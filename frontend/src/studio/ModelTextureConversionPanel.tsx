@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { listGradientCardMaterials } from "../api/extractor";
+import { getPrinters } from "../api/system";
 import { ModelingMode } from "../api/types";
-import type { SavedMaterialLibraryItem } from "../api/types";
+import type { PrinterInfo, SavedMaterialLibraryItem } from "../api/types";
 import Button from "../components/ui/Button";
 import Checkbox from "../components/ui/Checkbox";
 import MaterialPickerDialog from "../components/ui/MaterialPickerDialog";
@@ -12,6 +13,8 @@ import type { ConverterRecipe, ConverterRecipeSource } from "../recipe/types";
 import StudioNumberField from "./StudioNumberField";
 
 const MATERIAL_LAYER_HEIGHTS = [0.04, 0.08, 0.1];
+const MODEL_TEXTURE_SLICERS = ["BambuStudio", "OrcaSlicer", "PrusaSlicer"] as const;
+const MODEL_TEXTURE_NOZZLES = ["0.2", "0.25", "0.4"] as const;
 
 export default function ModelTextureConversionPanel({
   active, busy, recipe, canConfigure, artworkIsSvg, catalog, catalogLoading, catalogFailed, onRetryCatalog, onConfigure, onChange,
@@ -32,11 +35,28 @@ export default function ModelTextureConversionPanel({
   const source = recipe?.source;
   const sourceVersion = source?.source_version ?? "legacy";
   const [materials, setMaterials] = useState<SavedMaterialLibraryItem[]>([]);
+  const [printers, setPrinters] = useState<PrinterInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const isMaterial = Boolean(recipe && sourceVersion === "material");
+  const hasRecipe = Boolean(recipe);
+
+  useEffect(() => {
+    if (!active || !hasRecipe) return;
+    let cancelled = false;
+    getPrinters()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setPrinters(list);
+      })
+      .catch(() => {
+        // Keep current recipe device values editable even if printer catalog fails transiently.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, hasRecipe]);
 
   useEffect(() => {
     if (!active || !isMaterial) return;
@@ -73,10 +93,97 @@ export default function ModelTextureConversionPanel({
       disabled={busy || !canConfigure} onClick={onConfigure} />
     {!canConfigure && !recipe && <p className="studio-muted">{t("model_texture_project_configuration_missing")}</p>}
     {recipe && <>
-      <p className="studio-muted model-texture-device">
-        {[recipe.device.printer_id, recipe.device.slicer, recipe.device.nozzle_size ? `${recipe.device.nozzle_size} ${t("layout_mm")}` : ""]
-          .filter(Boolean).join(" · ")}
-      </p>
+      <div className="flex flex-col gap-1.5" data-testid="model-texture-device-selector">
+        <p className="studio-muted model-texture-device">
+          {[recipe.device.printer_id, recipe.device.slicer, recipe.device.nozzle_size ? `${recipe.device.nozzle_size} ${t("layout_mm")}` : ""]
+            .filter(Boolean).join(" · ")}
+        </p>
+        <div className="studio-transform-grid">
+          <label className="studio-transform-field">{t("settings_slicer_label")}
+            <select
+              data-testid="model-texture-slicer-select"
+              className={workstationInputClass}
+              value={recipe.device.slicer || "BambuStudio"}
+              disabled={busy}
+              onChange={(event) => {
+                const nextSlicer = event.target.value;
+                onChange({
+                  ...recipe,
+                  device: {
+                    ...recipe.device,
+                    slicer: nextSlicer,
+                    device_profile_id: "",
+                    build_plate_id: "",
+                    native_filament_profiles: {},
+                  },
+                });
+              }}
+            >
+              {Array.from(new Set([...MODEL_TEXTURE_SLICERS, recipe.device.slicer].filter(Boolean))).map((slicerId) => (
+                <option key={slicerId} value={slicerId}>{slicerId}</option>
+              ))}
+            </select>
+          </label>
+          <label className="studio-transform-field">{t("settings_nozzle_label")}
+            <select
+              data-testid="model-texture-nozzle-select"
+              className={workstationInputClass}
+              value={recipe.device.nozzle_size || "0.4"}
+              disabled={busy}
+              onChange={(event) => {
+                const nextNozzle = event.target.value;
+                onChange({
+                  ...recipe,
+                  device: {
+                    ...recipe.device,
+                    nozzle_size: nextNozzle,
+                    device_profile_id: "",
+                    native_filament_profiles: {},
+                  },
+                });
+              }}
+            >
+              {Array.from(new Set([...MODEL_TEXTURE_NOZZLES, recipe.device.nozzle_size].filter(Boolean))).map((nozzle) => (
+                <option key={nozzle} value={nozzle}>{nozzle} {t("layout_mm")}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="studio-transform-field">{t("settings_printer_label")}
+          <select
+            data-testid="model-texture-printer-select"
+            className={workstationInputClass}
+            value={recipe.device.printer_id || "bambu-h2d"}
+            disabled={busy}
+            onChange={(event) => {
+              const nextPrinterId = event.target.value;
+              const matchedPrinter = printers.find((p) => p.id === nextPrinterId);
+              const matchedProfile = matchedPrinter?.device_profiles?.find(
+                (dp) =>
+                  dp.slicer_id === recipe.device.slicer &&
+                  dp.nozzle_size === recipe.device.nozzle_size,
+              );
+              onChange({
+                ...recipe,
+                device: {
+                  ...recipe.device,
+                  printer_id: nextPrinterId,
+                  device_profile_id: matchedProfile?.device_profile_id ?? "",
+                  build_plate_id: matchedProfile?.default_build_plate_id ?? "",
+                  native_filament_profiles: {},
+                },
+              });
+            }}
+          >
+            {!printers.some((p) => p.id === recipe.device.printer_id) && recipe.device.printer_id && (
+              <option value={recipe.device.printer_id}>{recipe.device.printer_id}</option>
+            )}
+            {printers.map((printer) => (
+              <option key={printer.id} value={printer.id}>{printer.display_name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       {source && <label className="studio-transform-field">{t("basic_source_version_label")}
         <select className={workstationInputClass} value={sourceVersion} disabled={busy}
           onChange={event => changeSource({ source_version: event.target.value }, true)}>

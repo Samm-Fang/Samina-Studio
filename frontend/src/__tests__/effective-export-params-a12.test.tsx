@@ -1,0 +1,489 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ColorMode, ModelingMode } from "../api/types";
+import { I18nProvider } from "../i18n/context";
+import {
+  BUILTIN_PROCESS_PRESET_DRAFT_ID,
+  BUILTIN_PROCESS_PRESET_PRECISION_ID,
+  BUILTIN_PROCESS_PRESET_STANDARD_ID,
+  BUILTIN_PROCESS_PRESETS,
+  resolveEffectiveExportParams,
+} from "../project/effectiveExportParams";
+import type { ObjectDocument } from "../project/types";
+import { getProjectWorkspace } from "../project/workspace";
+import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
+import { SAMINA_PRESETS_STORAGE_KEY, usePresetStore } from "../stores/presetStore";
+import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
+import EffectiveParamsTable from "../studio/EffectiveParamsTable";
+import ExportPresetsPanel from "../studio/ExportPresetsPanel";
+import ObjectInspector from "../studio/ObjectInspector";
+import PreExportChecklist from "../studio/PreExportChecklist";
+
+function makePlacedObject(
+  id: string,
+  xMm: number,
+  yMm: number,
+  widthMm = 40,
+  heightMm = 40,
+): ObjectDocument {
+  const sha = "a".repeat(64);
+  return {
+    id,
+    sourceId: "src-1",
+    name: `Obj-${id}`,
+    placement: "plate",
+    transform: {
+      xMm,
+      yMm,
+      widthMm,
+      heightMm,
+      rotationDeg: 0,
+      lockAspectRatio: true,
+    },
+    outline: { enabled: false, widthMm: 0 },
+    workingImage: { assetId: sha, revision: 1 },
+    colorEdits: [],
+    toolDrafts: {},
+    editorCheckpointAssetId: null,
+  };
+}
+
+function resetStores(): void {
+  localStorage.removeItem(SAMINA_PRESETS_STORAGE_KEY);
+  useSettingsStore.setState({
+    ...DEFAULT_SETTINGS,
+    language: "en",
+    printerModel: "bambu-h2d",
+    slicerSoftware: "BambuStudio",
+    nozzleSize: "0.4",
+    deviceProfileId: "BambuStudio:bbl:bambu-lab-h2d:0.4",
+    buildPlateId: "textured-pei",
+    custom3mfTemplateId: null,
+    materialDeltaE00Tolerance: 0.5,
+  });
+  usePresetStore.setState({
+    activeDevicePresetId: null,
+    activeFilamentPresetId: null,
+    activeProcessPresetId: BUILTIN_PROCESS_PRESET_STANDARD_ID,
+    activeProcessOverrides: {},
+    devicePresets: [],
+    filamentPresets: [],
+    userProcessPresets: [],
+    combos: [],
+  });
+  useConverterStore.setState({
+    ...DEFAULT_STATE,
+    source_version: "legacy",
+    lut_name: "TestLUT",
+    lut_names: ["TestLUT"],
+    lutListFull: [
+      {
+        name: "TestLUT",
+        path: "TestLUT.npy",
+        color_mode: ColorMode.FOUR_COLOR_CMYW,
+      },
+    ],
+    color_mode: ColorMode.FOUR_COLOR_CMYW,
+    modeling_mode: ModelingMode.HIGH_FIDELITY,
+    layer_height_mm: null,
+    enable_relief: false,
+    backing_infill_density_percent: 100,
+    contentCommitStatus: "committed",
+  });
+  const workspace = getProjectWorkspace();
+  const doc = workspace.project.getState().document;
+  workspace.project.getState().replace({
+    ...doc,
+    sources: [
+      {
+        id: "src-1",
+        sha256: "a".repeat(64),
+        filename: "test.png",
+        mimeType: "image/png",
+        byteLength: 100,
+        kind: "raster",
+        width: 100,
+        height: 100,
+      },
+    ],
+    objects: [],
+    plate: {
+      ...doc.plate,
+      widthMm: 256,
+      heightMm: 256,
+      materialSlots: [],
+      zBoundariesUm: [],
+    },
+  });
+  workspace.ui.setState({ plateExportStale: false });
+}
+
+describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Export Checklist", () => {
+  beforeEach(() => {
+    resetStores();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("updates EffectiveParamsTable values and source badges identically to resolveEffectiveExportParams when switching built-in presets", () => {
+    render(
+      <I18nProvider>
+        <ExportPresetsPanel />
+        <EffectiveParamsTable />
+      </I18nProvider>,
+    );
+
+    const processSelect = screen.getByTestId("process-preset-select");
+
+    fireEvent.change(processSelect, {
+      target: { value: BUILTIN_PROCESS_PRESET_PRECISION_ID },
+    });
+
+    const precisionPreset = BUILTIN_PROCESS_PRESETS.find(
+      (p) => p.id === BUILTIN_PROCESS_PRESET_PRECISION_ID,
+    )!;
+    const expectedPrecision = resolveEffectiveExportParams({
+      printerId: "bambu-h2d",
+      slicerId: "BambuStudio",
+      nozzleSize: "0.4",
+      processPresetId: precisionPreset.id,
+      processPresetName: precisionPreset.nameZh,
+      processPresetSettings: precisionPreset.settings,
+      userOverrides: {},
+      calibratedLayerHeightMm: null,
+      plateZBoundariesUm: [],
+      enableRelief: false,
+      backingInfillDensityPercent: 100,
+    });
+
+    for (const field of expectedPrecision.fields) {
+      const valueCell = screen.getByTestId(`effective-param-value-${field.key}`);
+      const sourceCell = screen.getByTestId(`effective-param-source-${field.key}`);
+      const expectedText = field.unit ? `${field.value} ${field.unit}` : field.value;
+      expect(valueCell).toHaveTextContent(expectedText);
+      expect(sourceCell).toHaveAttribute("data-source", field.source);
+      expect(sourceCell).toHaveTextContent(field.source_label);
+    }
+
+    fireEvent.change(processSelect, {
+      target: { value: BUILTIN_PROCESS_PRESET_DRAFT_ID },
+    });
+
+    const draftPreset = BUILTIN_PROCESS_PRESETS.find(
+      (p) => p.id === BUILTIN_PROCESS_PRESET_DRAFT_ID,
+    )!;
+    const expectedDraft = resolveEffectiveExportParams({
+      printerId: "bambu-h2d",
+      slicerId: "BambuStudio",
+      nozzleSize: "0.4",
+      processPresetId: draftPreset.id,
+      processPresetName: draftPreset.nameZh,
+      processPresetSettings: draftPreset.settings,
+      userOverrides: {},
+      calibratedLayerHeightMm: null,
+      plateZBoundariesUm: [],
+      enableRelief: false,
+      backingInfillDensityPercent: 100,
+    });
+
+    for (const field of expectedDraft.fields) {
+      const valueCell = screen.getByTestId(`effective-param-value-${field.key}`);
+      const sourceCell = screen.getByTestId(`effective-param-source-${field.key}`);
+      const expectedText = field.unit ? `${field.value} ${field.unit}` : field.value;
+      expect(valueCell).toHaveTextContent(expectedText);
+      expect(sourceCell).toHaveAttribute("data-source", field.source);
+      expect(sourceCell).toHaveTextContent(field.source_label);
+    }
+  });
+
+  it("guards built-in read-only presets, surfaces unsaved prompt on switch, supports Cancel, Save As New, Overwrite, and Delete", () => {
+    render(
+      <I18nProvider>
+        <ExportPresetsPanel />
+        <EffectiveParamsTable />
+      </I18nProvider>,
+    );
+
+    // Built-in preset starts read-only: Overwrite and Delete disabled
+    expect(screen.getByTestId("process-preset-readonly-badge")).toBeInTheDocument();
+    expect(screen.getByTestId("process-preset-overwrite-btn")).toBeDisabled();
+    expect(screen.getByTestId("process-preset-delete-btn")).toBeDisabled();
+
+    // Editing wall_loops creates user_override without mutating built-in preset
+    fireEvent.change(screen.getByTestId("process-override-input-wall_loops"), {
+      target: { value: "3" },
+    });
+    expect(screen.getByTestId("process-preset-unsaved-badge")).toBeInTheDocument();
+    expect(screen.getByTestId("effective-param-value-wall_loops")).toHaveTextContent("3");
+    expect(screen.getByTestId("effective-param-source-wall_loops")).toHaveAttribute(
+      "data-source",
+      "user_override",
+    );
+
+    // Attempt to switch preset -> shows unsaved confirmation prompt
+    fireEvent.change(screen.getByTestId("process-preset-select"), {
+      target: { value: BUILTIN_PROCESS_PRESET_DRAFT_ID },
+    });
+    const prompt = screen.getByTestId("preset-unsaved-prompt");
+    expect(prompt).toBeInTheDocument();
+
+    // Cancel keeps active preset and overrides
+    fireEvent.click(screen.getByTestId("preset-unsaved-cancel-btn"));
+    expect(screen.queryByTestId("preset-unsaved-prompt")).not.toBeInTheDocument();
+    expect(usePresetStore.getState().activeProcessPresetId).toBe(
+      BUILTIN_PROCESS_PRESET_STANDARD_ID,
+    );
+    expect(usePresetStore.getState().activeProcessOverrides.wall_loops).toBe("3");
+
+    // Attempt switch again -> Save As New creates an editable user preset
+    fireEvent.change(screen.getByTestId("process-preset-select"), {
+      target: { value: BUILTIN_PROCESS_PRESET_DRAFT_ID },
+    });
+    fireEvent.change(screen.getByTestId("preset-unsaved-save-name-input"), {
+      target: { value: "My Custom Fine" },
+    });
+    fireEvent.click(screen.getByTestId("preset-unsaved-save-as-btn"));
+
+    expect(screen.queryByTestId("preset-unsaved-prompt")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("process-preset-readonly-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("process-preset-overwrite-btn")).toBeEnabled();
+    expect(screen.getByTestId("process-preset-delete-btn")).toBeEnabled();
+    expect(usePresetStore.getState().userProcessPresets).toHaveLength(1);
+    expect(usePresetStore.getState().userProcessPresets[0].settings.wall_loops).toBe("3");
+
+    // Edit user preset and Overwrite it
+    fireEvent.change(screen.getByTestId("process-override-input-travel_speed"), {
+      target: { value: "180" },
+    });
+    expect(screen.getByTestId("process-preset-unsaved-badge")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("process-preset-overwrite-btn"));
+    expect(screen.queryByTestId("process-preset-unsaved-badge")).not.toBeInTheDocument();
+    expect(usePresetStore.getState().userProcessPresets[0].settings.travel_speed).toBe("180");
+
+    // Edit again and test Discard & Switch
+    fireEvent.change(screen.getByTestId("process-override-input-skirt_loops"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByTestId("process-preset-select"), {
+      target: { value: BUILTIN_PROCESS_PRESET_PRECISION_ID },
+    });
+    expect(screen.getByTestId("preset-unsaved-prompt")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("preset-unsaved-discard-btn"));
+    expect(usePresetStore.getState().activeProcessPresetId).toBe(
+      BUILTIN_PROCESS_PRESET_PRECISION_ID,
+    );
+    expect(usePresetStore.getState().activeProcessOverrides).toEqual({});
+  });
+
+  it("displays project_z_plan lock badge and surfaces blocking conflict when a conflicting layer_height override is entered", () => {
+    const workspace = getProjectWorkspace();
+    const doc = workspace.project.getState().document;
+    workspace.project.getState().replace({
+      ...doc,
+      plate: {
+        ...doc.plate,
+        zBoundariesUm: [0, 80, 160, 240],
+      },
+    });
+
+    render(
+      <I18nProvider>
+        <ExportPresetsPanel />
+        <EffectiveParamsTable />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId("effective-param-lock-layer_height")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("effective-param-lock-initial_layer_height"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("effective-param-source-layer_height")).toHaveAttribute(
+      "data-source",
+      "project_z_plan",
+    );
+    expect(screen.getByTestId("effective-param-value-layer_height")).toHaveTextContent(
+      "0.08 mm",
+    );
+    expect(
+      screen.queryByTestId("effective-params-blocking-issues"),
+    ).not.toBeInTheDocument();
+
+    // Enter a conflicting layer_height override
+    fireEvent.change(screen.getByTestId("process-override-input-layer_height"), {
+      target: { value: "0.12" },
+    });
+
+    const issuesBanner = screen.getByTestId("effective-params-blocking-issues");
+    expect(issuesBanner).toBeInTheDocument();
+    expect(
+      issuesBanner.querySelector('[data-issue-code="process_layer_height_z_plan_conflict"]'),
+    ).not.toBeNull();
+    // Locked Z plan still wins the effective value
+    expect(screen.getByTestId("effective-param-value-layer_height")).toHaveTextContent(
+      "0.08 mm",
+    );
+    expect(screen.getByTestId("effective-param-source-layer_height")).toHaveAttribute(
+      "data-source",
+      "project_z_plan",
+    );
+  });
+
+  it("renders PreExportChecklist pass, warning, and error states for bounds, editor commit, and blocking preset errors", () => {
+    const workspace = getProjectWorkspace();
+    const doc = workspace.project.getState().document;
+    workspace.project.getState().replace({
+      ...doc,
+      objects: [makePlacedObject("obj-1", 128, 128, 40, 40)],
+      plate: {
+        ...doc.plate,
+        widthMm: 256,
+        heightMm: 256,
+        zBoundariesUm: [0, 80, 160],
+      },
+    });
+
+    render(
+      <I18nProvider>
+        <PreExportChecklist />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId("pre-export-check-placed-objects")).toHaveAttribute(
+      "data-status",
+      "pass",
+    );
+    expect(screen.getByTestId("pre-export-check-plate-bounds")).toHaveAttribute(
+      "data-status",
+      "pass",
+    );
+    expect(screen.getByTestId("pre-export-check-material-source")).toHaveAttribute(
+      "data-status",
+      "pass",
+    );
+    expect(screen.getByTestId("pre-export-check-z-plan")).toHaveAttribute(
+      "data-status",
+      "pass",
+    );
+    expect(screen.getByTestId("pre-export-check-process-preset")).toHaveAttribute(
+      "data-status",
+      "pass",
+    );
+    expect(screen.getByTestId("pre-export-check-editor-sync")).toHaveAttribute(
+      "data-status",
+      "pass",
+    );
+
+    // Out-of-bounds object -> plate-bounds error; pending editor commit -> editor-sync error
+    act(() => {
+      const current = workspace.project.getState().document;
+      workspace.project.getState().replace({
+        ...current,
+        objects: [makePlacedObject("obj-out", 250, 128, 40, 40)],
+      });
+      useConverterStore.setState({ contentCommitStatus: "pending" });
+      usePresetStore.getState().setProcessOverride("layer_height", "0.16");
+    });
+
+    expect(screen.getByTestId("pre-export-check-plate-bounds")).toHaveAttribute(
+      "data-status",
+      "error",
+    );
+    expect(screen.getByTestId("pre-export-check-editor-sync")).toHaveAttribute(
+      "data-status",
+      "error",
+    );
+    expect(screen.getByTestId("pre-export-check-process-preset")).toHaveAttribute(
+      "data-status",
+      "error",
+    );
+
+    // Overlapping inside-plate objects + stale derived cache -> warning states
+    act(() => {
+      const current = workspace.project.getState().document;
+      workspace.project.getState().replace({
+        ...current,
+        objects: [
+          makePlacedObject("obj-a", 100, 100, 40, 40),
+          makePlacedObject("obj-b", 110, 100, 40, 40),
+        ],
+      });
+      useConverterStore.setState({ contentCommitStatus: "committed" });
+      usePresetStore.getState().clearProcessOverrides();
+      workspace.ui.setState({ plateExportStale: true });
+    });
+
+    expect(screen.getByTestId("pre-export-check-plate-bounds")).toHaveAttribute(
+      "data-status",
+      "warning",
+    );
+    expect(screen.getByTestId("pre-export-check-editor-sync")).toHaveAttribute(
+      "data-status",
+      "warning",
+    );
+    expect(screen.getByTestId("pre-export-check-process-preset")).toHaveAttribute(
+      "data-status",
+      "pass",
+    );
+  });
+
+  it("saves/applies separated Device, Filament, and Combo presets and integrates cleanly into ObjectInspector Preview tab", () => {
+    render(
+      <I18nProvider>
+        <ObjectInspector onObjectContainer={() => {}} />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "预览" }));
+
+    expect(screen.getByTestId("inspector-presets-details")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("inspector-effective-params-details"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("inspector-pre-export-checklist-details"),
+    ).toBeInTheDocument();
+
+    // Save Device preset
+    fireEvent.change(screen.getByTestId("device-preset-name-input"), {
+      target: { value: "H2D 0.4 Bambu" },
+    });
+    fireEvent.click(screen.getByTestId("device-preset-save-btn"));
+    expect(usePresetStore.getState().devicePresets).toHaveLength(1);
+
+    // Save Filament preset
+    fireEvent.change(screen.getByTestId("filament-preset-name-input"), {
+      target: { value: "CMYW Test" },
+    });
+    fireEvent.click(screen.getByTestId("filament-preset-save-btn"));
+    expect(usePresetStore.getState().filamentPresets).toHaveLength(1);
+
+    // Save Combo
+    fireEvent.change(screen.getByTestId("combo-name-input"), {
+      target: { value: "Daily Art Combo" },
+    });
+    fireEvent.click(screen.getByTestId("combo-save-btn"));
+    const combos = usePresetStore.getState().combos;
+    expect(combos).toHaveLength(1);
+
+    // Mutate settings, then apply combo to restore
+    act(() => {
+      useSettingsStore.getState().setNozzleSize("0.2");
+      usePresetStore.getState().selectProcessPreset(BUILTIN_PROCESS_PRESET_DRAFT_ID);
+    });
+    expect(useSettingsStore.getState().nozzleSize).toBe("0.2");
+
+    fireEvent.click(screen.getByTestId(`combo-apply-${combos[0].id}`));
+    expect(useSettingsStore.getState().nozzleSize).toBe("0.4");
+    expect(usePresetStore.getState().activeProcessPresetId).toBe(
+      BUILTIN_PROCESS_PRESET_STANDARD_ID,
+    );
+
+    const checklist = within(screen.getByTestId("pre-export-checklist"));
+    expect(
+      checklist.getByTestId("pre-export-check-placed-objects"),
+    ).toBeInTheDocument();
+  });
+});

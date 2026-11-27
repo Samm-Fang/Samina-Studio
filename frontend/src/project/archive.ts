@@ -15,6 +15,24 @@ interface ProjectArchive {
   history?: ProjectHistory;
 }
 
+function collectToolDraftAssetIds(toolDrafts: Record<string, unknown> | undefined): string[] {
+  if (!toolDrafts || typeof toolDrafts !== "object") return [];
+  const ids: string[] = [];
+  const creative = toolDrafts.creativeDrafts as Record<string, unknown> | undefined;
+  if (creative && typeof creative === "object") {
+    const relief = creative.relief as Record<string, unknown> | undefined;
+    if (relief && typeof relief === "object") {
+      for (const branch of ["draft", "confirmed"] as const) {
+        const snap = relief[branch] as Record<string, unknown> | undefined;
+        if (snap && typeof snap.heightmapAssetId === "string" && snap.heightmapAssetId) {
+          ids.push(snap.heightmapAssetId);
+        }
+      }
+    }
+  }
+  return ids;
+}
+
 function referencedAssets(document: ProjectDocument): Set<string> {
   return new Set([
     ...document.sources.map(source => source.sha256),
@@ -24,6 +42,7 @@ function referencedAssets(document: ProjectDocument): Set<string> {
       ...(object.converterSettings?.heightmapAssetId ? [object.converterSettings.heightmapAssetId] : []),
       ...object.colorEdits.map(edit => edit.maskAssetId),
       ...(object.editorCheckpointAssetId ? [object.editorCheckpointAssetId] : []),
+      ...collectToolDraftAssetIds(object.toolDrafts),
     ]),
   ]);
 }

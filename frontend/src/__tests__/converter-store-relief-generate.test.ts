@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ColorMode, ModelingMode, StructureMode } from "../api/types";
 import type { PaletteEntry } from "../api/types";
+import { SAMINA_SETTINGS_STORAGE_KEY } from "../stores/settingsStore";
 
 const mocks = vi.hoisted(() => ({
   convertPreview: vi.fn(),
@@ -169,7 +170,7 @@ describe("converter store relief generate flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.resetModules();
-    localStorage.removeItem("lumina-settings");
+    localStorage.removeItem(SAMINA_SETTINGS_STORAGE_KEY);
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
       value: vi.fn(() => "blob:mock-url"),

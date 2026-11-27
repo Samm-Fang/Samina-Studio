@@ -45,6 +45,15 @@ export interface CanvasPreviewSurfaceViewport {
   translate: CanvasPreviewPoint
 }
 
+export interface CanvasPreviewFocusBox {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  label?: string
+  key?: string
+}
+
 interface CanvasPreviewSurfaceDragContext {
   scale: number
 }
@@ -54,6 +63,10 @@ interface CanvasPreviewSurfaceProps {
   /** Preload a comparison image and draw it in the primary image's viewport. */
   comparisonSrc?: string | null
   showComparison?: boolean
+  /** When true, preserve zoom/pan across src changes if natural dimensions match. */
+  preserveCameraOnSrcChange?: boolean
+  /** Normalized 0..1 region on the image to highlight and center/zoom onto. */
+  focusNormalizedBox?: CanvasPreviewFocusBox | null
   alt: string
   dataTestId?: string
   className?: string
@@ -100,6 +113,8 @@ export default function CanvasPreviewSurface({
   src,
   comparisonSrc,
   showComparison = false,
+  preserveCameraOnSrcChange = false,
+  focusNormalizedBox = null,
   alt,
   dataTestId = "canvas-preview-surface",
   className,
@@ -216,8 +231,13 @@ export default function CanvasPreviewSurface({
   })
 
   const naturalSizeRef = useRef(naturalSize)
+  const lastLoadedNaturalSizeRef = useRef<{ width: number; height: number } | null>(null)
+  const preserveCameraOnSrcChangeRef = useRef(preserveCameraOnSrcChange)
+  const appliedFocusKeyRef = useRef<string | null>(null)
   const scaleRef = useRef(scale)
   const translateRef = useRef(translate)
+
+  preserveCameraOnSrcChangeRef.current = preserveCameraOnSrcChange
 
   hoverSampleCallbackRef.current = onHoverSample
   allowOutOfImageHoverRef.current = allowOutOfImageHover
@@ -398,10 +418,21 @@ export default function CanvasPreviewSurface({
 
       imageRef.current = image
       setFailedSrc(null)
-      setScale(1)
-      setTranslate({ x: 0, y: 0 })
-      updateContainerSize()
       const nextNaturalSize = { width: image.naturalWidth, height: image.naturalHeight }
+      const previousNaturalSize = lastLoadedNaturalSizeRef.current
+      const shouldPreserveCamera =
+        preserveCameraOnSrcChangeRef.current &&
+        previousNaturalSize !== null &&
+        previousNaturalSize.width > 0 &&
+        previousNaturalSize.height > 0 &&
+        previousNaturalSize.width === nextNaturalSize.width &&
+        previousNaturalSize.height === nextNaturalSize.height
+      lastLoadedNaturalSizeRef.current = nextNaturalSize
+      if (!shouldPreserveCamera) {
+        setScale(1)
+        setTranslate({ x: 0, y: 0 })
+      }
+      updateContainerSize()
       naturalSizeRef.current = nextNaturalSize
       setNaturalSize(nextNaturalSize)
       notifySurfaceReady({
@@ -416,6 +447,7 @@ export default function CanvasPreviewSurface({
       }
 
       imageRef.current = null
+      lastLoadedNaturalSizeRef.current = null
       setFailedSrc(src)
       setNaturalSize({ width: 0, height: 0 })
       lastPointerClientRef.current = null
@@ -491,6 +523,52 @@ export default function CanvasPreviewSurface({
   const loadFailed = failedSrc === src || (
     showComparison && Boolean(comparisonSrc) && failedComparisonSrc === comparisonSrc
   )
+
+  const normalizedFocusBox = useMemo(() => {
+    if (!focusNormalizedBox) {
+      return null
+    }
+    const { x0, y0, x1, y1, label, key } = focusNormalizedBox
+    if (![x0, y0, x1, y1].every((value) => typeof value === "number" && Number.isFinite(value))) {
+      return null
+    }
+    const nx0 = Math.min(1, Math.max(0, Math.min(x0, x1)))
+    const nx1 = Math.min(1, Math.max(0, Math.max(x0, x1)))
+    const ny0 = Math.min(1, Math.max(0, Math.min(y0, y1)))
+    const ny1 = Math.min(1, Math.max(0, Math.max(y0, y1)))
+    const resolvedKey = key ?? `${nx0.toFixed(4)},${ny0.toFixed(4)},${nx1.toFixed(4)},${ny1.toFixed(4)}`
+    return { x0: nx0, y0: ny0, x1: nx1, y1: ny1, label, key: resolvedKey }
+  }, [focusNormalizedBox])
+
+  useEffect(() => {
+    if (!normalizedFocusBox) {
+      appliedFocusKeyRef.current = null
+      return
+    }
+    if (!imageRect || containerSize.width <= 0 || containerSize.height <= 0) {
+      return
+    }
+    if (appliedFocusKeyRef.current === normalizedFocusBox.key) {
+      return
+    }
+    appliedFocusKeyRef.current = normalizedFocusBox.key
+    const boxWidth = Math.max(8, (normalizedFocusBox.x1 - normalizedFocusBox.x0) * imageRect.width)
+    const boxHeight = Math.max(8, (normalizedFocusBox.y1 - normalizedFocusBox.y0) * imageRect.height)
+    const centerX = imageRect.x + ((normalizedFocusBox.x0 + normalizedFocusBox.x1) * 0.5) * imageRect.width
+    const centerY = imageRect.y + ((normalizedFocusBox.y0 + normalizedFocusBox.y1) * 0.5) * imageRect.height
+    const fitTargetScale = Math.min(
+      (containerSize.width * 0.45) / boxWidth,
+      (containerSize.height * 0.45) / boxHeight,
+    )
+    const desiredScale = Math.min(4, Math.max(1.25, fitTargetScale))
+    const targetScale = clampCanvasPreviewScale(desiredScale, minScale, maxScale)
+    const targetTranslate = {
+      x: containerSize.width / 2 - centerX * targetScale,
+      y: containerSize.height / 2 - centerY * targetScale,
+    }
+    setScale(targetScale)
+    setTranslate(targetTranslate)
+  }, [containerSize.height, containerSize.width, imageRect, maxScale, minScale, normalizedFocusBox])
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current
@@ -851,6 +929,7 @@ export default function CanvasPreviewSurface({
         ref={containerRef}
         data-testid={dataTestId}
         data-space-pan-active={isSpacePanActive || undefined}
+        data-preview-scale={scale}
         data-preview-translate-x={translate.x}
         data-preview-translate-y={translate.y}
         className={`relative h-full w-full overflow-hidden ${className ?? ""} ${surfaceClassName ?? "cursor-grab active:cursor-grabbing"}`.trim()}
@@ -918,6 +997,35 @@ export default function CanvasPreviewSurface({
               : screenSpaceOverlay}
           </div>
         ) : null}
+        {normalizedFocusBox && viewport ? (() => {
+          const rawW = (normalizedFocusBox.x1 - normalizedFocusBox.x0) * viewport.imageScreenRect.width
+          const rawH = (normalizedFocusBox.y1 - normalizedFocusBox.y0) * viewport.imageScreenRect.height
+          const boxWidth = Math.max(10, rawW)
+          const boxHeight = Math.max(10, rawH)
+          const centerX = viewport.imageScreenRect.x + ((normalizedFocusBox.x0 + normalizedFocusBox.x1) * 0.5) * viewport.imageScreenRect.width
+          const centerY = viewport.imageScreenRect.y + ((normalizedFocusBox.y0 + normalizedFocusBox.y1) * 0.5) * viewport.imageScreenRect.height
+          return (
+            <div
+              data-testid="canvas-preview-focus-box"
+              className="pointer-events-none absolute animate-pulse rounded-sm border-2 border-dashed border-amber-500 bg-amber-400/15 ring-2 ring-amber-500/35"
+              style={{
+                left: `${centerX - boxWidth / 2}px`,
+                top: `${centerY - boxHeight / 2}px`,
+                width: `${boxWidth}px`,
+                height: `${boxHeight}px`,
+              }}
+            >
+              {normalizedFocusBox.label ? (
+                <span
+                  data-testid="canvas-preview-focus-label"
+                  className="absolute -top-6 left-0 max-w-[220px] truncate rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow"
+                >
+                  {normalizedFocusBox.label}
+                </span>
+              ) : null}
+            </div>
+          )
+        })() : null}
       </div>
       {floatingOverlay ? (
         <div className="pointer-events-none absolute inset-0 z-10">

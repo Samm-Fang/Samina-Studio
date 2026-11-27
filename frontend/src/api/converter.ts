@@ -47,6 +47,7 @@ import type {
   ModelSurfaceSelectResponse,
   ModelSurfaceUploadResponse,
   VectorPreviewRendererResponse,
+  EffectiveExportParamsResponse,
 } from "./types";
 
 /** 上传图片 + 参数，获取 2D 预览（返回 JSON，含 session_id 和 preview_url） */
@@ -105,6 +106,79 @@ export async function convertGeneratePlate(
     "/convert/generate-plate",
     body,
     { timeout: 0 },
+  );
+  return response.data;
+}
+
+/** Resolve effective 3MF export parameters via the canonical backend resolver (P10 / A12). */
+export async function fetchEffectiveExportParams(body: {
+  printer_id?: string;
+  slicer?: string;
+  nozzle_size?: string;
+  process_preset_id?: string | null;
+  process_preset_name?: string | null;
+  process_preset_settings?: Record<string, string> | null;
+  user_overrides?: Record<string, string> | null;
+  calibrated_layer_height_mm?: number | null;
+  plate_z_boundaries_um?: number[] | null;
+  enable_relief?: boolean;
+  backing_infill_density_percent?: number;
+}): Promise<EffectiveExportParamsResponse> {
+  const response = await apiClient.post<EffectiveExportParamsResponse>(
+    "/convert/effective-export-params",
+    body,
+    { timeout: 15_000 },
+  );
+  return response.data;
+}
+
+/** Slice an SVG strictly in native vector coordinate domain into standalone tile SVGs (P11 / R18 / A10). */
+export interface SplitSvgTileItem {
+  row: number;
+  col: number;
+  label: string;
+  filename: string;
+  x0_mm: number;
+  y0_mm: number;
+  width_mm: number;
+  height_mm: number;
+  svg_text: string;
+  shape_count: number;
+  hole_count: number;
+}
+
+export interface SplitSvgTilesResponse {
+  status: string;
+  grid_cols: number;
+  grid_rows: number;
+  total_width_mm: number;
+  total_height_mm: number;
+  tile_width_mm: number;
+  tile_height_mm: number;
+  tiles: SplitSvgTileItem[];
+}
+
+export async function splitSvgTiles(
+  svgFile: File,
+  options: {
+    totalWidthMm: number;
+    totalHeightMm?: number;
+    tileWidthMm: number;
+    tileHeightMm: number;
+  },
+): Promise<SplitSvgTilesResponse> {
+  const fd = new FormData();
+  fd.append("image", svgFile);
+  fd.append("total_width_mm", String(options.totalWidthMm));
+  if (options.totalHeightMm !== undefined && Number.isFinite(options.totalHeightMm) && options.totalHeightMm > 0) {
+    fd.append("total_height_mm", String(options.totalHeightMm));
+  }
+  fd.append("tile_width_mm", String(options.tileWidthMm));
+  fd.append("tile_height_mm", String(options.tileHeightMm));
+  const response = await apiClient.post<SplitSvgTilesResponse>(
+    "/convert/split-svg-tiles",
+    fd,
+    { timeout: 60_000 },
   );
   return response.data;
 }

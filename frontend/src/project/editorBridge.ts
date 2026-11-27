@@ -28,7 +28,10 @@ export type PlateExportRuntimeSettings = Pick<
   | "solverCacheGridResolution"
   | "enableSmoothVectorPreview"
   | "theme"
->;
+> & {
+  processPresetId?: string | null;
+  processSettingsOverrides?: Record<string, string> | null;
+};
 
 export type PlateExportCatalogSnapshot = Pick<
   ConverterState,

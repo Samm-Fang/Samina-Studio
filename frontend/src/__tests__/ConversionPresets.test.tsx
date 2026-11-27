@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import ConversionPresets from "../components/sections/ConversionPresets";
 import { I18nProvider } from "../i18n/context";
-import { useSettingsStore, DEFAULT_SETTINGS } from "../stores/settingsStore";
+import { useSettingsStore, DEFAULT_SETTINGS, SAMINA_SETTINGS_STORAGE_KEY } from "../stores/settingsStore";
 import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
 import { captureConversionParameters } from "../stores/conversionPreferences";
 import { bindConversionPreferences } from "../hooks/useConversionPreferences";
@@ -31,7 +31,7 @@ describe("conversion preset controls", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "预设名称" }), { target: { value: "常用板画" } });
     fireEvent.click(screen.getByRole("button", { name: "保存预设" }));
     expect(useSettingsStore.getState().conversionPreferences.presets[0].name).toBe("常用板画");
-    expect(localStorage.getItem("lumina-settings")).toContain("常用板画");
+    expect(localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY)).toContain("常用板画");
     fireEvent.click(screen.getByRole("button", { name: "保存为预设" }));
     fireEvent.change(screen.getByRole("textbox", { name: "预设名称" }), { target: { value: " 常用板画 " } });
     fireEvent.click(screen.getByRole("button", { name: "保存预设" }));
@@ -109,11 +109,11 @@ describe("conversion preset controls", () => {
     const view = show();
     select(/^常用板画/);
     act(() => useConverterStore.getState().setTargetWidthMm(180));
-    const stored = localStorage.getItem("lumina-settings")!;
+    const stored = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY)!;
     view.unmount(); stop();
     useSettingsStore.setState({ ...DEFAULT_SETTINGS });
     useConverterStore.setState({ ...DEFAULT_STATE });
-    localStorage.setItem("lumina-settings", stored);
+    localStorage.setItem(SAMINA_SETTINGS_STORAGE_KEY, stored);
     await useSettingsStore.persist.rehydrate();
     stop = bindConversionPreferences();
     try {

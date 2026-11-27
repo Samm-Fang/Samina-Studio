@@ -50,6 +50,56 @@ export type SourceKind = "legacy_single" | "legacy_multi" | "native_bundle";
 
 export type ColorAllocationMode = "detail_hue_priority" | "gradient_priority";
 
+export interface VectorDiagnosticItem {
+  region_index: number;
+  kind: string;
+  min_width_mm: number;
+  threshold_mm: number;
+  bbox_mm: number[];
+  centroid_mm: number[];
+  message: string;
+}
+
+export type EffectiveParamSource =
+  | "engine_default"
+  | "device_preset"
+  | "filament_preset"
+  | "process_preset"
+  | "user_override"
+  | "project_z_plan"
+  | "hard_constraint";
+
+export interface EffectiveParamIssue {
+  code: string;
+  field: string | null;
+  severity: "error" | "warning";
+  message: string;
+}
+
+export interface EffectiveParamEntry {
+  key: string;
+  value: string;
+  unit: string;
+  source: EffectiveParamSource;
+  source_label: string;
+  overridden_from: string | null;
+  locked_by_z_plan: boolean;
+  is_3mf_written: boolean;
+}
+
+export interface EffectiveExportParamsResponse {
+  process_preset_id: string;
+  slicer_id: string;
+  printer_id: string;
+  nozzle_size: string;
+  z_plan_locked: boolean;
+  is_valid: boolean;
+  fields: EffectiveParamEntry[];
+  effective_process_settings: Record<string, string>;
+  blocking_issues: EffectiveParamIssue[];
+  warnings: EffectiveParamIssue[];
+}
+
 export interface ColorAllocationConflictRegion {
   region_id: number | string;
   source_hex: string;
@@ -232,6 +282,10 @@ export type ConvertGenerateRequest = ConvertPreviewRequest & {
   puzzle_enabled?: boolean;
   /** Explicit physical plate Z boundaries in integer micrometres. */
   plate_z_boundaries_um?: number[];
+  /** Selected built-in or user process preset ID (P10 / A12). */
+  process_preset_id?: string | null;
+  /** Explicit validated process settings overrides written into 3MF (P10 / A12). */
+  process_settings_overrides?: Record<string, string> | null;
 };
 
 export interface PlateObjectPlacementRequest {
@@ -250,6 +304,8 @@ export interface PlateGenerateRequest {
   plate_width_mm: number;
   plate_depth_mm: number;
   plate_z_boundaries_um?: number[];
+  process_preset_id?: string | null;
+  process_settings_overrides?: Record<string, string> | null;
   objects: PlateObjectPlacementRequest[];
 }
 
@@ -590,6 +646,7 @@ export interface PreviewResponse extends DynamicMaterialResultResponse {
   };
   contours?: Record<string, number[][][]> | null; // hex -> list of contour polygons (world coords mm)
   warnings: string[];
+  vector_diagnostics?: VectorDiagnosticItem[];
   performance_timing?: PerformanceTiming | null;
   color_allocation_diagnostics?: ColorAllocationDiagnostics | null;
   resolved_material_versions?: Record<string, string> | null;

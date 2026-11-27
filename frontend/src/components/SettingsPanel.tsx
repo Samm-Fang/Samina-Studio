@@ -20,6 +20,7 @@ import {
   SOLVER_CACHE_GRID_RESOLUTIONS,
   resolveBuildPlateSelection,
   useSettingsStore,
+  type LegacySettingsMigrationReport,
   type NozzleSize,
   type SolverCacheGridResolution,
 } from "../stores/settingsStore";
@@ -119,6 +120,8 @@ export default function SettingsPanel() {
     useState<SettingsCategoryId>("device");
   const [machineDialogOpen, setMachineDialogOpen] = useState(false);
   const [manualSetupOpen, setManualSetupOpen] = useState(false);
+  const [legacyMigrationReport, setLegacyMigrationReport] =
+    useState<LegacySettingsMigrationReport | null>(null);
 
   // Printer list state (task 5.2)
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
@@ -134,6 +137,12 @@ export default function SettingsPanel() {
   const printerModel = useSettingsStore((s) => s.printerModel);
   const language = useSettingsStore((s) => s.language);
   const setLanguage = useSettingsStore((s) => s.setLanguage);
+  const hasLegacyLuminaSettings = useSettingsStore((s) =>
+    s.hasLegacyLuminaSettings(),
+  );
+  const importLegacyLuminaSettings = useSettingsStore(
+    (s) => s.importLegacyLuminaSettings,
+  );
   const setPrinterModel = useSettingsStore((s) => s.setPrinterModel);
   const slicerSoftware = useSettingsStore((s) => s.slicerSoftware);
   const setSlicerSoftware = useSettingsStore((s) => s.setSlicerSoftware);
@@ -626,6 +635,82 @@ export default function SettingsPanel() {
               {settingsCategories.find((category) => category.id === activeCategory)?.description}
             </p>
           </header>
+          {(hasLegacyLuminaSettings || legacyMigrationReport) && (
+            <div
+              data-testid="legacy-settings-migration-banner"
+              className="mx-auto mb-6 w-full max-w-4xl"
+            >
+              <StatusBanner
+                tone={
+                  legacyMigrationReport?.status === "invalid"
+                    ? "warning"
+                    : legacyMigrationReport?.status === "migrated"
+                      ? "success"
+                      : "info"
+                }
+                title={
+                  legacyMigrationReport
+                    ? legacyMigrationReport.status === "migrated"
+                      ? t("settings.legacy_migration_done_title")
+                      : legacyMigrationReport.status === "invalid"
+                        ? t("settings.legacy_migration_invalid")
+                        : t("settings.legacy_migration_not_found")
+                    : t("settings.legacy_migration_title")
+                }
+                action={
+                  legacyMigrationReport ? (
+                    <Button
+                      data-testid="dismiss-legacy-migration-btn"
+                      label={t("settings.legacy_migration_dismiss")}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setLegacyMigrationReport(null)}
+                    />
+                  ) : (
+                    <Button
+                      data-testid="import-legacy-settings-btn"
+                      label={t("settings.legacy_migration_import_btn")}
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        const report = importLegacyLuminaSettings();
+                        setLegacyMigrationReport(report);
+                      }}
+                    />
+                  )
+                }
+              >
+                {legacyMigrationReport ? (
+                  <div
+                    data-testid="legacy-settings-migration-report"
+                    className="mt-1 space-y-1 text-xs"
+                  >
+                    <div className="flex flex-wrap gap-3">
+                      <span>
+                        {t("settings.legacy_migration_migrated_count").replace(
+                          "{count}",
+                          String(legacyMigrationReport.migratedFields.length),
+                        )}
+                      </span>
+                      <span>
+                        {t("settings.legacy_migration_unknown_count").replace(
+                          "{count}",
+                          String(legacyMigrationReport.unknownFields.length),
+                        )}
+                      </span>
+                      {legacyMigrationReport.legacyPreserved && (
+                        <span>{t("settings.legacy_migration_preserved")}</span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs">
+                    {t("settings.legacy_migration_desc")}
+                  </p>
+                )}
+              </StatusBanner>
+            </div>
+          )}
           {activeCategory === "device" && (
             <section
               data-tutorial="device-settings"

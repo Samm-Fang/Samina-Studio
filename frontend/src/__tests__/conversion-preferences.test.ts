@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
-import { useSettingsStore, DEFAULT_SETTINGS } from "../stores/settingsStore";
+import { useSettingsStore, DEFAULT_SETTINGS, SAMINA_SETTINGS_STORAGE_KEY } from "../stores/settingsStore";
 import { StructureMode } from "../api/types";
 import {
   captureConversionParameters,
@@ -28,9 +28,9 @@ describe("conversion preferences", () => {
     const stop = bindConversionPreferences();
     useConverterStore.getState().setSourceVersion(source);
     stop();
-    const stored = localStorage.getItem("lumina-settings")!;
+    const stored = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY)!;
     useSettingsStore.setState({ ...DEFAULT_SETTINGS });
-    localStorage.setItem("lumina-settings", stored);
+    localStorage.setItem(SAMINA_SETTINGS_STORAGE_KEY, stored);
     await useSettingsStore.persist.rehydrate();
     useConverterStore.setState({ ...DEFAULT_STATE });
     const stopAgain = bindConversionPreferences();
@@ -46,13 +46,13 @@ describe("conversion preferences", () => {
     useConverterStore.getState().setEnableCoating(true);
     useConverterStore.setState({ sessionId: "private-session", imagePreviewUrl: "/api/files/private" });
     stop();
-    const stored = JSON.parse(localStorage.getItem("lumina-settings")!);
+    const stored = JSON.parse(localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY)!);
     expect(stored.state.conversionPreferences.last).toMatchObject({
       structure_mode: StructureMode.SINGLE_SIDED, size_mm: 225, enable_coating: true,
     });
     expect(JSON.stringify(stored.state.conversionPreferences)).not.toContain("private");
     useSettingsStore.setState({ ...DEFAULT_SETTINGS });
-    localStorage.setItem("lumina-settings", JSON.stringify(stored));
+    localStorage.setItem(SAMINA_SETTINGS_STORAGE_KEY, JSON.stringify(stored));
     await useSettingsStore.persist.rehydrate();
     useConverterStore.setState({ ...DEFAULT_STATE });
     const stopAgain = bindConversionPreferences();

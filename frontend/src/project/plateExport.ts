@@ -1167,12 +1167,20 @@ export async function executePlateExport(
       placements.push(placement);
     }
 
+    const plateProcessPresetId = runtimeContext.settings.processPresetId ?? undefined;
+    const plateProcessOverrides =
+      runtimeContext.settings.processSettingsOverrides &&
+      Object.keys(runtimeContext.settings.processSettingsOverrides).length > 0
+        ? { ...runtimeContext.settings.processSettingsOverrides }
+        : undefined;
     const response = await convertGeneratePlate({
       plate_width_mm: snapshot.document.plate.widthMm,
       plate_depth_mm: snapshot.document.plate.heightMm,
       ...(plateZBoundariesUm.length > 0
         ? { plate_z_boundaries_um: [...plateZBoundariesUm] }
         : {}),
+      ...(plateProcessPresetId ? { process_preset_id: plateProcessPresetId } : {}),
+      ...(plateProcessOverrides ? { process_settings_overrides: plateProcessOverrides } : {}),
       objects: placements,
     });
 

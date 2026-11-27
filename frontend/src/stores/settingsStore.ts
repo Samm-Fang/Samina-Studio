@@ -80,10 +80,32 @@ export function isHeaderNavAlignment(
   );
 }
 
+export const SAMINA_SETTINGS_STORAGE_KEY = "samina-settings";
+export const LEGACY_LUMINA_SETTINGS_STORAGE_KEY = "lumina-settings";
+
+export type ThemePreference = "light" | "dark" | "system";
+
+export interface LegacySettingsMigrationReport {
+  status: "migrated" | "not_found" | "invalid";
+  migratedFields: string[];
+  defaultedFields: string[];
+  unknownFields: string[];
+  legacyPreserved: boolean;
+}
+
+export function resolveSystemTheme(): "light" | "dark" {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return "light";
+}
+
 export interface SettingsState {
   conversionPreferences: ConversionPreferences;
   language: "zh" | "en";
   theme: "light" | "dark";
+  themePreference: ThemePreference;
+  migratedFromLuminaAt: string | null;
   lastLutName: string;
   lastColorMode: string;
   lastModelingMode: string;
@@ -165,6 +187,9 @@ export interface SettingsActions {
   setConversionPreferences: (preferences: ConversionPreferences) => void;
   setLanguage: (lang: "zh" | "en") => void;
   setTheme: (theme: "light" | "dark") => void;
+  setThemePreference: (pref: ThemePreference) => void;
+  hasLegacyLuminaSettings: () => boolean;
+  importLegacyLuminaSettings: () => LegacySettingsMigrationReport;
   setLastLutName: (name: string) => void;
   setLastColorMode: (mode: string) => void;
   setLastModelingMode: (mode: string) => void;
@@ -208,6 +233,8 @@ export const DEFAULT_SETTINGS: SettingsState = {
   conversionPreferences: { last: null, presets: [] },
   language: "zh",
   theme: "light",
+  themePreference: "light",
+  migratedFromLuminaAt: null,
   lastLutName: "",
   lastColorMode: "4-Color (RYBW)",
   lastModelingMode: "high-fidelity",
@@ -290,7 +317,7 @@ function migratePersistedSettings(
 
 function readPersistedSettingsSnapshot(): PersistedSettingsSnapshot | null {
   try {
-    const raw = localStorage.getItem("lumina-settings");
+    const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
     if (!raw) {
       return null;
     }
@@ -632,7 +659,113 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
 
       setLanguage: (lang: "zh" | "en") => set({ language: lang }),
 
-      setTheme: (theme: "light" | "dark") => set({ theme }),
+      setTheme: (theme: "light" | "dark") => set({ theme, themePreference: theme }),
+
+      setThemePreference: (pref: ThemePreference) =>
+        set({
+          themePreference: pref,
+          theme: pref === "system" ? resolveSystemTheme() : pref,
+        }),
+
+      hasLegacyLuminaSettings: () => {
+        if (get().migratedFromLuminaAt) return false;
+        try {
+          const raw = localStorage.getItem(LEGACY_LUMINA_SETTINGS_STORAGE_KEY);
+          if (!raw) return false;
+          const parsed = JSON.parse(raw) as { state?: Record<string, unknown> };
+          return Boolean(parsed && typeof parsed === "object" && parsed.state && typeof parsed.state === "object");
+        } catch {
+          return false;
+        }
+      },
+
+      importLegacyLuminaSettings: () => {
+        try {
+          const raw = localStorage.getItem(LEGACY_LUMINA_SETTINGS_STORAGE_KEY);
+          if (!raw) {
+            return {
+              status: "not_found",
+              migratedFields: [],
+              defaultedFields: [],
+              unknownFields: [],
+              legacyPreserved: true,
+            };
+          }
+          const parsed = JSON.parse(raw) as { state?: Record<string, unknown> };
+          if (!parsed || typeof parsed !== "object" || !parsed.state || typeof parsed.state !== "object") {
+            return {
+              status: "invalid",
+              migratedFields: [],
+              defaultedFields: [],
+              unknownFields: [],
+              legacyPreserved: true,
+            };
+          }
+          const cleaned = migratePersistedSettings(parsed.state) as Record<string, unknown>;
+          const knownKeys = new Set(Object.keys(DEFAULT_SETTINGS));
+          const migratedFields: string[] = [];
+          const defaultedFields: string[] = [];
+          const unknownFields: string[] = [];
+          const patch: Partial<SettingsState> = {};
+
+          for (const [key, value] of Object.entries(cleaned)) {
+            if (!knownKeys.has(key)) {
+              unknownFields.push(key);
+              continue;
+            }
+            if (key === "migratedFromLuminaAt") continue;
+            if (key === "conversionPreferences") {
+              patch.conversionPreferences = normalizeConversionPreferences(value);
+              migratedFields.push(key);
+            } else if (key === "theme" && (value === "light" || value === "dark")) {
+              patch.theme = value;
+              patch.themePreference = value;
+              migratedFields.push(key);
+            } else if (key === "language" && (value === "zh" || value === "en")) {
+              patch.language = value;
+              migratedFields.push(key);
+            } else if (key === "nozzleSize" && isNozzleSize(value)) {
+              patch.nozzleSize = value;
+              migratedFields.push(key);
+            } else if (key === "svgPixelsPerMm" && typeof value === "number") {
+              patch.svgPixelsPerMm = normalizeSvgPixelsPerMm(value);
+              migratedFields.push(key);
+            } else if (key === "materialDeltaE00Tolerance" && typeof value === "number") {
+              patch.materialDeltaE00Tolerance = normalizeMaterialDeltaE00Tolerance(value);
+              migratedFields.push(key);
+            } else if (key === "headerNavAlignment" && isHeaderNavAlignment(value)) {
+              patch.headerNavAlignment = value;
+              migratedFields.push(key);
+            } else if (typeof value === typeof (DEFAULT_SETTINGS as unknown as Record<string, unknown>)[key] || value === null) {
+              (patch as Record<string, unknown>)[key] = value;
+              migratedFields.push(key);
+            } else {
+              defaultedFields.push(key);
+            }
+          }
+
+          set({
+            ...patch,
+            migratedFromLuminaAt: new Date().toISOString(),
+          });
+          // Never overwrite or remove LEGACY_LUMINA_SETTINGS_STORAGE_KEY.
+          return {
+            status: "migrated",
+            migratedFields: migratedFields.sort(),
+            defaultedFields: defaultedFields.sort(),
+            unknownFields: unknownFields.sort(),
+            legacyPreserved: true,
+          };
+        } catch {
+          return {
+            status: "invalid",
+            migratedFields: [],
+            defaultedFields: [],
+            unknownFields: [],
+            legacyPreserved: true,
+          };
+        }
+      },
 
       setLastLutName: (name: string) => set({ lastLutName: name }),
 
@@ -942,7 +1075,7 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
       },
     }),
     {
-      name: "lumina-settings",
+      name: SAMINA_SETTINGS_STORAGE_KEY,
       version: 1,
       migrate: migratePersistedSettings,
       merge: (persistedState, currentState) => {

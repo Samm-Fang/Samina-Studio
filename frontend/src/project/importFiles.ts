@@ -37,6 +37,10 @@ export class ProjectAssets {
     for (const [id, file] of other.files) this.files.set(id, file);
   }
 
+  has(id: string): boolean {
+    return this.files.has(id);
+  }
+
   get(id: string): File {
     const file = this.files.get(id);
     if (!file) throw new Error(`Missing project asset: ${id}`);

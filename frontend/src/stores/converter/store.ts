@@ -1568,6 +1568,7 @@ function buildPreviewSessionResetState(
     largeFormatFailedTiles: [],
     palette: [],
     colorAllocationDiagnostics: null,
+    vectorDiagnostics: [],
     resolvedMaterialVersions: null,
     materialDynamicRecipes: [],
     materialLayerBenefitCurve: [],
@@ -1994,6 +1995,7 @@ export const DEFAULT_STATE: ConverterState = {
   color_allocation_mode: "detail_hue_priority",
   color_budget: null,
   colorAllocationDiagnostics: null,
+  vectorDiagnostics: [],
   high_precision_3d_preview: false,
   enable_cleanup: true,
   ...loadSvgHoleCompensationSettings(),
@@ -7457,6 +7459,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           },
           palette: normalizedPalette,
           colorAllocationDiagnostics: response.color_allocation_diagnostics ?? null,
+          vectorDiagnostics: response.vector_diagnostics ?? [],
           resolvedMaterialVersions: response.resolved_material_versions ?? null,
           ...dynamicMaterialResultState(response),
           ...(shouldResetHeightmapMapping

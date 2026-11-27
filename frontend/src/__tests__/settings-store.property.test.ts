@@ -3,6 +3,7 @@ import * as fc from "fast-check";
 import {
   useSettingsStore,
   DEFAULT_SETTINGS,
+  SAMINA_SETTINGS_STORAGE_KEY,
   resolveBuildPlateSelection,
 } from "../stores/settingsStore";
 import type { SettingsState } from "../stores/settingsStore";
@@ -51,7 +52,7 @@ describe("Feature: global-settings, Property 1: Settings persist round-trip", ()
     expect(state.slicerSoftware).toBe(DEFAULT_SETTINGS.slicerSoftware);
     expect(state.nozzleSize).toBe(DEFAULT_SETTINGS.nozzleSize);
 
-    const raw = localStorage.getItem("lumina-settings");
+    const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
     expect(raw).toBeTruthy();
     const persisted: { state: SettingsState } = JSON.parse(raw ?? "{}");
     expect(persisted.state.deviceProfileId).toBe(
@@ -65,7 +66,7 @@ describe("Feature: global-settings, Property 1: Settings persist round-trip", ()
     useSettingsStore.getState().setEnableSmoothVectorPreview(false);
 
     expect(useSettingsStore.getState().enableSmoothVectorPreview).toBe(false);
-    const raw = localStorage.getItem("lumina-settings");
+    const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
     expect(raw).toBeTruthy();
     const persisted: { state: SettingsState } = JSON.parse(raw ?? "{}");
     expect(persisted.state.enableSmoothVectorPreview).toBe(false);
@@ -105,7 +106,7 @@ describe("Feature: global-settings, Property 1: Settings persist round-trip", ()
         useSettingsStore.setState(settings);
 
         // Read persisted data from localStorage
-        const raw = localStorage.getItem("lumina-settings");
+        const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
         if (!raw) return false;
 
         const parsed = JSON.parse(raw);

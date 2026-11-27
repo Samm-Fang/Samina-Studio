@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SAMINA_SETTINGS_STORAGE_KEY } from "../stores/settingsStore";
 
 vi.mock("../api/system", () => ({
   getSettings: vi.fn(),
@@ -104,7 +105,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
 
   it("hydrates older snapshots with completion notifications disabled", async () => {
     localStorage.setItem(
-      "lumina-settings",
+      SAMINA_SETTINGS_STORAGE_KEY,
       JSON.stringify({
         state: {
           theme: "dark",
@@ -162,7 +163,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
 
   it("drops retired standalone service URL settings from persisted state", async () => {
     localStorage.setItem(
-      "lumina-settings",
+      SAMINA_SETTINGS_STORAGE_KEY,
       JSON.stringify({
         state: {
           mlsBaseUrl: "http://localhost:5180",
@@ -186,7 +187,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
 
   it("does not pair legacy persisted device settings with the default H2D device profile", async () => {
     localStorage.setItem(
-      "lumina-settings",
+      SAMINA_SETTINGS_STORAGE_KEY,
       JSON.stringify({
         state: {
           printerModel: "bambu-p1s",
@@ -301,7 +302,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
 
   it("hydrates an old version-1 snapshot without tolerance at the new default", async () => {
     localStorage.setItem(
-      "lumina-settings",
+      SAMINA_SETTINGS_STORAGE_KEY,
       JSON.stringify({
         state: { theme: "dark" },
         version: 1,
@@ -325,7 +326,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
     "normalizes persisted material Delta-E00 tolerance %s to %s",
     async (persistedValue, expectedValue) => {
       localStorage.setItem(
-        "lumina-settings",
+        SAMINA_SETTINGS_STORAGE_KEY,
         JSON.stringify({
           state: { materialDeltaE00Tolerance: persistedValue },
           version: 1,
@@ -528,7 +529,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
     "restores persisted top navigation alignment %s as %s",
     async (persistedValue, expectedValue) => {
       localStorage.setItem(
-        "lumina-settings",
+        SAMINA_SETTINGS_STORAGE_KEY,
         JSON.stringify({
           state: { headerNavAlignment: persistedValue },
           version: 1,
@@ -628,7 +629,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
 
   it("does not overwrite a persisted base-layer modifier choice during hydration", async () => {
     localStorage.setItem(
-      "lumina-settings",
+      SAMINA_SETTINGS_STORAGE_KEY,
       JSON.stringify({
         state: {
           enableBaseLayerHeightModifier: true,

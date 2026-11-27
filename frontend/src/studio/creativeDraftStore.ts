@@ -7,7 +7,7 @@ import {
   type PuzzleStyle,
 } from "../api/types";
 import type { ProjectAssets } from "../project/importFiles";
-import type { ObjectDocument } from "../project/types";
+import type { JsonValue, ObjectDocument, ProjectDocument } from "../project/types";
 import { DEFAULT_CONVERTER_RECIPE_PUZZLE } from "../recipe/types";
 import { useConverterStore, type ConverterState } from "../stores/converter";
 
@@ -434,6 +434,123 @@ export function maskUnappliedCreativeDrafts(
     };
   }
   return next;
+}
+
+const ALL_CREATIVE_TOOLS: readonly CreativeToolId[] = ["puzzle", "relief", "cloisonne"];
+
+async function serializeSnapshotForArchive(
+  tool: CreativeToolId,
+  snapshot: CreativeToolDraftSnapshot,
+  assets: ProjectAssets,
+): Promise<Record<string, JsonValue>> {
+  if (tool === "relief") {
+    const r = snapshot as ReliefDraftSnapshot;
+    let heightmapAssetId: string | null = null;
+    if (r.heightmapFile) {
+      heightmapAssetId = await assets.add(r.heightmapFile);
+    }
+    return {
+      enable_relief: Boolean(r.enable_relief),
+      heightmap_max_height: r.heightmap_max_height,
+      autoHeightMode: r.autoHeightMode,
+      color_height_map: { ...r.color_height_map },
+      heightmapAssetId,
+    };
+  }
+  return structuredClone(snapshot) as unknown as Record<string, JsonValue>;
+}
+
+function deserializeSnapshotFromArchive(
+  tool: CreativeToolId,
+  raw: Record<string, unknown>,
+  assets: ProjectAssets,
+): CreativeToolDraftSnapshot {
+  if (tool === "relief") {
+    let heightmapFile: File | null = null;
+    if (typeof raw.heightmapAssetId === "string" && raw.heightmapAssetId) {
+      try {
+        heightmapFile = assets.get(raw.heightmapAssetId);
+      } catch {
+        heightmapFile = null;
+      }
+    }
+    const rawMap =
+      raw.color_height_map && typeof raw.color_height_map === "object"
+        ? (raw.color_height_map as Record<string, number>)
+        : {};
+    return {
+      enable_relief: Boolean(raw.enable_relief),
+      heightmap_max_height: Number(raw.heightmap_max_height ?? 2.0),
+      autoHeightMode: (raw.autoHeightMode as AutoHeightMode) ?? "darker-higher",
+      color_height_map: { ...rawMap },
+      heightmapFile,
+      heightmapThumbnailUrl: null,
+    };
+  }
+  return structuredClone(raw) as unknown as CreativeToolDraftSnapshot;
+}
+
+/**
+ * Persist all creative drafts for one object into a JSON-serializable `toolDrafts.creativeDrafts`
+ * payload (embedding any relief heightmap file into `ProjectAssets`).
+ */
+export async function serializeObjectCreativeDrafts(
+  projectId: string,
+  objectId: string,
+  assets: ProjectAssets,
+): Promise<Record<string, JsonValue> | null> {
+  const entries = useCreativeDraftStore.getState().entries;
+  const serialized: Record<string, JsonValue> = {};
+  let hasAny = false;
+  for (const tool of ALL_CREATIVE_TOOLS) {
+    const entry = entries[buildCreativeDraftKey(projectId, objectId, tool)];
+    if (!entry || !entry.dirty) continue;
+    serialized[tool] = {
+      tool,
+      dirty: true,
+      updatedAt: entry.updatedAt,
+      draft: await serializeSnapshotForArchive(tool, entry.draft, assets),
+      confirmed: await serializeSnapshotForArchive(tool, entry.confirmed, assets),
+    };
+    hasAny = true;
+  }
+  return hasAny ? serialized : null;
+}
+
+/**
+ * Hydrate persisted `object.toolDrafts.creativeDrafts` back into `useCreativeDraftStore`
+ * when opening a `.samina.json` project or restoring a recovery checkpoint.
+ */
+export function hydrateCreativeDraftsFromDocument(
+  document: ProjectDocument,
+  assets: ProjectAssets,
+): void {
+  const store = useCreativeDraftStore.getState();
+  for (const object of document.objects) {
+    const rawCreative = object.toolDrafts?.creativeDrafts;
+    if (!rawCreative || typeof rawCreative !== "object" || Array.isArray(rawCreative)) {
+      continue;
+    }
+    const map = rawCreative as Record<string, unknown>;
+    for (const tool of ALL_CREATIVE_TOOLS) {
+      const item = map[tool];
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      if (!rec.draft || typeof rec.draft !== "object" || !rec.confirmed || typeof rec.confirmed !== "object") {
+        continue;
+      }
+      const key = buildCreativeDraftKey(document.id, object.id, tool);
+      const draft = deserializeSnapshotFromArchive(tool, rec.draft as Record<string, unknown>, assets);
+      const confirmed = deserializeSnapshotFromArchive(tool, rec.confirmed as Record<string, unknown>, assets);
+      store.setEntry(key, {
+        tool,
+        draft,
+        confirmed,
+        dirty: Boolean(rec.dirty),
+        updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : Date.now(),
+      });
+    }
+  }
 }
 
 export { ModelingMode };

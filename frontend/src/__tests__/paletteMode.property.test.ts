@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import * as fc from "fast-check";
-import { useSettingsStore, DEFAULT_SETTINGS } from "../stores/settingsStore";
+import { useSettingsStore, DEFAULT_SETTINGS, SAMINA_SETTINGS_STORAGE_KEY } from "../stores/settingsStore";
 import type { SettingsState } from "../stores/settingsStore";
 
 // ========== Helpers ==========
@@ -51,7 +51,7 @@ describe("Feature: swatch-style-toggle, Property 1: paletteMode persistence roun
         useSettingsStore.getState().setPaletteMode(mode);
 
         // Read persisted data from localStorage (Req 1.2: persist to localStorage)
-        const raw = localStorage.getItem("lumina-settings");
+        const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
         expect(raw).not.toBeNull();
 
         const parsed = JSON.parse(raw!);
@@ -84,7 +84,7 @@ describe("Feature: swatch-style-toggle, Property 1: paletteMode persistence roun
           expect(useSettingsStore.getState().paletteMode).toBe(lastMode);
 
           // localStorage should also reflect the last value
-          const raw = localStorage.getItem("lumina-settings");
+          const raw = localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY);
           expect(raw).not.toBeNull();
           const persisted: SettingsState = JSON.parse(raw!).state;
           expect(persisted.paletteMode).toBe(lastMode);

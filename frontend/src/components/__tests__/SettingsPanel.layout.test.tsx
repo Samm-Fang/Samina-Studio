@@ -22,7 +22,7 @@ import { ModelingMode } from "../../api/types";
 import * as systemApi from "../../api/system";
 import { I18nProvider } from "../../i18n/context";
 import { translations } from "../../i18n/translations";
-import { DEFAULT_SETTINGS, useSettingsStore } from "../../stores/settingsStore";
+import { DEFAULT_SETTINGS, SAMINA_SETTINGS_STORAGE_KEY, useSettingsStore } from "../../stores/settingsStore";
 import { DEFAULT_STATE, useConverterStore } from "../../stores/converter";
 import { useSlicerStore } from "../../stores/slicerStore";
 import { useWidgetStore } from "../../stores/widgetStore";
@@ -384,12 +384,12 @@ describe("SettingsPanel information architecture", () => {
     fireEvent.click(languagePicker);
     fireEvent.click(screen.getByRole("option", { name: "简体中文" }));
     expect(useSettingsStore.getState().language).toBe("zh");
-    expect(JSON.parse(localStorage.getItem("lumina-settings")!).state.language).toBe("zh");
+    expect(JSON.parse(localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY)!).state.language).toBe("zh");
 
     fireEvent.click(languagePicker);
     fireEvent.click(screen.getByRole("option", { name: "English" }));
     expect(useSettingsStore.getState().language).toBe("en");
-    expect(JSON.parse(localStorage.getItem("lumina-settings")!).state.language).toBe("en");
+    expect(JSON.parse(localStorage.getItem(SAMINA_SETTINGS_STORAGE_KEY)!).state.language).toBe("en");
     fireEvent.click(within(navigation).getByRole("button", { name: /打印与切片/ }));
     fireEvent.click(within(navigation).getByRole("button", { name: /常规/ }));
     expect(within(screen.getByTestId("settings-language-section"))

@@ -1,62 +1,366 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { ArrowUturnLeftIcon, ArrowUturnRightIcon, FolderOpenIcon, PlusIcon } from "@heroicons/react/24/outline";
+import {
+  ArrowDownTrayIcon,
+  ArrowUpTrayIcon,
+  ArrowUturnLeftIcon,
+  ArrowUturnRightIcon,
+  FolderOpenIcon,
+  PlusIcon,
+  Squares2X2Icon,
+} from "@heroicons/react/24/outline";
 import Button from "../components/ui/Button";
+import CloseButton from "../components/ui/CloseButton";
 import { useI18n } from "../i18n/context";
-import { hasUnsavedChanges } from "../project/store";
+import {
+  HISTORY_MAX_ASSET_BYTES,
+  HISTORY_MAX_STEPS,
+  hasUnsavedChanges,
+} from "../project/store";
 import { getProjectWorkspace } from "../project/workspace";
+import LargeFormatTilingDialog from "./LargeFormatTilingDialog";
+import LuminaCompatExportDialog from "./LuminaCompatExportDialog";
 
-export default function ProjectToolbar({ onImport, importLabel, disabled = false }: {
+export default function ProjectToolbar({
+  onImport,
+  importLabel,
+  disabled = false,
+}: {
   onImport: () => void;
   importLabel?: string;
   disabled?: boolean;
 }) {
   const workspace = getProjectWorkspace();
   const { t } = useI18n();
-  const name = useStore(workspace.project, state => state.document.name);
+  const name = useStore(workspace.project, (state) => state.document.name);
+  const objectCount = useStore(
+    workspace.project,
+    (state) => state.document.objects.length,
+  );
   const dirty = useStore(
     workspace.project,
-    state =>
+    (state) =>
       hasUnsavedChanges(state) &&
       (state.document.objects.length > 0 ||
         Boolean(state.document.modelTexture) ||
         state.past.length > 0 ||
         state.savedDocument !== null),
   );
-  const canUndo = useStore(workspace.project, state => state.past.length > 0);
-  const canRedo = useStore(workspace.project, state => state.future.length > 0);
-  const projectBusy = useStore(workspace.ui, state => state.busy);
+  const canUndo = useStore(workspace.project, (state) => state.past.length > 0);
+  const canRedo = useStore(
+    workspace.project,
+    (state) => state.future.length > 0,
+  );
+  const historyTruncatedTotal = useStore(
+    workspace.project,
+    (state) => state.historyTruncatedTotal,
+  );
+  const projectBusy = useStore(workspace.ui, (state) => state.busy);
+  const lastImportReport = useStore(
+    workspace.ui,
+    (state) => state.lastImportReport,
+  );
+  const saveConflict = useStore(workspace.ui, (state) => state.saveConflict);
   const busy = disabled || projectBusy;
+
   const openInput = useRef<HTMLInputElement>(null);
+  const luminaInput = useRef<HTMLInputElement>(null);
+  const [compatExportOpen, setCompatExportOpen] = useState(false);
+  const [tilingOpen, setTilingOpen] = useState(false);
+
+  useEffect(() => {
+    if (!saveConflict) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !projectBusy) {
+        void workspace.resolveSaveConflict("cancel");
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [saveConflict, projectBusy, workspace]);
+
+  const maxHistoryMb = Math.round(HISTORY_MAX_ASSET_BYTES / (1024 * 1024));
 
   return (
-    <div className="studio-project-toolbar" role="toolbar" aria-label={t("project_objects")}>
-      <div className="flex min-w-0 items-center gap-2">
-        <strong className="studio-project-name" title={name}>{name}</strong>
-        {dirty && (
-          <span
-            role="status"
-            data-testid="project-unsaved-badge"
-            className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-200"
+    <>
+      <div
+        className="studio-project-toolbar flex-nowrap overflow-x-auto"
+        role="toolbar"
+        aria-label={t("project_objects")}
+      >
+        <div className="flex min-w-0 shrink-0 items-center gap-2">
+          <strong className="studio-project-name" title={name}>
+            {name}
+          </strong>
+          {dirty && (
+            <span
+              role="status"
+              data-testid="project-unsaved-badge"
+              className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-200"
+            >
+              {t("project_unsaved")}
+            </span>
+          )}
+        </div>
+        <div className="studio-toolbar-actions shrink-0 flex-nowrap">
+          <Button
+            size="sm"
+            label={importLabel ?? t("project_import_object")}
+            leadingIcon={<PlusIcon className="size-4" />}
+            onClick={onImport}
+            disabled={busy}
+          />
+          <Button
+            size="sm"
+            label={t("project_open")}
+            leadingIcon={<FolderOpenIcon className="size-4" />}
+            onClick={() => openInput.current?.click()}
+            disabled={busy}
+          />
+          <Button
+            size="sm"
+            data-testid="toolbar-import-lumina-btn"
+            label={t("toolbar_import_lumina")}
+            leadingIcon={<ArrowDownTrayIcon className="size-4" />}
+            onClick={() => luminaInput.current?.click()}
+            disabled={busy}
+          />
+          <Button
+            size="sm"
+            data-testid="toolbar-compat-export-btn"
+            label={t("toolbar_compat_export")}
+            leadingIcon={<ArrowUpTrayIcon className="size-4" />}
+            onClick={() => setCompatExportOpen(true)}
+            disabled={busy}
+          />
+          <Button
+            size="sm"
+            data-testid="toolbar-large-format-tiling-btn"
+            label={t("toolbar_large_format_tiling")}
+            leadingIcon={<Squares2X2Icon className="size-4" />}
+            onClick={() => setTilingOpen(true)}
+            disabled={busy || objectCount === 0}
+          />
+        </div>
+        <div className="studio-history-actions shrink-0 flex-nowrap">
+          {historyTruncatedTotal > 0 && (
+            <span
+              role="status"
+              data-testid="history-truncated-badge"
+              title={t("project_history_truncated_title")
+                .replace("{maxSteps}", String(HISTORY_MAX_STEPS))
+                .replace("{maxMb}", String(maxHistoryMb))
+                .replace("{count}", String(historyTruncatedTotal))}
+              className="shrink-0 whitespace-nowrap rounded-full border border-slate-400/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-300"
+            >
+              {t("project_history_truncated").replace(
+                "{count}",
+                String(historyTruncatedTotal),
+              )}
+            </span>
+          )}
+          <Button
+            label={t("project_undo")}
+            icon={<ArrowUturnLeftIcon className="size-4" />}
+            onClick={() => void workspace.undo()}
+            disabled={busy || !canUndo}
+          />
+          <Button
+            label={t("project_redo")}
+            icon={<ArrowUturnRightIcon className="size-4" />}
+            onClick={() => void workspace.redo()}
+            disabled={busy || !canRedo}
+          />
+        </div>
+        <input
+          ref={openInput}
+          type="file"
+          accept=".samina.json"
+          hidden
+          aria-label={t("project_open")}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) {
+              void workspace.open(file, () =>
+                window.confirm(t("project_discard_on_open")),
+              );
+            }
+          }}
+        />
+        <input
+          ref={luminaInput}
+          type="file"
+          accept=".lumina.json,.json,.png"
+          hidden
+          aria-label={t("toolbar_import_lumina")}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) {
+              void workspace.importLumina(file, () =>
+                window.confirm(t("project_discard_on_open")),
+              );
+            }
+          }}
+        />
+      </div>
+
+      {lastImportReport && (
+        <div
+          role="status"
+          data-testid="lumina-import-report-banner"
+          className="flex flex-none items-start justify-between gap-3 border-b border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-slate-800 dark:text-slate-100"
+        >
+          <div className="max-h-28 min-w-0 flex-1 space-y-1 overflow-y-auto">
+            <div className="font-semibold">
+              {t("lumina_import_report_title")
+                .replace("{filename}", lastImportReport.sourceFilename)
+                .replace(
+                  "{format}",
+                  lastImportReport.sourceFormat === "lumina-share-card"
+                    ? t("lumina_import_format_share_card")
+                    : t("lumina_import_format_json"),
+                )
+                .replace(
+                  "{version}",
+                  String(lastImportReport.sourceSchemaVersion),
+                )}
+            </div>
+            <div className="flex flex-wrap gap-3 text-[11px]">
+              <span className="text-emerald-800 dark:text-emerald-200">
+                <strong>
+                  {t("lumina_import_lossless_count").replace(
+                    "{count}",
+                    String(lastImportReport.losslessFields.length),
+                  )}
+                  :
+                </strong>{" "}
+                {lastImportReport.losslessFields.join(", ") || "-"}
+              </span>
+              <span className="text-sky-800 dark:text-sky-200">
+                <strong>
+                  {t("lumina_import_converted_count").replace(
+                    "{count}",
+                    String(lastImportReport.convertedFields.length),
+                  )}
+                  :
+                </strong>{" "}
+                {lastImportReport.convertedFields.join(", ") || "-"}
+              </span>
+              <span className="text-amber-800 dark:text-amber-200">
+                <strong>
+                  {t("lumina_import_unrecoverable_count").replace(
+                    "{count}",
+                    String(lastImportReport.unrecoverableFields.length),
+                  )}
+                  :
+                </strong>{" "}
+                {lastImportReport.unrecoverableFields.join(", ") || "-"}
+              </span>
+            </div>
+          </div>
+          <CloseButton
+            data-testid="dismiss-import-report-btn"
+            label={t("lumina_import_dismiss")}
+            onClick={() => workspace.clearImportReport()}
+          />
+        </div>
+      )}
+
+      <LuminaCompatExportDialog
+        open={compatExportOpen}
+        onClose={() => setCompatExportOpen(false)}
+      />
+
+      <LargeFormatTilingDialog
+        open={tilingOpen}
+        onClose={() => setTilingOpen(false)}
+      />
+
+      {saveConflict &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm"
+            style={{ background: "var(--surface-scrim)" }}
+            onClick={() => {
+              if (!projectBusy) void workspace.resolveSaveConflict("cancel");
+            }}
           >
-            {t("project_unsaved")}
-          </span>
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("save_conflict_title")}
+              data-testid="save-conflict-dialog"
+              className="flex max-h-[85vh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-2xl border p-5 shadow-2xl"
+              style={{
+                borderColor: "var(--surface-outline)",
+                background: "var(--surface-panel-strong)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  {t("save_conflict_title")}
+                </h2>
+                <CloseButton
+                  label={t("save_conflict_cancel")}
+                  disabled={projectBusy}
+                  onClick={() => void workspace.resolveSaveConflict("cancel")}
+                />
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {t("save_conflict_desc")}
+              </p>
+              <dl className="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-100/60 p-3 text-xs dark:border-slate-700/80 dark:bg-slate-800/40">
+                <div>
+                  <dt className="font-medium text-slate-500 dark:text-slate-400">
+                    {t("save_conflict_path_label")}
+                  </dt>
+                  <dd className="break-all font-mono text-slate-800 dark:text-slate-200">
+                    {saveConflict.filePath}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium text-slate-500 dark:text-slate-400">
+                    {t("save_conflict_pending_label")}
+                  </dt>
+                  <dd className="break-all font-mono text-slate-800 dark:text-slate-200">
+                    {saveConflict.pendingFilename}
+                  </dd>
+                </div>
+              </dl>
+              <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  data-testid="save-conflict-cancel-btn"
+                  label={t("save_conflict_cancel")}
+                  variant="secondary"
+                  disabled={projectBusy}
+                  onClick={() => void workspace.resolveSaveConflict("cancel")}
+                />
+                <Button
+                  data-testid="save-conflict-overwrite-btn"
+                  label={t("save_conflict_overwrite")}
+                  variant="secondary"
+                  tone="danger"
+                  disabled={projectBusy}
+                  onClick={() =>
+                    void workspace.resolveSaveConflict("overwrite")
+                  }
+                />
+                <Button
+                  data-testid="save-conflict-save-as-btn"
+                  label={t("save_conflict_save_as")}
+                  variant="primary"
+                  disabled={projectBusy}
+                  onClick={() => void workspace.resolveSaveConflict("save-as")}
+                />
+              </div>
+            </section>
+          </div>,
+          document.body,
         )}
-      </div>
-      <div className="studio-toolbar-actions">
-        <Button label={importLabel ?? t("project_import_object")} leadingIcon={<PlusIcon className="size-4" />} onClick={onImport} disabled={busy} />
-        <Button label={t("project_open")} leadingIcon={<FolderOpenIcon className="size-4" />} onClick={() => openInput.current?.click()} disabled={busy} />
-      </div>
-      <div className="studio-history-actions">
-        <Button label={t("project_undo")} icon={<ArrowUturnLeftIcon className="size-4" />} onClick={() => void workspace.undo()} disabled={busy || !canUndo} />
-        <Button label={t("project_redo")} icon={<ArrowUturnRightIcon className="size-4" />} onClick={() => void workspace.redo()} disabled={busy || !canRedo} />
-      </div>
-      <input ref={openInput} type="file" accept=".samina.json" hidden aria-label={t("project_open")}
-        onChange={event => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (file) void workspace.open(file, () => window.confirm(t("project_discard_on_open")));
-        }} />
-    </div>
+    </>
   );
 }

@@ -58,6 +58,7 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   "tab.creativePuzzle": { zh: "拼图定制", en: "Puzzle" },
   "tab.creativeRelief": { zh: "浮雕定制", en: "Relief" },
   "tab.creativeCloisonne": { zh: "掐丝珐琅", en: "Cloisonné" },
+  "studio.tab.color": { zh: "颜色", en: "Color" },
   "studio.tab.stack": { zh: "堆叠", en: "Stack" },
   model_texture_assets: { zh: "模型与贴图", en: "Model and artwork" },
   model_texture_no_model: { zh: "尚未导入模型", en: "No model imported" },
@@ -283,6 +284,22 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   header_menu_dark_mode: {
     zh: "深色模式",
     en: "Dark mode",
+  },
+  header_menu_theme_mode: {
+    zh: "主题模式",
+    en: "Theme mode",
+  },
+  header_menu_theme_light: {
+    zh: "浅色",
+    en: "Light",
+  },
+  header_menu_theme_dark: {
+    zh: "深色",
+    en: "Dark",
+  },
+  header_menu_theme_system: {
+    zh: "跟随系统",
+    en: "System",
   },
   header_menu_repro_mode: {
     zh: "复现模式",
@@ -11584,5 +11601,703 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   recipe_export_secondary_material_compat_notice: {
     zh: "当前配方使用了带版本绑定或参数二校的耗材档案；导出为传统 .lumina.json/分享卡后，旧版导入环境可能退回本地当前激活版本而非锁定快照。",
     en: "This recipe uses version-pinned or secondary-calibrated material profiles; legacy share-card imports may fall back to the local active version instead of the pinned snapshot.",
+  },
+  // P09 / A17 Unified Overall Predicted Color + Layer Preview & P06/P07 Diagnostics Locate
+  viewer_mode_overall: {
+    zh: "整体预测色",
+    en: "Overall Predicted",
+  },
+  viewer_mode_layers: {
+    zh: "分层",
+    en: "Layers",
+  },
+  viewer_hover_predicted_color: {
+    zh: "预览预测像素",
+    en: "Predicted Pixel",
+  },
+  viewer_overall_status_ready: {
+    zh: "整体预测就绪",
+    en: "Predicted Ready",
+  },
+  viewer_overall_status_loading: {
+    zh: "正在生成预测预览…",
+    en: "Generating predicted preview…",
+  },
+  viewer_overall_status_stale: {
+    zh: "预览已过期（参数或图像已变更，请重新生成预览）",
+    en: "Preview stale (inputs changed; re-run preview)",
+  },
+  viewer_overall_status_failed: {
+    zh: "预览生成失败",
+    en: "Preview failed",
+  },
+  viewer_overall_status_unmatched: {
+    zh: "尚未生成预测预览（不使用原图代替结果）",
+    en: "No predicted preview yet (raw source is not shown as predicted output)",
+  },
+  viewer_overall_stale_banner: {
+    zh: "当前显示上一版预测结果；参数、层计划或工作图已变更，请重新生成预览。",
+    en: "Showing previous predicted output; parameters, layer plan, or working image changed. Re-run preview to update.",
+  },
+  viewer_overall_open_btn: {
+    zh: "打开整体预测预览",
+    en: "Open Overall Preview",
+  },
+  viewer_layers_empty: {
+    zh: "当前暂无可用分层图像",
+    en: "No layer images available",
+  },
+  viewer_diag_strip_title: {
+    zh: "定位诊断区域",
+    en: "Diagnostic Regions",
+  },
+  viewer_diag_budget_badge: {
+    zh: "预算冲突",
+    en: "Budget",
+  },
+  viewer_diag_vector_badge: {
+    zh: "矢量细节",
+    en: "Vector",
+  },
+  viewer_diag_locate_btn: {
+    zh: "定位",
+    en: "Locate",
+  },
+  viewer_diag_collapse: {
+    zh: "收起",
+    en: "Collapse",
+  },
+  viewer_diag_expand: {
+    zh: "展开",
+    en: "Expand",
+  },
+  // P10 / A12 Separated Presets, Effective Export Parameters & Pre-Export Checklist
+  export_presets_section_title: {
+    zh: "导出预设",
+    en: "Export Presets",
+  },
+  effective_params_section_title: {
+    zh: "生效导出参数与来源",
+    en: "Effective Export Params & Sources",
+  },
+  pre_export_checklist_section_title: {
+    zh: "导出前检查清单",
+    en: "Pre-Export Checklist",
+  },
+  preset_device_title: {
+    zh: "设备预设",
+    en: "Device Preset",
+  },
+  preset_filament_title: {
+    zh: "耗材预设",
+    en: "Filament Preset",
+  },
+  preset_process_title: {
+    zh: "工艺预设",
+    en: "Process Preset",
+  },
+  preset_combos_title: {
+    zh: "常用组合",
+    en: "Saved Combos",
+  },
+  preset_unlinked_current: {
+    zh: "当前配置（未绑定）",
+    en: "Current (Unlinked)",
+  },
+  preset_select_device_aria: {
+    zh: "选择设备预设",
+    en: "Select device preset",
+  },
+  preset_select_filament_aria: {
+    zh: "选择耗材预设",
+    en: "Select filament preset",
+  },
+  preset_select_process_aria: {
+    zh: "选择工艺预设",
+    en: "Select process preset",
+  },
+  preset_name_placeholder: {
+    zh: "输入预设名称…",
+    en: "Preset name…",
+  },
+  preset_combo_name_placeholder: {
+    zh: "输入组合名称…",
+    en: "Combo name…",
+  },
+  preset_save_btn: {
+    zh: "保存",
+    en: "Save",
+  },
+  preset_apply_btn: {
+    zh: "应用",
+    en: "Apply",
+  },
+  preset_delete_btn: {
+    zh: "删除",
+    en: "Delete",
+  },
+  preset_readonly_badge: {
+    zh: "只读",
+    en: "Read-Only",
+  },
+  preset_unsaved_badge: {
+    zh: "未保存调整",
+    en: "Unsaved Adjustments",
+  },
+  preset_save_as_btn: {
+    zh: "另存为新预设",
+    en: "Save As New",
+  },
+  preset_overwrite_btn: {
+    zh: "覆盖当前预设",
+    en: "Overwrite",
+  },
+  preset_reset_overrides_btn: {
+    zh: "重置覆盖",
+    en: "Reset Overrides",
+  },
+  preset_save_combo_btn: {
+    zh: "保存组合",
+    en: "Save Combo",
+  },
+  preset_no_combos: {
+    zh: "暂无已保存组合",
+    en: "No saved combos",
+  },
+  preset_unsaved_prompt_title: {
+    zh: "当前工艺预设存在未保存调整",
+    en: "Unsaved process preset adjustments",
+  },
+  preset_unsaved_prompt_desc: {
+    zh: "切换前请先另存为新预设或放弃当前调整。",
+    en: "Save adjustments as a new preset or discard before switching.",
+  },
+  preset_unsaved_save_as_btn: {
+    zh: "另存为新预设",
+    en: "Save As New",
+  },
+  preset_unsaved_discard_btn: {
+    zh: "放弃并切换",
+    en: "Discard & Switch",
+  },
+  preset_unsaved_cancel_btn: {
+    zh: "取消",
+    en: "Cancel",
+  },
+  preset_error_invalid_name: {
+    zh: "请输入 1–48 字的有效名称",
+    en: "Enter a valid name (1–48 chars)",
+  },
+  preset_error_duplicate_name: {
+    zh: "该名称已存在",
+    en: "Name already exists",
+  },
+  preset_error_readonly: {
+    zh: "内置预设只读，请另存为新预设",
+    en: "Built-in preset is read-only; save as new",
+  },
+  preset_overrides_heading: {
+    zh: "3MF 关键工艺覆盖",
+    en: "Key 3MF Process Overrides",
+  },
+  preset_override_active_tag: {
+    zh: "已覆盖",
+    en: "Overridden",
+  },
+  preset_source_material: {
+    zh: "材料档案",
+    en: "Material",
+  },
+  preset_source_legacy: {
+    zh: "LUT",
+    en: "LUT",
+  },
+  preset_source_native: {
+    zh: "原生套装",
+    en: "Native",
+  },
+  preset_enum_arachne: {
+    zh: "Arachne",
+    en: "Arachne",
+  },
+  preset_enum_classic: {
+    zh: "Classic",
+    en: "Classic",
+  },
+  preset_enum_zigzag: {
+    zh: "Zig-Zag",
+    en: "Zig-Zag",
+  },
+  preset_enum_alignedrectilinear: {
+    zh: "Aligned Rectilinear",
+    en: "Aligned Rectilinear",
+  },
+  preset_enum_line: {
+    zh: "Line",
+    en: "Line",
+  },
+  preset_enum_grid: {
+    zh: "Grid",
+    en: "Grid",
+  },
+  preset_enum_gyroid: {
+    zh: "Gyroid",
+    en: "Gyroid",
+  },
+  preset_enum_concentric: {
+    zh: "Concentric",
+    en: "Concentric",
+  },
+  preset_enum_cubic: {
+    zh: "Cubic",
+    en: "Cubic",
+  },
+  preset_enum_honeycomb: {
+    zh: "Honeycomb",
+    en: "Honeycomb",
+  },
+  preset_enum_auto_brim: {
+    zh: "Auto Brim",
+    en: "Auto Brim",
+  },
+  preset_enum_outer_only: {
+    zh: "Outer Only",
+    en: "Outer Only",
+  },
+  preset_enum_no_brim: {
+    zh: "No Brim",
+    en: "No Brim",
+  },
+  preset_enum_outer_and_inner: {
+    zh: "Outer & Inner",
+    en: "Outer & Inner",
+  },
+  effective_params_blocking_title: {
+    zh: "阻塞冲突",
+    en: "Blocking Issues",
+  },
+  effective_params_warnings_title: {
+    zh: "注意事项",
+    en: "Warnings",
+  },
+  effective_params_col_param: {
+    zh: "参数",
+    en: "Parameter",
+  },
+  effective_params_col_value: {
+    zh: "生效值",
+    en: "Effective Value",
+  },
+  effective_params_col_source: {
+    zh: "来源与覆盖",
+    en: "Source & Override",
+  },
+  effective_params_badge_error: {
+    zh: "阻塞",
+    en: "ERR",
+  },
+  effective_params_badge_warning: {
+    zh: "警告",
+    en: "WARN",
+  },
+  effective_params_z_locked_badge: {
+    zh: "Z 计划锁定",
+    en: "Z-Plan Locked",
+  },
+  effective_params_source_engine_default: {
+    zh: "引擎默认",
+    en: "Engine Default",
+  },
+  effective_params_source_device_preset: {
+    zh: "设备预设",
+    en: "Device Preset",
+  },
+  effective_params_source_filament_preset: {
+    zh: "耗材预设",
+    en: "Filament Preset",
+  },
+  effective_params_source_process_preset: {
+    zh: "工艺预设",
+    en: "Process Preset",
+  },
+  effective_params_source_user_override: {
+    zh: "用户覆盖",
+    en: "User Override",
+  },
+  effective_params_source_project_z_plan: {
+    zh: "项目 Z 计划",
+    en: "Project Z Plan",
+  },
+  effective_params_source_hard_constraint: {
+    zh: "硬约束",
+    en: "Hard Constraint",
+  },
+  export_param_layer_height: {
+    zh: "层高",
+    en: "Layer Height",
+  },
+  export_param_initial_layer_height: {
+    zh: "首层层高",
+    en: "Initial Layer Height",
+  },
+  export_param_line_width: {
+    zh: "线宽",
+    en: "Line Width",
+  },
+  export_param_wall_loops: {
+    zh: "外墙圈数",
+    en: "Wall Loops",
+  },
+  export_param_wall_generator: {
+    zh: "墙生成器",
+    en: "Wall Generator",
+  },
+  export_param_sparse_infill_density: {
+    zh: "填充密度",
+    en: "Infill Density",
+  },
+  export_param_sparse_infill_pattern: {
+    zh: "填充图案",
+    en: "Infill Pattern",
+  },
+  export_param_travel_speed: {
+    zh: "空移速度",
+    en: "Travel Speed",
+  },
+  export_param_brim_type: {
+    zh: "裙边类型",
+    en: "Brim Type",
+  },
+  export_param_brim_width: {
+    zh: "裙边宽度",
+    en: "Brim Width",
+  },
+  export_param_elefant_foot_compensation: {
+    zh: "象脚补偿",
+    en: "Elephant Foot Comp.",
+  },
+  export_param_skirt_loops: {
+    zh: "防漏圈数",
+    en: "Skirt Loops",
+  },
+  export_param_top_shell_layers: {
+    zh: "顶层壳层数",
+    en: "Top Shell Layers",
+  },
+  export_param_bottom_shell_layers: {
+    zh: "底层壳层数",
+    en: "Bottom Shell Layers",
+  },
+  export_param_bottom_surface_pattern: {
+    zh: "底面图案",
+    en: "Bottom Pattern",
+  },
+  export_param_enable_support: {
+    zh: "启用支撑",
+    en: "Enable Support",
+  },
+  pre_export_check_objects: {
+    zh: "盘面对象",
+    en: "Placed Objects",
+  },
+  pre_export_check_bounds: {
+    zh: "盘面边界与重叠",
+    en: "Plate Bounds & Overlaps",
+  },
+  pre_export_check_materials: {
+    zh: "材料与数据源",
+    en: "Materials & Source",
+  },
+  pre_export_check_z_plan: {
+    zh: "统一 Z 计划",
+    en: "Unified Z Plan",
+  },
+  pre_export_check_preset: {
+    zh: "工艺预设与硬约束",
+    en: "Process Preset & Constraints",
+  },
+  pre_export_check_editor_sync: {
+    zh: "编辑提交与缓存同步",
+    en: "Editor Commit & Stale Sync",
+  },
+  pre_export_status_pass: {
+    zh: "通过",
+    en: "PASS",
+  },
+  pre_export_status_warning: {
+    zh: "警告",
+    en: "WARN",
+  },
+  pre_export_status_error: {
+    zh: "阻塞",
+    en: "ERROR",
+  },
+  toolbar_import_lumina: {
+    zh: "导入 Lumina",
+    en: "Import Lumina",
+  },
+  toolbar_compat_export: {
+    zh: "兼容导出",
+    en: "Compat Export",
+  },
+  toolbar_large_format_tiling: {
+    zh: "大幅面切块",
+    en: "Large Tiling",
+  },
+  project_history_truncated: {
+    zh: "历史已裁剪 {count} 步",
+    en: "{count} history steps trimmed",
+  },
+  project_history_truncated_title: {
+    zh: "项目撤销历史已达上限（最多 {maxSteps} 步 / {maxMb} MiB），已自动裁剪最早的 {count} 步记录。",
+    en: "Undo history reached its budget ({maxSteps} steps / {maxMb} MiB); {count} oldest step(s) trimmed.",
+  },
+  lumina_import_report_title: {
+    zh: "Lumina 导入报告：{filename}（{format} · v{version}）",
+    en: "Lumina Import Report: {filename} ({format} · v{version})",
+  },
+  lumina_import_format_json: {
+    zh: "Lumina 配方 JSON",
+    en: "Lumina Recipe JSON",
+  },
+  lumina_import_format_share_card: {
+    zh: "Lumina 分享卡 PNG",
+    en: "Lumina Share Card PNG",
+  },
+  lumina_import_lossless_count: {
+    zh: "无损保留 ({count})",
+    en: "Lossless ({count})",
+  },
+  lumina_import_converted_count: {
+    zh: "已转换 ({count})",
+    en: "Converted ({count})",
+  },
+  lumina_import_unrecoverable_count: {
+    zh: "无法恢复 ({count})",
+    en: "Unrecoverable ({count})",
+  },
+  lumina_import_dismiss: {
+    zh: "收起报告",
+    en: "Dismiss report",
+  },
+  save_conflict_title: {
+    zh: "检测到外部文件修改冲突",
+    en: "External Save Conflict Detected",
+  },
+  save_conflict_desc: {
+    zh: "目标文件在外部已被修改。为防止意外覆盖外部改动，请选择保存方式：",
+    en: "The target file on disk was modified externally. Choose how to proceed to avoid unintended data loss:",
+  },
+  save_conflict_path_label: {
+    zh: "冲突文件路径",
+    en: "Conflicting file path",
+  },
+  save_conflict_pending_label: {
+    zh: "待保存文件名",
+    en: "Pending filename",
+  },
+  save_conflict_save_as: {
+    zh: "另存为副本",
+    en: "Save As Copy",
+  },
+  save_conflict_overwrite: {
+    zh: "覆盖原文件",
+    en: "Overwrite",
+  },
+  save_conflict_cancel: {
+    zh: "取消",
+    en: "Cancel",
+  },
+  lumina_compat_export_title: {
+    zh: "导出 Lumina 2.x 兼容副本",
+    en: "Export Lumina 2.x Compatible Copy",
+  },
+  lumina_compat_export_subtitle: {
+    zh: "此导出为只读降级转换，不会修改当前 Samina 项目内容或撤销历史。",
+    en: "This export is a read-only downgraded copy and never modifies your live Samina project or undo history.",
+  },
+  lumina_compat_target_label: {
+    zh: "导出目标格式",
+    en: "Export Target",
+  },
+  lumina_compat_target_current: {
+    zh: "当前选中对象 (.lumina.json v5)",
+    en: "Current Object (.lumina.json v5)",
+  },
+  lumina_compat_target_current_desc: {
+    zh: "仅导出当前选中的单个对象，其余对象和整盘排版信息将被忽略。",
+    en: "Exports only the currently selected object; other objects and plate layout are omitted.",
+  },
+  lumina_compat_target_zip: {
+    zh: "全项目分对象打包 (.zip)",
+    en: "All Objects Per-Object ZIP (.zip)",
+  },
+  lumina_compat_target_zip_desc: {
+    zh: "将项目中所有对象分别生成独立 .lumina.json 并打包为 ZIP，附带 compat_report.json。",
+    en: "Packages every project object as its own .lumina.json inside a ZIP together with compat_report.json.",
+  },
+  lumina_compat_export_objects_label: {
+    zh: "将导出对象",
+    en: "Objects to export",
+  },
+  lumina_compat_diff_lossless: {
+    zh: "无损保留",
+    en: "Lossless",
+  },
+  lumina_compat_diff_convertible: {
+    zh: "降级转换",
+    en: "Convertible",
+  },
+  lumina_compat_diff_must_drop: {
+    zh: "必须舍弃",
+    en: "Must Drop",
+  },
+  lumina_compat_diff_unexportable: {
+    zh: "无法导出（阻塞）",
+    en: "Unexportable (Blocked)",
+  },
+  lumina_compat_diff_empty: {
+    zh: "无",
+    en: "None",
+  },
+  lumina_compat_export_report_checkbox: {
+    zh: "同时导出 JSON 兼容性差异报告 (-lumina-compat-report.json)",
+    en: "Also export JSON compatibility diff report (-lumina-compat-report.json)",
+  },
+  lumina_compat_confirm: {
+    zh: "确认导出兼容副本",
+    en: "Export Compatible Copy",
+  },
+  lumina_compat_cancel: {
+    zh: "取消",
+    en: "Cancel",
+  },
+  lumina_compat_blocked_hint: {
+    zh: "存在无法导出的阻塞项，请先修复后再导出。",
+    en: "Export is blocked by unexportable items above.",
+  },
+  large_format_tiling_title: {
+    zh: "独立大幅面切块",
+    en: "Independent Large-Format Tiling",
+  },
+  large_format_tiling_subtitle: {
+    zh: "将超大尺寸对象拆分为多块子对象；原对象保持不变，生成的关联分块将进入待排列表（可单步撤销）。",
+    en: "Split an oversized object into linked tiles. The source object stays untouched, tiles enter Pending, and Undo removes all tiles in one step.",
+  },
+  large_format_tiling_source_object: {
+    zh: "源对象",
+    en: "Source Object",
+  },
+  large_format_tiling_domain_label: {
+    zh: "切块计算域",
+    en: "Slicing Domain",
+  },
+  large_format_tiling_domain_svg: {
+    zh: "原生矢量坐标域",
+    en: "Native Vector Domain",
+  },
+  large_format_tiling_domain_raster: {
+    zh: "位图像素域",
+    en: "Raster Pixel Domain",
+  },
+  large_format_tiling_domain_svg_desc: {
+    zh: "通过后端原生 SVG 坐标分割（非截图裁剪），保持矢量精度。",
+    en: "Sliced via backend native SVG coordinate partitioning (no raster screenshot cropping).",
+  },
+  large_format_tiling_domain_raster_desc: {
+    zh: "按精确像素边界切片并完整保留 Alpha 透明通道。",
+    en: "Sliced on exact pixel boundaries preserving full alpha transparency.",
+  },
+  large_format_tiling_tile_width: {
+    zh: "单片宽度 (mm)",
+    en: "Tile Width (mm)",
+  },
+  large_format_tiling_tile_height: {
+    zh: "单片高度 (mm)",
+    en: "Tile Height (mm)",
+  },
+  large_format_tiling_total_width: {
+    zh: "总宽度 (mm)",
+    en: "Total Width (mm)",
+  },
+  large_format_tiling_total_height: {
+    zh: "总高度 (mm)",
+    en: "Total Height (mm)",
+  },
+  large_format_tiling_preview_label: {
+    zh: "切块网格预览",
+    en: "Tile Grid Preview",
+  },
+  large_format_tiling_preview_summary: {
+    zh: "{cols} × {rows} 网格（共 {total} 块）",
+    en: "{cols} × {rows} grid ({total} tiles)",
+  },
+  large_format_tiling_pending_notice: {
+    zh: "生成后的分块将作为关联对象加入「待排列表」（Pending），可通过一次撤销全部移除。",
+    en: "Generated tiles will enter the Pending list as linked objects and can be removed in one Undo step.",
+  },
+  large_format_tiling_invalid_dims: {
+    zh: "单片尺寸须 ≥ 10 mm，且总尺寸须大于 0 mm。",
+    en: "Tile dimensions must be >= 10 mm and total dimensions must be > 0 mm.",
+  },
+  large_format_tiling_confirm: {
+    zh: "生成分块",
+    en: "Generate Tiles",
+  },
+  large_format_tiling_cancel: {
+    zh: "取消",
+    en: "Cancel",
+  },
+  "settings.legacy_migration_title": {
+    zh: "检测到旧版 Lumina 配置 (lumina-settings)",
+    en: "Legacy Lumina Settings Detected (lumina-settings)",
+  },
+  "settings.legacy_migration_desc": {
+    zh: "可将旧版 Lumina 偏好设置一次性导入当前 Samina 配置；原有旧配置键将完整保留不会被修改。",
+    en: "Perform a one-time import of your legacy Lumina settings into Samina. The legacy key will be preserved untouched.",
+  },
+  "settings.legacy_migration_import_btn": {
+    zh: "导入旧 Lumina 配置",
+    en: "Import Legacy Lumina Settings",
+  },
+  "settings.legacy_migration_done_title": {
+    zh: "旧版 Lumina 配置迁移完成",
+    en: "Legacy Lumina Settings Migration Complete",
+  },
+  "settings.legacy_migration_invalid": {
+    zh: "未能识别旧版配置格式（原有数据已保留）。",
+    en: "Could not parse legacy settings format (legacy data preserved).",
+  },
+  "settings.legacy_migration_not_found": {
+    zh: "未找到旧版 Lumina 配置。",
+    en: "No legacy Lumina settings found.",
+  },
+  "settings.legacy_migration_migrated_count": {
+    zh: "已迁移字段：{count}",
+    en: "Migrated fields: {count}",
+  },
+  "settings.legacy_migration_unknown_count": {
+    zh: "已忽略未知字段：{count}",
+    en: "Unknown fields ignored: {count}",
+  },
+  "settings.legacy_migration_preserved": {
+    zh: "旧版 lumina-settings 已完整保留",
+    en: "Legacy lumina-settings preserved",
+  },
+  "settings.legacy_migration_dismiss": {
+    zh: "关闭提示",
+    en: "Dismiss",
+  },
+  settings_slicer_label: {
+    zh: "切片软件",
+    en: "Slicer",
+  },
+  settings_nozzle_label: {
+    zh: "喷嘴直径",
+    en: "Nozzle",
+  },
+  settings_printer_label: {
+    zh: "打印设备",
+    en: "Printer",
   },
 };
