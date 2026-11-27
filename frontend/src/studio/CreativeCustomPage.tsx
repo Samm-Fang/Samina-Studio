@@ -879,9 +879,16 @@ export default function CreativeCustomPage({
       } finally {
         hydratingRef.current = false;
       }
-      // Mark applied before flushing so converterPort captures the confirmed draft in one history step.
+      // Mark applied before committing so converterPort captures the confirmed draft
+      // and flushCreativeDraftsIntoDocument strips the stale persisted draft from the new document.
       useCreativeDraftStore.getState().markApplied(currentKey, draftToApply, activeTool);
-      await workspace.bridge.flush();
+      const committed = await workspace.commitActiveCreativeDraft();
+      if (!committed) {
+        throw new Error(
+          workspace.ui.getState().error ??
+            label("应用失败，请检查当前对象状态。", "Failed to apply changes."),
+        );
+      }
       const applied = readToolSnapshotFromConverter(
         activeTool,
         useConverterStore.getState(),

@@ -1566,6 +1566,12 @@ export function createProjectWorkspace() {
       });
       return success ? result : null;
     },
+    commitActiveCreativeDraft() {
+      return perform(async () => {
+        await bridge.flush();
+        await flushCreativeDraftsIntoDocument();
+      });
+    },
     arrange({ gapMm }: { gapMm: number }) {
       return perform(async () => {
         await bridge.flush();
