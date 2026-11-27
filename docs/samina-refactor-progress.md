@@ -563,3 +563,63 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 - **已知边界**：未进行实体硬件 3D 打印；P08 二次校准公式 `td_srgb_constrained_v1` 已完成接口/版本固定/升级回滚与边界测试，但其物理光学精度（`approximate_pending_sample_validation`）按要求留待有实测黑白底梯度样本后校准验收；未运行全量 4,000+ Vitest 及 8,500+ 后端全集测试（以本轮受影响全套定向、smoke、日志检查、8 阶段矢量实切及 3 样例桌面 E2E 实切作为验收证据）。
 - **AI 协助说明**：本轮并行开发、独立复审与回归验收由 Antigravity Swarm 协助完成（严格按路由策略：核心架构/算法与深度审查使用 Gemini 4 Neon High/Medium 及 Gemini 4 Argon High；测试、前端 UI、E2E、QA 与文档由 Gemini 4 Hydrogen High 完成），全部测试统计、3MF 读回与 Bambu Studio 切片结果均来自本机真实命令输出。分支 `Samm-Fang/feat/round3-transactions-vector-color` 已就绪，移交 Topaz 独立复审并合并 `main`。
+
+## 2026-11-27：第四轮交付、Wave 3 独立复审加固与 5 样例桌面实切验收（P09/A17、P10/A12、P12/A13·A14、P11/A10·A16·A19、P03/A15）
+
+基于 Round 3 HEAD（`dde17019`）创建主题分支 **`Samm-Fang/feat/round4-preview-presets-compat-p11`**，最终代码 HEAD 为 **`0c2d5e4afdbe654cedf8e2d0c11dc4af9b6c35d5`**（`0c2d5e4a`）。未触及 `.agents/`、未推送远程，也未合并至 `main`。
+
+### 1. 本轮提交清单、交付验收与 Wave 3 独立复审修复
+
+#### 代码提交链（共 5 个代码提交）
+
+1. **`48d2effd`** — `feat(core,api,electron): add export param resolver, native SVG tiling, Samina settings namespace, and atomic recovery`
+2. **`e7d709ac`** — `feat(frontend,e2e): implement unified preview, presets/checklist, Lumina compat, creative/tiling/model-texture P11, and A15 viewport polish`
+3. **`08455eba`** — `fix(round4): harden export param parity, SVG tiling orientation/viewBox, Samina settings routing, recovery, and redo history`
+4. **`3dd3ec1`** — `test(e2e): add desktop E2E samples 4 and 5 for creative custom pages (A16) and model texture (A19)`
+5. **`0c2d5e4a`** — `fix(creative): clear persisted creative draft atomically on apply so Undo/Redo restores applied state directly`
+
+#### 已交付与验收通过的 Acceptance IDs
+
+- **P09 / A17（统一预测色预览与分层检查）**：统一整体预测色与分层预览（`LayerMaskViewerDialog`、`CanvasPreviewSurface`、`PreviewHoverInspector`、`ActionBar`、`ObjectInspector`）；实现干净基底预览分离（无选区高亮污染、无原图伪装预测图、透明孔洞保护、跨模式相机状态保留、可点击 P06/P07 诊断定位）。
+- **P10 / A12（单一有效导出参数源与预设工作流）**：提供前后端单一真源 `resolve_effective_export_params`（Python + TS，遵循 `plan.md §14.2` 优先级）、3 个不可变内置工艺预设（`Standard Fine`、`Precision Slow`、`Fast Draft`）及自定义预设/组合（`samina-presets`）、`ExportPresetsPanel` / `EffectiveParamsTable` / `PreExportChecklist`、覆盖后置校验的锁定 Z 冲突拦截、`sparse_infill_density` / `top_shell_layers` / `custom_3mf_template_id` 1:1 3MF 回写一致性，以及预设/覆盖变更时的 `invalidateGeneratedArtifacts` 旧产物失效。
+- **P12 / A13·A14（§15.2–15.5 恢复、隔离设置、Lumina 双向兼容与历史预算）**：
+  - Electron 受控磁盘恢复（`electron/project-recovery.cjs`：串行原子临时文件 + `sync()` + SHA-256 读回校验 + 原子 `latest`/`previous` 轮转与 `corruptSlots` 传播）及外部写冲突检测（`electron/generated-file-save.cjs`：Windows 大小写不敏感路径比对，支持 Save As / Overwrite / Cancel）；
+  - 隔离 `samina-settings` localStorage 与 `samina_settings.json`（`/api/system/samina-settings`、`/api/system/migrate-legacy-settings`，保留既有 `user_settings.json` 与 `lumina-settings` 零触碰）；
+  - 双向 Lumina v1–v5 导入与只读零副作用 Lumina 兼容导出（当前对象 `.lumina.json` 及按对象 STORE ZIP，附 4 类差异清单）；
+  - 基于 `ProjectAssets.sizeOf` 的 100 步 / 256 MiB 去重资产历史预算。
+- **P11 / A10·A16·A19（创意定制、原生 SVG 分块与模型贴图收口）**：
+  - 创意定制页（拼图 / 浮雕 / 掐丝）未应用草稿持久化（含 `.samina.json` 保存与冷重开后的浮雕高度图资产）、锁定 Z 冲突保护，以及修复 `Undo -> Redo` 的原子 `commitActiveCreativeDraft()`；
+  - 原生 SVG 坐标域分块（`POST /api/convert/split-svg-tiles`、`core/svg_native_tiling.py`：保留 Y 轴向下坐标、支持非零 `viewBox`、`0.0001 mm` 对齐网格、保留真实孔洞、生成可撤销的待排分块对象、3MF 接缝读回误差 `< 0.01 mm`）；
+  - 模型贴图独立设备选择器（`getSlicers`/`getPrinters`，对 2D `settingsStore` 零污染）及完整桌面端 E2E 验证。
+- **P03 / A15（三态主题、右栏 5 页签与多视口校验）**：三态主题选择器（`light`/`dark`/`system`，带系统 `matchMedia` 实时监听）、右栏 5 页签对齐（`核心设置` / `外轮廓设置` / `颜色` / `堆叠` / `预览`）与空状态引导、Morandi 语义告警 token（`--warning-text`、`--error-text`），以及 8/8 多视口 + DPI 缩放 Playwright 审计。
+
+#### Wave 3 独立复审与加固闭环
+
+- 两名未修改对应代码的独立只读审查子 agent 对 `dde17019..e7d709ac` 进行了审计，共定位 **7 项 P0 与 14 项 P1 缺陷**（包括 `/api/convert/batch` 位置参数错位、`user_settings.json` 前端路由错配、SVG 分块 Y 轴翻转与包围盒原点重复相减、`sparse_infill_density` / `custom_3mf_template_id` 一致性缺失、Electron `corruptSlots` 与原子轮转缺陷、`exportLuminaCompat` 取消操作副作用、`moveHistory("redo")` 与 `commitActiveCreativeDraft()` 残留 `toolDrafts` 等），上述问题已全部在 **`08455eba`** 与 **`0c2d5e4a`** 中修复并完成验证。
+
+### 2. 同一最终代码 HEAD（`0c2d5e4a`）验证证据
+
+> 注：后端与 Electron 代码自 `3dd3ec1` 起未再变更，以下后端/Electron/前端/E2E 实跑均对应最终代码 HEAD `0c2d5e4afdbe654cedf8e2d0c11dc4af9b6c35d5`（`0c2d5e4a`）。
+
+- **静态检查与语法**：`git diff --check dde17019..HEAD` 退出 `0`；全部 24 个改动 `.py` 文件 `ast.parse` 通过（`AST_OK: 24 python files`）。
+- **后端单测与 Smoke 门禁**：
+  - 7 个 Round 4 核心与日志测试文件（`test_effective_export_params_unit.py`、`test_svg_native_tiling_a10_unit.py`、`test_samina_settings_migration_unit.py`、`test_plate_layout_export_unit.py`、`test_api_errors_unit.py`、`test_structured_logging_unit.py`、`test_logger_unit.py`）：**`123 passed, 0 failed`**；
+  - 后端 smoke 门禁（`pytest tests -m smoke -q`）：**`176 passed, 0 failed`**；
+  - 日志质量审计（`scripts/log_quality_check.py --mode fast`）：**`PASS`**（15 INFO, 0 WARNING, 0 ERROR；`progress/log_audit_fast_20261127_151417.json`）。
+- **Electron 单测**：`node --test electron/__tests__/generated-file-save.test.cjs electron/__tests__/project-recovery.test.cjs`：**`13/13 passed`**。
+- **P07 8 阶段矢量审计**：`scripts/audit_svg_8stage.py --out-dir .scratch/round4-svg-final`：**`8/8 passed`**（`all_passed=True`、`manifold=True`、`slice=True`）。
+- **前端构建、Lint 与 Vitest（`0c2d5e4a`）**：
+  - `tsc -b --pretty false` 退出 `0`；`vite build` 退出 `0`（`✓ built in 8.44s`）；ESLint 覆盖全部 57 个改动 TS/TSX 文件：**`0 errors`**；
+  - Vitest 覆盖 20 个 Round 4 及旧版设置测试文件（`.scratch/round4-final-vitest.json`）：**`52/52 suites, 198/198 tests passed, 0 failed`**。
+- **A15 多视口与 DPI 审计（`0c2d5e4a`）**：
+  - `scripts/workbench_e2e/audit_viewport_a15.py --out-dir .scratch/round4-a15-final`：**`8/8 passed`**（`all_passed: true`，覆盖 `1032×650`、`1280×720`、`1440×900`、`1920×1080`、DPR `1.25`/`1.5` 及明暗主题，零根容器溢出）。
+- **5 样例桌面工作台 E2E 与 Bambu Studio 切片（`0c2d5e4a`）**：
+  - `scripts/run_workbench_e2e.py --out-dir .scratch/round4-e2e-final --samples sample1 sample2 sample3 sample4 sample5 --require-slice`：**`5/5 passed`**（`all_passed: true`；`sample1` 20.46s、`sample2` 29.81s、`sample3` 35.12s、`sample4` 25.24s 含直接 Undo->Redo 与拼图 3MF 切片、`sample5` 23.09s 含 WebGL 拾取、3MF TTL 存活与 250 层 Bambu 切片；`repo_user_settings_untouched: true`，`api_listening_after: false`，`web_listening_after: false`，端口 `8000` 与 `4174` 均已关闭）。
+
+### 3. 已知范围边界与 AI 协助披露
+
+- **已知范围边界**：
+  - Phase 2 图像编辑器增强（套索 / 画笔 / 曲线）按 Round 4 计划 §4 保持有意禁用/延后状态；
+  - 多对象 Lumina 兼容导出默认提供当前对象（`.lumina.json`）与按对象打包 ZIP（`.zip`），并附显式 4 类差异清单（`compat_report.json`）；
+  - 本轮未推送远程仓库，也未合并至 `main`。
+- **AI 协助披露**：本轮由 Antigravity 协调器（架构、核心、后端及复审修复；实际运行模型族：Antigravity Gemini，精确变体未在运行时暴露）协同 Hydrogen 子 agent（通过 Antigravity `flash` 模型执行前端 UI、Vitest、Playwright E2E、工作区清理及收尾文档）及两名独立只读 Wave 3 复审子 agent（通过 Antigravity `inherit` 模型执行代码审查）完成；上述全部检查结果均来自对应命令的真实输出。
