@@ -1,4 +1,5 @@
-.studio-workspace {
+.studio-workspace,
+.samina-dialog-root {
   --studio-surface: #f4f3ef;
   --studio-panel: #eae8e2;
   --studio-canvas: #f8f7f3;
@@ -16,6 +17,7 @@
   --surface-well: var(--studio-surface);
   --surface-divider: var(--studio-line);
   --surface-card-outline: var(--studio-line);
+  --surface-outline: var(--studio-line);
   --surface-text-muted: var(--studio-muted);
   --button-bg: var(--studio-surface);
   --button-hover: var(--studio-selected);
@@ -24,6 +26,9 @@
   --button-text: var(--studio-text);
   --warning-text: #a15c1b;
   --error-text: #b53a2c;
+  color: var(--studio-text);
+}
+.studio-workspace {
   position: relative;
   display: flex;
   width: 100%;
@@ -32,10 +37,10 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  color: var(--studio-text);
   background: var(--studio-surface);
 }
-.dark .studio-workspace {
+.dark .studio-workspace,
+.dark .samina-dialog-root {
   --studio-surface: #222321;
   --studio-panel: #282926;
   --studio-canvas: #1d201f;

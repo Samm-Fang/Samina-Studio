@@ -472,7 +472,7 @@ export default function ActionBar({
   const overallStatus: LayerMaskViewerOverallStatus =
     isLoading || replacePreviewLoading
       ? "loading"
-      : error
+      : error && !hasPreview
         ? "failed"
         : !hasPreview
           ? "unmatched"

@@ -142,7 +142,7 @@ export default function LuminaCompatExportDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm"
+      className="samina-dialog-root fixed inset-0 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm"
       style={{ background: "var(--surface-scrim)" }}
       onClick={() => {
         if (!submitting) onClose();
@@ -186,8 +186,8 @@ export default function LuminaCompatExportDialog({
                 data-testid="compat-target-current"
                 className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs transition-colors ${
                   target === "lumina-json-v5-current"
-                    ? "border-blue-500 bg-blue-500/10 text-slate-900 dark:text-slate-100"
-                    : "border-slate-200 text-slate-700 hover:bg-slate-100/60 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800/40"
+                    ? "border-[color:var(--button-primary)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
+                    : "border-[color:var(--studio-line)] text-[var(--studio-text)] hover:bg-[var(--studio-surface)]"
                 }`}
               >
                 <input
@@ -213,8 +213,8 @@ export default function LuminaCompatExportDialog({
                 data-testid="compat-target-zip"
                 className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs transition-colors ${
                   target === "lumina-json-v5-per-object-zip"
-                    ? "border-blue-500 bg-blue-500/10 text-slate-900 dark:text-slate-100"
-                    : "border-slate-200 text-slate-700 hover:bg-slate-100/60 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800/40"
+                    ? "border-[color:var(--button-primary)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
+                    : "border-[color:var(--studio-line)] text-[var(--studio-text)] hover:bg-[var(--studio-surface)]"
                 }`}
               >
                 <input

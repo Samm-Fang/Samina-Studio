@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import Button from "../components/ui/Button";
@@ -46,6 +46,7 @@ export default function LargeFormatTilingDialog({
   const [totalWidthInput, setTotalWidthInput] = useState<string>("");
   const [totalHeightInput, setTotalHeightInput] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const wasOpenRef = useRef(false);
 
   const resolvedSource = useMemo(() => {
     if (objects.length === 0) return null;
@@ -57,7 +58,9 @@ export default function LargeFormatTilingDialog({
   }, [objects, sourceObjectId, selectedObjectId]);
 
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
     const initialObj =
       objects.find((obj) => obj.id === selectedObjectId) ?? objects[0] ?? null;
     setSourceObjectId(initialObj?.id ?? "");
@@ -155,7 +158,7 @@ export default function LargeFormatTilingDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm"
+      className="samina-dialog-root fixed inset-0 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm"
       style={{ background: "var(--surface-scrim)" }}
       onClick={() => {
         if (!submitting) onClose();

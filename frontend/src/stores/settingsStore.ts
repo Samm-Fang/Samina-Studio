@@ -708,6 +708,11 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
           const unknownFields: string[] = [];
           const patch: Partial<SettingsState> = {};
 
+          const nullableKeys = new Set([
+            "custom3mfTemplateId",
+            "generatedFileDirectory",
+            "migratedFromLuminaAt",
+          ]);
           for (const [key, value] of Object.entries(cleaned)) {
             if (!knownKeys.has(key)) {
               unknownFields.push(key);
@@ -727,6 +732,16 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
             } else if (key === "nozzleSize" && isNozzleSize(value)) {
               patch.nozzleSize = value;
               migratedFields.push(key);
+            } else if (key === "paletteMode" && (value === "swatch" || value === "card")) {
+              patch.paletteMode = value;
+              migratedFields.push(key);
+            } else if (
+              key === "solverCacheGridResolution" &&
+              typeof value === "number" &&
+              SOLVER_CACHE_GRID_RESOLUTIONS.includes(value as SolverCacheGridResolution)
+            ) {
+              patch.solverCacheGridResolution = value as SolverCacheGridResolution;
+              migratedFields.push(key);
             } else if (key === "svgPixelsPerMm" && typeof value === "number") {
               patch.svgPixelsPerMm = normalizeSvgPixelsPerMm(value);
               migratedFields.push(key);
@@ -736,7 +751,10 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
             } else if (key === "headerNavAlignment" && isHeaderNavAlignment(value)) {
               patch.headerNavAlignment = value;
               migratedFields.push(key);
-            } else if (typeof value === typeof (DEFAULT_SETTINGS as unknown as Record<string, unknown>)[key] || value === null) {
+            } else if (
+              (value === null && nullableKeys.has(key)) ||
+              (value !== null && typeof value === typeof (DEFAULT_SETTINGS as unknown as Record<string, unknown>)[key])
+            ) {
               (patch as Record<string, unknown>)[key] = value;
               migratedFields.push(key);
             } else {
@@ -1086,9 +1104,21 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
               : {},
           ),
         );
+        const hydratedTheme =
+          persistedSettings.theme === "light" || persistedSettings.theme === "dark"
+            ? persistedSettings.theme
+            : currentState.theme;
+        const hydratedThemePreference: ThemePreference =
+          persistedSettings.themePreference === "light" ||
+          persistedSettings.themePreference === "dark" ||
+          persistedSettings.themePreference === "system"
+            ? persistedSettings.themePreference
+            : hydratedTheme;
         return {
           ...currentState,
           ...persistedSettings,
+          theme: hydratedTheme,
+          themePreference: hydratedThemePreference,
           conversionPreferences: normalizeConversionPreferences(persistedSettings.conversionPreferences),
           materialDeltaE00Tolerance: normalizeMaterialDeltaE00Tolerance(
             persistedSettings.materialDeltaE00Tolerance ??

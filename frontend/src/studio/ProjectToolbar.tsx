@@ -282,7 +282,7 @@ export default function ProjectToolbar({
       {saveConflict &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm"
+            className="samina-dialog-root fixed inset-0 z-[9999] flex items-center justify-center p-4 backdrop-blur-sm"
             style={{ background: "var(--surface-scrim)" }}
             onClick={() => {
               if (!projectBusy) void workspace.resolveSaveConflict("cancel");

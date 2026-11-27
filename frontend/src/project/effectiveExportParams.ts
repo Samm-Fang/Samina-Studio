@@ -367,9 +367,10 @@ export function resolveEffectiveExportParams(
 ): EffectiveExportParamsResponse {
   const printerId = input.printerId || "bambu-h2d";
   const slicerId = input.slicerId || "BambuStudio";
-  const nozzleStr = (input.nozzleSize || "0.4").trim() || "0.4";
-  const parsedNozzle = Number(nozzleStr);
+  const rawNozzle = (input.nozzleSize || "0.4").trim().replace(/mm$/i, "").trim() || "0.4";
+  const parsedNozzle = Number(rawNozzle);
   const nozzleMm = Number.isFinite(parsedNozzle) && parsedNozzle > 0 ? parsedNozzle : 0.4;
+  const nozzleStr = formatFloat(nozzleMm);
 
   const blockingIssues: EffectiveParamIssue[] = [];
   const warnings: EffectiveParamIssue[] = [];
