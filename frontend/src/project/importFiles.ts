@@ -41,6 +41,16 @@ export class ProjectAssets {
     return this.files.has(id);
   }
 
+  sizeOf(id: string): number | undefined {
+    return this.files.get(id)?.size;
+  }
+
+  clone(): ProjectAssets {
+    const copy = new ProjectAssets();
+    copy.replaceFrom(this);
+    return copy;
+  }
+
   get(id: string): File {
     const file = this.files.get(id);
     if (!file) throw new Error(`Missing project asset: ${id}`);

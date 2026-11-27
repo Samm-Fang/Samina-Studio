@@ -8,36 +8,77 @@ export const HISTORY_MAX_ASSET_BYTES = 256 * 1024 * 1024;
 /** Retain backward-compatible export alias pointing to the 256 MiB budget. */
 export const HISTORY_MAX_BYTES = HISTORY_MAX_ASSET_BYTES;
 
+export type AssetSizeLookup = (assetId: string) => number | undefined;
+
+const docJsonByteCache = new WeakMap<ProjectDocument, number>();
+
+function documentJsonBytes(doc: ProjectDocument): number {
+  const cached = docJsonByteCache.get(doc);
+  if (cached !== undefined) return cached;
+  const size = new TextEncoder().encode(JSON.stringify(doc)).byteLength;
+  docJsonByteCache.set(doc, size);
+  return size;
+}
+
+function collectDocumentAssetIds(doc: ProjectDocument): string[] {
+  const ids: string[] = [];
+  for (const source of doc.sources) {
+    ids.push(source.sha256);
+  }
+  for (const obj of doc.objects) {
+    ids.push(obj.workingImage.assetId);
+    if (obj.editorCheckpointAssetId) ids.push(obj.editorCheckpointAssetId);
+    if (obj.converterSettings?.heightmapAssetId) ids.push(obj.converterSettings.heightmapAssetId);
+    for (const edit of obj.colorEdits) {
+      ids.push(edit.maskAssetId);
+    }
+    const creative = obj.toolDrafts?.creativeDrafts;
+    if (creative && typeof creative === "object" && !Array.isArray(creative)) {
+      const relief = (creative as Record<string, unknown>).relief;
+      if (relief && typeof relief === "object" && !Array.isArray(relief)) {
+        for (const field of ["draft", "confirmed"] as const) {
+          const snap = (relief as Record<string, unknown>)[field];
+          if (snap && typeof snap === "object" && !Array.isArray(snap)) {
+            const hmId = (snap as Record<string, unknown>).heightmapAssetId;
+            if (typeof hmId === "string" && hmId) ids.push(hmId);
+          }
+        }
+      }
+    }
+  }
+  if (doc.modelTexture?.model?.assetId) ids.push(doc.modelTexture.model.assetId);
+  if (doc.modelTexture?.artwork?.assetId) ids.push(doc.modelTexture.artwork.assetId);
+  return ids;
+}
+
+function resolveAssetByteSize(
+  id: string,
+  doc: ProjectDocument,
+  getAssetSize?: AssetSizeLookup,
+): number {
+  const live = getAssetSize?.(id);
+  if (typeof live === "number" && Number.isFinite(live) && live >= 0) return live;
+  const source = doc.sources.find((s) => s.sha256 === id);
+  if (source && typeof source.byteLength === "number") return source.byteLength;
+  if (doc.modelTexture?.model?.assetId === id) return doc.modelTexture.model.byteLength;
+  if (doc.modelTexture?.artwork?.assetId === id) return doc.modelTexture.artwork.byteLength;
+  return 0;
+}
+
 function collectReferencedAssetSizes(
   documents: readonly ProjectDocument[],
-  assetSizesById?: ReadonlyMap<string, number>,
+  getAssetSize?: AssetSizeLookup,
 ): number {
   let docBytes = 2; // JSON array brackets
   const seenAssets = new Set<string>();
   let assetBytes = 0;
   for (let i = 0; i < documents.length; i += 1) {
     const doc = documents[i];
-    docBytes += new TextEncoder().encode(JSON.stringify(doc)).byteLength + (i > 0 ? 1 : 0);
-    if (assetSizesById) {
-      for (const source of doc.sources) {
-        if (!seenAssets.has(source.sha256)) {
-          seenAssets.add(source.sha256);
-          assetBytes += assetSizesById.get(source.sha256) ?? source.byteLength ?? 0;
-        }
-      }
-      for (const obj of doc.objects) {
-        const ids = [
-          obj.workingImage.assetId,
-          obj.editorCheckpointAssetId,
-          obj.converterSettings?.heightmapAssetId,
-          ...obj.colorEdits.map((edit) => edit.maskAssetId),
-        ];
-        for (const id of ids) {
-          if (id && !seenAssets.has(id)) {
-            seenAssets.add(id);
-            assetBytes += assetSizesById.get(id) ?? 0;
-          }
-        }
+    docBytes += documentJsonBytes(doc) + (i > 0 ? 1 : 0);
+    for (const id of collectDocumentAssetIds(doc)) {
+      if (!seenAssets.has(id)) {
+        seenAssets.add(id);
+        assetBytes += resolveAssetByteSize(id, doc, getAssetSize);
       }
     }
   }
@@ -78,7 +119,8 @@ interface BoundedHistoryResult {
 
 function boundedHistoryWithStats(
   documents: ProjectDocument[],
-  assetSizesById?: ReadonlyMap<string, number>,
+  getAssetSize?: AssetSizeLookup,
+  peerEntries: readonly ProjectDocument[] = [],
 ): BoundedHistoryResult {
   const stepTrimmed = documents.length > HISTORY_MAX_STEPS ? documents.length - HISTORY_MAX_STEPS : 0;
   const kept = documents.slice(-HISTORY_MAX_STEPS);
@@ -86,40 +128,37 @@ function boundedHistoryWithStats(
   const seenAssets = new Set<string>();
   let assetBytes = 0;
 
-  const addDocumentAssets = (doc: ProjectDocument) => {
-    for (const source of doc.sources) {
-      if (!seenAssets.has(source.sha256)) {
-        seenAssets.add(source.sha256);
-        assetBytes += assetSizesById?.get(source.sha256) ?? source.byteLength ?? 0;
+  for (const peer of peerEntries) {
+    docBytes += documentJsonBytes(peer) + 1;
+    for (const id of collectDocumentAssetIds(peer)) {
+      if (!seenAssets.has(id)) {
+        seenAssets.add(id);
+        assetBytes += resolveAssetByteSize(id, peer, getAssetSize);
       }
     }
-    if (assetSizesById) {
-      for (const obj of doc.objects) {
-        const ids = [
-          obj.workingImage.assetId,
-          obj.editorCheckpointAssetId,
-          obj.converterSettings?.heightmapAssetId,
-          ...obj.colorEdits.map((edit) => edit.maskAssetId),
-        ];
-        for (const id of ids) {
-          if (id && !seenAssets.has(id)) {
-            seenAssets.add(id);
-            assetBytes += assetSizesById.get(id) ?? 0;
-          }
-        }
-      }
-    }
-  };
+  }
 
   for (let index = kept.length - 1; index >= 0; index--) {
-    docBytes += new TextEncoder().encode(JSON.stringify(kept[index])).byteLength + (index < kept.length - 1 ? 1 : 0);
-    addDocumentAssets(kept[index]);
+    const doc = kept[index];
+    docBytes += documentJsonBytes(doc) + (index < kept.length - 1 ? 1 : 0);
+    for (const id of collectDocumentAssetIds(doc)) {
+      if (!seenAssets.has(id)) {
+        seenAssets.add(id);
+        assetBytes += resolveAssetByteSize(id, doc, getAssetSize);
+      }
+    }
     if (docBytes + assetBytes > HISTORY_MAX_BYTES) {
-      const sliced = kept.slice(index + 1);
+      // Preserve at least the most recent history entry if it alone has large active assets
+      // while its serialized JSON stays within archive limits.
+      const keepStart =
+        index === kept.length - 1 && documentJsonBytes(doc) + 2 <= HISTORY_MAX_BYTES
+          ? index
+          : index + 1;
+      const sliced = kept.slice(keepStart);
       return {
         entries: sliced,
-        truncatedCount: stepTrimmed + (index + 1),
-        estimatedBytes: collectReferencedAssetSizes(sliced, assetSizesById),
+        truncatedCount: stepTrimmed + keepStart,
+        estimatedBytes: collectReferencedAssetSizes([...sliced, ...peerEntries], getAssetSize),
       };
     }
   }
@@ -153,8 +192,18 @@ interface ProjectState {
   failTask: (task: TaskIdentity, message: string) => boolean;
 }
 
+function serializeObjectForGeneration(object: ProjectDocument["objects"][number] | undefined): string {
+  if (!object) return "";
+  const { toolDrafts: _ignored, ...rest } = object;
+  return JSON.stringify(rest);
+}
+
 /** A project owns its document/history; selection and asynchronous output are runtime-only. */
-export function createProjectStore(initial: ProjectDocument) {
+export function createProjectStore(
+  initial: ProjectDocument,
+  options?: { getAssetSize?: AssetSizeLookup },
+) {
+  const getAssetSize = options?.getAssetSize;
   let clock = 0;
   let taskSequence = 0;
   const first = snapshot(initial);
@@ -166,7 +215,9 @@ export function createProjectStore(initial: ProjectDocument) {
       const generations: Record<string, number> = Object.create(null);
       const derived: Record<string, DerivedResult> = Object.create(null);
       for (const object of document.objects) {
-        const changed = plateChanged || JSON.stringify(object) !== JSON.stringify(oldObjects.get(object.id));
+        const changed =
+          plateChanged ||
+          serializeObjectForGeneration(object) !== serializeObjectForGeneration(oldObjects.get(object.id));
         generations[object.id] = changed ? ++clock : current.generations[object.id];
         derived[object.id] = changed ? {
           status: "dirty", task: null,
@@ -199,7 +250,7 @@ export function createProjectStore(initial: ProjectDocument) {
         const current = get();
         const changed = applyProjectCommand(current.document, command);
         if (changed === current.document) return;
-        const nextPast = boundedHistoryWithStats([...current.past, current.document]);
+        const nextPast = boundedHistoryWithStats([...current.past, current.document], getAssetSize);
         set({
           ...reconcile(snapshot(changed)),
           past: nextPast.entries,
@@ -224,26 +275,28 @@ export function createProjectStore(initial: ProjectDocument) {
         const current = get();
         const previous = current.past.at(-1);
         if (!previous) return;
-        const nextFuture = boundedHistoryWithStats([...current.future, current.document]);
+        const remainingPast = current.past.slice(0, -1);
+        const nextFuture = boundedHistoryWithStats([...current.future, current.document], getAssetSize, remainingPast);
         set({
           ...reconcile(previous),
-          past: current.past.slice(0, -1),
+          past: remainingPast,
           future: nextFuture.entries,
           historyTruncatedTotal: current.historyTruncatedTotal + nextFuture.truncatedCount,
-          historyEstimatedBytes: collectReferencedAssetSizes([...current.past.slice(0, -1), ...nextFuture.entries]),
+          historyEstimatedBytes: collectReferencedAssetSizes([...remainingPast, ...nextFuture.entries], getAssetSize),
         });
       },
       redo() {
         const current = get();
         const next = current.future.at(-1);
         if (!next) return;
-        const nextPast = boundedHistoryWithStats([...current.past, current.document]);
+        const remainingFuture = current.future.slice(0, -1);
+        const nextPast = boundedHistoryWithStats([...current.past, current.document], getAssetSize, remainingFuture);
         set({
           ...reconcile(next),
           past: nextPast.entries,
-          future: current.future.slice(0, -1),
+          future: remainingFuture,
           historyTruncatedTotal: current.historyTruncatedTotal + nextPast.truncatedCount,
-          historyEstimatedBytes: collectReferencedAssetSizes([...nextPast.entries, ...current.future.slice(0, -1)]),
+          historyEstimatedBytes: collectReferencedAssetSizes([...nextPast.entries, ...remainingFuture], getAssetSize),
         });
       },
       replace(document, history = { past: [], future: [] }) {
@@ -258,7 +311,7 @@ export function createProjectStore(initial: ProjectDocument) {
           past: restoredPast,
           future: restoredFuture,
           historyTruncatedTotal: 0,
-          historyEstimatedBytes: collectReferencedAssetSizes([...restoredPast, ...restoredFuture]),
+          historyEstimatedBytes: collectReferencedAssetSizes([...restoredPast, ...restoredFuture], getAssetSize),
           savedDocument: restored,
         });
       },

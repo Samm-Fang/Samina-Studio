@@ -102,15 +102,25 @@ async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveD
   let temporaryPath;
   try {
     const filter = resolveDialogFilter(purpose);
-    const choice = await showSaveDialog(window, { defaultPath: resolveDefaultSavePath(defaultDirectory, filename),
-      filters: [{ name: filter.name, extensions: filter.extensions }] });
+    const defaultPath =
+      forceOverwrite &&
+      typeof expectedFilePath === 'string' &&
+      expectedFilePath.toLowerCase().endsWith(filter.requiredSuffix)
+        ? expectedFilePath
+        : resolveDefaultSavePath(defaultDirectory, filename);
+    const choice = await showSaveDialog(window, {
+      defaultPath,
+      filters: [{ name: filter.name, extensions: filter.extensions }],
+    });
     if (choice.canceled || !choice.filePath) return { status: 'canceled' };
     if (!choice.filePath.toLowerCase().endsWith(filter.requiredSuffix)) return { status: 'error', code: 'invalid' };
+    const normalizeComparePath = (p) =>
+      process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
     if (
       !forceOverwrite &&
       typeof fileSystem.stat === 'function' &&
       typeof fileSystem.readFile === 'function' &&
-      (!expectedFilePath || path.resolve(choice.filePath) === path.resolve(expectedFilePath))
+      (!expectedFilePath || normalizeComparePath(choice.filePath) === normalizeComparePath(expectedFilePath))
     ) {
       const conflict = await detectExternalModification(
         fileSystem,

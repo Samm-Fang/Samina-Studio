@@ -903,13 +903,32 @@ class Slicer3MFWriter:
             )
         )
         aliases = process_setting_aliases(self.slicer)
-        # The dedicated backing-density parameter owns this geometry setting.
+        # The dedicated backing-density parameter owns sparse_infill_density when < 100%;
+        # when backing infill is 100% and caller passed an explicit resolved sparse_infill_density
+        # (from process preset/override), preserve it so UI <-> 3MF stay 1:1.
+        infill_field = aliases.get("sparse_infill_density", "sparse_infill_density")
+        caller_infill_pct: int | None = None
+        if self.effective_backing_infill_density_percent == 100:
+            for key, value in self.settings.items():
+                if aliases.get(key, key) == infill_field and value is not None:
+                    raw = str(value).strip().rstrip("%")
+                    try:
+                        parsed_pct = int(round(float(raw)))
+                        if 0 <= parsed_pct <= 100:
+                            caller_infill_pct = parsed_pct
+                    except ValueError:
+                        pass
+        effective_infill_pct = (
+            caller_infill_pct
+            if caller_infill_pct is not None and not self.enable_relief
+            else self.effective_backing_infill_density_percent
+        )
         self.settings = merge_lumina_process_settings(
             self.settings,
-            {"sparse_infill_density": f"{self.effective_backing_infill_density_percent}%"},
+            {"sparse_infill_density": f"{effective_infill_pct}%"},
             aliases=aliases,
         )
-        if self.effective_backing_infill_density_percent < 100:
+        if effective_infill_pct < 100:
             # A zero-layer top shell leaves the non-viewing face as exposed
             # sparse infill even when the template carries a thickness value.
             # Keep the template thickness contract and require one top skin.
@@ -1108,16 +1127,22 @@ class Slicer3MFWriter:
         if self._custom_template is not None:
             aliases = process_setting_aliases(self.slicer)
             source_slot_count = len(read_project_material_slots(self._custom_template, target=target))
-            geometry_fields = {
+            allowed_custom_template_fields = {
                 aliases.get(key, key) for key in (
                     "layer_height", "initial_layer_print_height", "initial_layer_height",
-                    "line_width", "initial_layer_line_width", "wall_loops",
-                    "top_shell_layers", "bottom_shell_layers", "sparse_infill_density",
+                    "line_width", "initial_layer_line_width", "outer_wall_line_width",
+                    "inner_wall_line_width", "top_surface_line_width", "sparse_infill_line_width",
+                    "internal_solid_infill_line_width", "support_line_width",
+                    "wall_loops", "top_shell_layers", "bottom_shell_layers",
+                    "sparse_infill_density", "sparse_infill_pattern",
+                    "wall_generator", "bottom_surface_pattern", "travel_speed",
+                    "elefant_foot_compensation", "brim_type", "brim_width",
+                    "skirt_loops", "enable_support",
                 )
             }
             process = {
                 key: value for key, value in self.settings.items()
-                if aliases.get(key, key) in geometry_fields
+                if aliases.get(key, key) in allowed_custom_template_fields
             }
             profile = self._registry_device_profile
             request = {

@@ -8,7 +8,13 @@ import { motion } from "framer-motion";
 import { useState, useEffect, useCallback } from "react";
 import { useI18n } from "../i18n/context";
 import { apiErrorToVisibleMessage } from "../api/client";
-import { clearCache, getMachineRegistryAssetUrl, getPrinters, getSlicers } from "../api/system";
+import {
+  clearCache,
+  getMachineRegistryAssetUrl,
+  getPrinters,
+  getSlicers,
+  migrateLegacyBackendSettings,
+} from "../api/system";
 import {
   MATERIAL_DELTA_E00_TOLERANCE_MAX,
   MATERIAL_DELTA_E00_TOLERANCE_MIN,
@@ -675,6 +681,9 @@ export default function SettingsPanel() {
                       onClick={() => {
                         const report = importLegacyLuminaSettings();
                         setLegacyMigrationReport(report);
+                        void migrateLegacyBackendSettings().catch(() => {
+                          /* best effort backend migration alongside localStorage import */
+                        });
                       }}
                     />
                   )

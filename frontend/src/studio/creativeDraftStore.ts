@@ -519,13 +519,14 @@ export async function serializeObjectCreativeDrafts(
 
 /**
  * Hydrate persisted `object.toolDrafts.creativeDrafts` back into `useCreativeDraftStore`
- * when opening a `.samina.json` project or restoring a recovery checkpoint.
+ * when opening a `.samina.json` project, switching projects, or stepping Undo/Redo.
+ * Replaces stale entries from previous projects or removed/undone objects.
  */
 export function hydrateCreativeDraftsFromDocument(
   document: ProjectDocument,
   assets: ProjectAssets,
 ): void {
-  const store = useCreativeDraftStore.getState();
+  const nextEntries: Record<string, CreativeDraftEntry> = {};
   for (const object of document.objects) {
     const rawCreative = object.toolDrafts?.creativeDrafts;
     if (!rawCreative || typeof rawCreative !== "object" || Array.isArray(rawCreative)) {
@@ -542,15 +543,16 @@ export function hydrateCreativeDraftsFromDocument(
       const key = buildCreativeDraftKey(document.id, object.id, tool);
       const draft = deserializeSnapshotFromArchive(tool, rec.draft as Record<string, unknown>, assets);
       const confirmed = deserializeSnapshotFromArchive(tool, rec.confirmed as Record<string, unknown>, assets);
-      store.setEntry(key, {
+      nextEntries[key] = {
         tool,
         draft,
         confirmed,
         dirty: Boolean(rec.dirty),
         updatedAt: typeof rec.updatedAt === "number" ? rec.updatedAt : Date.now(),
-      });
+      };
     }
   }
+  useCreativeDraftStore.setState({ entries: nextEntries });
 }
 
 export { ModelingMode };

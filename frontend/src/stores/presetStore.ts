@@ -10,6 +10,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { invalidateGeneratedArtifacts } from "./generatedArtifactInvalidation";
 import {
   BUILTIN_PROCESS_PRESETS,
   BUILTIN_PROCESS_PRESET_STANDARD_ID,
@@ -147,6 +148,7 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
           activeProcessPresetId: presetId,
           activeProcessOverrides: {},
         });
+        invalidateGeneratedArtifacts({ preservePreviews: true });
       },
 
       setProcessOverride: (key, value) => {
@@ -161,9 +163,13 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
           }
           return { activeProcessOverrides: next };
         });
+        invalidateGeneratedArtifacts({ preservePreviews: true });
       },
 
-      clearProcessOverrides: () => set({ activeProcessOverrides: {} }),
+      clearProcessOverrides: () => {
+        set({ activeProcessOverrides: {} });
+        invalidateGeneratedArtifacts({ preservePreviews: true });
+      },
 
       saveProcessPresetAs: (rawName) => {
         const name = rawName.trim();
@@ -219,6 +225,7 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
         if (!target || target.readonly) {
           return { error: "readonly_or_missing" };
         }
+        const wasActive = get().activeProcessPresetId === presetId;
         set((state) => ({
           userProcessPresets: state.userProcessPresets.filter((p) => p.id !== presetId),
           activeProcessPresetId:
@@ -228,6 +235,9 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
           activeProcessOverrides:
             state.activeProcessPresetId === presetId ? {} : state.activeProcessOverrides,
         }));
+        if (wasActive) {
+          invalidateGeneratedArtifacts({ preservePreviews: true });
+        }
         return { ok: true };
       },
 
@@ -316,6 +326,7 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
           activeProcessPresetId: validProcessId,
           activeProcessOverrides: { ...combo.processOverrides },
         });
+        invalidateGeneratedArtifacts({ preservePreviews: true });
         return combo;
       },
 

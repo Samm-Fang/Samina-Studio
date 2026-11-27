@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Mapping, Sequence
 
-from config import PrinterConfig, format_native_nozzle_size
+from config import PrinterConfig, format_native_nozzle_size, normalize_slicer_software_id
 from core.errors import CoreValidationError
 from core.machine_process_overlay import (
     PROTECTED_LUMINA_PROCESS_SETTINGS,
@@ -442,6 +442,7 @@ def resolve_effective_export_params(
          preset/override layer heights are surfaced as blocking hard constraints
          rather than silently overriding the Z plan.
     """
+    slicer_id = normalize_slicer_software_id(slicer_id)
     nozzle_str = format_native_nozzle_size(nozzle_size) or "0.4"
     try:
         nozzle_mm = float(nozzle_str)
@@ -611,34 +612,70 @@ def resolve_effective_export_params(
         for z_key in ("layer_height", "initial_layer_height"):
             z_val = z_plan_settings[z_key]
             z_float = _parse_positive_float(z_val)
-            # Check conflict with explicit preset or user override
-            for origin_name, req_map in (
-                ("process preset", preset_requested_layer_fields),
-                ("user override", override_requested_layer_fields),
-            ):
-                if z_key in req_map:
-                    req_float = _parse_positive_float(req_map[z_key])
-                    if (
-                        z_float is not None
-                        and req_float is not None
-                        and abs(z_float - req_float) > 1e-6
-                    ):
-                        blocking_issues.append(
-                            EffectiveParamIssue(
-                                code="process_layer_height_z_plan_conflict",
-                                field=z_key,
-                                severity="error",
-                                message=(
-                                    f"The {origin_name} requests {z_key}={req_map[z_key]} mm, "
-                                    f"which conflicts with the locked plate Z plan ({z_val} mm). "
-                                    "Rebuild the plate Z plan or remove the conflicting layer-height override."
-                                ),
-                            )
+            # Check post-override effective request against locked Z plan:
+            # if user_overrides explicitly resolved z_key, evaluate user_overrides;
+            # otherwise evaluate the process preset's request.
+            if z_key in override_requested_layer_fields:
+                check_origin, check_val = "user override", override_requested_layer_fields[z_key]
+            elif z_key in preset_requested_layer_fields:
+                check_origin, check_val = "process preset", preset_requested_layer_fields[z_key]
+            else:
+                check_origin, check_val = None, None
+            if check_origin is not None and check_val is not None:
+                req_float = _parse_positive_float(check_val)
+                if (
+                    z_float is not None
+                    and req_float is not None
+                    and abs(z_float - req_float) > 1e-6
+                ):
+                    blocking_issues.append(
+                        EffectiveParamIssue(
+                            code="process_layer_height_z_plan_conflict",
+                            field=z_key,
+                            severity="error",
+                            message=(
+                                f"The {check_origin} requests {z_key}={check_val} mm, "
+                                f"which conflicts with the locked plate Z plan ({z_val} mm). "
+                                "Rebuild the plate Z plan or remove the conflicting layer-height override."
+                            ),
                         )
+                    )
             _apply(z_key, z_val, "project_z_plan", "Locked plate Z plan", record_override=True)
 
+    # 6.5 Dedicated backing infill density (< 100%) owns sparse_infill_density and requires >= 1 top shell
+    if backing_infill_density_percent < 100:
+        _apply(
+            "sparse_infill_density",
+            f"{int(backing_infill_density_percent)}%",
+            "user_override",
+            "Backing infill density",
+            record_override=True,
+        )
+    try:
+        resolved_infill_num: int | None = int(
+            round(float(values.get("sparse_infill_density", "100%").strip().rstrip("%")))
+        )
+    except (TypeError, ValueError):
+        resolved_infill_num = None
+    if resolved_infill_num is not None and resolved_infill_num < 100:
+        try:
+            cur_top = int(values.get("top_shell_layers", "0"))
+        except ValueError:
+            cur_top = 0
+        if cur_top < 1:
+            _apply(
+                "top_shell_layers",
+                "1",
+                "hard_constraint",
+                "Sparse infill requires >= 1 top shell layer",
+                record_override=True,
+            )
+
     # 7. Cross-field hard constraints
-    if enable_relief and backing_infill_density_percent < 100:
+    if enable_relief and (
+        backing_infill_density_percent < 100
+        or (resolved_infill_num is not None and resolved_infill_num < 100)
+    ):
         blocking_issues.append(
             EffectiveParamIssue(
                 code="relief_requires_full_infill",

@@ -115,11 +115,11 @@ async function sliceRasterImageIntoTiles(
         const wMm = x1Mm - x0Mm;
         const hMm = y1Mm - y0Mm;
 
-        // Map bottom-left mm coordinates to top-left canvas pixel coordinates
+        // Top-down row ordering (R1 = top row, C1 = left column) matching native SVG tiling.
         const px0 = Math.round((x0Mm / options.totalWidthMm) * imgW);
         const px1 = Math.max(px0 + 1, Math.round((x1Mm / options.totalWidthMm) * imgW));
-        const pyTop = Math.round(((options.totalHeightMm - y1Mm) / options.totalHeightMm) * imgH);
-        const pyBottom = Math.max(pyTop + 1, Math.round(((options.totalHeightMm - y0Mm) / options.totalHeightMm) * imgH));
+        const pyTop = Math.round((y0Mm / options.totalHeightMm) * imgH);
+        const pyBottom = Math.max(pyTop + 1, Math.round((y1Mm / options.totalHeightMm) * imgH));
         const cropW = Math.min(imgW - px0, px1 - px0);
         const cropH = Math.min(imgH - pyTop, pyBottom - pyTop);
         if (cropW <= 0 || cropH <= 0) continue;

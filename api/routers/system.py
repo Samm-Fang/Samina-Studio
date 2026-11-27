@@ -1105,6 +1105,22 @@ def get_samina_settings() -> dict:
         }
 
 
+def _atomic_write_json_file(target_path: Path, payload: dict[str, object], prefix: str) -> None:
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.with_name(f".{prefix}-{uuid.uuid4().hex}.tmp")
+    try:
+        with tmp_path.open("w", encoding="utf-8") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, target_path)
+    except BaseException:
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
 @router.post(
     "/samina-settings",
     dependencies=[Depends(require_local_app_origin)],
@@ -1123,11 +1139,7 @@ def save_samina_settings(settings: UserSettings) -> SaveSettingsResponse:
                     stored.update(existing)
         stored.update(payload)
         stored["_samina_schema_version"] = 1
-        serialized = json.dumps(stored, indent=2, ensure_ascii=False)
-        SAMINA_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = SAMINA_SETTINGS_FILE.with_name(f".samina-settings-{uuid.uuid4().hex}.tmp")
-        tmp_path.write_text(serialized, encoding="utf-8")
-        os.replace(tmp_path, SAMINA_SETTINGS_FILE)
+        _atomic_write_json_file(SAMINA_SETTINGS_FILE, stored, "samina-settings")
         return SaveSettingsResponse(status="success", message="Samina settings saved")
     except OSError as exc:
         raise HTTPException(status_code=500, detail=SETTINGS_SAVE_FAILED_DETAIL) from exc
@@ -1143,6 +1155,7 @@ def migrate_legacy_lumina_settings() -> dict:
         return {
             "status": "not_found",
             "migrated_fields": [],
+            "defaulted_fields": [],
             "unknown_fields": [],
             "legacy_preserved": True,
         }
@@ -1154,9 +1167,18 @@ def migrate_legacy_lumina_settings() -> dict:
         raise HTTPException(status_code=422, detail=f"Legacy Lumina settings could not be read: {exc}") from exc
 
     known_fields = set(UserSettings.model_fields.keys())
-    migrated_fields = sorted(k for k in raw.keys() if k in known_fields)
     unknown_fields = sorted(k for k in raw.keys() if k not in known_fields)
-    validated = UserSettings(**{k: v for k, v in raw.items() if k in known_fields})
+    migrated_fields: list[str] = []
+    defaulted_fields: list[str] = []
+    valid_payload: dict[str, object] = {}
+    for key in sorted(k for k in raw.keys() if k in known_fields):
+        try:
+            UserSettings(**{key: raw[key]})
+            valid_payload[key] = raw[key]
+            migrated_fields.append(key)
+        except Exception:
+            defaulted_fields.append(key)
+    validated = UserSettings(**valid_payload)
 
     stored: dict[str, object] = validated.model_dump()
     for key in unknown_fields:
@@ -1164,16 +1186,14 @@ def migrate_legacy_lumina_settings() -> dict:
     stored["_samina_schema_version"] = 1
     stored["_samina_migrated_from_lumina"] = True
     try:
-        SAMINA_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = SAMINA_SETTINGS_FILE.with_name(f".samina-migrate-{uuid.uuid4().hex}.tmp")
-        tmp_path.write_text(json.dumps(stored, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp_path, SAMINA_SETTINGS_FILE)
+        _atomic_write_json_file(SAMINA_SETTINGS_FILE, stored, "samina-migrate")
     except OSError as exc:
         raise HTTPException(status_code=500, detail=SETTINGS_SAVE_FAILED_DETAIL) from exc
 
     return {
         "status": "migrated",
         "migrated_fields": migrated_fields,
+        "defaulted_fields": defaulted_fields,
         "unknown_fields": unknown_fields,
         "legacy_preserved": True,
         "settings": validated.model_dump(),

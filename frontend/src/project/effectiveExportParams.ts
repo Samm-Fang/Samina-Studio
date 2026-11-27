@@ -538,28 +538,43 @@ export function resolveEffectiveExportParams(
     for (const zKey of ["layer_height", "initial_layer_height"] as const) {
       const zVal = zMap[zKey];
       const zFloat = parsePositiveFloat(zVal);
-      for (const [originName, reqMap] of [
-        ["process preset", presetLayerReqs],
-        ["user override", overrideLayerReqs],
-      ] as const) {
-        if (zKey in reqMap) {
-          const reqFloat = parsePositiveFloat(reqMap[zKey]);
-          if (zFloat !== null && reqFloat !== null && Math.abs(zFloat - reqFloat) > 1e-6) {
-            blockingIssues.push({
-              code: "process_layer_height_z_plan_conflict",
-              field: zKey,
-              severity: "error",
-              message: `The ${originName} requests ${zKey}=${reqMap[zKey]} mm, which conflicts with the locked plate Z plan (${zVal} mm). Rebuild the plate Z plan or remove the conflicting layer-height override.`,
-            });
-          }
+      const hasOverrideReq = zKey in overrideLayerReqs;
+      const checkOrigin = hasOverrideReq
+        ? "user override"
+        : zKey in presetLayerReqs
+          ? "process preset"
+          : null;
+      const checkVal = hasOverrideReq ? overrideLayerReqs[zKey] : presetLayerReqs[zKey];
+      if (checkOrigin !== null && checkVal !== undefined) {
+        const reqFloat = parsePositiveFloat(checkVal);
+        if (zFloat !== null && reqFloat !== null && Math.abs(zFloat - reqFloat) > 1e-6) {
+          blockingIssues.push({
+            code: "process_layer_height_z_plan_conflict",
+            field: zKey,
+            severity: "error",
+            message: `The ${checkOrigin} requests ${zKey}=${checkVal} mm, which conflicts with the locked plate Z plan (${zVal} mm). Rebuild the plate Z plan or remove the conflicting layer-height override.`,
+          });
         }
       }
       apply(zKey, zVal, "project_z_plan", "Locked plate Z plan", true);
     }
   }
 
+  // 6.5 Dedicated backing infill density (< 100%) owns sparse_infill_density and requires >= 1 top shell
+  const backingInfillPct = input.backingInfillDensityPercent ?? 100;
+  if (backingInfillPct < 100) {
+    apply("sparse_infill_density", `${Math.round(backingInfillPct)}%`, "user_override", "Backing infill density", true);
+  }
+  const resolvedInfillPct = Number.parseInt(String(values.sparse_infill_density ?? "100").replace("%", ""), 10);
+  if (Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100) {
+    const curTop = Number.parseInt(String(values.top_shell_layers ?? "0"), 10);
+    if (!Number.isFinite(curTop) || curTop < 1) {
+      apply("top_shell_layers", "1", "hard_constraint", "Sparse infill requires >= 1 top shell layer", true);
+    }
+  }
+
   // 7. Cross-field hard constraints
-  if (input.enableRelief && (input.backingInfillDensityPercent ?? 100) < 100) {
+  if (input.enableRelief && (backingInfillPct < 100 || (Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100))) {
     blockingIssues.push({
       code: "relief_requires_full_infill",
       field: "sparse_infill_density",

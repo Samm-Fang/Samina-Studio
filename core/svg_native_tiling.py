@@ -17,6 +17,7 @@ from xml.sax.saxutils import escape
 
 import shapely
 from shapely import affinity
+from shapely.errors import GEOSException
 from shapely.geometry import MultiPolygon, Polygon, box
 
 from core.errors import CoreValidationError
@@ -27,6 +28,10 @@ from core.vector_large_format import (
     format_large_format_tile_label,
     resolve_large_format_grid_shape,
 )
+
+MAX_SVG_TILE_INPUT_BYTES = 50 * 1024 * 1024
+MIN_SVG_TILE_MM = 10.0
+MAX_SVG_TILE_COUNT = 100
 
 
 @dataclass(frozen=True)
@@ -70,7 +75,7 @@ def _color_to_hex(color: object) -> str:
     return "#000000"
 
 
-def _ring_to_svg_subpath(coords, *, height_mm: float) -> str:
+def _ring_to_svg_subpath(coords) -> str:
     pts = list(coords)
     if len(pts) < 3:
         return ""
@@ -78,16 +83,16 @@ def _ring_to_svg_subpath(coords, *, height_mm: float) -> str:
         pts = pts[:-1]
     if len(pts) < 3:
         return ""
-    # parse_svg_geometry produces Y-up Cartesian geometry; flip Y back to SVG Y-down
-    # so reloading the tile SVG through parse_svg_geometry reproduces the exact original orientation.
-    parts = [f"M {pts[0][0]:.4f} {height_mm - pts[0][1]:.4f}"]
+    # parse_svg_geometry preserves SVG Y-down coordinates (Y=0 at top, increasing downward),
+    # so emit (x, y) directly without flipping Y.
+    parts = [f"M {pts[0][0]:.4f} {pts[0][1]:.4f}"]
     for x, y in pts[1:]:
-        parts.append(f"L {x:.4f} {height_mm - y:.4f}")
+        parts.append(f"L {x:.4f} {y:.4f}")
     parts.append("Z")
     return " ".join(parts)
 
 
-def _polygon_to_svg_path_d(geom, *, height_mm: float) -> tuple[str, int]:
+def _polygon_to_svg_path_d(geom) -> tuple[str, int]:
     """Return ``(svg_path_d, interior_hole_count)`` for a Polygon or MultiPolygon."""
     if geom is None or geom.is_empty:
         return "", 0
@@ -103,16 +108,21 @@ def _polygon_to_svg_path_d(geom, *, height_mm: float) -> tuple[str, int]:
     for poly in polys:
         if poly.is_empty or poly.area <= 0.0:
             continue
-        ext = _ring_to_svg_subpath(poly.exterior.coords, height_mm=height_mm)
+        ext = _ring_to_svg_subpath(poly.exterior.coords)
         if not ext:
             continue
         subpaths.append(ext)
         for interior in poly.interiors:
-            hole_d = _ring_to_svg_subpath(interior.coords, height_mm=height_mm)
+            hole_d = _ring_to_svg_subpath(interior.coords)
             if hole_d:
                 subpaths.append(hole_d)
                 hole_count += 1
     return " ".join(subpaths), hole_count
+
+
+def _format_svg_dim(value: float) -> str:
+    formatted = f"{value:.4f}".rstrip("0").rstrip(".")
+    return formatted if formatted and formatted != "-0" else "0.0001"
 
 
 def _build_tile_svg_document(
@@ -125,8 +135,8 @@ def _build_tile_svg_document(
     x0_mm: float,
     y0_mm: float,
 ) -> str:
-    w_str = f"{width_mm:.4f}".rstrip("0").rstrip(".")
-    h_str = f"{height_mm:.4f}".rstrip("0").rstrip(".")
+    w_str = _format_svg_dim(width_mm)
+    h_str = _format_svg_dim(height_mm)
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         (
@@ -157,12 +167,16 @@ def split_svg_into_native_tiles(
     """Slice raw SVG bytes strictly in native vector geometry domain into tile SVGs."""
     if not svg_bytes or not svg_bytes.strip():
         raise CoreValidationError("SVG file is empty.")
+    if len(svg_bytes) > MAX_SVG_TILE_INPUT_BYTES:
+        raise CoreValidationError(
+            f"SVG file exceeds the {MAX_SVG_TILE_INPUT_BYTES // (1024 * 1024)} MiB native tiling limit."
+        )
     if not math.isfinite(total_width_mm) or total_width_mm <= 0.0:
         raise CoreValidationError("total_width_mm must be positive and finite.")
-    if not math.isfinite(tile_width_mm) or tile_width_mm <= 0.0:
-        raise CoreValidationError("tile_width_mm must be positive and finite.")
-    if not math.isfinite(tile_height_mm) or tile_height_mm <= 0.0:
-        raise CoreValidationError("tile_height_mm must be positive and finite.")
+    if not math.isfinite(tile_width_mm) or tile_width_mm < MIN_SVG_TILE_MM:
+        raise CoreValidationError(f"tile_width_mm must be at least {MIN_SVG_TILE_MM:g} mm.")
+    if not math.isfinite(tile_height_mm) or tile_height_mm < MIN_SVG_TILE_MM:
+        raise CoreValidationError(f"tile_height_mm must be at least {MIN_SVG_TILE_MM:g} mm.")
 
     fd, tmp_svg_path = tempfile.mkstemp(suffix=".svg", prefix="samina-svg-tile-")
     try:
@@ -184,10 +198,12 @@ def split_svg_into_native_tiles(
     if not shape_data:
         raise CoreValidationError("SVG contains no visible vector shapes to tile.")
 
-    min_x, min_y, max_x, max_y = bbox
-    src_w = float(max_x - min_x)
-    src_h = float(max_y - min_y)
-    if src_w <= 0.0 or src_h <= 0.0:
+    # parse_svg_geometry returns bbox as (origin_x, origin_y, src_w, src_h) and
+    # already translates polygon coordinates into [0, src_w] x [0, src_h] SVG Y-down space.
+    _origin_x, _origin_y, raw_w, raw_h = bbox
+    src_w = float(raw_w)
+    src_h = float(raw_h)
+    if not math.isfinite(src_w) or not math.isfinite(src_h) or src_w <= 0.0 or src_h <= 0.0:
         raise CoreValidationError("SVG has degenerate zero-area bounds.")
 
     resolved_total_w = float(total_width_mm)
@@ -197,20 +213,35 @@ def split_svg_into_native_tiles(
         else float(resolved_total_w * (src_h / src_w))
     )
 
+    cols, rows = resolve_large_format_grid_shape(
+        total_width_mm=resolved_total_w,
+        total_height_mm=resolved_total_h,
+        tile_width_mm=float(tile_width_mm),
+        tile_height_mm=float(tile_height_mm),
+    )
+    if cols * rows > MAX_SVG_TILE_COUNT:
+        raise CoreValidationError(
+            f"Requested tiling grid ({cols}x{rows}={cols * rows} tiles) exceeds maximum {MAX_SVG_TILE_COUNT} tiles."
+        )
+
     sx = resolved_total_w / src_w
     sy = resolved_total_h / src_h
     snap_grid_mm = 0.0001
 
-    # Transform all parsed polygons into exact [0, resolved_total_w] x [0, resolved_total_h] mm
+    # Scale parsed polygons into exact [0, resolved_total_w] x [0, resolved_total_h] mm
     # on a shared 0.0001 mm precision grid so adjacent tile seams align identically.
     mm_records: list[dict[str, Any]] = []
     for item in shape_data:
         poly = item.get("poly")
         if poly is None or poly.is_empty:
             continue
-        shifted = affinity.translate(poly, xoff=-min_x, yoff=-min_y)
-        scaled = affinity.scale(shifted, xfact=sx, yfact=sy, origin=(0.0, 0.0))
-        snapped = shapely.set_precision(scaled, snap_grid_mm, mode="pointwise")
+        try:
+            scaled = affinity.scale(poly, xfact=sx, yfact=sy, origin=(0.0, 0.0))
+            snapped = shapely.set_precision(scaled, snap_grid_mm, mode="pointwise")
+            if snapped is not None and not snapped.is_empty and not snapped.is_valid:
+                snapped = shapely.make_valid(snapped)
+        except (GEOSException, ValueError) as exc:
+            raise CoreValidationError(f"Failed to normalize SVG geometry for tiling: {exc}") from exc
         if snapped is None or snapped.is_empty:
             continue
         mm_records.append(
@@ -223,12 +254,6 @@ def split_svg_into_native_tiles(
     if not mm_records:
         raise CoreValidationError("SVG produced no valid polygons after coordinate normalization.")
 
-    cols, rows = resolve_large_format_grid_shape(
-        total_width_mm=resolved_total_w,
-        total_height_mm=resolved_total_h,
-        tile_width_mm=float(tile_width_mm),
-        tile_height_mm=float(tile_height_mm),
-    )
     planner = VectorTileLayoutPlanner(
         total_width_mm=resolved_total_w,
         total_height_mm=resolved_total_h,
@@ -238,7 +263,7 @@ def split_svg_into_native_tiles(
 
     tiles: list[NativeSvgTileArtifact] = []
     for spec in planner.iter_tile_specs():
-        # Tile specs count row 1 from bottom (y0=0) in Cartesian mm space; clip strictly in mm domain.
+        # In SVG Y-down space, spec.y0_mm=0 starts at the top edge (R1 = top row).
         tile_box = shapely.set_precision(
             box(spec.x0_mm, spec.y0_mm, spec.x1_mm, spec.y1_mm),
             snap_grid_mm,
@@ -248,10 +273,15 @@ def split_svg_into_native_tiles(
         paths: list[tuple[str, str]] = []
         total_holes = 0
         for rec in mm_records:
-            sliced = slicer.slice_geometry(rec["geometry"])
+            try:
+                sliced = slicer.slice_geometry(rec["geometry"])
+            except (GEOSException, ValueError) as exc:
+                raise CoreValidationError(
+                    f"Failed to slice SVG tile {spec.label}: {exc}"
+                ) from exc
             if sliced is None or sliced.is_empty:
                 continue
-            path_d, holes = _polygon_to_svg_path_d(sliced, height_mm=spec.height_mm)
+            path_d, holes = _polygon_to_svg_path_d(sliced)
             if path_d:
                 paths.append((rec["color_hex"], path_d))
                 total_holes += holes

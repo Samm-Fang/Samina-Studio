@@ -935,12 +935,12 @@ def worker_batch_convert_item(
     enable_outline: bool = False,
     outline_width: float = 2.0,
     plate_z_boundaries_um: list[int] | None = None,
-    process_preset_id: str | None = None,
-    process_settings_overrides: dict[str, str] | None = None,
     color_allocation_mode: str = "detail_hue_priority",
     color_budget: int | None = None,
     material_versions: dict[str, str] | None = None,
     pinned_optical_snapshots: dict[str, dict] | None = None,
+    process_preset_id: str | None = None,
+    process_settings_overrides: dict[str, str] | None = None,
 ) -> dict:
     """Execute a single batch conversion item in a worker process.
     在工作进程中执行单个批量转换项。
@@ -1510,6 +1510,36 @@ def worker_generate_model_surface_overlay(
             ),
             log=log,
         )
+        from core.effective_export_params import (
+            BUILTIN_PROCESS_PRESET_STANDARD_ID,
+            resolve_effective_export_params,
+        )
+
+        ms_process_preset_id = normalized_params.get("process_preset_id")
+        ms_process_overrides = normalized_params.get("process_settings_overrides")
+        ms_effective = resolve_effective_export_params(
+            printer_id=str(normalized_params.get("printer_id", "bambu-h2d")),
+            slicer_id=str(normalized_params.get("slicer", "BambuStudio")),
+            nozzle_size=str(normalized_params.get("nozzle_size", "0.4")),
+            process_preset_id=ms_process_preset_id,
+            user_overrides=ms_process_overrides,
+            calibrated_layer_height_mm=float(display_layer_height_mm),
+            plate_z_boundaries_um=None,
+            enable_relief=False,
+            backing_infill_density_percent=int(
+                converter_params.get("backing_infill_density_percent", 100)
+            ),
+            strict=True,
+        )
+        ms_has_explicit_process = bool(
+            (ms_process_preset_id and ms_process_preset_id != BUILTIN_PROCESS_PRESET_STANDARD_ID)
+            or ms_process_overrides
+        )
+        ms_settings = (
+            {"layer_height": ms_effective.effective_process_settings["layer_height"]}
+            if normalized_params.get("custom_3mf_template_id") and not ms_has_explicit_process
+            else dict(ms_effective.effective_process_settings)
+        )
         export_scene_with_bambu_metadata(
             scene=overlay.scene,
             output_path=out_path,
@@ -1521,7 +1551,7 @@ def worker_generate_model_surface_overlay(
             preserve_template_filament_slots=(
                 False if converter_params.get("material_source") == "material_archive" else None
             ),
-            settings={"layer_height": f"{display_layer_height_mm:g}"},
+            settings=ms_settings,
             color_mode=str(converter_params.get("color_mode", "4-Color")),
             printer_id=str(normalized_params.get("printer_id", "bambu-h2d")),
             custom_3mf_template_id=normalized_params.get("custom_3mf_template_id"),
@@ -2254,14 +2284,19 @@ def worker_generate_large_format_svg_native(
                     },
                 )
 
-            from core.effective_export_params import resolve_effective_export_params
+            from core.effective_export_params import (
+                BUILTIN_PROCESS_PRESET_STANDARD_ID,
+                resolve_effective_export_params,
+            )
 
+            tile_preset_id = params.get("process_preset_id")
+            tile_overrides = params.get("process_settings_overrides")
             effective_tile_params = resolve_effective_export_params(
                 printer_id=str(params.get("printer_id", "bambu-h2d")),
                 slicer_id=str(params.get("slicer", "BambuStudio")),
                 nozzle_size=params.get("nozzle_size", "0.4"),
-                process_preset_id=params.get("process_preset_id"),
-                user_overrides=params.get("process_settings_overrides"),
+                process_preset_id=tile_preset_id,
+                user_overrides=tile_overrides,
                 calibrated_layer_height_mm=float(layer_height_setting),
                 plate_z_boundaries_um=explicit_plate_z_boundaries_um,
                 enable_relief=bool(worker_ctx.get("enable_relief", False)),
@@ -2270,7 +2305,19 @@ def worker_generate_large_format_svg_native(
                 ),
                 strict=True,
             )
-            tile_print_settings = dict(effective_tile_params.effective_process_settings)
+            tile_has_explicit_process = bool(
+                (tile_preset_id and tile_preset_id != BUILTIN_PROCESS_PRESET_STANDARD_ID)
+                or tile_overrides
+            )
+            if params.get("custom_3mf_template_id") and not tile_has_explicit_process:
+                tile_print_settings = {
+                    "layer_height": effective_tile_params.effective_process_settings["layer_height"],
+                    "initial_layer_height": effective_tile_params.effective_process_settings["initial_layer_height"],
+                    "line_width": effective_tile_params.effective_process_settings["line_width"],
+                    "initial_layer_line_width": effective_tile_params.effective_process_settings["initial_layer_line_width"],
+                }
+            else:
+                tile_print_settings = dict(effective_tile_params.effective_process_settings)
             export_scene_with_bambu_metadata(
                 scene=scene,
                 output_path=tile_3mf_path,

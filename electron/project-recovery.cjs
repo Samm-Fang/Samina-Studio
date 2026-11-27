@@ -5,6 +5,23 @@ const { MAX_PROJECT_FILE_BYTES } = require('./generated-file-save.cjs');
 
 const RECOVERY_DIR_NAME = 'samina-recovery';
 const SLOTS = ['latest', 'previous'];
+const recoveryLocks = new Map();
+
+function withRecoveryLock(recoveryDir, fn) {
+  const key = path.resolve(recoveryDir);
+  const prior = recoveryLocks.get(key) ?? Promise.resolve();
+  const next = prior.then(fn, fn);
+  const tail = next.then(
+    () => {
+      if (recoveryLocks.get(key) === tail) recoveryLocks.delete(key);
+    },
+    () => {
+      if (recoveryLocks.get(key) === tail) recoveryLocks.delete(key);
+    },
+  );
+  recoveryLocks.set(key, tail);
+  return next;
+}
 
 function sha256Hex(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -140,48 +157,66 @@ async function writeProjectRecoveryCheckpoint({
   let recoveryDir;
   try {
     recoveryDir = resolveRecoveryDir(baseUserDataDir);
-    await fileSystem.mkdir(recoveryDir, { recursive: true, mode: 0o700 });
   } catch (_) {
     return { status: 'error', code: 'write-failed' };
   }
 
-  const dataSha = sha256Hex(bytes);
-  const metaObj = {
-    projectId: projectId.trim(),
-    name,
-    savedAt,
-    sha256: dataSha,
-    byteLength: bytes.byteLength,
-  };
-  const metaBytes = new TextEncoder().encode(JSON.stringify(metaObj));
-  const metaSha = sha256Hex(metaBytes);
-
-  const latest = slotPaths(recoveryDir, 'latest');
-  const previous = slotPaths(recoveryDir, 'previous');
-  const stageDataPath = path.join(recoveryDir, `.stage-${randomUUID()}.samina.json`);
-  const stageMetaPath = path.join(recoveryDir, `.stage-${randomUUID()}.meta.json`);
-
-  try {
-    // 1. Write & checksum-verify staged files before touching existing slots.
-    await atomicWriteAndVerify(fileSystem, stageDataPath, bytes, dataSha);
-    await atomicWriteAndVerify(fileSystem, stageMetaPath, metaBytes, metaSha);
-
-    // 2. Rotate existing valid latest -> previous (best effort if latest exists).
-    const existingLatest = await readSingleSlot(fileSystem, recoveryDir, 'latest');
-    if (existingLatest && !existingLatest.corrupt) {
-      await fileSystem.copyFile(latest.dataPath, previous.dataPath);
-      await fileSystem.copyFile(latest.metaPath, previous.metaPath);
+  return withRecoveryLock(recoveryDir, async () => {
+    try {
+      await fileSystem.mkdir(recoveryDir, { recursive: true, mode: 0o700 });
+    } catch (_) {
+      return { status: 'error', code: 'write-failed' };
     }
 
-    // 3. Atomically promote staged files into latest.
-    await fileSystem.rename(stageDataPath, latest.dataPath);
-    await fileSystem.rename(stageMetaPath, latest.metaPath);
-    return { status: 'saved', sha256: dataSha, byteLength: bytes.byteLength };
-  } catch (_) {
-    await fileSystem.unlink(stageDataPath).catch(() => {});
-    await fileSystem.unlink(stageMetaPath).catch(() => {});
-    return { status: 'error', code: 'write-failed' };
-  }
+    const dataSha = sha256Hex(bytes);
+    const metaObj = {
+      projectId: projectId.trim(),
+      name,
+      savedAt,
+      sha256: dataSha,
+      byteLength: bytes.byteLength,
+    };
+    const metaBytes = new TextEncoder().encode(JSON.stringify(metaObj));
+    const metaSha = sha256Hex(metaBytes);
+
+    const latest = slotPaths(recoveryDir, 'latest');
+    const previous = slotPaths(recoveryDir, 'previous');
+    const stageDataPath = path.join(recoveryDir, `.stage-${randomUUID()}.samina.json`);
+    const stageMetaPath = path.join(recoveryDir, `.stage-${randomUUID()}.meta.json`);
+
+    try {
+      // 1. Write & checksum-verify staged files before touching existing slots.
+      await atomicWriteAndVerify(fileSystem, stageDataPath, bytes, dataSha);
+      await atomicWriteAndVerify(fileSystem, stageMetaPath, metaBytes, metaSha);
+
+      // 2. Atomically rotate existing valid latest -> previous using temp + sync + rename.
+      const existingLatest = await readSingleSlot(fileSystem, recoveryDir, 'latest');
+      if (existingLatest && !existingLatest.corrupt) {
+        const prevMetaRaw = await fileSystem.readFile(latest.metaPath);
+        await atomicWriteAndVerify(
+          fileSystem,
+          previous.dataPath,
+          existingLatest.bytes,
+          existingLatest.sha256,
+        );
+        await atomicWriteAndVerify(
+          fileSystem,
+          previous.metaPath,
+          prevMetaRaw,
+          sha256Hex(prevMetaRaw),
+        );
+      }
+
+      // 3. Atomically promote staged files into latest.
+      await fileSystem.rename(stageDataPath, latest.dataPath);
+      await fileSystem.rename(stageMetaPath, latest.metaPath);
+      return { status: 'saved', sha256: dataSha, byteLength: bytes.byteLength };
+    } catch (_) {
+      await fileSystem.unlink(stageDataPath).catch(() => {});
+      await fileSystem.unlink(stageMetaPath).catch(() => {});
+      return { status: 'error', code: 'write-failed' };
+    }
+  });
 }
 
 async function readProjectRecoveryCheckpoints({
@@ -201,18 +236,20 @@ async function readProjectRecoveryCheckpoints({
     return { status: 'error', code: 'invalid', checkpoints: [], corruptSlots: [] };
   }
 
-  const checkpoints = [];
-  const corruptSlots = [];
-  for (const slot of SLOTS) {
-    const result = await readSingleSlot(fileSystem, recoveryDir, slot);
-    if (!result) continue;
-    if (result.corrupt) {
-      corruptSlots.push({ slot, error: result.error });
-    } else {
-      checkpoints.push(result);
+  return withRecoveryLock(recoveryDir, async () => {
+    const checkpoints = [];
+    const corruptSlots = [];
+    for (const slot of SLOTS) {
+      const result = await readSingleSlot(fileSystem, recoveryDir, slot);
+      if (!result) continue;
+      if (result.corrupt) {
+        corruptSlots.push({ slot, error: result.error });
+      } else {
+        checkpoints.push(result);
+      }
     }
-  }
-  return { status: 'ok', checkpoints, corruptSlots };
+    return { status: 'ok', checkpoints, corruptSlots };
+  });
 }
 
 async function clearProjectRecoveryCheckpoints({
@@ -225,17 +262,24 @@ async function clearProjectRecoveryCheckpoints({
   if (!isAuthorizedSender({ event, window, trustedUrl })) {
     return { status: 'error', code: 'denied' };
   }
+  let recoveryDir;
   try {
-    const recoveryDir = resolveRecoveryDir(baseUserDataDir);
-    for (const slot of SLOTS) {
-      const { dataPath, metaPath } = slotPaths(recoveryDir, slot);
-      await fileSystem.unlink(dataPath).catch(() => {});
-      await fileSystem.unlink(metaPath).catch(() => {});
-    }
-    return { status: 'ok' };
+    recoveryDir = resolveRecoveryDir(baseUserDataDir);
   } catch (_) {
     return { status: 'error', code: 'clear-failed' };
   }
+  return withRecoveryLock(recoveryDir, async () => {
+    try {
+      for (const slot of SLOTS) {
+        const { dataPath, metaPath } = slotPaths(recoveryDir, slot);
+        await fileSystem.unlink(dataPath).catch(() => {});
+        await fileSystem.unlink(metaPath).catch(() => {});
+      }
+      return { status: 'ok' };
+    } catch (_) {
+      return { status: 'error', code: 'clear-failed' };
+    }
+  });
 }
 
 module.exports = {

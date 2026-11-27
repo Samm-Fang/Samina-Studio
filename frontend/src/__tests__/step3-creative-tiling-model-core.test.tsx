@@ -23,6 +23,7 @@ import ModelTextureConversionPanel from "../studio/ModelTextureConversionPanel";
 
 const mockSplitSvgTiles = vi.fn();
 const mockGetPrinters = vi.fn();
+const mockGetSlicers = vi.fn();
 const mockListGradientCardMaterials = vi.fn();
 
 vi.mock("../api/converter", async (importOriginal) => {
@@ -38,6 +39,7 @@ vi.mock("../api/system", async (importOriginal) => {
   return {
     ...actual,
     getPrinters: (...args: unknown[]) => mockGetPrinters(...args),
+    getSlicers: (...args: unknown[]) => mockGetSlicers(...args),
   };
 });
 
@@ -181,6 +183,10 @@ describe("Step 3 P11 core invariants (A10 / A16 / A19)", () => {
           },
         ],
       },
+    ]);
+    mockGetSlicers.mockResolvedValue([
+      { id: "BambuStudio", display_name: "Bambu Studio" },
+      { id: "OrcaSlicer", display_name: "OrcaSlicer" },
     ]);
     mockListGradientCardMaterials.mockResolvedValue({ materials: [] });
   });

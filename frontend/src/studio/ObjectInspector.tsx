@@ -35,11 +35,8 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   const imageFile = useConverterStore(state => state.imageFile);
   const previewImageUrl = useConverterStore(state => state.previewImageUrl);
   const previewBaseImageUrl = useConverterStore(state => state.previewBaseImageUrl);
-  const puzzleOverlayUrl = useConverterStore(state => state.puzzleOverlayUrl);
   const sessionId = useConverterStore(state => state.sessionId);
-  const previewDisplayUrl = puzzleOverlayUrl
-    ? (previewBaseImageUrl ?? previewImageUrl)
-    : previewImageUrl;
+  const previewDisplayUrl = previewBaseImageUrl ?? previewImageUrl;
   const activeObjectOwnedPreviewUrl =
     (selectedObjectId !== null || imageFile !== null) && sessionId
       ? previewDisplayUrl

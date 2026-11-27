@@ -183,21 +183,30 @@ def run(ctx: dict) -> dict:
         return ctx
 
     # Resolve effective process settings through the single-source resolver (P10 / A12).
-    from core.effective_export_params import resolve_effective_export_params
+    from core.effective_export_params import (
+        BUILTIN_PROCESS_PRESET_STANDARD_ID,
+        resolve_effective_export_params,
+    )
 
+    req_preset_id = ctx.get("process_preset_id")
+    req_overrides = ctx.get("process_settings_overrides")
     effective_params = resolve_effective_export_params(
         printer_id=str(ctx.get("printer_id", "bambu-h2d")),
         slicer_id=str(ctx.get("slicer", "BambuStudio")),
         nozzle_size=ctx.get("nozzle_size", "0.4"),
-        process_preset_id=ctx.get("process_preset_id"),
-        user_overrides=ctx.get("process_settings_overrides"),
+        process_preset_id=req_preset_id,
+        user_overrides=req_overrides,
         calibrated_layer_height_mm=_resolve_export_layer_height_mm(ctx),
         plate_z_boundaries_um=ctx.get("plate_z_boundaries_um"),
         enable_relief=bool(ctx.get("enable_relief", False)),
         backing_infill_density_percent=int(ctx.get("backing_infill_density_percent", 100)),
         strict=True,
     )
-    if ctx.get("custom_3mf_template_id") and not ctx.get("process_preset_id") and not ctx.get("process_settings_overrides"):
+    has_explicit_process = bool(
+        (req_preset_id and req_preset_id != BUILTIN_PROCESS_PRESET_STANDARD_ID)
+        or req_overrides
+    )
+    if ctx.get("custom_3mf_template_id") and not has_explicit_process:
         print_settings = {
             "layer_height": effective_params.effective_process_settings["layer_height"],
             "initial_layer_height": effective_params.effective_process_settings["initial_layer_height"],

@@ -22,7 +22,7 @@ describe("system API", () => {
       getSettings({ suppressClientLog: true }),
     ).resolves.toBe(response);
 
-    expect(apiClient.get).toHaveBeenCalledWith("/system/settings", {
+    expect(apiClient.get).toHaveBeenCalledWith("/system/samina-settings", {
       suppressClientLog: true,
     });
   });

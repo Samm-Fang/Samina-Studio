@@ -79,27 +79,45 @@ export async function clearCache(): Promise<ClearCacheResponse> {
   return response.data;
 }
 
-/** 获取用户设置 */
+/** 获取 Samina 独立用户设置（不写入旧版 user_settings.json） */
 export async function getSettings(
   options: ApiRequestOptions = {},
 ): Promise<UserSettingsResponse> {
   const response =
     options.suppressClientLog === true
-      ? await apiClient.get<UserSettingsResponse>("/system/settings", {
+      ? await apiClient.get<UserSettingsResponse>("/system/samina-settings", {
           suppressClientLog: true,
         })
-      : await apiClient.get<UserSettingsResponse>("/system/settings");
+      : await apiClient.get<UserSettingsResponse>("/system/samina-settings");
   return response.data;
 }
 
-/** 保存用户设置 */
+/** 保存 Samina 独立用户设置（原子写入 samina_settings.json，绝不改写旧版 user_settings.json） */
 export async function saveSettings(
   settings: UserSettings,
 ): Promise<SaveSettingsResponse> {
   const response = await apiClient.post<SaveSettingsResponse>(
-    "/system/settings",
+    "/system/samina-settings",
     settings,
   );
+  return response.data;
+}
+
+/** 显式从旧版 user_settings.json 一次性导入到 samina_settings.json（保留旧文件不变） */
+export async function migrateLegacyBackendSettings(): Promise<{
+  status: string;
+  migrated_fields: string[];
+  defaulted_fields?: string[];
+  unknown_fields: string[];
+  legacy_preserved: boolean;
+}> {
+  const response = await apiClient.post<{
+    status: string;
+    migrated_fields: string[];
+    defaulted_fields?: string[];
+    unknown_fields: string[];
+    legacy_preserved: boolean;
+  }>("/system/migrate-legacy-settings");
   return response.data;
 }
 

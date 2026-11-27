@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from api.errors import to_http_exception
 from core.errors import CoreValidationError
-from core.svg_native_tiling import split_svg_into_native_tiles
+from core.svg_native_tiling import MAX_SVG_TILE_INPUT_BYTES, split_svg_into_native_tiles
 
 router = APIRouter()
 
@@ -24,9 +24,13 @@ async def post_split_svg_tiles(
     tile_height_mm: float = Form(...),
 ) -> dict[str, Any]:
     """Slice an SVG file strictly in native vector coordinate domain into standalone tile SVGs."""
-    svg_bytes = await image.read()
+    svg_bytes = await image.read(MAX_SVG_TILE_INPUT_BYTES + 1)
     source_basename = Path(image.filename or "vector.svg").stem
     try:
+        if len(svg_bytes) > MAX_SVG_TILE_INPUT_BYTES:
+            raise CoreValidationError(
+                f"SVG file exceeds the {MAX_SVG_TILE_INPUT_BYTES // (1024 * 1024)} MiB native tiling limit."
+            )
         return await run_in_threadpool(
             split_svg_into_native_tiles,
             svg_bytes,

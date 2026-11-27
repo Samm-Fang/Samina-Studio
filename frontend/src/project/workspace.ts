@@ -528,13 +528,16 @@ export function createProjectWorkspace() {
   const initialSettings = useSettingsStore.getState();
   const parts = splitConverterSettings(exportConverterRecipe(state, initialSettings));
   const bed = resolvePlateBedDimensions(state, initialSettings, true);
-  const project = createProjectStore(createProject(crypto.randomUUID(), tRuntime("project_untitled"), {
-    widthMm: bed?.widthMm ?? 256, heightMm: bed?.heightMm ?? 256,
-    materialSlots: buildPlateMaterialSlots([], state),
-    recipeLibraryVersion: null, zBoundariesUm: [], stackingDirection: "bottom-to-top",
-    presets: { device: null, material: null, process: null }, converterSettings: parts.plate,
-  }));
   const assets = new ProjectAssets();
+  const project = createProjectStore(
+    createProject(crypto.randomUUID(), tRuntime("project_untitled"), {
+      widthMm: bed?.widthMm ?? 256, heightMm: bed?.heightMm ?? 256,
+      materialSlots: buildPlateMaterialSlots([], state),
+      recipeLibraryVersion: null, zBoundariesUm: [], stackingDirection: "bottom-to-top",
+      presets: { device: null, material: null, process: null }, converterSettings: parts.plate,
+    }),
+    { getAssetSize: (id) => assets.sizeOf(id) },
+  );
   const modelTexture = createModelTextureWorkspace(project, assets);
   const rawPort = createConverterEditorPort(() => ({
     projectId: project.getState().document.id,
@@ -1039,21 +1042,23 @@ export function createProjectWorkspace() {
 
   function moveHistory(direction: "undo" | "redo") {
     return perform(async () => {
-      const preFlushDoc = project.getState().document;
-      const preFlushPast = project.getState().past;
-      const preFlushFuture = project.getState().future;
-      await bridge.flush();
-      if (
-        project.getState().past.length > preFlushPast.length &&
-        JSON.stringify(project.getState().document) === JSON.stringify(preFlushDoc)
-      ) {
-        // captureActive() unconditionally emits a transaction when an object is bound;
-        // drop a no-op flush so Undo/Redo steps directly to the real user history entry.
-        project.setState({
-          document: preFlushDoc,
-          past: preFlushPast,
-          future: preFlushFuture,
-        });
+      if (direction === "undo") {
+        const preFlushDoc = project.getState().document;
+        const preFlushPast = project.getState().past;
+        const preFlushFuture = project.getState().future;
+        await bridge.flush();
+        if (
+          project.getState().past.length > preFlushPast.length &&
+          JSON.stringify(project.getState().document) === JSON.stringify(preFlushDoc)
+        ) {
+          // captureActive() unconditionally emits a transaction when an object is bound;
+          // drop a no-op flush so Undo steps directly to the real user history entry.
+          project.setState({
+            document: preFlushDoc,
+            past: preFlushPast,
+            future: preFlushFuture,
+          });
+        }
       }
       const current = project.getState();
       const target = (direction === "undo" ? current.past : current.future).at(-1);
@@ -1068,7 +1073,7 @@ export function createProjectWorkspace() {
       recoveryEnabled = true;
       let disposed = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      void recoveryStorage.read().then(async checkpoints => {
+      void recoveryStorage.readWithDiagnostics().then(async ({ checkpoints, corruptSlots }) => {
         for (const checkpoint of checkpoints) {
           try {
             await decodeProjectArchive(checkpoint.archive);
@@ -1077,7 +1082,7 @@ export function createProjectWorkspace() {
           } catch { /* Keep the corrupt record, but try the previous complete transaction. */ }
         }
         if (!disposed) {
-          const corrupt = checkpoints.length > 0 && !ui.getState().recovery;
+          const corrupt = (checkpoints.length > 0 || corruptSlots.length > 0) && !ui.getState().recovery;
           recoveryReady = !corrupt;
           ui.setState({
             recoveryReady,
@@ -1808,15 +1813,27 @@ export function createProjectWorkspace() {
           action === "save-as"
             ? conflict.pendingFilename.replace(/\.samina\.json$/i, "-copy.samina.json")
             : conflict.pendingFilename;
-        const outcome = await saveGeneratedFileWithMeta(
-          conflict.pendingBlob,
-          filename,
-          "project",
-          {
-            returnMetadata: true,
-            forceOverwrite: action === "overwrite",
-          },
-        );
+        let outcome: SaveGeneratedFileResult;
+        try {
+          outcome = await saveGeneratedFileWithMeta(
+            conflict.pendingBlob,
+            filename,
+            "project",
+            {
+              returnMetadata: true,
+              forceOverwrite: action === "overwrite",
+              ...(action === "overwrite" ? { expectedFilePath: conflict.filePath } : {}),
+            },
+          );
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            (error.message === "file_save_failed" || error.message === "file_save_too_large")
+          ) {
+            throw new Error(tRuntime(error.message));
+          }
+          throw error;
+        }
         if (outcome.status === "saved") {
           if (outcome.filePath && outcome.sha256) {
             lastSavedFileMeta = {
@@ -1918,12 +1935,47 @@ export function createProjectWorkspace() {
       options: { exportReport?: boolean } = {},
     ) {
       return perform(async () => {
-        // Flush active edits into a read-only copy without modifying the live project's saved state.
-        await adoptCurrentEditor();
-        await bridge.flush();
+        // Build a read-only ephemeral snapshot without mutating live project/history so
+        // clicking Cancel in the Save Dialog causes zero side effects.
         const state = project.getState();
         const presetState = usePresetStore.getState();
-        const artifact = await buildLuminaCompatExportArtifact(state.document, assets, {
+        const exportDoc: ProjectDocument = structuredClone(state.document);
+        const exportAssets = assets.clone();
+        const activeId = bridge.activeObjectId;
+        if (activeId && useConverterStore.getState().imageFile) {
+          try {
+            const captured = await port.capture();
+            const split = splitConverterSettings(captured.recipe);
+            const workingAssetId = await exportAssets.add(captured.workingFile);
+            const editorCheckpointAssetId = captured.editorFile
+              ? await exportAssets.add(captured.editorFile)
+              : null;
+            const heightmapAssetId = captured.heightmapFile
+              ? await exportAssets.add(captured.heightmapFile)
+              : null;
+            exportDoc.plate = {
+              ...exportDoc.plate,
+              converterSettings: split.plate,
+            };
+            exportDoc.objects = exportDoc.objects.map((obj) =>
+              obj.id === activeId
+                ? {
+                    ...obj,
+                    workingImage: { ...obj.workingImage, assetId: workingAssetId },
+                    editorCheckpointAssetId: editorCheckpointAssetId ?? obj.editorCheckpointAssetId,
+                    converterSettings: {
+                      ...split.object,
+                      heightmapAssetId: heightmapAssetId ?? obj.converterSettings?.heightmapAssetId ?? null,
+                      workshopSource: obj.converterSettings?.workshopSource ?? null,
+                    },
+                  }
+                : obj,
+            );
+          } catch {
+            // Fall back to committed project snapshot if live capture is unavailable.
+          }
+        }
+        const artifact = await buildLuminaCompatExportArtifact(exportDoc, exportAssets, {
           target,
           selectedObjectId: state.selectedObjectId,
           activeProcessPresetId: presetState.activeProcessPresetId,

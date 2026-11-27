@@ -30,6 +30,7 @@ interface ElectronRecoveryBridge {
   }) => Promise<{ status: string; code?: string }>;
   readProjectRecovery?: () => Promise<{
     status: string;
+    code?: string;
     checkpoints?: Array<{
       slot: string;
       projectId: string;
@@ -73,6 +74,11 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
   });
 }
 
+export interface RecoveryReadResult {
+  checkpoints: RecoveryCheckpoint[];
+  corruptSlots: Array<{ slot: string; error: string }>;
+}
+
 export function createRecoveryStorage(factory: IDBFactory = globalThis.indexedDB) {
   async function transaction<T>(
     mode: IDBTransactionMode,
@@ -90,26 +96,39 @@ export function createRecoveryStorage(factory: IDBFactory = globalThis.indexedDB
     });
   }
 
-  return {
-    async read(): Promise<RecoveryCheckpoint[]> {
-      const electronBridge = getElectronRecoveryBridge();
-      if (electronBridge?.readProjectRecovery) {
-        const res = await electronBridge.readProjectRecovery();
-        if (res.status === "ok" && Array.isArray(res.checkpoints)) {
-          return res.checkpoints.map((item) => ({
+  async function readWithDiagnostics(): Promise<RecoveryReadResult> {
+    const electronBridge = getElectronRecoveryBridge();
+    if (electronBridge?.readProjectRecovery) {
+      const res = await electronBridge.readProjectRecovery();
+      if (res.status === "ok" && Array.isArray(res.checkpoints)) {
+        return {
+          checkpoints: res.checkpoints.map((item) => ({
             projectId: item.projectId,
             name: item.name,
             savedAt: item.savedAt,
             source: "electron-disk",
             archive: new Blob([item.bytes as BlobPart], { type: "application/json" }),
-          }));
-        }
+          })),
+          corruptSlots: Array.isArray(res.corruptSlots) ? res.corruptSlots : [],
+        };
       }
-      return transaction("readonly", (store, finish) => {
-        const latest = store.get("latest");
-        const previous = store.get("previous");
-        previous.onsuccess = () => finish([latest.result, previous.result].filter(Boolean).map(restoreCheckpoint));
-      });
+      if (res.status === "error") {
+        throw new Error(`Atomic disk recovery read failed (${res.code ?? "unknown"})`);
+      }
+    }
+    const checkpoints = await transaction<RecoveryCheckpoint[]>("readonly", (store, finish) => {
+      const latest = store.get("latest");
+      const previous = store.get("previous");
+      previous.onsuccess = () => finish([latest.result, previous.result].filter(Boolean).map(restoreCheckpoint));
+    });
+    return { checkpoints, corruptSlots: [] };
+  }
+
+  return {
+    readWithDiagnostics,
+    async read(): Promise<RecoveryCheckpoint[]> {
+      const { checkpoints } = await readWithDiagnostics();
+      return checkpoints;
     },
     async write(checkpoint: RecoveryCheckpoint): Promise<void> {
       const bytes = new Uint8Array(await checkpoint.archive.arrayBuffer());

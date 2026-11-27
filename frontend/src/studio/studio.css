@@ -22,6 +22,8 @@
   --button-pressed: var(--studio-selected);
   --button-border: var(--studio-line);
   --button-text: var(--studio-text);
+  --warning-text: #a15c1b;
+  --error-text: #b53a2c;
   position: relative;
   display: flex;
   width: 100%;
@@ -41,6 +43,8 @@
   --studio-text: #e9e7df;
   --studio-muted: #aaa99f;
   --studio-selected: #334149;
+  --warning-text: #e09c52;
+  --error-text: #ef7467;
 }
 .studio-project-toolbar { display: flex; flex: none; align-items: center; gap: 12px; min-width: 0; max-width: 100%; min-height: 46px; padding: 6px 14px; border-bottom: 1px solid var(--studio-line); background: var(--studio-panel); scrollbar-width: none; }
 .studio-project-toolbar::-webkit-scrollbar { display: none; }

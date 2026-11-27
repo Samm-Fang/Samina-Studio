@@ -7,6 +7,7 @@
 
 import { buildFullRecipe, buildRecipeAssets } from "../recipe/exportRecipe";
 import { DEFAULT_CONVERTER_RECIPE_PUZZLE, RECIPE_SCHEMA_VERSION, type ConverterRecipe } from "../recipe/types";
+import { useCreativeDraftStore } from "../studio/creativeDraftStore";
 import { joinConverterSettings } from "./converterSettings";
 import type { ProjectAssets } from "./importFiles";
 import type { ObjectDocument, ProjectDocument } from "./types";
@@ -215,6 +216,20 @@ export function analyzeLuminaCompatExport(
         detail: `Working asset '${obj.workingImage.assetId.slice(0, 12)}' is missing from memory.`,
       });
     }
+    if (obj.editorCheckpointAssetId && !assets.has(obj.editorCheckpointAssetId)) {
+      unexportable.push({
+        code: "missing_editor_checkpoint_asset",
+        label: `Object '${obj.name}' missing editor checkpoint asset`,
+        detail: `Editor checkpoint '${obj.editorCheckpointAssetId.slice(0, 12)}' is missing from memory.`,
+      });
+    }
+    if (obj.converterSettings?.heightmapAssetId && !assets.has(obj.converterSettings.heightmapAssetId)) {
+      unexportable.push({
+        code: "missing_heightmap_asset",
+        label: `Object '${obj.name}' missing relief heightmap asset`,
+        detail: `Heightmap asset '${obj.converterSettings.heightmapAssetId.slice(0, 12)}' is missing from memory.`,
+      });
+    }
   }
 
   if (unexportable.length === 0) {
@@ -282,6 +297,8 @@ export function analyzeLuminaCompatExport(
     targetObjects.some(
       (obj) =>
         Math.abs(obj.transform.rotationDeg) > 1e-6 ||
+        Math.abs(obj.transform.xMm - document.plate.widthMm / 2) > 0.5 ||
+        Math.abs(obj.transform.yMm - document.plate.heightMm / 2) > 0.5 ||
         obj.placement === "pending" ||
         document.objects.length > 1,
     )
@@ -290,6 +307,14 @@ export function analyzeLuminaCompatExport(
       code: "plate_layout_and_rotation",
       label: "Build-plate (X, Y) placement, pending state & canvas rotation",
       detail: "Lumina 2.x has no multi-object layout coordinates, rotation angle, or pending queue.",
+    });
+  }
+
+  if (targetObjects.some((obj) => obj.colorEdits.length > 0)) {
+    mustDrop.push({
+      code: "local_color_edits_metadata",
+      label: "Samina object-level local color edit list",
+      detail: "Per-object Samina colorEdits metadata is omitted (authoritative masks survive only via v5 editor checkpoint if present).",
     });
   }
 
@@ -324,7 +349,16 @@ export function analyzeLuminaCompatExport(
     });
   }
 
-  if (targetObjects.some((obj) => Object.keys(obj.toolDrafts ?? {}).length > 0)) {
+  const liveDraftEntries = useCreativeDraftStore.getState().entries;
+  const hasLiveCreativeDraft = targetObjects.some((obj) =>
+    Object.entries(liveDraftEntries).some(
+      ([key, entry]) => entry.dirty && key.startsWith(`${document.id}:${obj.id}:`),
+    ),
+  );
+  if (
+    hasLiveCreativeDraft ||
+    targetObjects.some((obj) => Object.keys(obj.toolDrafts ?? {}).length > 0)
+  ) {
     mustDrop.push({
       code: "unapplied_tool_drafts",
       label: "Unapplied creative tool drafts",
@@ -440,15 +474,18 @@ export async function buildLuminaCompatExportArtifact(
   }
 
   const zipEntries: Array<{ name: string; bytes: Uint8Array }> = [];
-  const usedNames = new Set<string>();
+  const usedNames = new Set<string>(["compat_report"]);
   for (let i = 0; i < targetObjects.length; i += 1) {
     const obj = targetObjects[i];
     const jsonText = await buildOneRecipeJson(obj);
-    let stem = sanitizeBaseName(obj.name);
-    if (usedNames.has(stem)) {
-      stem = `${stem}_${i + 1}`;
+    const baseStem = sanitizeBaseName(obj.name);
+    let stem = baseStem;
+    let suffix = 2;
+    while (usedNames.has(stem.toLowerCase())) {
+      stem = `${baseStem}_${suffix}`;
+      suffix += 1;
     }
-    usedNames.add(stem);
+    usedNames.add(stem.toLowerCase());
     zipEntries.push({
       name: `${stem}.lumina.json`,
       bytes: encoder.encode(jsonText),

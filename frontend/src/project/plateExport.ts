@@ -40,6 +40,7 @@ import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import { tRuntime } from "../i18n/runtime";
 import { fitsPlate } from "./document";
+import { BUILTIN_PROCESS_PRESET_STANDARD_ID } from "./effectiveExportParams";
 import type {
   EditorInput,
   PlateEditorSnapshot,
@@ -1167,11 +1168,16 @@ export async function executePlateExport(
       placements.push(placement);
     }
 
-    const plateProcessPresetId = runtimeContext.settings.processPresetId ?? undefined;
+    const rawPlateProcessPresetId = runtimeContext.settings.processPresetId ?? undefined;
     const plateProcessOverrides =
       runtimeContext.settings.processSettingsOverrides &&
       Object.keys(runtimeContext.settings.processSettingsOverrides).length > 0
         ? { ...runtimeContext.settings.processSettingsOverrides }
+        : undefined;
+    const plateProcessPresetId =
+      rawPlateProcessPresetId &&
+      (rawPlateProcessPresetId !== BUILTIN_PROCESS_PRESET_STANDARD_ID || Boolean(plateProcessOverrides))
+        ? rawPlateProcessPresetId
         : undefined;
     const response = await convertGeneratePlate({
       plate_width_mm: snapshot.document.plate.widthMm,

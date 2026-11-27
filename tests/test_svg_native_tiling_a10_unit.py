@@ -62,8 +62,8 @@ def test_split_svg_native_tiles_preserves_holes_area_and_seam_coordinates(tmp_pa
 
     # Check original total painted area in mm^2
     orig_shapes, _scale, orig_bbox = parse_svg_geometry(FIXTURE_SVG, target_width_mm=total_w)
-    sx = total_w / (orig_bbox[2] - orig_bbox[0])
-    sy = total_h / (orig_bbox[3] - orig_bbox[1])
+    sx = total_w / orig_bbox[2]
+    sy = total_h / orig_bbox[3]
     orig_area_mm2 = sum(float(item["poly"].area) * sx * sy for item in orig_shapes)
     orig_holes = sum(
         len(item["poly"].interiors)
@@ -106,6 +106,83 @@ def test_split_svg_native_tiles_rejects_invalid_inputs():
         split_svg_into_native_tiles(b"", total_width_mm=80, tile_width_mm=40, tile_height_mm=40)
     with pytest.raises(CoreValidationError):
         split_svg_into_native_tiles(b"<svg/>", total_width_mm=80, tile_width_mm=40, tile_height_mm=40)
+    valid_svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#ff0000"/></svg>'
+    with pytest.raises(CoreValidationError):
+        split_svg_into_native_tiles(valid_svg, total_width_mm=80, tile_width_mm=5, tile_height_mm=40)
+    with pytest.raises(CoreValidationError):
+        split_svg_into_native_tiles(valid_svg, total_width_mm=2000, total_height_mm=2000, tile_width_mm=10, tile_height_mm=10)
+
+
+def test_split_svg_preserves_y_down_orientation_and_nonzero_viewbox(tmp_path: Path):
+    """P0-2 & P0-3 regression: asymmetric 2x2 horizontal seam stays upright and non-zero viewBox origins do not shift/fail."""
+    # Non-zero viewBox origin (20, 30) with width=80, height=80:
+    # - Red bar strictly at TOP (y=30..40 -> normalized y=0..10 in top row R1)
+    # - Blue bridge crossing the horizontal seam y=65..75 (normalized y=35..45 -> y=35..40 in R1 and y=0..5 in R2)
+    # - Yellow bar strictly at BOTTOM (y=100..110 -> normalized y=70..80 -> y=30..40 in R2)
+    asym_svg = """<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 30 80 80">
+  <rect x="20" y="30" width="80" height="10" fill="#E6442C" />
+  <rect x="30" y="65" width="60" height="10" fill="#1F5CA8" />
+  <rect x="20" y="100" width="80" height="10" fill="#F4EE2A" />
+</svg>
+""".encode("utf-8")
+
+    split = split_svg_into_native_tiles(
+        asym_svg,
+        total_width_mm=80.0,
+        total_height_mm=80.0,
+        tile_width_mm=40.0,
+        tile_height_mm=40.0,
+        source_basename="asym_vb",
+    )
+    assert split["grid_cols"] == 2
+    assert split["grid_rows"] == 2
+    by_label = {t["label"]: t for t in split["tiles"]}
+    assert set(by_label.keys()) == {"R1C1", "R1C2", "R2C1", "R2C2"}
+
+    # Re-parse top-left tile R1C1: red bar must sit at y=[0..10], blue bridge at y=[35..40], NO yellow.
+    r1c1_path = tmp_path / "r1c1.svg"
+    r1c1_path.write_text(by_label["R1C1"]["svg_text"], encoding="utf-8")
+    r1_shapes, r1_scale, _ = parse_svg_geometry(r1c1_path, target_width_mm=40.0)
+    r1_by_color = {
+        tuple(s["color"]): tuple(v * r1_scale for v in s["poly"].bounds)
+        for s in r1_shapes
+    }
+    assert (230, 68, 44) in r1_by_color  # #E6442C
+    assert (31, 92, 168) in r1_by_color  # #1F5CA8
+    assert (244, 238, 42) not in r1_by_color
+    assert r1_by_color[(230, 68, 44)][1] == pytest.approx(0.0, abs=0.05)
+    assert r1_by_color[(230, 68, 44)][3] == pytest.approx(10.0, abs=0.05)
+    assert r1_by_color[(31, 92, 168)][1] == pytest.approx(35.0, abs=0.05)
+    assert r1_by_color[(31, 92, 168)][3] == pytest.approx(40.0, abs=0.05)
+
+    # Re-parse bottom-left tile R2C1: blue bridge must sit at TOP seam y=[0..5], yellow at BOTTOM y=[30..40].
+    r2c1_path = tmp_path / "r2c1.svg"
+    r2c1_path.write_text(by_label["R2C1"]["svg_text"], encoding="utf-8")
+    r2_shapes, r2_scale, _ = parse_svg_geometry(r2c1_path, target_width_mm=40.0)
+    r2_by_color = {
+        tuple(s["color"]): tuple(v * r2_scale for v in s["poly"].bounds)
+        for s in r2_shapes
+    }
+    assert (31, 92, 168) in r2_by_color
+    assert (244, 238, 42) in r2_by_color
+    assert (230, 68, 44) not in r2_by_color
+    assert r2_by_color[(31, 92, 168)][1] == pytest.approx(0.0, abs=0.05)
+    assert r2_by_color[(31, 92, 168)][3] == pytest.approx(5.0, abs=0.05)
+    assert r2_by_color[(244, 238, 42)][1] == pytest.approx(30.0, abs=0.05)
+    assert r2_by_color[(244, 238, 42)][3] == pytest.approx(40.0, abs=0.05)
+
+    # Negative viewBox origin must also work cleanly without degenerate-bounds failure.
+    neg_vb_svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-50 -25 100 50"><rect x="-50" y="-25" width="100" height="50" fill="#E6442C"/></svg>'
+    neg_split = split_svg_into_native_tiles(
+        neg_vb_svg,
+        total_width_mm=100.0,
+        total_height_mm=50.0,
+        tile_width_mm=50.0,
+        tile_height_mm=50.0,
+        source_basename="neg_vb",
+    )
+    assert len(neg_split["tiles"]) == 2
 
 
 def test_a10_native_svg_tiles_3mf_readback_seam_alignment(tmp_path: Path):

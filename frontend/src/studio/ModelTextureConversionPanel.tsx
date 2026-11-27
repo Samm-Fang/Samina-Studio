@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { listGradientCardMaterials } from "../api/extractor";
-import { getPrinters } from "../api/system";
+import { getPrinters, getSlicers } from "../api/system";
 import { ModelingMode } from "../api/types";
-import type { PrinterInfo, SavedMaterialLibraryItem } from "../api/types";
+import type { PrinterInfo, SavedMaterialLibraryItem, SlicerOption } from "../api/types";
 import Button from "../components/ui/Button";
 import Checkbox from "../components/ui/Checkbox";
 import MaterialPickerDialog from "../components/ui/MaterialPickerDialog";
@@ -36,6 +36,7 @@ export default function ModelTextureConversionPanel({
   const sourceVersion = source?.source_version ?? "legacy";
   const [materials, setMaterials] = useState<SavedMaterialLibraryItem[]>([]);
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
+  const [slicers, setSlicers] = useState<SlicerOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -52,6 +53,13 @@ export default function ModelTextureConversionPanel({
       })
       .catch(() => {
         // Keep current recipe device values editable even if printer catalog fails transiently.
+      });
+    getSlicers()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setSlicers(list);
+      })
+      .catch(() => {
+        // Fallback to default slicer options if catalog fails transiently.
       });
     return () => {
       cancelled = true;
@@ -87,6 +95,60 @@ export default function ModelTextureConversionPanel({
   const modelingModes = [ModelingMode.HIGH_FIDELITY, ModelingMode.PIXEL];
   if (artworkIsSvg || recipe?.base.modeling_mode === ModelingMode.VECTOR) modelingModes.push(ModelingMode.VECTOR);
 
+  const resolveDeviceTuple = (
+    nextSlicer: string,
+    candidatePrinterId: string,
+    candidateNozzle: string,
+  ) => {
+    const compatiblePrinters =
+      printers.length > 0
+        ? printers.filter(
+            (p) =>
+              !Array.isArray(p.supported_slicers) ||
+              p.supported_slicers.length === 0 ||
+              p.supported_slicers.includes(nextSlicer),
+          )
+        : [];
+    const matchedPrinter =
+      compatiblePrinters.find((p) => p.id === candidatePrinterId) ??
+      compatiblePrinters[0] ??
+      printers.find((p) => p.id === candidatePrinterId);
+    const resolvedPrinterId = matchedPrinter?.id ?? candidatePrinterId;
+    const supportedNozzles = matchedPrinter?.supported_nozzle_sizes ?? [];
+    const resolvedNozzle =
+      supportedNozzles.length > 0 && !supportedNozzles.includes(candidateNozzle)
+        ? supportedNozzles[0]
+        : candidateNozzle;
+    const matchedProfile = matchedPrinter?.device_profiles?.find(
+      (dp) => dp.slicer_id === nextSlicer && dp.nozzle_size === resolvedNozzle,
+    );
+    return {
+      slicer: nextSlicer,
+      printer_id: resolvedPrinterId,
+      nozzle_size: resolvedNozzle,
+      device_profile_id: matchedProfile?.device_profile_id ?? "",
+      build_plate_id: matchedProfile?.default_build_plate_id ?? "",
+      native_filament_profiles: {},
+    };
+  };
+
+  const compatiblePrintersForSlicer = recipe
+    ? printers.filter(
+        (p) =>
+          !Array.isArray(p.supported_slicers) ||
+          p.supported_slicers.length === 0 ||
+          p.supported_slicers.includes(recipe.device.slicer || "BambuStudio"),
+      )
+    : printers;
+  const visiblePrinters =
+    compatiblePrintersForSlicer.length > 0 ? compatiblePrintersForSlicer : printers;
+  const slicerOptions = Array.from(
+    new Set([
+      ...(slicers.length > 0 ? slicers.map((item) => item.id) : MODEL_TEXTURE_SLICERS),
+      ...(recipe?.device.slicer ? [recipe.device.slicer] : []),
+    ]),
+  );
+
   return <section className="model-texture-section" aria-label={t("model_texture_conversion")}>
     <h2 className="studio-group-heading">{t("model_texture_conversion")}</h2>
     <Button size="sm" label={t(recipe ? "model_texture_recopy_configuration" : "model_texture_use_project_configuration")}
@@ -111,15 +173,16 @@ export default function ModelTextureConversionPanel({
                   ...recipe,
                   device: {
                     ...recipe.device,
-                    slicer: nextSlicer,
-                    device_profile_id: "",
-                    build_plate_id: "",
-                    native_filament_profiles: {},
+                    ...resolveDeviceTuple(
+                      nextSlicer,
+                      recipe.device.printer_id || "bambu-h2d",
+                      recipe.device.nozzle_size || "0.4",
+                    ),
                   },
                 });
               }}
             >
-              {Array.from(new Set([...MODEL_TEXTURE_SLICERS, recipe.device.slicer].filter(Boolean))).map((slicerId) => (
+              {slicerOptions.map((slicerId) => (
                 <option key={slicerId} value={slicerId}>{slicerId}</option>
               ))}
             </select>
@@ -136,9 +199,11 @@ export default function ModelTextureConversionPanel({
                   ...recipe,
                   device: {
                     ...recipe.device,
-                    nozzle_size: nextNozzle,
-                    device_profile_id: "",
-                    native_filament_profiles: {},
+                    ...resolveDeviceTuple(
+                      recipe.device.slicer || "BambuStudio",
+                      recipe.device.printer_id || "bambu-h2d",
+                      nextNozzle,
+                    ),
                   },
                 });
               }}
@@ -157,28 +222,23 @@ export default function ModelTextureConversionPanel({
             disabled={busy}
             onChange={(event) => {
               const nextPrinterId = event.target.value;
-              const matchedPrinter = printers.find((p) => p.id === nextPrinterId);
-              const matchedProfile = matchedPrinter?.device_profiles?.find(
-                (dp) =>
-                  dp.slicer_id === recipe.device.slicer &&
-                  dp.nozzle_size === recipe.device.nozzle_size,
-              );
               onChange({
                 ...recipe,
                 device: {
                   ...recipe.device,
-                  printer_id: nextPrinterId,
-                  device_profile_id: matchedProfile?.device_profile_id ?? "",
-                  build_plate_id: matchedProfile?.default_build_plate_id ?? "",
-                  native_filament_profiles: {},
+                  ...resolveDeviceTuple(
+                    recipe.device.slicer || "BambuStudio",
+                    nextPrinterId,
+                    recipe.device.nozzle_size || "0.4",
+                  ),
                 },
               });
             }}
           >
-            {!printers.some((p) => p.id === recipe.device.printer_id) && recipe.device.printer_id && (
+            {!visiblePrinters.some((p) => p.id === recipe.device.printer_id) && recipe.device.printer_id && (
               <option value={recipe.device.printer_id}>{recipe.device.printer_id}</option>
             )}
-            {printers.map((printer) => (
+            {visiblePrinters.map((printer) => (
               <option key={printer.id} value={printer.id}>{printer.display_name}</option>
             ))}
           </select>

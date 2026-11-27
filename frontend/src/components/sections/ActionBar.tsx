@@ -168,7 +168,6 @@ export default function ActionBar({
   const error = useConverterStore((s) => s.error)
   const previewImageUrl = useConverterStore((s) => s.previewImageUrl)
   const previewBaseImageUrl = useConverterStore((s) => s.previewBaseImageUrl)
-  const puzzleOverlayUrl = useConverterStore((s) => s.puzzleOverlayUrl)
   const previewPixelWidth = useConverterStore((s) => s.previewPixelWidth)
   const previewPixelHeight = useConverterStore((s) => s.previewPixelHeight)
   const previewWidthMm = useConverterStore((s) => s.preview_width_mm)
@@ -390,9 +389,7 @@ export default function ActionBar({
       : sourceVersion === "native"
         ? "action_batch_upload_hint_native"
         : "action_batch_upload_hint"
-  const previewDisplayUrl = puzzleOverlayUrl
-    ? (previewBaseImageUrl ?? previewImageUrl)
-    : previewImageUrl
+  const previewDisplayUrl = previewBaseImageUrl ?? previewImageUrl
   const rawActiveLayerImages = useMemo(
     () =>
       layerImagesSourceKey === layerImagesCurrentKey ? layerImages : EMPTY_LAYER_IMAGES,
@@ -497,24 +494,46 @@ export default function ActionBar({
     const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
     const items: LayerMaskViewerDiagnosticRegion[] = []
 
+    const physW =
+      (previewWidthMm && previewWidthMm > 0 ? previewWidthMm : null) ??
+      (activeObject && activeObject.transform.widthMm > 0 ? activeObject.transform.widthMm : null) ??
+      (targetWidthMm > 0 ? targetWidthMm : null)
+    const physH =
+      (previewHeightMm && previewHeightMm > 0 ? previewHeightMm : null) ??
+      (activeObject && activeObject.transform.heightMm > 0 ? activeObject.transform.heightMm : null) ??
+      (targetHeightMm > 0 ? targetHeightMm : null) ??
+      (physW && previewPixelWidth && previewPixelHeight && previewPixelWidth > 0 && previewPixelHeight > 0
+        ? physW * (previewPixelHeight / previewPixelWidth)
+        : null)
+
     const conflictRegions = colorAllocationDiagnostics?.budget_conflict_regions ?? []
+    // extract_vector_region_features encodes synthetic bbox_px at 10 px/mm in vector mode
+    // regardless of svg_pixels_per_mm or the 1600px preview cap; normalize against physW/physH * 10.
+    const conflictNormW =
+      modelingMode === "vector" && physW && physW > 0
+        ? physW * 10
+        : previewPixelWidth
+    const conflictNormH =
+      modelingMode === "vector" && physH && physH > 0
+        ? physH * 10
+        : previewPixelHeight
     for (const region of conflictRegions) {
       let normalizedBox: { x0: number; y0: number; x1: number; y1: number } | null = null
       if (
         Array.isArray(region.bbox_px) &&
         region.bbox_px.length >= 4 &&
-        previewPixelWidth &&
-        previewPixelWidth > 0 &&
-        previewPixelHeight &&
-        previewPixelHeight > 0
+        conflictNormW &&
+        conflictNormW > 0 &&
+        conflictNormH &&
+        conflictNormH > 0
       ) {
         const [bx0, by0, bx1, by1] = region.bbox_px
         if ([bx0, by0, bx1, by1].every((n) => typeof n === "number" && Number.isFinite(n))) {
           normalizedBox = {
-            x0: clamp01(bx0 / previewPixelWidth),
-            y0: clamp01(by0 / previewPixelHeight),
-            x1: clamp01(bx1 / previewPixelWidth),
-            y1: clamp01(by1 / previewPixelHeight),
+            x0: clamp01(bx0 / conflictNormW),
+            y0: clamp01(by0 / conflictNormH),
+            x1: clamp01(bx1 / conflictNormW),
+            y1: clamp01(by1 / conflictNormH),
           }
         }
       }
@@ -531,18 +550,6 @@ export default function ActionBar({
         predictedHex: region.merged_into_hex,
       })
     }
-
-    const physW =
-      (previewWidthMm && previewWidthMm > 0 ? previewWidthMm : null) ??
-      (activeObject && activeObject.transform.widthMm > 0 ? activeObject.transform.widthMm : null) ??
-      (targetWidthMm > 0 ? targetWidthMm : null)
-    const physH =
-      (previewHeightMm && previewHeightMm > 0 ? previewHeightMm : null) ??
-      (activeObject && activeObject.transform.heightMm > 0 ? activeObject.transform.heightMm : null) ??
-      (targetHeightMm > 0 ? targetHeightMm : null) ??
-      (physW && previewPixelWidth && previewPixelHeight && previewPixelWidth > 0 && previewPixelHeight > 0
-        ? physW * (previewPixelHeight / previewPixelWidth)
-        : null)
 
     vectorDiagnostics.forEach((diag, idx) => {
       let normalizedBox: { x0: number; y0: number; x1: number; y1: number } | null = null
@@ -580,6 +587,7 @@ export default function ActionBar({
   }, [
     activeObject,
     colorAllocationDiagnostics?.budget_conflict_regions,
+    modelingMode,
     previewHeightMm,
     previewPixelHeight,
     previewPixelWidth,
@@ -640,7 +648,11 @@ export default function ActionBar({
     setViewerOpen(false)
     setZoomedLayerIdx(null)
     setActiveDiagnosticId(null)
-  }, [sessionId, selectedObjectId, projectEpoch, workingImageRevision, layerImagesCurrentKey])
+  }, [selectedObjectId, projectEpoch, workingImageRevision])
+
+  useEffect(() => {
+    setActiveDiagnosticId(null)
+  }, [sessionId, layerImagesCurrentKey])
 
   useEffect(() => {
     if (
@@ -650,10 +662,20 @@ export default function ActionBar({
       return
     }
     lastExternalViewerNonceRef.current = externalViewerRequest.nonce
-    setViewerMode(externalViewerRequest.mode ?? "overall")
+    const nextMode = externalViewerRequest.mode ?? "overall"
+    setViewerMode(nextMode)
+    if (nextMode === "layers") {
+      setZoomedLayerIdx((prev) =>
+        prev !== null && activeLayerImages[prev]
+          ? prev
+          : activeLayerImages.length > 0
+            ? 0
+            : null,
+      )
+    }
     setActiveDiagnosticId(externalViewerRequest.diagnosticId ?? null)
     setViewerOpen(true)
-  }, [externalViewerRequest])
+  }, [activeLayerImages, externalViewerRequest])
 
   useEffect(() => {
     setZoomedLayerIdx((previous) => {
@@ -662,10 +684,7 @@ export default function ActionBar({
       }
       return activeLayerImages[previous] ? previous : null
     })
-    if (viewerMode === "layers" && activeLayerImages.length === 0) {
-      setViewerOpen(false)
-    }
-  }, [activeLayerImages, viewerMode])
+  }, [activeLayerImages])
 
   return (
     <div className="flex flex-col gap-3">
@@ -895,11 +914,7 @@ export default function ActionBar({
       )}
 
       <LayerMaskViewerDialog
-        open={
-          viewerOpen &&
-          (viewerMode === "overall" ||
-            (zoomedLayerIdx !== null && !!activeLayerImages[zoomedLayerIdx]))
-        }
+        open={viewerOpen}
         mode={viewerMode}
         onChangeMode={setViewerMode}
         overallPreviewUrl={hasPreview ? previewDisplayUrl : null}

@@ -2672,19 +2672,30 @@ def _run_vector_branch(ctx: dict) -> dict:
 
         from core.effective_export_params import resolve_effective_export_params
 
+        from core.effective_export_params import (
+            BUILTIN_PROCESS_PRESET_STANDARD_ID,
+            resolve_effective_export_params,
+        )
+
+        vec_preset_id = ctx.get("process_preset_id")
+        vec_overrides = ctx.get("process_settings_overrides")
         effective_vec_params = resolve_effective_export_params(
             printer_id=str(ctx.get("printer_id", "bambu-h2d")),
             slicer_id=str(ctx.get("slicer", "BambuStudio")),
             nozzle_size=ctx.get("nozzle_size", "0.4"),
-            process_preset_id=ctx.get("process_preset_id"),
-            user_overrides=ctx.get("process_settings_overrides"),
+            process_preset_id=vec_preset_id,
+            user_overrides=vec_overrides,
             calibrated_layer_height_mm=_resolve_vector_layer_height_mm(ctx),
             plate_z_boundaries_um=ctx.get("plate_z_boundaries_um"),
             enable_relief=bool(ctx.get("enable_relief", False)),
             backing_infill_density_percent=int(ctx.get("backing_infill_density_percent", 100)),
             strict=True,
         )
-        if ctx.get("custom_3mf_template_id") and not ctx.get("process_preset_id") and not ctx.get("process_settings_overrides"):
+        vec_has_explicit_process = bool(
+            (vec_preset_id and vec_preset_id != BUILTIN_PROCESS_PRESET_STANDARD_ID)
+            or vec_overrides
+        )
+        if ctx.get("custom_3mf_template_id") and not vec_has_explicit_process:
             vec_print_settings = {
                 "layer_height": effective_vec_params.effective_process_settings["layer_height"],
                 "initial_layer_height": effective_vec_params.effective_process_settings["initial_layer_height"],
