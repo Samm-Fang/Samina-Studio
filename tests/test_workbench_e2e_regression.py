@@ -17,7 +17,7 @@ pytestmark = pytest.mark.release
 
 
 def test_workbench_e2e_regression_suite(tmp_path: Path) -> None:
-    """Run all 3 isolated workbench E2E samples inside tmp_path when Playwright and Node are available."""
+    """Run all 5 isolated workbench E2E samples inside tmp_path when Playwright and Node are available."""
     pw_python = ec.find_playwright_python()
     if not pw_python:
         pytest.skip("playwright Python environment is unavailable")
@@ -63,6 +63,6 @@ def test_workbench_e2e_regression_suite(tmp_path: Path) -> None:
     assert summary["repo_user_settings_check"]["untouched"] is True
     assert not summary["teardown"]["api_listening_after"]
     assert not summary["teardown"]["web_listening_after"]
-    for sample_name in ("sample1", "sample2", "sample3"):
+    for sample_name in ("sample1", "sample2", "sample3", "sample4", "sample5"):
         assert sample_name in summary["runs"], f"Missing {sample_name} run"
         assert summary["runs"][sample_name]["returncode"] == 0

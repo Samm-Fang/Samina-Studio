@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -250,8 +251,68 @@ def _create_sample2_svg(path: Path) -> dict[str, Any]:
     }
 
 
+def _create_sample5_box_stl(path: Path) -> dict[str, Any]:
+    """Create deterministic watertight binary STL for a 60x60x20mm flat-topped box."""
+    verts = [
+        (-30.0, -30.0, 0.0),
+        (30.0, -30.0, 0.0),
+        (30.0, 30.0, 0.0),
+        (-30.0, 30.0, 0.0),
+        (-30.0, -30.0, 20.0),
+        (30.0, -30.0, 20.0),
+        (30.0, 30.0, 20.0),
+        (-30.0, 30.0, 20.0),
+    ]
+    tris = [
+        # Bottom (-Z)
+        ((0.0, 0.0, -1.0), (0, 2, 1)),
+        ((0.0, 0.0, -1.0), (0, 3, 2)),
+        # Top (+Z)
+        ((0.0, 0.0, 1.0), (4, 5, 6)),
+        ((0.0, 0.0, 1.0), (4, 6, 7)),
+        # Front (-Y)
+        ((0.0, -1.0, 0.0), (0, 1, 5)),
+        ((0.0, -1.0, 0.0), (0, 5, 4)),
+        # Back (+Y)
+        ((0.0, 1.0, 0.0), (3, 7, 6)),
+        ((0.0, 1.0, 0.0), (3, 6, 2)),
+        # Left (-X)
+        ((-1.0, 0.0, 0.0), (0, 4, 7)),
+        ((-1.0, 0.0, 0.0), (0, 7, 3)),
+        # Right (+X)
+        ((1.0, 0.0, 0.0), (1, 2, 6)),
+        ((1.0, 0.0, 0.0), (1, 6, 5)),
+    ]
+    header = b"Samina Sample5 60x60x20mm watertight box".ljust(80, b"\x00")
+    chunks = [header, struct.pack("<I", len(tris))]
+    for normal, (i0, i1, i2) in tris:
+        v0, v1, v2 = verts[i0], verts[i1], verts[i2]
+        chunks.append(
+            struct.pack(
+                "<12fH",
+                *normal,
+                *v0,
+                *v1,
+                *v2,
+                0,
+            )
+        )
+    path.write_bytes(b"".join(chunks))
+    return {
+        "file": path.name,
+        "kind": "stl",
+        "purpose": "Sample 5 model-texture watertight 60x60x20mm flat-topped box",
+        "extents_mm": [60.0, 60.0, 20.0],
+        "bounds_min_mm": [-30.0, -30.0, 0.0],
+        "bounds_max_mm": [30.0, 30.0, 20.0],
+        "face_count": len(tris),
+        "is_watertight": True,
+        "sha256": _sha256(path),
+    }
+
+
 def generate_fixtures(fixtures_dir: Path) -> dict[str, Any]:
-    """Generate all deterministic PNG/SVG fixtures and manifest.json under ``fixtures_dir``."""
+    """Generate all deterministic PNG/SVG/STL fixtures and manifest.json under ``fixtures_dir``."""
     fixtures_dir = Path(fixtures_dir).resolve()
     fixtures_dir.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, Any] = {
@@ -266,6 +327,7 @@ def generate_fixtures(fixtures_dir: Path) -> dict[str, Any]:
             "sample1_svg": _create_sample1_svg(fixtures_dir / "sample1_asymmetric_vector.svg"),
             "sample2_png": _create_sample2_png(fixtures_dir / "sample2_mixed_raster.png"),
             "sample2_svg": _create_sample2_svg(fixtures_dir / "sample2_mixed_vector.svg"),
+            "sample5_box_stl": _create_sample5_box_stl(fixtures_dir / "sample5_box.stl"),
         },
     }
     manifest_path = fixtures_dir / "manifest.json"

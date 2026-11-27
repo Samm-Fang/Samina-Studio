@@ -25,6 +25,8 @@ SAMPLE_MODULES: dict[str, str] = {
     "sample1": "scripts.workbench_e2e.sample1_auto_locked_z",
     "sample2": "scripts.workbench_e2e.sample2_mixed_plate",
     "sample3": "scripts.workbench_e2e.sample3_edit_recovery_chain",
+    "sample4": "scripts.workbench_e2e.sample4_creative_custom_pages",
+    "sample5": "scripts.workbench_e2e.sample5_model_texture_e2e",
 }
 
 
@@ -99,7 +101,7 @@ def run_suite(
 ) -> dict[str, Any]:
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    selected_samples = list(samples or ["sample1", "sample2", "sample3"])
+    selected_samples = list(samples or ["sample1", "sample2", "sample3", "sample4", "sample5"])
 
     fixtures_dir = out_dir / "fixtures"
     manifest = generate_fixtures(fixtures_dir)
@@ -122,6 +124,7 @@ def run_suite(
     repo_settings_before = ec.snapshot_file_state(repo_settings_path)
 
     isolated_settings_path = (out_dir / "user_settings.json").resolve()
+    isolated_samina_settings_path = (out_dir / "samina_settings.json").resolve()
     isolated_output_dir = (out_dir / "output").resolve()
     isolated_log_dir = (out_dir / "logs").resolve()
     isolated_workshop_dir = (out_dir / "workshop").resolve()
@@ -142,6 +145,7 @@ def run_suite(
         "bambu_exe": detected_bambu,
         "isolated_env": {
             "LUMINA_SETTINGS_PATH": str(isolated_settings_path),
+            "SAMINA_SETTINGS_PATH": str(isolated_samina_settings_path),
             "LUMINA_OUTPUT_DIR": str(isolated_output_dir),
             "LUMINA_LOG_DIR": str(isolated_log_dir),
             "LUMINA_WORKSHOP_DATA_DIR": str(isolated_workshop_dir),
@@ -174,6 +178,7 @@ def run_suite(
         api_env["LUMINA_API_HOST"] = "127.0.0.1"
         api_env["LUMINA_API_PORT"] = str(resolved_api_port)
         api_env["LUMINA_SETTINGS_PATH"] = str(isolated_settings_path)
+        api_env["SAMINA_SETTINGS_PATH"] = str(isolated_samina_settings_path)
         api_env["LUMINA_OUTPUT_DIR"] = str(isolated_output_dir)
         api_env["LUMINA_LOG_DIR"] = str(isolated_log_dir)
         api_env["LUMINA_WORKSHOP_DATA_DIR"] = str(isolated_workshop_dir)
@@ -293,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         "--samples",
         nargs="+",
         choices=sorted(SAMPLE_MODULES.keys()),
-        default=["sample1", "sample2", "sample3"],
+        default=["sample1", "sample2", "sample3", "sample4", "sample5"],
         help="Subset of E2E samples to run",
     )
     slice_grp = parser.add_mutually_exclusive_group()
