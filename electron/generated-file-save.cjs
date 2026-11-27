@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { resolveDefaultSavePath } = require('./generated-file-directory.cjs');
 const MAX_GENERATED_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_PROJECT_FILE_BYTES = 512 * 1024 * 1024;
@@ -8,12 +8,61 @@ const allowedExtensions = {
   project: ['.samina.json', '.lumina.json'],
   'share-card': ['.png'],
   screenshot: ['.png'],
+  'compat-zip': ['.zip'],
+  'compat-report': ['.json'],
 };
 const maxBytesByPurpose = {
   project: MAX_PROJECT_FILE_BYTES,
   'share-card': MAX_GENERATED_FILE_BYTES,
   screenshot: MAX_GENERATED_FILE_BYTES,
+  'compat-zip': MAX_PROJECT_FILE_BYTES,
+  'compat-report': MAX_GENERATED_FILE_BYTES,
 };
+
+function computeSha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function detectExternalModification(fileSystem, filePath, expectedMtimeMs, expectedSha256) {
+  if (expectedMtimeMs === undefined && !expectedSha256) return null;
+  let stat;
+  try {
+    stat = await fileSystem.stat(filePath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  const existingBytes = await fileSystem.readFile(filePath);
+  const actualSha256 = computeSha256(existingBytes);
+  const shaMismatch = typeof expectedSha256 === 'string' && expectedSha256.length > 0 && actualSha256 !== expectedSha256;
+  const mtimeMismatch =
+    typeof expectedMtimeMs === 'number' &&
+    Number.isFinite(expectedMtimeMs) &&
+    typeof stat?.mtimeMs === 'number' &&
+    Math.abs(stat.mtimeMs - expectedMtimeMs) > 1;
+  if (shaMismatch || mtimeMismatch) {
+    return {
+      status: 'conflict',
+      filePath,
+      diskMtimeMs: typeof stat?.mtimeMs === 'number' ? stat.mtimeMs : null,
+      diskSha256: actualSha256,
+    };
+  }
+  return null;
+}
+
+function resolveDialogFilter(purpose) {
+  if (purpose === 'project') {
+    return { name: 'Samina / Lumina JSON', extensions: ['json'], requiredSuffix: '.json' };
+  }
+  if (purpose === 'compat-report') {
+    return { name: 'JSON', extensions: ['json'], requiredSuffix: '.json' };
+  }
+  if (purpose === 'compat-zip') {
+    return { name: 'ZIP', extensions: ['zip'], requiredSuffix: '.zip' };
+  }
+  return { name: 'PNG', extensions: ['png'], requiredSuffix: '.png' };
+}
 
 async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveDialog, defaultDirectory = '', fileSystem = fs }) {
   const frame = event?.senderFrame;
@@ -21,7 +70,16 @@ async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveD
       frame !== window.webContents.mainFrame || typeof trustedUrl !== 'string' || frame.url !== trustedUrl) {
     return { status: 'error', code: 'denied' };
   }
-  const { purpose, filename, bytes } = payload ?? {};
+  const {
+    purpose,
+    filename,
+    bytes,
+    expectedFilePath,
+    expectedMtimeMs,
+    expectedSha256,
+    forceOverwrite = false,
+    returnMetadata = false,
+  } = payload ?? {};
   const extensions = typeof purpose === 'string' && Object.hasOwn(allowedExtensions, purpose) ? allowedExtensions[purpose] : null;
   if (!extensions || typeof filename !== 'string' || filename.length > 180 ||
       /[\\/<>:"|?*\x00-\x1f]/.test(filename) || filename.startsWith('.') ||
@@ -31,18 +89,37 @@ async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveD
   }
   if (bytes.byteLength > maxBytesByPurpose[purpose]) return { status: 'error', code: 'too-large' };
   try {
-    if (purpose === 'project') {
+    if (purpose === 'project' || purpose === 'compat-report') {
       JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } else if (purpose === 'compat-zip') {
+      if (bytes.byteLength < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+        return { status: 'error', code: 'invalid' };
+      }
     } else if (![137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)) {
       return { status: 'error', code: 'invalid' };
     }
   } catch (_) { return { status: 'error', code: 'invalid' }; }
   let temporaryPath;
   try {
+    const filter = resolveDialogFilter(purpose);
     const choice = await showSaveDialog(window, { defaultPath: resolveDefaultSavePath(defaultDirectory, filename),
-      filters: [{ name: purpose === 'project' ? 'Samina / Lumina JSON' : 'PNG', extensions: [purpose === 'project' ? 'json' : 'png'] }] });
+      filters: [{ name: filter.name, extensions: filter.extensions }] });
     if (choice.canceled || !choice.filePath) return { status: 'canceled' };
-    if (!choice.filePath.toLowerCase().endsWith(purpose === 'project' ? '.json' : '.png')) return { status: 'error', code: 'invalid' };
+    if (!choice.filePath.toLowerCase().endsWith(filter.requiredSuffix)) return { status: 'error', code: 'invalid' };
+    if (
+      !forceOverwrite &&
+      typeof fileSystem.stat === 'function' &&
+      typeof fileSystem.readFile === 'function' &&
+      (!expectedFilePath || path.resolve(choice.filePath) === path.resolve(expectedFilePath))
+    ) {
+      const conflict = await detectExternalModification(
+        fileSystem,
+        choice.filePath,
+        expectedMtimeMs,
+        expectedSha256,
+      );
+      if (conflict) return conflict;
+    }
     const candidatePath = path.join(path.dirname(choice.filePath), `.lumina-save-${randomUUID()}.tmp`);
     const handle = await fileSystem.open(candidatePath, 'wx', 0o600);
     temporaryPath = candidatePath;
@@ -52,6 +129,21 @@ async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveD
     } finally { await handle.close(); }
     await fileSystem.rename(temporaryPath, choice.filePath);
     temporaryPath = undefined;
+    if (returnMetadata || expectedFilePath || expectedMtimeMs !== undefined || expectedSha256) {
+      let savedMtimeMs = null;
+      if (typeof fileSystem.stat === 'function') {
+        try {
+          const st = await fileSystem.stat(choice.filePath);
+          if (typeof st?.mtimeMs === 'number') savedMtimeMs = st.mtimeMs;
+        } catch (_) {}
+      }
+      return {
+        status: 'saved',
+        filePath: choice.filePath,
+        mtimeMs: savedMtimeMs,
+        sha256: computeSha256(bytes),
+      };
+    }
     return { status: 'saved' };
   } catch (_) {
     return { status: 'error', code: 'write-failed' };

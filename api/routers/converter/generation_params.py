@@ -62,6 +62,12 @@ def build_common_generation_params(request: ConvertGenerateRequest) -> dict:
             if request.plate_z_boundaries_um is not None
             else None
         ),
+        "process_preset_id": request.process_preset_id,
+        "process_settings_overrides": (
+            dict(request.process_settings_overrides)
+            if request.process_settings_overrides is not None
+            else None
+        ),
     }
 
 

@@ -861,6 +861,37 @@ ipcMain.handle("save-generated-file", (event, payload) => saveGeneratedFile({
   defaultDirectory: generatedFileDirectory.get(),
 }));
 
+const {
+  writeProjectRecoveryCheckpoint,
+  readProjectRecoveryCheckpoints,
+  clearProjectRecoveryCheckpoints,
+} = require("./project-recovery.cjs");
+
+ipcMain.handle("write-project-recovery", (event, payload) =>
+  writeProjectRecoveryCheckpoint({
+    event,
+    window: win,
+    trustedUrl: trustedMainFrameUrl,
+    baseUserDataDir: app.getPath("userData"),
+    payload,
+  }));
+
+ipcMain.handle("read-project-recovery", (event) =>
+  readProjectRecoveryCheckpoints({
+    event,
+    window: win,
+    trustedUrl: trustedMainFrameUrl,
+    baseUserDataDir: app.getPath("userData"),
+  }));
+
+ipcMain.handle("clear-project-recovery", (event) =>
+  clearProjectRecoveryCheckpoints({
+    event,
+    window: win,
+    trustedUrl: trustedMainFrameUrl,
+    baseUserDataDir: app.getPath("userData"),
+  }));
+
 ipcMain.handle("set-generated-file-directory", (event, directory) =>
   setGeneratedFileDirectory({
     event,

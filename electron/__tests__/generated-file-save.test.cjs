@@ -111,3 +111,59 @@ test('writes exact bytes atomically and keeps old target when rename fails', asy
     assert.equal(await fs.readFile(target, 'utf8'), '{}');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test('detects external file modification conflict via mtime/sha256 unless forceOverwrite is set (A13)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'samina-conflict-test-'));
+  const target = path.join(dir, 'doc.samina.json');
+  try {
+    const first = await saveGeneratedFile(setup({
+      payload: {
+        purpose: 'project',
+        filename: 'doc.samina.json',
+        bytes: new TextEncoder().encode('{"v":1}'),
+        returnMetadata: true,
+      },
+      showSaveDialog: async () => ({ canceled: false, filePath: target }),
+    }));
+    assert.equal(first.status, 'saved');
+    assert.equal(first.filePath, target);
+    assert.ok(typeof first.sha256 === 'string' && first.sha256.length === 64);
+
+    // Simulate external editor modifying the file on disk
+    await fs.writeFile(target, '{"v":999,"external":true}', 'utf8');
+
+    const conflict = await saveGeneratedFile(setup({
+      payload: {
+        purpose: 'project',
+        filename: 'doc.samina.json',
+        bytes: new TextEncoder().encode('{"v":2}'),
+        expectedFilePath: target,
+        expectedMtimeMs: first.mtimeMs,
+        expectedSha256: first.sha256,
+        returnMetadata: true,
+      },
+      showSaveDialog: async () => ({ canceled: false, filePath: target }),
+    }));
+    assert.equal(conflict.status, 'conflict');
+    assert.equal(await fs.readFile(target, 'utf8'), '{"v":999,"external":true}');
+
+    // Explicit overwrite succeeds
+    const forced = await saveGeneratedFile(setup({
+      payload: {
+        purpose: 'project',
+        filename: 'doc.samina.json',
+        bytes: new TextEncoder().encode('{"v":2}'),
+        expectedFilePath: target,
+        expectedMtimeMs: first.mtimeMs,
+        expectedSha256: first.sha256,
+        forceOverwrite: true,
+        returnMetadata: true,
+      },
+      showSaveDialog: async () => ({ canceled: false, filePath: target }),
+    }));
+    assert.equal(forced.status, 'saved');
+    assert.equal(await fs.readFile(target, 'utf8'), '{"v":2}');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

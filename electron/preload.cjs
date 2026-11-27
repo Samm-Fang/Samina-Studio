@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener("application-menu-command", forward);
   },
   saveGeneratedFile: (payload) => ipcRenderer.invoke("save-generated-file", payload),
+  writeProjectRecovery: (payload) => ipcRenderer.invoke("write-project-recovery", payload),
+  readProjectRecovery: () => ipcRenderer.invoke("read-project-recovery"),
+  clearProjectRecovery: () => ipcRenderer.invoke("clear-project-recovery"),
   setGeneratedFileDirectory: (directory) =>
     ipcRenderer.invoke("set-generated-file-directory", directory),
   pickGeneratedFileDirectory: () =>

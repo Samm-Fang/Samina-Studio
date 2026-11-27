@@ -935,6 +935,8 @@ def worker_batch_convert_item(
     enable_outline: bool = False,
     outline_width: float = 2.0,
     plate_z_boundaries_um: list[int] | None = None,
+    process_preset_id: str | None = None,
+    process_settings_overrides: dict[str, str] | None = None,
     color_allocation_mode: str = "detail_hue_priority",
     color_budget: int | None = None,
     material_versions: dict[str, str] | None = None,
@@ -1095,6 +1097,8 @@ def worker_batch_convert_item(
         enable_outline=enable_outline,
         outline_width=outline_width,
         plate_z_boundaries_um=plate_z_boundaries_um,
+        process_preset_id=process_preset_id,
+        process_settings_overrides=process_settings_overrides,
         batch_preview=True,
         color_allocation_mode=color_allocation_mode,
         color_budget=color_budget,
@@ -2250,16 +2254,23 @@ def worker_generate_large_format_svg_native(
                     },
                 )
 
-            tile_print_settings = {
-                "layer_height": layer_height_setting,
-                "initial_layer_height": layer_height_setting,
-            }
-            if explicit_plate_z_boundaries_um is not None:
-                from core.plate_z_plan import plate_z_process_settings
+            from core.effective_export_params import resolve_effective_export_params
 
-                tile_print_settings.update(
-                    plate_z_process_settings(explicit_plate_z_boundaries_um)
-                )
+            effective_tile_params = resolve_effective_export_params(
+                printer_id=str(params.get("printer_id", "bambu-h2d")),
+                slicer_id=str(params.get("slicer", "BambuStudio")),
+                nozzle_size=params.get("nozzle_size", "0.4"),
+                process_preset_id=params.get("process_preset_id"),
+                user_overrides=params.get("process_settings_overrides"),
+                calibrated_layer_height_mm=float(layer_height_setting),
+                plate_z_boundaries_um=explicit_plate_z_boundaries_um,
+                enable_relief=bool(worker_ctx.get("enable_relief", False)),
+                backing_infill_density_percent=int(
+                    params.get("backing_infill_density_percent", 100)
+                ),
+                strict=True,
+            )
+            tile_print_settings = dict(effective_tile_params.effective_process_settings)
             export_scene_with_bambu_metadata(
                 scene=scene,
                 output_path=tile_3mf_path,

@@ -365,6 +365,8 @@ def convert_image_to_3d(
     svg_hole_max_width_mm: float = 0.1,
     batch_preview: bool = False,
     plate_z_boundaries_um: Optional[List[int]] = None,
+    process_preset_id: Optional[str] = None,
+    process_settings_overrides: Optional[Dict[str, str]] = None,
     color_allocation_mode: str = "detail_hue_priority",
     color_budget: Optional[int] = None,
     local_color_constraints: Optional[List[Dict]] = None,
@@ -524,6 +526,12 @@ def convert_image_to_3d(
         "build_plate_id": build_plate_id,
         "native_filament_profiles": dict(native_filament_profiles or {}),
         "plate_z_boundaries_um": (list(plate_z_boundaries_um) if plate_z_boundaries_um is not None else None),
+        "process_preset_id": process_preset_id,
+        "process_settings_overrides": (
+            dict(process_settings_overrides)
+            if process_settings_overrides is not None
+            else None
+        ),
         "custom_3mf_template_id": custom_3mf_template_id,
         "enable_base_layer_height_modifier": enable_base_layer_height_modifier,
         "center_on_bed": center_on_bed,
@@ -832,6 +840,8 @@ def generate_final_model(
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
     plate_z_boundaries_um: Optional[List[int]] = None,
+    process_preset_id: Optional[str] = None,
+    process_settings_overrides: Optional[Dict[str, str]] = None,
     color_allocation_mode: str = "detail_hue_priority",
     color_budget: Optional[int] = None,
     local_color_constraints: Optional[List[Dict]] = None,
@@ -1059,6 +1069,8 @@ def generate_final_model(
         cover_source_path=cover_source_path,
         export_transform_metadata=export_transform_metadata,
         plate_z_boundaries_um=plate_z_boundaries_um,
+        process_preset_id=process_preset_id,
+        process_settings_overrides=process_settings_overrides,
         color_allocation_mode=color_allocation_mode,
         color_budget=color_budget,
         local_color_constraints=local_color_constraints,

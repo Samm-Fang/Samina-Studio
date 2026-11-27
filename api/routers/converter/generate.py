@@ -3219,6 +3219,8 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
         "native_filament_profiles",
         "enable_base_layer_height_modifier",
         "enable_wipe_tower_auto_placement",
+        "process_preset_id",
+        "process_settings_overrides",
     )
     for item in body.objects:
         params = item.params
@@ -4219,8 +4221,37 @@ async def convert_generate_plate(
     api_t0 = time.perf_counter()
     effective_z = _validate_plate_shared_request_contract(body)
     first_params = body.objects[0].params
+    plate_updates: dict[str, object] = {}
     if effective_z is not None:
-        first_params = first_params.model_copy(update={"plate_z_boundaries_um": effective_z})
+        plate_updates["plate_z_boundaries_um"] = effective_z
+    if body.process_preset_id is not None and first_params.process_preset_id is None:
+        plate_updates["process_preset_id"] = body.process_preset_id
+    if body.process_settings_overrides is not None and first_params.process_settings_overrides is None:
+        plate_updates["process_settings_overrides"] = dict(body.process_settings_overrides)
+    if plate_updates:
+        first_params = first_params.model_copy(update=plate_updates)
+
+    from core.effective_export_params import EffectiveExportParamsError, resolve_effective_export_params
+
+    try:
+        resolve_effective_export_params(
+            printer_id=first_params.printer_id,
+            slicer_id=first_params.slicer,
+            nozzle_size=first_params.nozzle_size,
+            process_preset_id=first_params.process_preset_id,
+            user_overrides=first_params.process_settings_overrides,
+            calibrated_layer_height_mm=(
+                getattr(first_params, "material_layer_height_mm", None)
+                if getattr(first_params, "material_source", None) == "material_archive"
+                else getattr(first_params, "layer_height_mm", None)
+            ),
+            plate_z_boundaries_um=effective_z,
+            enable_relief=bool(first_params.enable_relief),
+            backing_infill_density_percent=int(first_params.backing_infill_density_percent),
+            strict=True,
+        )
+    except EffectiveExportParamsError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     validate_export_device_selection(
         printer_id=first_params.printer_id,
@@ -4250,9 +4281,16 @@ async def convert_generate_plate(
 
     try:
         for item in body.objects:
+            item_updates: dict[str, object] = {}
+            if effective_z is not None:
+                item_updates["plate_z_boundaries_um"] = effective_z
+            if body.process_preset_id is not None and item.params.process_preset_id is None:
+                item_updates["process_preset_id"] = body.process_preset_id
+            if body.process_settings_overrides is not None and item.params.process_settings_overrides is None:
+                item_updates["process_settings_overrides"] = dict(body.process_settings_overrides)
             item_request = (
-                item.params.model_copy(update={"plate_z_boundaries_um": effective_z})
-                if effective_z is not None
+                item.params.model_copy(update=item_updates)
+                if item_updates
                 else item.params
             )
             generated = await _generate_validated_session_model(

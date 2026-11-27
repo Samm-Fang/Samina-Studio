@@ -940,7 +940,30 @@ def resolve_settings_file(env: Mapping[str, str]) -> Path:
     return settings_path
 
 
+def resolve_samina_settings_file(env: Mapping[str, str]) -> Path:
+    """Resolve Samina's independent settings file path (plan.md §15.4).
+
+    Never overwrites legacy ``user_settings.json`` unless the caller explicitly
+    points ``SAMINA_SETTINGS_PATH`` or ``LUMINA_SETTINGS_PATH`` to an isolated
+    test/launcher path.
+    """
+    samina_override = env.get("SAMINA_SETTINGS_PATH", "").strip()
+    if samina_override:
+        samina_path = Path(samina_override).expanduser()
+        if not samina_path.is_absolute():
+            raise ValueError("SAMINA_SETTINGS_PATH must be an absolute file path")
+        return samina_path
+    lumina_override = env.get("LUMINA_SETTINGS_PATH", "").strip()
+    if lumina_override:
+        lumina_path = Path(lumina_override).expanduser()
+        if not lumina_path.is_absolute():
+            raise ValueError("LUMINA_SETTINGS_PATH must be an absolute file path")
+        return lumina_path.with_name(f"samina_{lumina_path.name}")
+    return Path("samina_settings.json")
+
+
 SETTINGS_FILE: Path = resolve_settings_file(os.environ)
+SAMINA_SETTINGS_FILE: Path = resolve_samina_settings_file(os.environ)
 SETTINGS_SAVE_FAILED_DETAIL = (
     "Settings could not be saved. Check disk permissions or free space and try again."
 )
@@ -1039,6 +1062,122 @@ def save_settings(settings: UserSettings) -> SaveSettingsResponse:
             },
         )
         raise HTTPException(status_code=500, detail=SETTINGS_SAVE_FAILED_DETAIL) from exc
+
+
+@router.get(
+    "/samina-settings",
+    dependencies=[Depends(require_local_app_origin)],
+)
+def get_samina_settings() -> dict:
+    """Read Samina's independent user settings without mutating legacy user_settings.json."""
+    try:
+        if not SAMINA_SETTINGS_FILE.exists():
+            return {
+                "status": "success",
+                "namespace": "samina",
+                "migrated_from_lumina": False,
+                "legacy_available": SETTINGS_FILE.exists(),
+                "settings": UserSettings().model_dump(),
+            }
+        data = json.loads(SAMINA_SETTINGS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {
+                "status": "success",
+                "namespace": "samina",
+                "migrated_from_lumina": False,
+                "legacy_available": SETTINGS_FILE.exists(),
+                "settings": UserSettings().model_dump(),
+            }
+        return {
+            "status": "success",
+            "namespace": "samina",
+            "migrated_from_lumina": bool(data.get("_samina_migrated_from_lumina", False)),
+            "legacy_available": SETTINGS_FILE.exists(),
+            "settings": UserSettings(**{k: v for k, v in data.items() if not str(k).startswith("_samina_")}).model_dump(),
+        }
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {
+            "status": "success",
+            "namespace": "samina",
+            "migrated_from_lumina": False,
+            "legacy_available": SETTINGS_FILE.exists(),
+            "settings": UserSettings().model_dump(),
+        }
+
+
+@router.post(
+    "/samina-settings",
+    dependencies=[Depends(require_local_app_origin)],
+)
+def save_samina_settings(settings: UserSettings) -> SaveSettingsResponse:
+    """Save Samina settings into Samina's isolated file using atomic temp-file replacement."""
+    try:
+        payload = settings.model_dump()
+        if "conversion_preferences" not in settings.model_fields_set:
+            payload.pop("conversion_preferences", None)
+        stored: dict[str, object] = {}
+        if SAMINA_SETTINGS_FILE.exists():
+            with suppress(OSError, json.JSONDecodeError, ValueError):
+                existing = json.loads(SAMINA_SETTINGS_FILE.read_text(encoding="utf-8"))
+                if isinstance(existing, dict):
+                    stored.update(existing)
+        stored.update(payload)
+        stored["_samina_schema_version"] = 1
+        serialized = json.dumps(stored, indent=2, ensure_ascii=False)
+        SAMINA_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = SAMINA_SETTINGS_FILE.with_name(f".samina-settings-{uuid.uuid4().hex}.tmp")
+        tmp_path.write_text(serialized, encoding="utf-8")
+        os.replace(tmp_path, SAMINA_SETTINGS_FILE)
+        return SaveSettingsResponse(status="success", message="Samina settings saved")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=SETTINGS_SAVE_FAILED_DETAIL) from exc
+
+
+@router.post(
+    "/migrate-legacy-settings",
+    dependencies=[Depends(require_local_app_origin)],
+)
+def migrate_legacy_lumina_settings() -> dict:
+    """Explicitly import legacy user_settings.json into samina_settings.json without altering legacy file."""
+    if not SETTINGS_FILE.exists():
+        return {
+            "status": "not_found",
+            "migrated_fields": [],
+            "unknown_fields": [],
+            "legacy_preserved": True,
+        }
+    try:
+        raw = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("Legacy settings file is not a JSON object.")
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Legacy Lumina settings could not be read: {exc}") from exc
+
+    known_fields = set(UserSettings.model_fields.keys())
+    migrated_fields = sorted(k for k in raw.keys() if k in known_fields)
+    unknown_fields = sorted(k for k in raw.keys() if k not in known_fields)
+    validated = UserSettings(**{k: v for k, v in raw.items() if k in known_fields})
+
+    stored: dict[str, object] = validated.model_dump()
+    for key in unknown_fields:
+        stored[key] = raw[key]
+    stored["_samina_schema_version"] = 1
+    stored["_samina_migrated_from_lumina"] = True
+    try:
+        SAMINA_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = SAMINA_SETTINGS_FILE.with_name(f".samina-migrate-{uuid.uuid4().hex}.tmp")
+        tmp_path.write_text(json.dumps(stored, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, SAMINA_SETTINGS_FILE)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=SETTINGS_SAVE_FAILED_DETAIL) from exc
+
+    return {
+        "status": "migrated",
+        "migrated_fields": migrated_fields,
+        "unknown_fields": unknown_fields,
+        "legacy_preserved": True,
+        "settings": validated.model_dump(),
+    }
 
 
 @router.get("/stats")

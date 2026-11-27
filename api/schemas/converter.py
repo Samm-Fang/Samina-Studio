@@ -725,6 +725,14 @@ class ConvertGenerateRequest(LutSourceSelection, SvgHoleCompensationOptions):
         None,
         description="显式物理打印盘 Z 边界（整数微米，从 0 开始严格递增）",
     )
+    process_preset_id: str | None = Field(
+        None,
+        description="所选工艺预设 ID（内置或用户预设，P10/A12）",
+    )
+    process_settings_overrides: dict[str, str] | None = Field(
+        None,
+        description="显式工艺参数覆盖（经单一解析器校验后写入 3MF，P10/A12）",
+    )
 
     @field_validator("plate_z_boundaries_um", mode="before")
     @classmethod
@@ -788,6 +796,38 @@ class ConvertGenerateRequest(LutSourceSelection, SvgHoleCompensationOptions):
         """
         return _validate_dynamic_material_model(self)  # type: ignore[return-value]
 
+    @model_validator(mode="after")
+    def validate_process_export_settings(self) -> "ConvertGenerateRequest":
+        """Validate process preset and explicit overrides against hard constraints & locked Z."""
+        if self.process_preset_id is None and not self.process_settings_overrides:
+            return self
+        from core.effective_export_params import (
+            EffectiveExportParamsError,
+            resolve_effective_export_params,
+        )
+
+        calibrated_lh = (
+            getattr(self, "material_layer_height_mm", None)
+            if getattr(self, "material_source", None) == "material_archive"
+            else getattr(self, "layer_height_mm", None)
+        )
+        try:
+            resolve_effective_export_params(
+                printer_id=self.printer_id,
+                slicer_id=self.slicer,
+                nozzle_size=self.nozzle_size,
+                process_preset_id=self.process_preset_id,
+                user_overrides=self.process_settings_overrides,
+                calibrated_layer_height_mm=calibrated_lh,
+                plate_z_boundaries_um=self.plate_z_boundaries_um,
+                enable_relief=bool(self.enable_relief),
+                backing_infill_density_percent=int(self.backing_infill_density_percent),
+                strict=True,
+            )
+        except EffectiveExportParamsError as exc:
+            raise ValueError(str(exc)) from exc
+        return self
+
 
 class PlateObjectPlacement(BaseModel):
     """Per-object placement and confirmed generation request for whole-plate export."""
@@ -813,6 +853,8 @@ class PlateGenerateRequest(BaseModel):
     plate_width_mm: float = Field(..., gt=0.0, allow_inf_nan=False)
     plate_depth_mm: float = Field(..., gt=0.0, allow_inf_nan=False)
     plate_z_boundaries_um: tuple[int, ...] | None = Field(default=None)
+    process_preset_id: str | None = Field(default=None)
+    process_settings_overrides: dict[str, str] | None = Field(default=None)
     objects: List[PlateObjectPlacement] = Field(..., min_length=1)
 
     @field_validator("plate_z_boundaries_um", mode="before")

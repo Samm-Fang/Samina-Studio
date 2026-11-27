@@ -4054,13 +4054,14 @@ class VectorProcessor:
         self.svg_hole_max_area_mm2 = 0.5
         self.svg_hole_max_width_mm = 0.1
         self.layer_height_mm = float(PrinterConfig.LAYER_HEIGHT)
+        img_proc = getattr(self, "img_processor", None)
         self.color_allocation_mode = str(
-            getattr(self.img_processor, "color_allocation_mode", "detail_hue_priority")
+            getattr(img_proc, "color_allocation_mode", "detail_hue_priority")
             or "detail_hue_priority"
         )
-        raw_budget = getattr(self.img_processor, "color_budget", None)
+        raw_budget = getattr(img_proc, "color_budget", None)
         self.color_budget = int(raw_budget) if raw_budget is not None else None
-        raw_constraints = getattr(self.img_processor, "local_color_constraints", None)
+        raw_constraints = getattr(img_proc, "local_color_constraints", None)
         self.local_color_constraints = list(raw_constraints) if raw_constraints else None
 
     @classmethod
