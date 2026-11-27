@@ -61,6 +61,82 @@ def _create_large_format_poster_svg(path: Path) -> bytes:
     return raw
 
 
+def _make_asset_entry(path: Path, raw_bytes: bytes, mime_type: str) -> dict[str, object]:
+    return {
+        "encoding": "base64",
+        "filename": path.name,
+        "mime_type": mime_type,
+        "byte_size": len(raw_bytes),
+        "payload_b64": base64.b64encode(raw_bytes).decode("ascii"),
+    }
+
+
+def _default_object_converter_settings(modeling_mode: str) -> dict[str, object]:
+    return {
+        "base": {
+            "modeling_mode": modeling_mode,
+            "quantize_colors": 16,
+            "enable_cleanup": True,
+            "hue_enable": False,
+            "chroma_gate": 10.0,
+        },
+        "geometry": {
+            "add_loop": False,
+            "loop_width": 4.0,
+            "loop_length": 8.0,
+            "loop_hole": 2.5,
+            "loop_angle": 0.0,
+            "loop_offset_x": 0.0,
+            "loop_offset_y": 0.0,
+            "loop_position_preset": "top-center",
+        },
+        "features": {
+            "relief": {
+                "enable_relief": False,
+                "auto_height_mode": "darker-higher",
+                "color_height_map": {},
+                "heightmap_max_height": 2.0,
+            },
+            "cloisonne": {
+                "enable_cloisonne": False,
+                "wire_width_mm": 0.4,
+                "wire_height_mm": 0.4,
+            },
+            "coating": {
+                "enable_coating": False,
+                "coating_height_mm": 0.08,
+            },
+            "color_ops": {
+                "replacement_regions": [],
+                "free_color_set": [],
+            },
+            "large_format": {
+                "large_format_enabled": False,
+                "tile_width_mm": 250.0,
+                "tile_height_mm": 250.0,
+            },
+            "puzzle": {
+                "puzzle_enabled": False,
+                "puzzle_style": "regular",
+                "puzzle_sizing_mode": "piece_size",
+                "piece_width_mm": 25.0,
+                "piece_height_mm": 25.0,
+                "puzzle_rows": 4,
+                "puzzle_cols": 4,
+                "target_piece_count": 16,
+                "connector_style": "classic",
+                "labels_enabled": False,
+                "engrave_back_labels": False,
+                "irregularity_strength": 0.35,
+                "min_neck_width_mm": 4.5,
+                "puzzle_seed": 42,
+            },
+        },
+        "heightmapAssetId": None,
+        "workshopSource": None,
+    }
+
+
 def _build_multi_object_samina_project(
     png_path: Path,
     svg_path: Path,
@@ -101,7 +177,7 @@ def _build_multi_object_samina_project(
                         "spacer_thick": 0.6,
                         "structure_mode": "Single-sided",
                         "separate_backing": False,
-                        "backing_output": "single_3mf",
+                        "backing_output": "same_project",
                         "backing_infill_density_percent": 100,
                     },
                     "device": {
@@ -156,6 +232,7 @@ def _build_multi_object_samina_project(
                     "colorEdits": [],
                     "toolDrafts": {},
                     "editorCheckpointAssetId": None,
+                    "converterSettings": _default_object_converter_settings("high-fidelity"),
                 },
                 {
                     "id": "obj-demo-emblem-svg",
@@ -170,72 +247,78 @@ def _build_multi_object_samina_project(
                         "rotationDeg": 15,
                         "lockAspectRatio": True,
                     },
-                    "outline": {"enabled": True, "widthMm": 1.6},
+                    "outline": {"enabled": False, "widthMm": 1.6},
                     "workingImage": {"assetId": svg_sha, "revision": 0},
                     "colorEdits": [],
                     "toolDrafts": {},
                     "editorCheckpointAssetId": None,
+                    "converterSettings": _default_object_converter_settings("vector"),
                 },
             ],
         },
         "assets": {
-            png_sha: {
-                "filename": png_path.name,
-                "mime_type": "image/png",
-                "base64": base64.b64encode(png_bytes).decode("ascii"),
-            },
-            svg_sha: {
-                "filename": svg_path.name,
-                "mime_type": "image/svg+xml",
-                "base64": base64.b64encode(svg_bytes).decode("ascii"),
-            },
+            png_sha: _make_asset_entry(png_path, png_bytes, "image/png"),
+            svg_sha: _make_asset_entry(svg_path, svg_bytes, "image/svg+xml"),
         },
     }
     out_path.write_text(json.dumps(archive, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _build_legacy_lumina_v5_recipe(png_path: Path, out_path: Path) -> None:
-    """Build a legacy Lumina v5 `.lumina.json` recipe for testing Import Lumina."""
+    """Build a valid legacy Lumina v5 `.lumina.json` recipe for testing Import Lumina."""
     png_bytes = png_path.read_bytes()
     recipe = {
+        "format": "lumina-recipe",
         "schema_version": 5,
         "app_version": "2.0.1",
-        "exported_at": "2026-11-27T00:00:00Z",
-        "parameters": {
-            "base": {
-                "lut": {"name": "4-Color (RYBW).npy", "color_mode": "4-Color"},
-                "modeling_mode": "high-fidelity",
-                "target_width_mm": 64.0,
-                "target_height_mm": 40.0,
-                "color_mode": "4-Color",
-                "quantize_colors": 16,
-                "enable_cleanup": True,
-                "hue_enable": False,
-                "chroma_gate": 10.0,
-            },
-            "geometry": {
-                "spacer_thick": 0.6,
-                "structure_mode": "Single-sided",
-                "separate_backing": False,
-                "backing_output": "single_3mf",
-                "backing_infill_density_percent": 100,
-                "enable_outline": True,
-                "outline_width": 1.5,
-                "add_loop": False,
-                "loop_width": 4.0,
-                "loop_length": 8.0,
-                "loop_hole": 2.5,
-                "loop_angle": 0.0,
-                "loop_offset_x": 0.0,
-                "loop_offset_y": 0.0,
-                "loop_position_preset": "top-center",
-            },
-            "device": {
-                "printer_id": "bambu-h2d",
-                "slicer": "BambuStudio",
-                "nozzle_size": "0.4",
-            },
-            "features": {
+        "created_at": "2026-11-27T00:00:00Z",
+        "source": "converter",
+        "cover": {
+            "filename": png_path.name,
+            "width": 320,
+            "height": 200,
+            "mime_type": "image/png",
+        },
+        "asset": {
+            "primary": _make_asset_entry(png_path, png_bytes, "image/png"),
+        },
+        "recipe": {
+            "converter": {
+                "base": {
+                    "lut": {"name": "4-Color (RYBW).npy", "color_mode": "4-Color"},
+                    "modeling_mode": "high-fidelity",
+                    "target_width_mm": 64.0,
+                    "target_height_mm": 40.0,
+                    "color_mode": "4-Color",
+                    "quantize_colors": 16,
+                    "enable_cleanup": True,
+                    "hue_enable": False,
+                    "chroma_gate": 10.0,
+                },
+                "geometry": {
+                    "spacer_thick": 0.6,
+                    "structure_mode": "Single-sided",
+                    "separate_backing": False,
+                    "backing_output": "same_project",
+                    "backing_infill_density_percent": 100,
+                    "add_loop": False,
+                    "loop_width": 4.0,
+                    "loop_length": 8.0,
+                    "loop_hole": 2.5,
+                    "loop_angle": 0.0,
+                    "loop_offset_x": 0.0,
+                    "loop_offset_y": 0.0,
+                    "loop_position_preset": "top-center",
+                },
+                "outline": {
+                    "enable_outline": True,
+                    "outline_width": 1.5,
+                },
+                "device": {
+                    "printer_id": "bambu-h2d",
+                    "slicer": "BambuStudio",
+                    "nozzle_size": "0.4",
+                },
                 "relief": {
                     "enable_relief": False,
                     "auto_height_mode": "darker-higher",
@@ -276,21 +359,12 @@ def _build_legacy_lumina_v5_recipe(png_path: Path, out_path: Path) -> None:
                     "min_neck_width_mm": 4.5,
                     "puzzle_seed": 42,
                 },
-            },
-        },
-        "source_image": {
-            "filename": png_path.name,
-            "width": 320,
-            "height": 200,
-            "mime_type": "image/png",
-        },
-        "assets": {
-            "image": {
-                "filename": png_path.name,
-                "mime_type": "image/png",
-                "base64": base64.b64encode(png_bytes).decode("ascii"),
             }
         },
+        "compat": {
+            "min_schema_version": 5,
+        },
+        "warnings": [],
     }
     out_path.write_text(json.dumps(recipe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
