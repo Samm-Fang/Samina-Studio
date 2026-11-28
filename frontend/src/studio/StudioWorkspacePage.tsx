@@ -12,6 +12,7 @@ import { useConverterDataInit } from "../hooks/useConverterDataInit";
 import { useI18n } from "../i18n/context";
 import { tRuntime } from "../i18n/runtime";
 import { getProjectWorkspace, inspectPlateMaterialUpgrades } from "../project/workspace";
+import { usePlatePreviewStore } from "../project/platePreview";
 import { resolveWorkbenchExportPlan } from "../project/plateExport";
 import { useConverterStore } from "../stores/converter";
 import { useWidgetStore } from "../stores/widgetStore";
@@ -99,7 +100,8 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const [sourceContainer, setSourceContainer] = useState<HTMLDivElement | null>(null);
   const [objectContainer, setObjectContainer] = useState<HTMLDivElement | null>(null);
   const [importOpen, setImportOpen] = useState(!imageFile && objectCount === 0);
-  const [view, setView] = useState<"layout" | "preview">("layout");
+  const view = usePlatePreviewStore((state) => state.studioViewportView);
+  const setView = usePlatePreviewStore((state) => state.setStudioViewportView);
   const [materialLibrary, setMaterialLibrary] = useState<SavedMaterialLibraryItem[]>([]);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
 
@@ -220,7 +222,13 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
           </div>
           <div className="studio-canvas-boundary" data-testid="studio-canvas-boundary">
             <div className="studio-view-panel" hidden={view !== "layout"}><ProjectLayoutCanvas /></div>
-            <div className="studio-view-panel" hidden={view !== "preview"}>{children}</div>
+            <div
+              className="studio-view-panel"
+              data-inactive={view !== "preview" || undefined}
+              aria-hidden={view !== "preview" || undefined}
+            >
+              {children}
+            </div>
             <img className="studio-canvas-watermark" src="/samina-workspace-watermark.webp" alt="" aria-hidden="true" draggable={false} />
           </div>
         </section>

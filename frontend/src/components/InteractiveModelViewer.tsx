@@ -89,6 +89,10 @@ export interface InteractiveModelViewerProps {
     sourceUrl: string,
     bounds: PuzzleOverlayBounds | null,
   ) => void;
+  /** Report this viewer's centered model bounds to a local multi-object owner. */
+  onModelBoundsChange?: (bounds: PuzzleOverlayBounds | null) => void;
+  /** Mirror model bounds into global converterStore (true for single/active object, false for peers). */
+  syncBoundsToConverterStore?: boolean;
   heightmapReliefUrl?: string | null;
   heightmapArtworkUrl?: string | null;
   heightmapReliefMaxHeightMm?: number;
@@ -705,6 +709,8 @@ function InteractiveModelViewer({
   puzzleOverlayUrl = null,
   colorLayerHeightMm = DEFAULT_COLOR_LAYER_HEIGHT_MM,
   onPreviewCanvasBoundsChange,
+  onModelBoundsChange,
+  syncBoundsToConverterStore = true,
   heightmapReliefUrl = null,
   heightmapArtworkUrl = null,
   heightmapReliefMaxHeightMm = 3.0,
@@ -973,10 +979,20 @@ function InteractiveModelViewer({
     });
   }, [buildSummary]);
 
-  // Expose model bounds to store for KeychainRing3D positioning
+  // Expose model bounds to store for KeychainRing3D positioning (active/single only)
+  // and report per-viewer bounds to multi-object plate hosts without cross-object clobbering.
   useEffect(() => {
-    useConverterStore.getState().setModelBounds(modelBounds);
-  }, [modelBounds]);
+    onModelBoundsChange?.(modelBounds);
+    if (syncBoundsToConverterStore) {
+      useConverterStore.getState().setModelBounds(modelBounds);
+    }
+  }, [modelBounds, onModelBoundsChange, syncBoundsToConverterStore]);
+
+  useEffect(() => {
+    return () => {
+      onModelBoundsChange?.(null);
+    };
+  }, [onModelBoundsChange]);
 
   useEffect(() => {
     onPreviewCanvasBoundsChange?.(url, puzzleOverlayBounds);

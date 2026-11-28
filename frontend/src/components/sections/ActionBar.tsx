@@ -26,6 +26,7 @@ import {
   MODEL_SURFACE_RECIPE_EXPORT_UNAVAILABLE_ERROR,
 } from "../../recipe/importFlow"
 import { getProjectWorkspace } from "../../project/workspace"
+import { usePlatePreviewStore } from "../../project/platePreview"
 import { resolveWorkbenchExportPlan } from "../../project/plateExport"
 import {
   buildOpticalLayerZMap,
@@ -142,6 +143,11 @@ export default function ActionBar({
   const plateExport = useStore(projectWorkspace.ui, (s) => s.plateExport)
   const plateExportStale = useStore(projectWorkspace.ui, (s) => s.plateExportStale)
   const projectBusy = useStore(projectWorkspace.ui, (s) => s.busy)
+  const platePreviewRunning = usePlatePreviewStore((s) => s.isRunning)
+  const placedObjectCount = useMemo(
+    () => projectObjects.filter((obj) => obj.placement === "plate").length,
+    [projectObjects],
+  )
   const objectDerived = useStore(projectWorkspace.project, (s) =>
     selectedObjectId ? s.derived[selectedObjectId] ?? null : null,
   )
@@ -322,6 +328,10 @@ export default function ActionBar({
   const [exportNotice, setExportNotice] = useState<string | null>(null)
 
   const canSubmit = !!imageFile && sourceSelection.isReady
+  const canPreviewPlate =
+    Boolean(previewContainer) && placedObjectCount > 0 && sourceSelection.isReady
+  const canRunPreview = canSubmit || canPreviewPlate
+  const previewBusy = isLoading || platePreviewRunning
   const largeFormatModelSurfaceConflict = largeFormatEnabled && modelSurfaceEnabled
   const canBatchSubmit = batchFiles.length > 0 && sourceSelection.isReady
   const activeObjectId = projectWorkspace.bridge.activeObjectId ?? selectedObjectId
@@ -703,14 +713,22 @@ export default function ActionBar({
       className={previewContainer ? "flex min-w-0 w-full items-stretch gap-1" : "grid"}
     >
       <Button
-        label={t(isLoading && sourceSelection.isMaterial && autoReplaceGradientBanding ? "action_preview_with_gradient" : "action_preview")}
+        label={t(previewBusy && sourceSelection.isMaterial && autoReplaceGradientBanding ? "action_preview_with_gradient" : "action_preview")}
         variant={previewContainer ? "tonal" : "primary"}
         onClick={() => {
           fetchedLayerSourceRef.current = null
+          if (previewContainer && placedObjectCount > 0) {
+            void projectWorkspace.previewPlate({
+              forceActive: true,
+              forcePeers: false,
+              switchTo3D: true,
+            })
+            return
+          }
           void submitPreview()
         }}
-        disabled={!canSubmit || isLoading}
-        loading={isLoading}
+        disabled={!canRunPreview || previewBusy}
+        loading={previewBusy}
         className={previewContainer ? "min-w-0 flex-1" : "w-full"}
       />
       {previewContainer && hasPreview && (

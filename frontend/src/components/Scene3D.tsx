@@ -13,15 +13,20 @@ import {
 } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Html, useEnvironment, useGLTF } from "@react-three/drei";
+import { useStore } from "zustand";
 import { LIGHTING_CONFIG } from "./lightingConfig";
 import * as THREE from "three";
 import { computeFitDistance } from "./ModelViewer";
 import InteractiveModelViewer, {
   resolvePreviewColorLayerHeightMm,
 } from "./InteractiveModelViewer";
+import PlatePreviewModels from "./PlatePreviewModels";
 import BedPlatform from "./BedPlatform";
 import SceneErrorBoundary from "./SceneErrorBoundary";
 import Button from "./ui/Button";
+import { getProjectWorkspace } from "../project/workspace";
+import { usePlatePreviewStore } from "../project/platePreview";
+import { useWidgetStore } from "../stores/widgetStore";
 import { SceneAssetReady, SceneTransitionBridge } from "./SceneTransitionBridge";
 import {
   clearSceneTransitionSnapshot,
@@ -486,6 +491,16 @@ function ThemeUpdater() {
     gl.setClearColor(themeColors.canvasClearColor);
     invalidate();
   }, [gl, themeColors.canvasClearColor, invalidate]);
+  return null;
+}
+
+function ResumeFrameBridge({ active }: { active: boolean }) {
+  const invalidate = useThree((state) => state.invalidate);
+  useEffect(() => {
+    if (active) {
+      invalidate();
+    }
+  }, [active, invalidate]);
   return null;
 }
 
@@ -986,6 +1001,23 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     };
   }, [cancelOrbitPanPointer]);
 
+  const activeConverterSubTab = useWidgetStore((s) => s.activeConverterSubTab);
+  const studioViewportView = usePlatePreviewStore((s) => s.studioViewportView);
+  const platePreviewRunning = usePlatePreviewStore((s) => s.isRunning);
+  const platePreviewProgress = usePlatePreviewStore((s) => s.progress);
+  const platePreviewError = usePlatePreviewStore((s) => s.error);
+  const projectWorkspace = getProjectWorkspace();
+  const projectObjects = useStore(projectWorkspace.project, (s) => s.document.objects);
+  const projectPlate = useStore(projectWorkspace.project, (s) => s.document.plate);
+  const selectedProjectObjectId = useStore(projectWorkspace.project, (s) => s.selectedObjectId);
+  const placedPlateObjects = useMemo(
+    () => projectObjects.filter((obj) => obj.placement === "plate"),
+    [projectObjects],
+  );
+  const isStudioHidden =
+    activeConverterSubTab !== "advanced" && studioViewportView !== "preview";
+  const effectiveSuspended = suspended || isStudioHidden;
+
   // Witty Loading Messages (Req 1.4 & Enhancements)
   const isLoading = useConverterStore((s) => s.isLoading);
   const enableWittyLoading = useSettingsStore((s) => s.enableWittyLoading);
@@ -1104,6 +1136,12 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     Boolean(modelSurfacePreviewUrl) &&
     Boolean(modelSurfaceFile) &&
     batchPreviewItems.length === 0;
+  const showPlatePreview =
+    activeConverterSubTab !== "advanced" &&
+    !showModelSurfaceSelector &&
+    batchPreviewItems.length === 0 &&
+    !effectiveModelUrl &&
+    placedPlateObjects.length > 0;
   const modelSurfaceArtworkAsset = useMemo(
     () =>
       resolveModelSurfaceArtworkAsset({
@@ -1141,9 +1179,11 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   const activeModelUrl = effectiveModelUrl || previewGlbUrl;
   const modelReadyKey = showModelSurfaceSelector
     ? modelSurfacePreviewUrl!
-    : batchPreviewItems.length > 0
-      ? JSON.stringify(batchPreviewItems.map((item) => item.url))
-      : activeModelUrl ?? "empty";
+    : showPlatePreview
+      ? `plate:${placedPlateObjects.map((item) => item.id).join(",")}`
+      : batchPreviewItems.length > 0
+        ? JSON.stringify(batchPreviewItems.map((item) => item.url))
+        : activeModelUrl ?? "empty";
   const handleModelReadyChange = useCallback((ready: boolean) => {
     setReadyModelKey(ready ? modelReadyKey : null);
   }, [modelReadyKey]);
@@ -1575,7 +1615,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
       ><Canvas
         ref={requireCanvasContext}
         style={visibleSnapshot ? { visibility: "hidden" } : undefined}
-        frameloop={suspended ? "never" : "demand"}
+        frameloop={effectiveSuspended ? "never" : "demand"}
         camera={{
           position: [...DEFAULT_CAMERA_POSITION],
           fov: 45,
@@ -1642,6 +1682,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         <PreviewCameraRangeBridge
           active={
             !showModelSurfaceSelector &&
+            !showPlatePreview &&
             batchPreviewItems.length === 0 &&
             Boolean(effectiveModelUrl || previewGlbUrl)
           }
@@ -1651,6 +1692,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         />
         <CameraDepthPrecisionGuard />
         <ThemeUpdater />
+        <ResumeFrameBridge active={!effectiveSuspended} />
         <CanvasInteractionBridge />
         <SceneErrorBoundary
           key={environmentAttempt}
@@ -1679,6 +1721,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         />
         <BedPlatform
           surfaceModelActive={showModelSurfaceSelector}
+          multiObjectPlateActive={showPlatePreview}
           gridVisible={showModelSurfaceSelector ? modelSurfaceBedGridVisible : true}
           onReadyChange={setBedReady}
         />
@@ -1702,6 +1745,16 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             onFitArtwork={fitModelSurfaceArtwork}
             onBedGridVisibleChange={setModelSurfaceBedGridVisible}
             onReadyChange={handleModelReadyChange}
+          />
+        ) : showPlatePreview ? (
+          <PlatePreviewModels
+            objects={placedPlateObjects}
+            plate={projectPlate}
+            selectedObjectId={selectedProjectObjectId}
+            previewActive={!effectiveSuspended}
+            onPreviewCanvasBoundsChange={handlePreviewCanvasBoundsChange}
+            onReadyChange={handleModelReadyChange}
+            isSpacePanActive={isSpacePanActive}
           />
         ) : batchPreviewItems.length > 0 ? (
           <Suspense fallback={null}>
@@ -1785,7 +1838,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             <SceneAssetReady onReadyChange={handleModelReadyChange} />
           </Suspense>
         ) : null}
-        {batchPreviewItems.length === 0 && addLoop && displayModelBounds && (
+        {!showPlatePreview && batchPreviewItems.length === 0 && addLoop && displayModelBounds && (
           <KeychainRing3D
             enabled={addLoop}
             width={loopWidth}
@@ -1802,7 +1855,8 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             cameraPanModifierActive={isSpacePanActive}
           />
           )}
-        {batchPreviewItems.length === 0
+        {!showPlatePreview
+          && batchPreviewItems.length === 0
           && !showModelSurfaceSelector
           && Boolean(activeModelUrl)
           && largeFormatTilePlacement && (
@@ -1820,7 +1874,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             tileHeightMm={tileHeightMm}
           />
         )}
-        {batchPreviewItems.length === 0 && enableFridgeMagnet && displayModelBounds && fridgeMagnets.length > 0 && (
+        {!showPlatePreview && batchPreviewItems.length === 0 && enableFridgeMagnet && displayModelBounds && fridgeMagnets.length > 0 && (
           <FridgeMagnet3D
             enabled={enableFridgeMagnet}
             magnets={fridgeMagnets}
@@ -1833,7 +1887,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         )}
 
         {/* 3D-Anchored Loading & Witty Messages (Req 1.4) */}
-        {isLoading && (
+        {isLoading && !showPlatePreview && (
           <Html center position={[0, 0, 80]} zIndexRange={[100, 0]}>
             <div
               className="flex flex-col items-center justify-center gap-4 select-none pointer-events-none"
@@ -1856,6 +1910,40 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           </Html>
         )}
       </Canvas></SceneErrorBoundary>}
+      {showPlatePreview && (platePreviewRunning || isLoading || platePreviewError) && (
+        <div
+          role={platePreviewError ? "alert" : "status"}
+          data-testid="scene3d-plate-preview-status"
+          className="md3-reveal absolute left-3 top-3 z-20 flex max-w-[min(420px,calc(100%-160px))] items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium shadow-sm backdrop-blur-sm"
+          style={{
+            borderColor: platePreviewError ? "var(--error-border)" : "var(--surface-outline)",
+            background: "color-mix(in srgb, var(--surface-panel-strong) 92%, transparent)",
+            color: platePreviewError ? "var(--error-text)" : "var(--surface-text)",
+          }}
+        >
+          {(platePreviewRunning || isLoading) && (
+            <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-[var(--md-primary)] border-t-transparent" />
+          )}
+          <span className="truncate">
+            {platePreviewRunning && platePreviewProgress
+              ? t("plate_preview_progress")
+                  .replace("{completed}", String(platePreviewProgress.completed))
+                  .replace("{total}", String(platePreviewProgress.total))
+              : isLoading
+                ? t("viewer_overall_status_loading")
+                : platePreviewError}
+          </span>
+          {!platePreviewRunning && !isLoading && platePreviewError && (
+            <button
+              type="button"
+              onClick={() => void projectWorkspace.previewPlate({ forceActive: true, forcePeers: false, switchTo3D: true })}
+              className="ml-1 shrink-0 rounded-full bg-[var(--md-pink)] px-2 py-0.5 text-[11px] font-semibold text-[var(--md-on-pink)]"
+            >
+              {t("viewer_retry_scene")}
+            </button>
+          )}
+        </div>
+      )}
       {environmentFailed && (
         <div
           role="status"

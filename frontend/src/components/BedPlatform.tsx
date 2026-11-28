@@ -139,12 +139,14 @@ function useNativeBedGeometry(
 
 interface BedPlatformProps {
   surfaceModelActive?: boolean;
+  multiObjectPlateActive?: boolean;
   gridVisible?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }
 
 export default function BedPlatform({
   surfaceModelActive = false,
+  multiObjectPlateActive = false,
   gridVisible = true,
   onReadyChange,
 }: BedPlatformProps) {
@@ -265,7 +267,13 @@ export default function BedPlatform({
 
   // Auto-fit camera when bed changes and no model is loaded
   useEffect(() => {
-    if (modelUrl || previewGlbUrl || batchPreviewItems.length > 0 || surfaceModelActive) {
+    if (
+      modelUrl ||
+      previewGlbUrl ||
+      batchPreviewItems.length > 0 ||
+      surfaceModelActive ||
+      multiObjectPlateActive
+    ) {
       return;
     }
 
@@ -292,7 +300,7 @@ export default function BedPlatform({
       oc.minDistance = pose.fitDistance * 0.1;
       oc.update();
     }
-  }, [bedDims, modelUrl, previewGlbUrl, batchPreviewItems.length, surfaceModelActive, camera, controls]);
+  }, [bedDims, modelUrl, previewGlbUrl, batchPreviewItems.length, surfaceModelActive, multiObjectPlateActive, camera, controls]);
 
   return <primitive object={bedMesh} />;
 }

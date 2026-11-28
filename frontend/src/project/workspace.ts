@@ -76,6 +76,13 @@ import {
   serializePlateSignature,
   type PlateExportArtifact,
 } from "./plateExport";
+import {
+  cancelActivePlatePreviewRun,
+  restoreCachedPreviewToConverter,
+  runWholePlatePreview,
+  syncActiveObjectPreviewFromConverter,
+  usePlatePreviewStore,
+} from "./platePreview";
 import { registerGeneratedArtifactInvalidator } from "../stores/generatedArtifactInvalidation";
 import { decodeProjectArchive, encodeProjectArchive } from "./archive";
 import { createRecoveryStorage } from "./recovery";
@@ -817,6 +824,30 @@ export function createProjectWorkspace() {
         presets: presetChanged && (nativeProfilesChanged || materialBindingsChanged),
       });
     }
+    const previewFinishedLoading = previous.isLoading && !next.isLoading;
+    const previewArtifactChanged =
+      previewFinishedLoading ||
+      next.sessionId !== previous.sessionId ||
+      next.previewImageUrl !== previous.previewImageUrl ||
+      next.previewBaseImageUrl !== previous.previewBaseImageUrl ||
+      next.previewGlbUrl !== previous.previewGlbUrl ||
+      next.palette !== previous.palette ||
+      next.colorContours !== previous.colorContours;
+    if (
+      previewArtifactChanged &&
+      bridge.activeObjectId !== null &&
+      next.sessionId &&
+      (next.previewImageUrl || next.previewBaseImageUrl) &&
+      !next.isLoading
+    ) {
+      const proj = project.getState();
+      syncActiveObjectPreviewFromConverter(
+        proj.document,
+        proj.projectEpoch,
+        bridge.activeObjectId,
+        next,
+      );
+    }
   });
 
   const unsubscribePresets = usePresetStore.subscribe(() => {
@@ -849,6 +880,11 @@ export function createProjectWorkspace() {
       }
     }
     if (next.document !== previous.document || next.projectEpoch !== previous.projectEpoch) {
+      usePlatePreviewStore.getState().pruneToObjects(
+        next.document.id,
+        next.projectEpoch,
+        new Set(next.document.objects.map((o) => o.id)),
+      );
       const plateChanged =
         next.document.id !== previous.document.id ||
         next.projectEpoch !== previous.projectEpoch ||
@@ -1178,7 +1214,54 @@ export function createProjectWorkspace() {
         if (ids.length > 0) await bridge.activate(ids[0]);
       });
     },
-    activate(objectId: string) { return perform(() => bridge.activate(objectId)); },
+    activate(objectId: string) {
+      return perform(async () => {
+        const prevActiveId = bridge.activeObjectId;
+        if (prevActiveId && prevActiveId !== objectId) {
+          const prevProj = project.getState();
+          syncActiveObjectPreviewFromConverter(
+            prevProj.document,
+            prevProj.projectEpoch,
+            prevActiveId,
+          );
+        }
+        await bridge.activate(objectId);
+        internalPortLoadDepth += 1;
+        try {
+          const nextProj = project.getState();
+          restoreCachedPreviewToConverter(
+            nextProj.document,
+            nextProj.projectEpoch,
+            objectId,
+          );
+        } finally {
+          lastPlatePresetKey = capturePlatePresetKey(
+            useConverterStore.getState(),
+            useSettingsStore.getState(),
+          );
+          internalPortLoadDepth -= 1;
+        }
+      });
+    },
+    previewPlate(options?: { forceActive?: boolean; forcePeers?: boolean; switchTo3D?: boolean }) {
+      return runWholePlatePreview({
+        getDocument: () => project.getState().document,
+        getProjectEpoch: () => project.getState().projectEpoch,
+        getActiveObjectId: () => bridge.activeObjectId ?? project.getState().selectedObjectId,
+        assets,
+        flushActive: async () => {
+          if (ui.getState().busy || bridge.isBusy) return;
+          await adoptCurrentEditor();
+          await bridge.flush();
+        },
+        forceActive: options?.forceActive ?? true,
+        forcePeers: options?.forcePeers ?? false,
+        switchTo3D: options?.switchTo3D ?? true,
+      });
+    },
+    cancelPlatePreview() {
+      cancelActivePlatePreviewRun();
+    },
     deselect() {
       return perform(async () => {
         await bridge.flush();
@@ -1740,6 +1823,7 @@ export function createProjectWorkspace() {
       return success ? result : null;
     },
     disposeRuntime() {
+      cancelActivePlatePreviewRun();
       unsubscribePlateBatch();
       unsubscribeArtifactInvalidator();
       unsubscribeSettings();

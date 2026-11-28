@@ -50,6 +50,7 @@ export interface FridgeMagnetModelBounds {
 
 export interface FridgeMagnet3DProps {
   enabled: boolean;
+  interactive?: boolean;
   cameraPanModifierActive?: boolean;
   modelBounds: FridgeMagnetModelBounds | null;
   magnets: FridgeMagnetItem[];
@@ -207,6 +208,7 @@ export function getInitialDragPoint(
 
 function FridgeMagnetProxy({
   magnet,
+  interactive,
   cameraPanModifierActive,
   modelBounds,
   isSelected,
@@ -214,6 +216,7 @@ function FridgeMagnetProxy({
   onUpdateMagnetCenter,
 }: {
   magnet: FridgeMagnetItem;
+  interactive: boolean;
   cameraPanModifierActive: boolean;
   modelBounds: FridgeMagnetModelBounds;
   isSelected: boolean;
@@ -313,7 +316,7 @@ function FridgeMagnetProxy({
 
   const handlePointerDown = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
-      if (cameraPanModifierActive || event.button !== 0) {
+      if (!interactive || cameraPanModifierActive || event.button !== 0) {
         return;
       }
       event.stopPropagation();
@@ -338,6 +341,7 @@ function FridgeMagnetProxy({
       magnet.center_x_mm,
       magnet.center_y_mm,
       magnet.id,
+      interactive,
       cameraPanModifierActive,
       onSelectMagnet,
       position,
@@ -347,6 +351,7 @@ function FridgeMagnetProxy({
 
   const handlePointerOver = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
+      if (!interactive) return;
       event.stopPropagation();
       isHoveredRef.current = true;
       setIsHovered(true);
@@ -354,11 +359,12 @@ function FridgeMagnetProxy({
         document.body.style.cursor = "grab";
       }
     },
-    [],
+    [interactive],
   );
 
   const handlePointerOut = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
+      if (!interactive) return;
       event.stopPropagation();
       isHoveredRef.current = false;
       setIsHovered(false);
@@ -366,7 +372,7 @@ function FridgeMagnetProxy({
         document.body.style.cursor = "default";
       }
     },
-    [],
+    [interactive],
   );
 
   useEffect(() => {
@@ -476,6 +482,7 @@ function FridgeMagnetProxy({
 
 function FridgeMagnet3D({
   enabled,
+  interactive = true,
   cameraPanModifierActive = false,
   modelBounds,
   magnets,
@@ -493,9 +500,10 @@ function FridgeMagnet3D({
         <FridgeMagnetProxy
           key={magnet.id}
           magnet={magnet}
+          interactive={interactive}
           cameraPanModifierActive={cameraPanModifierActive}
           modelBounds={modelBounds}
-          isSelected={magnet.id === selectedMagnetId}
+          isSelected={interactive && magnet.id === selectedMagnetId}
           onSelectMagnet={onSelectMagnet}
           onUpdateMagnetCenter={onUpdateMagnetCenter}
         />

@@ -6,6 +6,7 @@ import {
   heartbeatSession,
   isSessionCloseRequested,
 } from "../api/session";
+import { isSessionProtectedByPlatePreview } from "../project/platePreview";
 import { useActionHistoryStore } from "../stores/actionHistoryStore";
 import type { Workstream } from "../types/actionHistory";
 
@@ -47,13 +48,13 @@ function scheduleSessionClose(
   keepFileIds: readonly string[] = EMPTY_KEEP_FILE_IDS,
 ): void {
   cancelPendingSessionClose(sessionId);
-  if (isSessionCloseRequested(sessionId)) {
+  if (isSessionCloseRequested(sessionId) || isSessionProtectedByPlatePreview(sessionId)) {
     return;
   }
   const keepFileIdsSnapshot = normalizeKeepFileIds(keepFileIds);
   const timerId = window.setTimeout(() => {
     pendingSessionCloseTimers.delete(sessionId);
-    if (isSessionCloseRequested(sessionId)) {
+    if (isSessionCloseRequested(sessionId) || isSessionProtectedByPlatePreview(sessionId)) {
       return;
     }
     void closeSession(sessionId, keepFileIdsSnapshot);

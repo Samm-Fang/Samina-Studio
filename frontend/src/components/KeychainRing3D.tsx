@@ -83,6 +83,7 @@ export type ContourToDisplayPoint = (point: PreviewSpacePoint) => PreviewSpacePo
 
 export interface KeychainRing3DProps {
   enabled: boolean;
+  interactive?: boolean;
   cameraPanModifierActive?: boolean;
   width: number; // mm, 2-10
   length: number; // mm, 4-15
@@ -388,6 +389,7 @@ const OFFSET_CLAMP = 200;
 
 function KeychainRing3D({
   enabled,
+  interactive = true,
   cameraPanModifierActive = false,
   width,
   length,
@@ -463,10 +465,10 @@ function KeychainRing3D({
   const constrainToLocalContour = placement?.usesLocalContour ?? false;
 
   useEffect(() => {
-    if (enabled && constrainToLocalContour && offsetY < 0) {
+    if (interactive && enabled && constrainToLocalContour && offsetY < 0) {
       setLoopOffsetY(0);
     }
-  }, [enabled, constrainToLocalContour, offsetY, setLoopOffsetY]);
+  }, [interactive, enabled, constrainToLocalContour, offsetY, setLoopOffsetY]);
 
   // Memoize rotation in radians (Req 1.2)
   const angleRad = useMemo(() => angle * (Math.PI / 180), [angle]);
@@ -499,7 +501,7 @@ function KeychainRing3D({
 
   const handlePointerDown = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
-      if (cameraPanModifierActive || e.button !== 0) {
+      if (!interactive || cameraPanModifierActive || e.button !== 0) {
         return;
       }
       e.stopPropagation();
@@ -514,7 +516,7 @@ function KeychainRing3D({
       setControlsEnabled(false);
       document.body.style.cursor = "grabbing";
     },
-    [cameraPanModifierActive, offsetX, offsetY, setControlsEnabled],
+    [interactive, cameraPanModifierActive, offsetX, offsetY, setControlsEnabled],
   );
 
   // Window-level pointermove + pointerup during drag — never loses tracking.
@@ -581,6 +583,7 @@ function KeychainRing3D({
 
   const handlePointerOver = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
+      if (!interactive) return;
       e.stopPropagation();
       isHoveredRef.current = true;
       setIsHovered(true);
@@ -588,11 +591,12 @@ function KeychainRing3D({
         document.body.style.cursor = "grab";
       }
     },
-    [isDragging],
+    [interactive, isDragging],
   );
 
   const handlePointerOut = useCallback(
     (e: ThreeEvent<PointerEvent>) => {
+      if (!interactive) return;
       e.stopPropagation();
       isHoveredRef.current = false;
       setIsHovered(false);
@@ -600,7 +604,7 @@ function KeychainRing3D({
         document.body.style.cursor = "default";
       }
     },
-    [isDragging],
+    [interactive, isDragging],
   );
 
   // Determine visual state

@@ -9,6 +9,7 @@ import { useVectorPreviewRenderer } from "./hooks/useVectorPreviewRenderer";
 import { useAnnouncement } from "./hooks/useAnnouncement";
 import { usePuzzleLayoutPreview } from "./hooks/usePuzzleLayoutPreview";
 import { useSessionLease } from "./hooks/useSessionLease";
+import { usePlateSessionLease } from "./hooks/usePlateSessionLease";
 import { useColorcheckerArtifactLease } from "./hooks/useColorcheckerArtifactLease";
 import { useActionHistoryBootstrap } from "./hooks/useActionHistoryBootstrap";
 import { useReproMode } from "./hooks/useReproMode";
@@ -238,6 +239,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
   );
   const singleStageSessionId = useSingleStageStore((s) => s.sessionId);
   useSessionLease(converterSessionId, "converter", converterKeepFileIds);
+  usePlateSessionLease(converterSessionId);
   useSessionLease(singleStageSessionId, "single_stage");
   useActionHistoryBootstrap();
   useAutoPreview();

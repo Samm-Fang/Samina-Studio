@@ -41,7 +41,7 @@ export function getThreePerfDebugConfig(): {
 
   const raw = window.__luminaThreePerfDebug;
   if (raw == null) {
-    return { enabled: import.meta.env.DEV, intervalMs: 1500 };
+    return { enabled: false, intervalMs: 1500 };
   }
   if (typeof raw === "boolean") {
     return { enabled: raw, intervalMs: 1500 };
