@@ -76,9 +76,8 @@ const materialPickerIdleCardClass =
   "dark:border-slate-700/80 dark:bg-slate-900/55";
 
 const materialPickerSelectedCardClass =
-  "border-blue-300/80 bg-blue-50/50 " +
-  "drop-shadow-[0_1px_2px_var(--focus-ring)] " +
-  "dark:border-blue-400/60 dark:bg-blue-500/10";
+  "border-[var(--md-pink-accent)] bg-[var(--md-primary-container)] " +
+  "drop-shadow-[0_1px_2px_var(--focus-ring)]";
 
 function formatMessage(
   template: string,
@@ -615,7 +614,7 @@ export default function MaterialPickerDialog({
                   className={cx(
                     "flex min-w-0 items-center gap-2 rounded-xl border px-2.5 py-2",
                     selected
-                      ? "border-blue-300 bg-blue-50/80 dark:border-blue-500/60 dark:bg-blue-500/10"
+                      ? "border-[var(--md-pink-accent)] bg-[var(--md-primary-container)]"
                       : "border-slate-200/80 dark:border-slate-700/80",
                   )}
                 >
@@ -632,12 +631,12 @@ export default function MaterialPickerDialog({
                       className={cx(
                         "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
                         selected
-                          ? "border-blue-600"
+                          ? "border-[var(--md-primary)]"
                           : "border-slate-300 dark:border-slate-600",
                       )}
                     >
                       {selected && (
-                        <span className="h-2 w-2 rounded-full bg-blue-600" />
+                        <span className="h-2 w-2 rounded-full bg-[var(--md-primary)]" />
                       )}
                     </span>
                     <span className="min-w-0 flex-1">
@@ -752,7 +751,7 @@ export default function MaterialPickerDialog({
                       className={cx(
                         "min-h-9 shrink-0 rounded-xl px-3 text-xs font-medium transition-colors focus:outline-none focus:ring-4 focus:ring-[var(--focus-ring)]",
                         selected
-                          ? "bg-[var(--surface-panel-strong)] text-blue-700 dark:text-blue-300"
+                          ? "bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
                           : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-50",
                       )}
                     >
@@ -900,7 +899,7 @@ export default function MaterialPickerDialog({
                       className={cx(
                         "flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]",
                         selected
-                          ? "bg-blue-50 font-semibold text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                          ? "bg-[var(--md-primary-container)] font-semibold text-[var(--md-on-primary-container)]"
                           : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
                       )}
                     >

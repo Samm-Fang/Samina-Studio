@@ -298,13 +298,13 @@ describe("MaterialPickerDialog", () => {
       .closest('[data-testid="material-picker-product-card"]');
 
     expect(selectedCard).toHaveClass(
-      "border-blue-300/80",
-      "bg-blue-50/50",
+      "border-[var(--md-pink-accent)]",
+      "bg-[var(--md-primary-container)]",
       "drop-shadow-[0_1px_2px_var(--focus-ring)]",
     );
     expect(selectedCard).not.toHaveClass("bg-white/60");
     expect(unselectedCard).not.toHaveClass(
-      "bg-blue-50/50",
+      "bg-[var(--md-primary-container)]",
       "drop-shadow-[0_1px_2px_var(--focus-ring)]",
     );
     expect(unselectedCard).toHaveClass("bg-white/60");
@@ -349,13 +349,13 @@ describe("MaterialPickerDialog", () => {
       .closest('[data-testid="material-picker-product-card"]');
 
     expect(selectedCard).toHaveClass(
-      "border-blue-300/80",
-      "bg-blue-50/50",
+      "border-[var(--md-pink-accent)]",
+      "bg-[var(--md-primary-container)]",
       "drop-shadow-[0_1px_2px_var(--focus-ring)]",
     );
     expect(selectedCard).not.toHaveClass("bg-white/60");
     expect(unselectedCard).not.toHaveClass(
-      "bg-blue-50/50",
+      "bg-[var(--md-primary-container)]",
       "drop-shadow-[0_1px_2px_var(--focus-ring)]",
     );
     expect(unselectedCard).toHaveClass("bg-white/60");
