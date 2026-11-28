@@ -163,7 +163,10 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     for (const field of expectedPrecision.fields) {
       const valueCell = screen.getByTestId(`effective-param-value-${field.key}`);
       const sourceCell = screen.getByTestId(`effective-param-source-${field.key}`);
-      const expectedText = field.unit ? `${field.value} ${field.unit}` : field.value;
+      const expectedText =
+        field.unit && !field.value.endsWith(field.unit)
+          ? `${field.value} ${field.unit}`
+          : field.value;
       expect(valueCell).toHaveTextContent(expectedText);
       expect(sourceCell).toHaveAttribute("data-source", field.source);
       expect(sourceCell).toHaveTextContent(field.source_label);
@@ -193,7 +196,10 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     for (const field of expectedDraft.fields) {
       const valueCell = screen.getByTestId(`effective-param-value-${field.key}`);
       const sourceCell = screen.getByTestId(`effective-param-source-${field.key}`);
-      const expectedText = field.unit ? `${field.value} ${field.unit}` : field.value;
+      const expectedText =
+        field.unit && !field.value.endsWith(field.unit)
+          ? `${field.value} ${field.unit}`
+          : field.value;
       expect(valueCell).toHaveTextContent(expectedText);
       expect(sourceCell).toHaveAttribute("data-source", field.source);
       expect(sourceCell).toHaveTextContent(field.source_label);

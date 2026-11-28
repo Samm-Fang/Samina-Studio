@@ -170,7 +170,10 @@ export default function EffectiveParamsTable() {
 
   const renderParamRows = (fields: readonly EffectiveParamEntry[]) =>
     fields.map((field) => {
-      const displayValue = field.unit ? `${field.value} ${field.unit}` : field.value;
+      const displayValue =
+        field.unit && !field.value.endsWith(field.unit)
+          ? `${field.value} ${field.unit}`
+          : field.value;
       return (
         <tr
           key={field.key}

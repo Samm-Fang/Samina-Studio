@@ -11978,12 +11978,12 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Initial Layer Flow Ratio",
   },
   export_param_min_bead_width: {
-    zh: "最小挤出线宽 (%)",
-    en: "Min Bead Width (%)",
+    zh: "Arachne 最小线宽",
+    en: "Arachne Min Bead Width",
   },
   export_param_min_feature_size: {
-    zh: "最小特征尺寸 (%)",
-    en: "Min Feature Size (%)",
+    zh: "Arachne 最小特征尺寸",
+    en: "Arachne Min Feature Size",
   },
   export_param_layer_height: {
     zh: "层高",
