@@ -1135,11 +1135,18 @@ class Slicer3MFWriter:
                     "internal_solid_infill_line_width", "support_line_width",
                     "wall_loops", "top_shell_layers", "bottom_shell_layers",
                     "sparse_infill_density", "sparse_infill_pattern",
-                    "wall_generator", "bottom_surface_pattern", "travel_speed",
+                    "wall_generator", "bottom_surface_pattern",
+                    "initial_layer_speed", "initial_layer_infill_speed",
+                    "outer_wall_speed", "inner_wall_speed",
+                    "internal_solid_infill_speed", "sparse_infill_speed",
+                    "travel_speed",
                     "elefant_foot_compensation", "brim_type", "brim_width",
                     "skirt_loops", "enable_support",
                 )
             }
+            if target.slicer_id == "PrusaSlicer":
+                allowed_custom_template_fields.discard(aliases.get("initial_layer_infill_speed", "initial_layer_infill_speed"))
+                allowed_custom_template_fields.update({"min_bead_width", "min_feature_size"})
             process = {
                 key: value for key, value in self.settings.items()
                 if aliases.get(key, key) in allowed_custom_template_fields
@@ -1189,9 +1196,20 @@ class Slicer3MFWriter:
             }
             for name, (red, green, blue) in material_palette
         ]
+        # Native BambuStudio/OrcaSlicer scalar fields validated against PrintConfig.cpp
+        # that are patched directly onto composed project_settings after FatCat compose.
+        post_compose_keys = (
+            {"initial_layer_flow_ratio", "min_bead_width", "min_feature_size"}
+            if target.slicer_id != "PrusaSlicer"
+            else {"initial_layer_infill_speed", "initial_layer_flow_ratio"}
+        )
+        fatcat_settings = {
+            key: value for key, value in self.settings.items()
+            if key not in post_compose_keys
+        }
         request = build_builtin_project_settings_request(
             build_lumina_process_settings(
-                self.settings, nozzle_size=self.nozzle_size, slicer_id=self.slicer,
+                fatcat_settings, nozzle_size=self.nozzle_size, slicer_id=self.slicer,
                 aliases=process_setting_aliases(self.slicer),
             ),
             materials,
@@ -1354,6 +1372,16 @@ class Slicer3MFWriter:
             raise RuntimeError(
                 "Fat Cat C++ project composer returned invalid project JSON"
             ) from exc
+
+        # Apply validated native BambuStudio/OrcaSlicer PrintConfig scalar fields
+        # that FatCat's narrow override whitelist does not expose yet.
+        if self.slicer != "PrusaSlicer" and isinstance(final_project, dict):
+            for native_key in ("initial_layer_flow_ratio", "min_bead_width", "min_feature_size"):
+                raw_val = self.settings.get(native_key)
+                if raw_val is not None and not isinstance(raw_val, (dict, list, tuple, bool)):
+                    val_str = str(raw_val).strip()
+                    if val_str:
+                        final_project[native_key] = val_str
 
         # Layout consumes the exact project produced by the one C++ compose
         # call.  The placement result is then patched through Fat Cat's

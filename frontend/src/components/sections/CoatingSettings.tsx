@@ -12,7 +12,18 @@ export default function CoatingSettings() {
   const setCoatingHeightMm = useConverterStore((s) => s.setCoatingHeightMm);
 
   return (
-    <div className="flex flex-col gap-4" data-tutorial="coating-settings">
+    <div className="flex flex-col gap-3" data-tutorial="coating-settings">
+      <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2.5 py-2 text-[11px] leading-4 text-[var(--studio-muted)]">
+        <span
+          data-testid="coating-global-plate-badge"
+          className="inline-flex w-fit items-center rounded-full border border-[var(--studio-line)] bg-[var(--studio-selected)] px-2 py-0.5 text-[10px] font-semibold text-[var(--studio-text)]"
+        >
+          {t("coating_global_plate_badge")}
+        </span>
+        <p data-testid="coating-global-plate-hint" className="m-0">
+          {t("coating_global_plate_hint")}
+        </p>
+      </div>
       <Checkbox
         label={t("coating_enable")}
         checked={enable_coating}

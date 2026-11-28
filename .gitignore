@@ -302,6 +302,7 @@ logs/
 
 # Writable material library (installed, imported, and generated locally)
 /materials/
+/samina_settings.json
 # Local backup dirs (never commit these — restore from git history instead)
 materials_*_ago/
 materials_backup*/

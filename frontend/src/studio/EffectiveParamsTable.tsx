@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useStore } from "zustand";
-import type { EffectiveParamSource } from "../api/types";
+import type { EffectiveParamEntry, EffectiveParamSource } from "../api/types";
 import { useI18n } from "../i18n/context";
 import {
   BUILTIN_PROCESS_PRESETS,
+  LUMINA_TUNABLE_PROCESS_KEYS,
   resolveEffectiveExportParams,
 } from "../project/effectiveExportParams";
 import { getProjectWorkspace } from "../project/workspace";
@@ -144,6 +145,84 @@ export default function EffectiveParamsTable() {
     ],
   );
 
+  const [fixedExpanded, setFixedExpanded] = useState(false);
+
+  const { tunableFields, fixedBaselineFields, forceOpenFixed } = useMemo(() => {
+    const tunable: EffectiveParamEntry[] = [];
+    const fixed: EffectiveParamEntry[] = [];
+    for (const field of resolved.fields) {
+      if (LUMINA_TUNABLE_PROCESS_KEYS.has(field.key)) {
+        tunable.push(field);
+      } else {
+        fixed.push(field);
+      }
+    }
+    const fixedKeys = new Set(fixed.map((f) => f.key));
+    const hasFixedAlert =
+      resolved.blocking_issues.some((issue) => issue.field != null && fixedKeys.has(issue.field)) ||
+      resolved.warnings.some((warning) => warning.field != null && fixedKeys.has(warning.field));
+    return {
+      tunableFields: tunable,
+      fixedBaselineFields: fixed,
+      forceOpenFixed: hasFixedAlert,
+    };
+  }, [resolved.blocking_issues, resolved.fields, resolved.warnings]);
+
+  const renderParamRows = (fields: readonly EffectiveParamEntry[]) =>
+    fields.map((field) => {
+      const displayValue = field.unit ? `${field.value} ${field.unit}` : field.value;
+      return (
+        <tr
+          key={field.key}
+          data-testid={`effective-param-row-${field.key}`}
+          className="border-b border-[var(--studio-line)] last:border-b-0"
+        >
+          <td className="px-2 py-1 align-top font-medium">
+            <div className="flex flex-wrap items-center gap-1">
+              <span>{t(`export_param_${field.key}`)}</span>
+              {field.locked_by_z_plan && (
+                <span
+                  data-testid={`effective-param-lock-${field.key}`}
+                  className="inline-flex items-center gap-0.5 rounded border border-[var(--studio-line)] bg-[var(--studio-selected)] px-1 py-0.5 text-[9px] font-semibold text-[var(--studio-text)]"
+                >
+                  <LockIcon />
+                  <span>{t("effective_params_z_locked_badge")}</span>
+                </span>
+              )}
+            </div>
+          </td>
+          <td
+            data-testid={`effective-param-value-${field.key}`}
+            className="whitespace-nowrap px-2 py-1 align-top font-mono"
+          >
+            {displayValue}
+          </td>
+          <td
+            data-testid={`effective-param-source-${field.key}`}
+            data-source={field.source}
+            className="px-2 py-1 align-top"
+          >
+            <div className="flex flex-col gap-0.5">
+              <span className="inline-flex w-fit items-center rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1 py-0.5 text-[10px] font-medium">
+                {t(SOURCE_LABEL_KEYS[field.source])}
+              </span>
+              <span className="text-[10px] text-[var(--studio-muted)]">
+                {field.source_label}
+              </span>
+              {field.overridden_from !== null && (
+                <span
+                  data-testid={`effective-param-override-${field.key}`}
+                  className="font-mono text-[10px] text-[var(--studio-muted)]"
+                >
+                  {`${field.overridden_from} -> ${field.value}`}
+                </span>
+              )}
+            </div>
+          </td>
+        </tr>
+      );
+    });
+
   return (
     <div className="flex flex-col gap-2 text-xs text-[var(--studio-text)]">
       {resolved.blocking_issues.length > 0 && (
@@ -208,65 +287,35 @@ export default function EffectiveParamsTable() {
               <th className="px-2 py-1">{t("effective_params_col_source")}</th>
             </tr>
           </thead>
-          <tbody>
-            {resolved.fields.map((field) => {
-              const displayValue = field.unit
-                ? `${field.value} ${field.unit}`
-                : field.value;
-              return (
-                <tr
-                  key={field.key}
-                  data-testid={`effective-param-row-${field.key}`}
-                  className="border-b border-[var(--studio-line)] last:border-b-0"
-                >
-                  <td className="px-2 py-1 align-top font-medium">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span>{t(`export_param_${field.key}`)}</span>
-                      {field.locked_by_z_plan && (
-                        <span
-                          data-testid={`effective-param-lock-${field.key}`}
-                          className="inline-flex items-center gap-0.5 rounded border border-[var(--studio-line)] bg-[var(--studio-selected)] px-1 py-0.5 text-[9px] font-semibold text-[var(--studio-text)]"
-                        >
-                          <LockIcon />
-                          <span>{t("effective_params_z_locked_badge")}</span>
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td
-                    data-testid={`effective-param-value-${field.key}`}
-                    className="whitespace-nowrap px-2 py-1 align-top font-mono"
-                  >
-                    {displayValue}
-                  </td>
-                  <td
-                    data-testid={`effective-param-source-${field.key}`}
-                    data-source={field.source}
-                    className="px-2 py-1 align-top"
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      <span className="inline-flex w-fit items-center rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1 py-0.5 text-[10px] font-medium">
-                        {t(SOURCE_LABEL_KEYS[field.source])}
-                      </span>
-                      <span className="text-[10px] text-[var(--studio-muted)]">
-                        {field.source_label}
-                      </span>
-                      {field.overridden_from !== null && (
-                        <span
-                          data-testid={`effective-param-override-${field.key}`}
-                          className="font-mono text-[10px] text-[var(--studio-muted)]"
-                        >
-                          {`${field.overridden_from} -> ${field.value}`}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+          <tbody>{renderParamRows(tunableFields)}</tbody>
         </table>
       </div>
+
+      {fixedBaselineFields.length > 0 && (
+        <details
+          data-testid="effective-params-fixed-baseline-details"
+          open={fixedExpanded || forceOpenFixed}
+          onToggle={(event) => setFixedExpanded(event.currentTarget.open)}
+          className="overflow-hidden rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)]"
+        >
+          <summary className="flex cursor-pointer select-none items-center justify-between gap-2 bg-[var(--studio-panel)] px-2 py-1.5 text-[11px] font-semibold text-[var(--studio-muted)] hover:text-[var(--studio-text)]">
+            <span>{t("effective_params_group_fixed")}</span>
+            <span className="font-mono text-[10px]">{fixedBaselineFields.length}</span>
+          </summary>
+          <div className="overflow-x-auto border-t border-[var(--studio-line)]">
+            <table className="w-full border-collapse text-left text-[11px]">
+              <thead>
+                <tr className="border-b border-[var(--studio-line)] bg-[var(--studio-panel)] text-[10px] font-semibold text-[var(--studio-muted)]">
+                  <th className="px-2 py-1">{t("effective_params_col_param")}</th>
+                  <th className="px-2 py-1">{t("effective_params_col_value")}</th>
+                  <th className="px-2 py-1">{t("effective_params_col_source")}</th>
+                </tr>
+              </thead>
+              <tbody>{renderParamRows(fixedBaselineFields)}</tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

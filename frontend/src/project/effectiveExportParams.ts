@@ -63,96 +63,132 @@ export interface ProcessPresetDefinition {
 export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
   {
     id: BUILTIN_PROCESS_PRESET_STANDARD_ID,
-    version: 1,
-    name: "标准精细（内置）",
-    nameZh: "标准精细（内置）",
-    nameEn: "Standard Fine (Built-in)",
-    description: "平衡边缘锐度与打印速度的默认彩绘工艺。",
-    descriptionZh: "平衡边缘锐度与打印速度的默认彩绘工艺。",
-    descriptionEn: "Default multi-material process balancing edge clarity and speed.",
+    version: 2,
+    name: "Lumina 标准工艺（内置）",
+    nameZh: "Lumina 标准工艺（内置）",
+    nameEn: "Lumina Standard (Built-in)",
+    description: "Lumina 推荐的默认速度、首层流量与 Arachne 线宽配置，适合绝大多数全彩平面作品。",
+    descriptionZh: "Lumina 推荐的默认速度、首层流量与 Arachne 线宽配置，适合绝大多数全彩平面作品。",
+    descriptionEn: "Lumina default speed, first-layer flow ratio, and Arachne bead width for everyday full-color prints.",
     readonly: true,
     settings: {
-      wall_loops: "1",
-      wall_generator: "arachne",
-      sparse_infill_density: "100%",
-      sparse_infill_pattern: "zig-zag",
+      initial_layer_speed: "50",
+      initial_layer_infill_speed: "105",
+      outer_wall_speed: "200",
+      inner_wall_speed: "300",
+      internal_solid_infill_speed: "250",
+      sparse_infill_speed: "300",
       travel_speed: "150",
-      brim_type: "auto_brim",
-      brim_width: "5",
+      initial_layer_flow_ratio: "1",
+      wall_generator: "arachne",
+      min_bead_width: "85%",
+      min_feature_size: "25%",
       elefant_foot_compensation: "0",
-      enable_support: "0",
-      skirt_loops: "0",
-      top_shell_layers: "0",
-      bottom_shell_layers: "1",
-      bottom_surface_pattern: "monotonicline",
     },
   },
   {
     id: BUILTIN_PROCESS_PRESET_PRECISION_ID,
-    version: 1,
-    name: "高精度慢速（内置）",
-    nameZh: "高精度慢速（内置）",
+    version: 2,
+    name: "精细慢打（内置）",
+    nameZh: "精细慢打（内置）",
     nameEn: "Precision Slow (Built-in)",
-    description: "双外墙、低空移速、加宽外裙边与象脚补偿，适合细腻人物/矢量稿。",
-    descriptionZh: "双外墙、低空移速、加宽外裙边与象脚补偿，适合细腻人物/矢量稿。",
-    descriptionEn: "2 wall loops, slower travel, wider outer brim, and elephant-foot compensation for fine art/SVG.",
+    description: "降低首层与各层打印速度、微增首层流量并收紧 Arachne 最小线宽，适合细腻人物、小字与高密矢量稿。",
+    descriptionZh: "降低首层与各层打印速度、微增首层流量并收紧 Arachne 最小线宽，适合细腻人物、小字与高密矢量稿。",
+    descriptionEn: "Reduced first-layer and print speeds, slight first-layer flow boost, and tighter Arachne min bead width for fine detail/SVG.",
     readonly: true,
     settings: {
-      wall_loops: "2",
-      wall_generator: "arachne",
-      sparse_infill_density: "100%",
-      sparse_infill_pattern: "alignedrectilinear",
+      initial_layer_speed: "30",
+      initial_layer_infill_speed: "60",
+      outer_wall_speed: "100",
+      inner_wall_speed: "150",
+      internal_solid_infill_speed: "120",
+      sparse_infill_speed: "150",
       travel_speed: "100",
-      brim_type: "outer_only",
-      brim_width: "6",
-      elefant_foot_compensation: "0.1",
-      enable_support: "0",
-      skirt_loops: "0",
-      top_shell_layers: "0",
-      bottom_shell_layers: "2",
-      bottom_surface_pattern: "monotonicline",
+      initial_layer_flow_ratio: "1.02",
+      wall_generator: "arachne",
+      min_bead_width: "65%",
+      min_feature_size: "15%",
+      elefant_foot_compensation: "0.08",
     },
   },
   {
     id: BUILTIN_PROCESS_PRESET_DRAFT_ID,
-    version: 1,
+    version: 2,
     name: "快速打样（内置）",
     nameZh: "快速打样（内置）",
     nameEn: "Fast Draft (Built-in)",
-    description: "更高空移速、关闭裙边并启用经典墙生成器，用于快速试色打样。",
-    descriptionZh: "更高空移速、关闭裙边并启用经典墙生成器，用于快速试色打样。",
-    descriptionEn: "Faster travel speed, no brim, and classic wall generator for rapid proof prints.",
+    description: "提升打印与空驶速度，保持 Lumina 固定层高与壳体基准不变，用于快速试色打样。",
+    descriptionZh: "提升打印与空驶速度，保持 Lumina 固定层高与壳体基准不变，用于快速试色打样。",
+    descriptionEn: "Higher print and travel speeds while keeping Lumina fixed layer/shell invariants for rapid color proof prints.",
     readonly: true,
     settings: {
-      wall_loops: "1",
-      wall_generator: "classic",
-      sparse_infill_density: "100%",
-      sparse_infill_pattern: "grid",
+      initial_layer_speed: "60",
+      initial_layer_infill_speed: "120",
+      outer_wall_speed: "260",
+      inner_wall_speed: "360",
+      internal_solid_infill_speed: "300",
+      sparse_infill_speed: "360",
       travel_speed: "220",
-      brim_type: "no_brim",
-      brim_width: "0",
+      initial_layer_flow_ratio: "1",
+      wall_generator: "arachne",
+      min_bead_width: "85%",
+      min_feature_size: "25%",
       elefant_foot_compensation: "0",
-      enable_support: "0",
-      skirt_loops: "1",
-      top_shell_layers: "0",
-      bottom_shell_layers: "1",
-      bottom_surface_pattern: "monotonic",
     },
   },
 ] as const;
 
+export const LUMINA_TUNABLE_PROCESS_KEYS = new Set<string>([
+  "initial_layer_speed",
+  "initial_layer_infill_speed",
+  "outer_wall_speed",
+  "inner_wall_speed",
+  "internal_solid_infill_speed",
+  "sparse_infill_speed",
+  "travel_speed",
+  "initial_layer_flow_ratio",
+  "wall_generator",
+  "min_bead_width",
+  "min_feature_size",
+  "elefant_foot_compensation",
+]);
+
+const SPEED_KEYS = new Set<string>([
+  "initial_layer_speed",
+  "initial_layer_infill_speed",
+  "outer_wall_speed",
+  "inner_wall_speed",
+  "internal_solid_infill_speed",
+  "sparse_infill_speed",
+  "travel_speed",
+]);
+
+const PRUSA_UNSUPPORTED_PROCESS_KEYS = new Set<string>([
+  "initial_layer_infill_speed",
+  "initial_layer_flow_ratio",
+]);
+
 export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
+  "initial_layer_speed",
+  "initial_layer_infill_speed",
+  "outer_wall_speed",
+  "inner_wall_speed",
+  "internal_solid_infill_speed",
+  "sparse_infill_speed",
+  "travel_speed",
+  "initial_layer_flow_ratio",
+  "wall_generator",
+  "min_bead_width",
+  "min_feature_size",
+  "elefant_foot_compensation",
   "layer_height",
   "initial_layer_height",
   "line_width",
   "wall_loops",
-  "wall_generator",
   "sparse_infill_density",
   "sparse_infill_pattern",
-  "travel_speed",
   "brim_type",
   "brim_width",
-  "elefant_foot_compensation",
   "enable_support",
   "skirt_loops",
   "top_shell_layers",
@@ -161,16 +197,25 @@ export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
 ]);
 
 const PROTECTED_DEFAULTS: Record<string, string> = {
+  initial_layer_speed: "50",
+  initial_layer_infill_speed: "105",
+  outer_wall_speed: "200",
+  inner_wall_speed: "300",
+  internal_solid_infill_speed: "250",
+  sparse_infill_speed: "300",
+  travel_speed: "150",
+  initial_layer_flow_ratio: "1",
+  wall_generator: "arachne",
+  min_bead_width: "85%",
+  min_feature_size: "25%",
+  elefant_foot_compensation: "0",
   layer_height: "0.08",
   initial_layer_height: "0.08",
   wall_loops: "1",
-  wall_generator: "arachne",
   sparse_infill_density: "100%",
   sparse_infill_pattern: "zig-zag",
-  travel_speed: "150",
   brim_type: "auto_brim",
   brim_width: "5",
-  elefant_foot_compensation: "0",
   enable_support: "0",
   skirt_loops: "0",
   top_shell_layers: "0",
@@ -190,17 +235,26 @@ const LINE_WIDTH_KEYS = [
 ] as const;
 
 const ORDERED_DISPLAY_KEYS = [
+  "initial_layer_speed",
+  "initial_layer_infill_speed",
+  "outer_wall_speed",
+  "inner_wall_speed",
+  "internal_solid_infill_speed",
+  "sparse_infill_speed",
+  "travel_speed",
+  "initial_layer_flow_ratio",
+  "wall_generator",
+  "min_bead_width",
+  "min_feature_size",
+  "elefant_foot_compensation",
   "layer_height",
   "initial_layer_height",
   "line_width",
   "wall_loops",
-  "wall_generator",
   "sparse_infill_density",
   "sparse_infill_pattern",
-  "travel_speed",
   "brim_type",
   "brim_width",
-  "elefant_foot_compensation",
   "skirt_loops",
   "top_shell_layers",
   "bottom_shell_layers",
@@ -209,12 +263,21 @@ const ORDERED_DISPLAY_KEYS = [
 ] as const;
 
 const FIELD_UNITS: Record<string, string> = {
+  initial_layer_speed: "mm/s",
+  initial_layer_infill_speed: "mm/s",
+  outer_wall_speed: "mm/s",
+  inner_wall_speed: "mm/s",
+  internal_solid_infill_speed: "mm/s",
+  sparse_infill_speed: "mm/s",
+  travel_speed: "mm/s",
+  initial_layer_flow_ratio: "",
+  min_bead_width: "%",
+  min_feature_size: "%",
+  elefant_foot_compensation: "mm",
   layer_height: "mm",
   initial_layer_height: "mm",
   line_width: "mm",
-  travel_speed: "mm/s",
   brim_width: "mm",
-  elefant_foot_compensation: "mm",
   sparse_infill_density: "%",
 };
 
@@ -314,11 +377,30 @@ function validateAndNormalizeField(
       : { value: String(val), error: null };
   }
 
-  if (key === "travel_speed") {
+  if (SPEED_KEYS.has(key)) {
     const val = parsePositiveFloat(text);
-    return val === null || val < 20 || val > 600
-      ? { value: null, error: `'travel_speed' must be between 20 and 600 mm/s (got '${text}').` }
+    const minS = key === "travel_speed" ? 20 : 5;
+    return val === null || val < minS || val > 600
+      ? { value: null, error: `'${key}' must be between ${minS} and 600 mm/s (got '${text}').` }
       : { value: formatFloat(val), error: null };
+  }
+
+  if (key === "initial_layer_flow_ratio") {
+    const val = parsePositiveFloat(text);
+    return val === null || val < 0.5 || val > 1.5
+      ? { value: null, error: `'initial_layer_flow_ratio' must be between 0.5 and 1.5 (got '${text}').` }
+      : { value: formatFloat(val), error: null };
+  }
+
+  if (key === "min_bead_width" || key === "min_feature_size") {
+    const cleaned = text.endsWith("%") ? text.slice(0, -1).trim() : text;
+    const val = parsePositiveFloat(cleaned);
+    const minP = key === "min_bead_width" ? 20 : 5;
+    if (val === null || val < minP || val > 100) {
+      return { value: null, error: `'${key}' must be between ${minP}% and 100% (got '${text}').` };
+    }
+    const normalized = Math.abs(val - Math.round(val)) < 1e-6 ? `${Math.round(val)}%` : `${formatFloat(val)}%`;
+    return { value: normalized, error: null };
   }
 
   if (key === "brim_width") {
@@ -594,6 +676,9 @@ export function resolveEffectiveExportParams(
 
   const effectiveProcessSettings: Record<string, string> = {};
   for (const key of ORDERED_DISPLAY_KEYS) {
+    if (slicerId === "PrusaSlicer" && PRUSA_UNSUPPORTED_PROCESS_KEYS.has(key)) {
+      continue;
+    }
     if (key === "line_width") {
       for (const lwKey of LINE_WIDTH_KEYS) {
         effectiveProcessSettings[lwKey] = values.line_width;
@@ -611,7 +696,7 @@ export function resolveEffectiveExportParams(
     source_label: sourceLabels[key],
     overridden_from: overriddenFrom[key] ?? null,
     locked_by_z_plan: zPlanLocked && (key === "layer_height" || key === "initial_layer_height"),
-    is_3mf_written: true,
+    is_3mf_written: !(slicerId === "PrusaSlicer" && PRUSA_UNSUPPORTED_PROCESS_KEYS.has(key)),
   }));
 
   return {

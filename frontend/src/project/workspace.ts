@@ -242,6 +242,8 @@ function capturePlatePresetKey(
     structure_mode: converter.structure_mode,
     separate_backing: converter.separate_backing,
     backingOutput: converter.backingOutput,
+    enable_coating: converter.enable_coating,
+    coating_height_mm: converter.coating_height_mm,
     native_filament_profiles: converter.native_filament_profiles,
     nativeFilamentProfileScope: converter.nativeFilamentProfileScope,
   });

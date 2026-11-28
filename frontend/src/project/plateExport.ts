@@ -566,7 +566,7 @@ function hasPlateConfiguredSource(plate: PlatePlan): boolean {
 
 function resolveEffectiveObjectExportFlags(
   object: ObjectDocument,
-  _plate: PlatePlan,
+  plate: PlatePlan,
   projectId: string | null,
   activeObjectId: string | null,
   liveState: WorkbenchExportLiveState,
@@ -631,9 +631,11 @@ function resolveEffectiveObjectExportFlags(
     enableFridgeMagnet: isActive
       ? liveState.enable_fridge_magnet
       : Boolean(features?.fridge_magnet?.enable_fridge_magnet),
-    enableCoating: isActive
-      ? liveState.enable_coating
-      : Boolean(features?.coating?.enable_coating),
+    enableCoating: Boolean(
+      liveState.enable_coating
+        ?? plate.converterSettings?.coating?.enable_coating
+        ?? features?.coating?.enable_coating,
+    ),
     enableOutline: isActive ? liveState.enable_outline : Boolean(object.outline.enabled),
     addLoop: isActive ? liveState.add_loop : Boolean(localGeometry?.add_loop),
   };

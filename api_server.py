@@ -46,6 +46,41 @@ def _resolve_server_bind(env: Mapping[str, str]) -> tuple[str, int]:
     return host, port
 
 
+_DEFAULT_LUMINA_REGISTRY_URL = "https://materials.luminastudio.com.cn/api/material-registry/v1"
+_DEFAULT_LUMINA_REGISTRY_CHANNELS = "official,community"
+
+
+def _apply_default_lumina_registry_env(env: dict[str, str]) -> None:
+    """Connect server launches to Lumina's official Material & LUT Registry by default.
+
+    启动服务时默认接入 Lumina 官方耗材档案库与 LUT 库数据源，
+    使 Samina 直接复用 Lumina 仓库数据而不单独维护副本。
+    Set ``LUMINA_DISABLE_DEFAULT_REGISTRY=1`` to keep cloud sync disabled.
+    """
+    disabled = env.get("LUMINA_DISABLE_DEFAULT_REGISTRY", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    if disabled:
+        return
+    if not env.get("LUMINA_MATERIAL_REGISTRY_URL", "").strip():
+        env["LUMINA_MATERIAL_REGISTRY_URL"] = _DEFAULT_LUMINA_REGISTRY_URL
+        # Default to on-demand cloud browsing/install rather than bulk-downloading
+        # hundreds of community packages automatically on every server boot.
+        if not env.get("LUMINA_MATERIAL_SYNC_STARTUP_REFRESH", "").strip():
+            env["LUMINA_MATERIAL_SYNC_STARTUP_REFRESH"] = "false"
+        if not env.get("LUMINA_MATERIAL_SYNC_REFRESH_INTERVAL_S", "").strip():
+            env["LUMINA_MATERIAL_SYNC_REFRESH_INTERVAL_S"] = "0"
+    if not env.get("LUMINA_MATERIAL_REGISTRY_CHANNELS", "").strip():
+        env["LUMINA_MATERIAL_REGISTRY_CHANNELS"] = _DEFAULT_LUMINA_REGISTRY_CHANNELS
+    if not env.get("LUMINA_LUT_REGISTRY_URL", "").strip():
+        env["LUMINA_LUT_REGISTRY_URL"] = env["LUMINA_MATERIAL_REGISTRY_URL"]
+    if not env.get("LUMINA_LUT_REGISTRY_CHANNELS", "").strip():
+        env["LUMINA_LUT_REGISTRY_CHANNELS"] = _DEFAULT_LUMINA_REGISTRY_CHANNELS
+
+
 def _run_server(env: Mapping[str, str]) -> None:
     """Load local environment settings and start the API.
 
@@ -54,7 +89,12 @@ def _run_server(env: Mapping[str, str]) -> None:
 
     import uvicorn
 
-    # Import before resolving the bind so .env.local values take effect.
+    from api.env_loader import load_env_local
+
+    load_env_local()
+    _apply_default_lumina_registry_env(os.environ)
+
+    # Import before resolving the bind so .env.local and default registry values take effect.
     from api.app import app
 
     bind_host, bind_port = _resolve_server_bind(env)

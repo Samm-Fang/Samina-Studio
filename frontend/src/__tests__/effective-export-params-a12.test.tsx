@@ -7,6 +7,7 @@ import {
   BUILTIN_PROCESS_PRESET_PRECISION_ID,
   BUILTIN_PROCESS_PRESET_STANDARD_ID,
   BUILTIN_PROCESS_PRESETS,
+  LUMINA_TUNABLE_PROCESS_KEYS,
   resolveEffectiveExportParams,
 } from "../project/effectiveExportParams";
 import type { ObjectDocument } from "../project/types";
@@ -212,16 +213,32 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     expect(screen.getByTestId("process-preset-overwrite-btn")).toBeDisabled();
     expect(screen.getByTestId("process-preset-delete-btn")).toBeDisabled();
 
-    // Editing wall_loops creates user_override without mutating built-in preset
-    fireEvent.change(screen.getByTestId("process-override-input-wall_loops"), {
-      target: { value: "3" },
+    // Only Lumina tunable keys are exposed in ExportPresetsPanel; fixed geometry fields are omitted
+    for (const key of LUMINA_TUNABLE_PROCESS_KEYS) {
+      expect(screen.getByTestId(`process-override-input-${key}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByTestId("process-override-input-layer_height")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("process-override-input-wall_loops")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("process-override-input-skirt_loops")).not.toBeInTheDocument();
+
+    // Fixed baseline details start collapsed when there is no issue/warning on them
+    const fixedDetails = screen.getByTestId("effective-params-fixed-baseline-details");
+    expect(fixedDetails).not.toHaveAttribute("open");
+
+    // Editing initial_layer_speed & min_bead_width creates user_override without mutating built-in preset
+    fireEvent.change(screen.getByTestId("process-override-input-initial_layer_speed"), {
+      target: { value: "40" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-min_bead_width"), {
+      target: { value: "65" },
     });
     expect(screen.getByTestId("process-preset-unsaved-badge")).toBeInTheDocument();
-    expect(screen.getByTestId("effective-param-value-wall_loops")).toHaveTextContent("3");
-    expect(screen.getByTestId("effective-param-source-wall_loops")).toHaveAttribute(
+    expect(screen.getByTestId("effective-param-value-initial_layer_speed")).toHaveTextContent("40 mm/s");
+    expect(screen.getByTestId("effective-param-source-initial_layer_speed")).toHaveAttribute(
       "data-source",
       "user_override",
     );
+    expect(screen.getByTestId("effective-param-value-min_bead_width")).toHaveTextContent("65%");
 
     // Attempt to switch preset -> shows unsaved confirmation prompt
     fireEvent.change(screen.getByTestId("process-preset-select"), {
@@ -236,7 +253,7 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     expect(usePresetStore.getState().activeProcessPresetId).toBe(
       BUILTIN_PROCESS_PRESET_STANDARD_ID,
     );
-    expect(usePresetStore.getState().activeProcessOverrides.wall_loops).toBe("3");
+    expect(usePresetStore.getState().activeProcessOverrides.initial_layer_speed).toBe("40");
 
     // Attempt switch again -> Save As New creates an editable user preset
     fireEvent.change(screen.getByTestId("process-preset-select"), {
@@ -252,7 +269,7 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     expect(screen.getByTestId("process-preset-overwrite-btn")).toBeEnabled();
     expect(screen.getByTestId("process-preset-delete-btn")).toBeEnabled();
     expect(usePresetStore.getState().userProcessPresets).toHaveLength(1);
-    expect(usePresetStore.getState().userProcessPresets[0].settings.wall_loops).toBe("3");
+    expect(usePresetStore.getState().userProcessPresets[0].settings.initial_layer_speed).toBe("40");
 
     // Edit user preset and Overwrite it
     fireEvent.change(screen.getByTestId("process-override-input-travel_speed"), {
@@ -264,8 +281,8 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     expect(usePresetStore.getState().userProcessPresets[0].settings.travel_speed).toBe("180");
 
     // Edit again and test Discard & Switch
-    fireEvent.change(screen.getByTestId("process-override-input-skirt_loops"), {
-      target: { value: "2" },
+    fireEvent.change(screen.getByTestId("process-override-input-outer_wall_speed"), {
+      target: { value: "140" },
     });
     fireEvent.change(screen.getByTestId("process-preset-select"), {
       target: { value: BUILTIN_PROCESS_PRESET_PRECISION_ID },
@@ -311,11 +328,12 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
       screen.queryByTestId("effective-params-blocking-issues"),
     ).not.toBeInTheDocument();
 
-    // Enter a conflicting layer_height override
-    fireEvent.change(screen.getByTestId("process-override-input-layer_height"), {
-      target: { value: "0.12" },
+    // Enter a conflicting layer_height override programmatically (e.g. legacy imported preset)
+    act(() => {
+      usePresetStore.getState().setProcessOverride("layer_height", "0.12");
     });
 
+    expect(screen.getByTestId("effective-params-fixed-baseline-details")).toHaveAttribute("open");
     const issuesBanner = screen.getByTestId("effective-params-blocking-issues");
     expect(issuesBanner).toBeInTheDocument();
     expect(
@@ -435,6 +453,23 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
         <ObjectInspector onObjectContainer={() => {}} />
       </I18nProvider>,
     );
+
+    // Always-visible Preview button is rendered in the footer even on the initial tab
+    expect(screen.getByRole("button", { name: "预览" })).toBeInTheDocument();
+
+    // Advanced tab ("高级设置") holds all 7 feature cards & Coating global badge
+    const advancedTab = screen.getByTestId("inspector-tab-advanced");
+    expect(advancedTab).toHaveTextContent("高级设置");
+    fireEvent.click(advancedTab);
+    for (const cardId of ["outline", "coating", "loop", "magnet", "puzzle", "relief", "cloisonne"]) {
+      expect(screen.getByTestId(`studio-feature-card-${cardId}`)).toBeInTheDocument();
+    }
+    expect(screen.getByTestId("studio-feature-coating-global-badge")).toHaveTextContent("全盘全局");
+    expect(screen.getByTestId("coating-global-plate-badge")).toHaveTextContent("全盘全局");
+
+    // Color tab ("颜色") holds the 2D Color / Magic Wand button
+    fireEvent.click(screen.getByTestId("inspector-tab-color"));
+    expect(screen.getByTestId("inspector-open-color-2d-btn")).toBeDisabled();
 
     fireEvent.click(screen.getByRole("tab", { name: "预览" }));
 

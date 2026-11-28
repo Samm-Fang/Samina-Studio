@@ -61,6 +61,11 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const currentName = objects.find(object => object.id === selectedObjectId)?.name;
   const bedLabel = useConverterStore(state => state.bed_label);
   const imageFile = useConverterStore(state => state.imageFile);
+  const previewImageUrl = useConverterStore(state => state.previewImageUrl);
+  const previewBaseImageUrl = useConverterStore(state => state.previewBaseImageUrl);
+  const sessionId = useConverterStore(state => state.sessionId);
+  const noActiveObjectInProject = objectCount > 0 && selectedObjectId === null && imageFile === null;
+  const hasPreview = Boolean((previewBaseImageUrl ?? previewImageUrl) && sessionId && !noActiveObjectInProject);
   const exportPlan = resolveWorkbenchExportPlan({
     inWorkbench: true,
     projectId,
@@ -185,6 +190,16 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
               <button className="ghost-control" type="button" aria-pressed={view === "layout"} onClick={() => setView("layout")}>{t("layout_view")}</button>
               <button className="ghost-control" type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{t("layout_preview")}</button>
             </div>
+            {hasPreview && (
+              <button
+                className="ghost-control studio-viewport-action"
+                type="button"
+                data-testid="studio-viewport-open-color-2d-btn"
+                onClick={() => useWidgetStore.getState().openColor2DOverlay()}
+              >
+                {t("studio_open_color_2d_editor_short")}
+              </button>
+            )}
             <span>{currentName ?? imageFile?.name ?? t("project_untitled")}</span>
           </div>
           <div className="studio-canvas-boundary" data-testid="studio-canvas-boundary">

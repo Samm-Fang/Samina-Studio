@@ -55,8 +55,15 @@ def test_precedence_and_provenance_layers():
     by_key = {entry.key: entry for entry in res.fields}
     assert by_key["line_width"].value == "0.22"
     assert by_key["line_width"].source == "device_preset"
-    assert by_key["wall_loops"].value == "2"
-    assert by_key["wall_loops"].source == "process_preset"
+    assert by_key["initial_layer_speed"].value == "30"
+    assert by_key["initial_layer_speed"].source == "process_preset"
+    assert by_key["min_bead_width"].value == "65%"
+    assert by_key["min_bead_width"].source == "process_preset"
+    assert by_key["initial_layer_flow_ratio"].value == "1.02"
+    assert by_key["initial_layer_flow_ratio"].source == "process_preset"
+    # Fixed Lumina invariants stay owned by engine_default
+    assert by_key["wall_loops"].value == "1"
+    assert by_key["wall_loops"].source == "engine_default"
     assert by_key["travel_speed"].value == "125"
     assert by_key["travel_speed"].source == "user_override"
     assert by_key["travel_speed"].overridden_from == "100"
@@ -109,10 +116,13 @@ def test_prusa_slicer_normalizes_auto_brim_with_warning():
         slicer_id="PrusaSlicer",
         nozzle_size="0.4",
         process_preset_id=BUILTIN_PROCESS_PRESET_STANDARD_ID,
+        user_overrides={"brim_type": "auto_brim"},
         strict=True,
     )
     assert res.is_valid
     assert res.effective_process_settings["brim_type"] == "outer_only"
+    assert "initial_layer_infill_speed" not in res.effective_process_settings
+    assert "initial_layer_flow_ratio" not in res.effective_process_settings
     assert any(w.code == "slicer_brim_normalized" for w in res.warnings)
 
 
@@ -143,14 +153,16 @@ def test_api_endpoints_return_builtin_presets_and_effective_params():
             slicer="BambuStudio",
             nozzle_size="0.4",
             process_preset_id=BUILTIN_PROCESS_PRESET_DRAFT_ID,
-            user_overrides={"wall_loops": "3"},
+            user_overrides={"initial_layer_speed": "35", "min_bead_width": "70"},
         )
     )
     assert resolved_resp["status"] == "ok"
     assert resolved_resp["is_valid"] is True
-    assert resolved_resp["effective_process_settings"]["wall_loops"] == "3"
+    assert resolved_resp["effective_process_settings"]["initial_layer_speed"] == "35"
+    assert resolved_resp["effective_process_settings"]["min_bead_width"] == "70%"
     assert resolved_resp["effective_process_settings"]["travel_speed"] == "220"
-    assert resolved_resp["effective_process_settings"]["wall_generator"] == "classic"
+    assert resolved_resp["effective_process_settings"]["outer_wall_speed"] == "260"
+    assert resolved_resp["effective_process_settings"]["wall_generator"] == "arachne"
 
 
 def test_a12_two_distinct_process_presets_3mf_readback_parity(tmp_path: Path):
@@ -213,16 +225,31 @@ def test_a12_two_distinct_process_presets_3mf_readback_parity(tmp_path: Path):
             return str(val[0])
         return str(val)
 
-    # Confirm the two presets actually produced different 3MF values on key fields
-    assert _scalar(readbacks[0]["wall_loops"]) == "2"
-    assert _scalar(readbacks[1]["wall_loops"]) == "1"
+    # Confirm the two presets actually produced different 3MF values on Lumina tunable fields
+    assert _scalar(readbacks[0]["initial_layer_speed"]) == "30"
+    assert _scalar(readbacks[1]["initial_layer_speed"]) == "60"
+    assert _scalar(readbacks[0]["initial_layer_infill_speed"]) == "60"
+    assert _scalar(readbacks[1]["initial_layer_infill_speed"]) == "120"
+    assert _scalar(readbacks[0]["outer_wall_speed"]) == "100"
+    assert _scalar(readbacks[1]["outer_wall_speed"]) == "260"
+    assert _scalar(readbacks[0]["inner_wall_speed"]) == "150"
+    assert _scalar(readbacks[1]["inner_wall_speed"]) == "360"
+    assert _scalar(readbacks[0]["internal_solid_infill_speed"]) == "120"
+    assert _scalar(readbacks[1]["internal_solid_infill_speed"]) == "300"
+    assert _scalar(readbacks[0]["sparse_infill_speed"]) == "150"
+    assert _scalar(readbacks[1]["sparse_infill_speed"]) == "360"
     assert _scalar(readbacks[0]["travel_speed"]) == "95"
     assert _scalar(readbacks[1]["travel_speed"]) == "220"
-    assert _scalar(readbacks[0]["wall_generator"]) == "arachne"
-    assert _scalar(readbacks[1]["wall_generator"]) == "classic"
-    assert _scalar(readbacks[0]["brim_type"]) == "outer_only"
-    assert _scalar(readbacks[1]["brim_type"]) == "no_brim"
-    assert _scalar(readbacks[0]["bottom_shell_layers"]) == "2"
+    assert _scalar(readbacks[0]["initial_layer_flow_ratio"]) == "1.02"
+    assert _scalar(readbacks[1]["initial_layer_flow_ratio"]) == "1"
+    assert _scalar(readbacks[0]["min_bead_width"]) == "65%"
+    assert _scalar(readbacks[1]["min_bead_width"]) == "85%"
+    assert _scalar(readbacks[0]["min_feature_size"]) == "15%"
+    assert _scalar(readbacks[1]["min_feature_size"]) == "25%"
+    assert _scalar(readbacks[0]["elefant_foot_compensation"]) == "0.08"
+    assert _scalar(readbacks[1]["elefant_foot_compensation"]) == "0"
+    # Fixed Lumina geometry invariants remain constant across process presets
+    assert _scalar(readbacks[0]["wall_loops"]) == "1"
+    assert _scalar(readbacks[1]["wall_loops"]) == "1"
+    assert _scalar(readbacks[0]["bottom_shell_layers"]) == "1"
     assert _scalar(readbacks[1]["bottom_shell_layers"]) == "1"
-    assert _scalar(readbacks[0]["sparse_infill_pattern"]) == "alignedrectilinear"
-    assert _scalar(readbacks[1]["sparse_infill_pattern"]) == "grid"

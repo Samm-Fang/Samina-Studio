@@ -73,6 +73,15 @@ function DownloadIcon() {
   )
 }
 
+function EyeIcon() {
+  return (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  )
+}
+
 function resolveRecipeExportError(error: unknown, t: (key: string) => string): string {
   if (error instanceof Error) {
     if (error.message === 'file_save_failed' || error.message === 'file_save_too_large') return t(error.message)
@@ -108,11 +117,13 @@ export interface ActionBarExternalViewerRequest {
 }
 
 export interface ActionBarProps {
+  previewContainer?: HTMLElement | null
   outputContainer?: HTMLElement | null
   externalViewerRequest?: ActionBarExternalViewerRequest | null
 }
 
 export default function ActionBar({
+  previewContainer,
   outputContainer,
   externalViewerRequest = null,
 }: ActionBarProps = {}) {
@@ -686,8 +697,44 @@ export default function ActionBar({
     })
   }, [activeLayerImages])
 
+  const previewControl = (
+    <div
+      data-tutorial="preview-button"
+      className={previewContainer ? "flex min-w-0 w-full items-stretch gap-1" : "grid"}
+    >
+      <Button
+        label={t(isLoading && sourceSelection.isMaterial && autoReplaceGradientBanding ? "action_preview_with_gradient" : "action_preview")}
+        variant={previewContainer ? "secondary" : "primary"}
+        onClick={() => {
+          fetchedLayerSourceRef.current = null
+          void submitPreview()
+        }}
+        disabled={!canSubmit || isLoading}
+        loading={isLoading}
+        className={previewContainer ? "min-w-0 flex-1" : "w-full"}
+      />
+      {previewContainer && hasPreview && (
+        <Button
+          label={t("viewer_overall_open_btn")}
+          title={t("viewer_overall_open_btn")}
+          variant="secondary"
+          size="icon"
+          data-testid="footer-open-overall-preview-btn"
+          icon={<EyeIcon />}
+          onClick={() => {
+            setActiveDiagnosticId(null)
+            setViewerMode("overall")
+            setViewerOpen(true)
+          }}
+          className="h-auto w-8 shrink-0 rounded-lg p-0"
+        />
+      )}
+    </div>
+  )
+
   return (
     <div className="flex flex-col gap-3">
+      {!batchMode && previewContainer ? createPortal(previewControl, previewContainer) : null}
       {batchMode ? (
         <>
           {!canBatchSubmit && (
@@ -731,19 +778,7 @@ export default function ActionBar({
           )}
 
           <div className="grid grid-cols-1 gap-2">
-            <div data-tutorial="preview-button" className="grid">
-              <Button
-                label={t(isLoading && sourceSelection.isMaterial && autoReplaceGradientBanding ? "action_preview_with_gradient" : "action_preview")}
-                variant="primary"
-                onClick={() => {
-                  fetchedLayerSourceRef.current = null
-                  void submitPreview()
-                }}
-                disabled={!canSubmit || isLoading}
-                loading={isLoading}
-                className="w-full"
-              />
-            </div>
+            {!previewContainer && previewControl}
             {sourceSelection.isMaterial && (
               <div>
                 <Checkbox

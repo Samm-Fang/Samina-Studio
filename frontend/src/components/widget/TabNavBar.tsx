@@ -8,7 +8,6 @@
  * 仅渲染一级标签行。二级标签由 SubTabBar 在主内容区渲染，
  * 使顶栏高度恒定，不会引起布局位移。
  */
-import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { CubeTransparentIcon } from '@heroicons/react/24/outline';
 import { useI18n } from '../../i18n/context';
@@ -25,7 +24,6 @@ type PrimaryTabId =
   | 'converter'
   | 'image-editor'
   | 'model-texture'
-  | 'creative-center'
   | 'lut-management'
   | 'material-management'
   | 'vectorizer'
@@ -41,11 +39,6 @@ type MaterialSubTabId =
   | 'material-recipe';
 
 const CREATIVE_SUB_TAB_IDS: CreativeSubTabId[] = ['creative-puzzle', 'creative-relief', 'creative-cloisonne'];
-const CREATIVE_MENU_ITEMS: { id: CreativeSubTabId; titleKey: string }[] = [
-  { id: 'creative-puzzle', titleKey: 'tab.creativePuzzle' },
-  { id: 'creative-relief', titleKey: 'tab.creativeRelief' },
-  { id: 'creative-cloisonne', titleKey: 'tab.creativeCloisonne' },
-];
 const LUT_SUB_TAB_IDS: LutSubTabId[] = ['lut-library', 'calibration', 'extractor', 'lut-manager', 'lut-cloud-sync', 'lut-details', 'lut-compare', 'five-color'];
 const MATERIAL_SUB_TAB_IDS: MaterialSubTabId[] = ['material-library', 'material-cloud-sync', 'gradient-card-generate', 'gradient-card-extract', 'material-recipe'];
 
@@ -54,11 +47,6 @@ const PRIMARY_TAB_ICONS: Record<PrimaryTabId, React.ReactNode> = {
   'image-editor': (
     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
       <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-    </svg>
-  ),
-  'creative-center': (
-    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
     </svg>
   ),
   'converter': (
@@ -104,7 +92,6 @@ const PRIMARY_TAB_LIST: { id: PrimaryTabId; titleKey: string }[] = [
   { id: 'converter', titleKey: 'tab.converter' },
   { id: 'image-editor', titleKey: 'tab.imageEditor' },
   { id: 'model-texture', titleKey: 'tab.modelTexture' },
-  { id: 'creative-center', titleKey: 'tab.creativeCenter' },
   { id: 'lut-management', titleKey: 'tab.lutManagement' },
   { id: 'material-management', titleKey: 'tab.materialManagement' },
   { id: 'vectorizer', titleKey: 'tab.vectorizer' },
@@ -125,7 +112,7 @@ export function isMaterialSubTab(tab: TabId): tab is MaterialSubTabId {
 }
 
 export function resolvePrimaryTab(activeTab: TabId): PrimaryTabId {
-  if (isCreativeSubTab(activeTab)) return 'creative-center';
+  if (isCreativeSubTab(activeTab)) return 'converter';
   if (isLutSubTab(activeTab)) return 'lut-management';
   if (isMaterialSubTab(activeTab)) return 'material-management';
   return activeTab;
@@ -133,7 +120,7 @@ export function resolvePrimaryTab(activeTab: TabId): PrimaryTabId {
 
 export function hasSubTabs(activeTab: TabId): boolean {
   const primary = resolvePrimaryTab(activeTab);
-  return primary === 'converter' || primary === 'lut-management' || primary === 'material-management';
+  return primary === 'lut-management' || primary === 'material-management';
 }
 
 interface TabNavBarProps {
@@ -148,111 +135,18 @@ interface TabNavBarProps {
 export default function TabNavBar({ activeTab, onTabChange, onIndicatorAnimationComplete, compact = false, navRef }: TabNavBarProps) {
   const { t } = useI18n();
   const activePrimaryTab = resolvePrimaryTab(activeTab);
-  const [creativeMenuOpen, setCreativeMenuOpen] = useState(false);
-  const creativeMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!creativeMenuOpen) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (creativeMenuRef.current && !creativeMenuRef.current.contains(event.target as Node)) {
-        setCreativeMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setCreativeMenuOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [creativeMenuOpen]);
 
   return (
     // Only the strip is no-drag, so the empty title bar around it still moves the window.
     <NavTabStrip navRef={navRef} tutorialAnchor="primary-tabs" className="desktop-titlebar-controls">
       {PRIMARY_TAB_LIST.map(({ id, titleKey }) => {
         const isActive = id === activePrimaryTab;
-        if (id === 'creative-center') {
-          const currentCreativeItem = CREATIVE_MENU_ITEMS.find((item) => item.id === activeTab);
-          return (
-            <div key={id} ref={creativeMenuRef} className="relative flex items-center">
-              <button
-                type="button"
-                data-testid={`tab-${id}`}
-                data-tutorial={`nav-${id}`}
-                aria-haspopup="menu"
-                aria-expanded={creativeMenuOpen}
-                onClick={() => setCreativeMenuOpen((open) => !open)}
-                className={primaryNavTabClass(isActive, compact)}
-                style={{ WebkitTapHighlightColor: 'transparent' }}
-              >
-                {isActive && (
-                  <motion.div
-                    layoutId="active-primary-tab-indicator"
-                    layoutDependency={id}
-                    className={NAV_TAB_INDICATOR_CLASS}
-                    transition={NAV_TAB_INDICATOR_TRANSITION}
-                    onLayoutAnimationComplete={() => onIndicatorAnimationComplete?.(activeTab)}
-                    style={{ zIndex: -1 }}
-                  />
-                )}
-                <span className="relative z-10 flex items-center gap-2">
-                  <span className="flex items-center justify-center">{PRIMARY_TAB_ICONS[id]}</span>
-                  <span className={`whitespace-nowrap ${compact ? "hidden sm:inline" : ""}`}>
-                    {currentCreativeItem ? `${t(titleKey)} · ${t(currentCreativeItem.titleKey)}` : t(titleKey)}
-                  </span>
-                  <svg className="h-3.5 w-3.5 opacity-75" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </span>
-              </button>
-              {creativeMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label={t(titleKey)}
-                  data-testid="creative-center-menu"
-                  className="absolute left-0 top-full z-50 mt-1.5 min-w-44 rounded-lg border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur dark:border-slate-700/90 dark:bg-slate-900/95"
-                >
-                  {CREATIVE_MENU_ITEMS.map((item) => {
-                    const selected = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="menuitem"
-                        data-testid={`creative-menu-${item.id}`}
-                        aria-current={selected ? 'page' : undefined}
-                        onClick={() => {
-                          setCreativeMenuOpen(false);
-                          onTabChange(item.id);
-                        }}
-                        className={`flex w-full items-center justify-between rounded-md px-3 py-1.5 text-left text-xs font-medium transition-colors ${
-                          selected
-                            ? 'bg-slate-200/80 text-slate-900 dark:bg-slate-800 dark:text-white'
-                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <span>{t(item.titleKey)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        }
-
         return (
           <button
             key={id}
             data-testid={`tab-${id}`}
             data-tutorial={`nav-${id}`}
             onClick={() => {
-              setCreativeMenuOpen(false);
               if (id === 'lut-management') {
                 onTabChange(isLutSubTab(activeTab) ? activeTab : 'lut-library');
                 return;

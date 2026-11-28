@@ -59,6 +59,34 @@ def test_api_server_rejects_invalid_or_privileged_port(port: str) -> None:
         _resolve_server_bind({"LUMINA_API_PORT": port})
 
 
+def test_apply_default_lumina_registry_env_populates_official_sources() -> None:
+    from api_server import (
+        _DEFAULT_LUMINA_REGISTRY_CHANNELS,
+        _DEFAULT_LUMINA_REGISTRY_URL,
+        _apply_default_lumina_registry_env,
+    )
+
+    env: dict[str, str] = {}
+    _apply_default_lumina_registry_env(env)
+    assert env["LUMINA_MATERIAL_REGISTRY_URL"] == _DEFAULT_LUMINA_REGISTRY_URL
+    assert env["LUMINA_LUT_REGISTRY_URL"] == _DEFAULT_LUMINA_REGISTRY_URL
+    assert env["LUMINA_MATERIAL_REGISTRY_CHANNELS"] == _DEFAULT_LUMINA_REGISTRY_CHANNELS
+    assert env["LUMINA_LUT_REGISTRY_CHANNELS"] == _DEFAULT_LUMINA_REGISTRY_CHANNELS
+
+    custom_env = {
+        "LUMINA_MATERIAL_REGISTRY_URL": "https://custom.example/v1",
+        "LUMINA_LUT_REGISTRY_URL": "https://lut.example/v1",
+    }
+    _apply_default_lumina_registry_env(custom_env)
+    assert custom_env["LUMINA_MATERIAL_REGISTRY_URL"] == "https://custom.example/v1"
+    assert custom_env["LUMINA_LUT_REGISTRY_URL"] == "https://lut.example/v1"
+
+    disabled_env = {"LUMINA_DISABLE_DEFAULT_REGISTRY": "1"}
+    _apply_default_lumina_registry_env(disabled_env)
+    assert "LUMINA_MATERIAL_REGISTRY_URL" not in disabled_env
+    assert "LUMINA_LUT_REGISTRY_URL" not in disabled_env
+
+
 def test_api_server_rejects_unsupported_bind_override() -> None:
     from api_server import _resolve_server_bind
 

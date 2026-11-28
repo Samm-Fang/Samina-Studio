@@ -1,12 +1,19 @@
 import { useId, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
+import { useWidgetStore } from "../stores/widgetStore";
 import ActionBar, { type ActionBarExternalViewerRequest } from "../components/sections/ActionBar";
 import AdvancedSettings from "../components/sections/AdvancedSettings";
+import CloisonneSettings from "../components/sections/CloisonneSettings";
+import CoatingSettings from "../components/sections/CoatingSettings";
+import FridgeMagnetSettings from "../components/sections/FridgeMagnetSettings";
+import KeychainLoopSettings from "../components/sections/KeychainLoopSettings";
 import OutlineSettings from "../components/sections/OutlineSettings";
+import PuzzleSettings from "../components/sections/PuzzleSettings";
+import ReliefSettings from "../components/sections/ReliefSettings";
 import Button from "../components/ui/Button";
 import ObjectTransformPanel from "./ObjectTransformPanel";
 import ObjectStackTab from "./ObjectStackTab";
@@ -15,13 +22,21 @@ import EffectiveParamsTable from "./EffectiveParamsTable";
 import PreExportChecklist from "./PreExportChecklist";
 
 const INSPECTOR_TABS = [
-  { id: "object", key: "tab.converterCore" },
-  { id: "outline", key: "widget.outlineSettings" },
-  { id: "advanced", key: "studio.tab.color" },
-  { id: "stack", key: "studio.tab.stack" },
-  { id: "preview", key: "action_preview" },
+  { id: "object", key: "tab.converterCore", testId: "inspector-tab-object" },
+  { id: "outline", key: "studio.tab.advanced", testId: "inspector-tab-advanced" },
+  { id: "advanced", key: "studio.tab.color", testId: "inspector-tab-color" },
+  { id: "stack", key: "studio.tab.stack", testId: "inspector-tab-stack" },
+  { id: "preview", key: "action_preview", testId: "inspector-tab-preview" },
 ] as const;
 type InspectorTab = typeof INSPECTOR_TABS[number]["id"];
+
+interface FeatureCardDescriptor {
+  id: string;
+  titleKey: string;
+  enabled: boolean;
+  globalPlateBadge?: boolean;
+  render: () => ReactNode;
+}
 
 export default function ObjectInspector({ onObjectContainer }: { onObjectContainer: (element: HTMLDivElement | null) => void }) {
   const { t } = useI18n();
@@ -36,12 +51,26 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   const previewImageUrl = useConverterStore(state => state.previewImageUrl);
   const previewBaseImageUrl = useConverterStore(state => state.previewBaseImageUrl);
   const sessionId = useConverterStore(state => state.sessionId);
+  const enableOutline = useConverterStore(state => state.enable_outline);
+  const enableCoating = useConverterStore(state => state.enable_coating);
+  const addLoop = useConverterStore(state => state.add_loop);
+  const enableFridgeMagnet = useConverterStore(state => state.enable_fridge_magnet);
+  const puzzleEnabled = useConverterStore(state => state.puzzleEnabled);
+  const enableRelief = useConverterStore(state => state.enable_relief);
+  const enableCloisonne = useConverterStore(state => state.enable_cloisonne);
   const previewDisplayUrl = previewBaseImageUrl ?? previewImageUrl;
+  const noActiveObjectInProject = objectCount > 0 && selectedObjectId === null && imageFile === null;
+  const hasPreview = Boolean(previewDisplayUrl && sessionId && !noActiveObjectInProject);
   const activeObjectOwnedPreviewUrl =
     (selectedObjectId !== null || imageFile !== null) && sessionId
       ? previewDisplayUrl
       : null;
   const [tab, setTab] = useState<InspectorTab>("object");
+  const [openFeatureCards, setOpenFeatureCards] = useState<Record<string, boolean>>({
+    outline: true,
+    coating: true,
+  });
+  const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null);
   const [outputContainer, setOutputContainer] = useState<HTMLDivElement | null>(null);
   const [externalViewerRequest, setExternalViewerRequest] = useState<ActionBarExternalViewerRequest | null>(null);
   const viewerRequestNonceRef = useRef(0);
@@ -61,12 +90,22 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
 
   const hasActiveObject = Boolean(current || imageFile);
 
+  const featureCards: FeatureCardDescriptor[] = [
+    { id: "outline", titleKey: "widget.outlineSettings", enabled: enableOutline, render: () => <OutlineSettings /> },
+    { id: "coating", titleKey: "widget.coatingSettings", enabled: enableCoating, globalPlateBadge: true, render: () => <CoatingSettings /> },
+    { id: "loop", titleKey: "widget.keychainLoop", enabled: addLoop, render: () => <KeychainLoopSettings /> },
+    { id: "magnet", titleKey: "widget.fridgeMagnetSettings", enabled: enableFridgeMagnet, render: () => <FridgeMagnetSettings /> },
+    { id: "puzzle", titleKey: "widget.puzzleSettings", enabled: puzzleEnabled, render: () => <PuzzleSettings /> },
+    { id: "relief", titleKey: "widget.reliefSettings", enabled: enableRelief, render: () => <ReliefSettings /> },
+    { id: "cloisonne", titleKey: "widget.cloisonneSettings", enabled: enableCloisonne, render: () => <CloisonneSettings /> },
+  ];
+
   return (
     <aside className="studio-inspector" aria-label={t("project_objects")}>
       <div className="studio-inspector-heading"><strong title={current?.name ?? imageFile?.name}>{current?.name ?? imageFile?.name ?? t("project_objects")}</strong></div>
       <div className="studio-inspector-tabs" role="tablist" aria-label={t("project_objects")}>
         {INSPECTOR_TABS.map((item, index) => <button key={item.id} ref={element => { tabButtons.current[index] = element; }} type="button"
-          id={`${id}-${item.id}-tab`} role="tab" aria-selected={tab === item.id} aria-controls={`${id}-${item.id}-panel`}
+          id={`${id}-${item.id}-tab`} data-testid={item.testId} role="tab" aria-selected={tab === item.id} aria-controls={`${id}-${item.id}-panel`}
           tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)} onKeyDown={event => handleTabKeys(event, index)}>{t(item.key)}</button>)}
       </div>
       <div className="studio-inspector-content">
@@ -83,12 +122,67 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
           {!hasActiveObject && (
             <div className="studio-inspector-empty">{t("layout_empty")}</div>
           )}
-          <OutlineSettings />
+          <div className="studio-feature-list" data-testid="studio-advanced-feature-list">
+            {featureCards.map((feature) => (
+              <details
+                key={feature.id}
+                data-testid={`studio-feature-card-${feature.id}`}
+                className="studio-feature-card"
+                open={Boolean(openFeatureCards[feature.id])}
+                onToggle={(event) => {
+                  const isOpen = event.currentTarget.open;
+                  setOpenFeatureCards((prev) =>
+                    prev[feature.id] === isOpen ? prev : { ...prev, [feature.id]: isOpen },
+                  );
+                }}
+              >
+                <summary>
+                  <span className="min-w-0 truncate">{t(feature.titleKey)}</span>
+                  <span className="studio-feature-badges">
+                    {feature.globalPlateBadge && (
+                      <span
+                        data-testid="studio-feature-coating-global-badge"
+                        className="studio-global-badge"
+                      >
+                        {t("coating_global_plate_badge")}
+                      </span>
+                    )}
+                    <span
+                      data-testid={`studio-feature-status-${feature.id}`}
+                      data-active={feature.enabled ? "true" : "false"}
+                      className="studio-status-pill"
+                    >
+                      {t(feature.enabled ? "studio_feature_enabled" : "studio_feature_disabled")}
+                    </span>
+                  </span>
+                </summary>
+                <div className="studio-feature-card-body">
+                  {feature.render()}
+                </div>
+              </details>
+            ))}
+          </div>
         </div>
         <div role="tabpanel" id={`${id}-advanced-panel`} aria-labelledby={`${id}-advanced-tab`} hidden={tab !== "advanced"} tabIndex={0} className="studio-tab-panel">
           {!hasActiveObject && (
             <div className="studio-inspector-empty">{t("layout_empty")}</div>
           )}
+          <div className="mb-3 flex flex-col gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="inspector-open-color-2d-btn"
+              label={t("studio_open_color_2d_editor")}
+              disabled={!hasPreview}
+              onClick={() => useWidgetStore.getState().openColor2DOverlay()}
+              className="w-full"
+            />
+            {!hasPreview && (
+              <p className="text-[11px] leading-4 text-[var(--studio-muted)]">
+                {t("studio_open_color_2d_editor_hint")}
+              </p>
+            )}
+          </div>
           <AdvancedSettings />
         </div>
         <div role="tabpanel" id={`${id}-stack-panel`} aria-labelledby={`${id}-stack-tab`} hidden={tab !== "stack"} tabIndex={0} className="studio-tab-panel">
@@ -113,6 +207,7 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
             </button>
           )}
           <ActionBar
+            previewContainer={previewContainer}
             outputContainer={outputContainer}
             externalViewerRequest={externalViewerRequest}
           />
@@ -157,7 +252,10 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
         </div>
       </div>
       <div className="studio-inspector-footer">
-        <Button label={t("project_save")} disabled={busy || (!imageFile && objectCount === 0)} onClick={() => void workspace.save()} />
+        <div className="studio-footer-secondary-row">
+          <div ref={setPreviewContainer} className="studio-preview-action-slot" />
+          <Button label={t("project_save")} disabled={busy || (!imageFile && objectCount === 0)} onClick={() => void workspace.save()} />
+        </div>
         <div ref={setOutputContainer} className="studio-output-actions" />
       </div>
     </aside>

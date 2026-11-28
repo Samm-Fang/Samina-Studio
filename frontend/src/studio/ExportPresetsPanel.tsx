@@ -23,14 +23,20 @@ interface OverrideFieldConfig {
   key: string;
   labelKey: string;
   unit?: string;
-  kind: "number" | "select";
+  kind: "number" | "text" | "select";
   step?: string;
   options?: Array<{ value: string; labelKey: string }>;
 }
 
 const PROCESS_OVERRIDE_FIELDS: readonly OverrideFieldConfig[] = [
-  { key: "layer_height", labelKey: "export_param_layer_height", unit: "mm", kind: "number", step: "0.02" },
-  { key: "wall_loops", labelKey: "export_param_wall_loops", kind: "number", step: "1" },
+  { key: "initial_layer_speed", labelKey: "export_param_initial_layer_speed", unit: "mm/s", kind: "number", step: "5" },
+  { key: "initial_layer_infill_speed", labelKey: "export_param_initial_layer_infill_speed", unit: "mm/s", kind: "number", step: "5" },
+  { key: "outer_wall_speed", labelKey: "export_param_outer_wall_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "inner_wall_speed", labelKey: "export_param_inner_wall_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "internal_solid_infill_speed", labelKey: "export_param_internal_solid_infill_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "sparse_infill_speed", labelKey: "export_param_sparse_infill_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "travel_speed", labelKey: "export_param_travel_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "initial_layer_flow_ratio", labelKey: "export_param_initial_layer_flow_ratio", kind: "number", step: "0.01" },
   {
     key: "wall_generator",
     labelKey: "export_param_wall_generator",
@@ -40,43 +46,15 @@ const PROCESS_OVERRIDE_FIELDS: readonly OverrideFieldConfig[] = [
       { value: "classic", labelKey: "preset_enum_classic" },
     ],
   },
-  { key: "travel_speed", labelKey: "export_param_travel_speed", unit: "mm/s", kind: "number", step: "10" },
-  {
-    key: "sparse_infill_pattern",
-    labelKey: "export_param_sparse_infill_pattern",
-    kind: "select",
-    options: [
-      { value: "zig-zag", labelKey: "preset_enum_zigzag" },
-      { value: "alignedrectilinear", labelKey: "preset_enum_alignedrectilinear" },
-      { value: "line", labelKey: "preset_enum_line" },
-      { value: "grid", labelKey: "preset_enum_grid" },
-      { value: "gyroid", labelKey: "preset_enum_gyroid" },
-      { value: "concentric", labelKey: "preset_enum_concentric" },
-      { value: "cubic", labelKey: "preset_enum_cubic" },
-      { value: "honeycomb", labelKey: "preset_enum_honeycomb" },
-    ],
-  },
-  {
-    key: "brim_type",
-    labelKey: "export_param_brim_type",
-    kind: "select",
-    options: [
-      { value: "auto_brim", labelKey: "preset_enum_auto_brim" },
-      { value: "outer_only", labelKey: "preset_enum_outer_only" },
-      { value: "no_brim", labelKey: "preset_enum_no_brim" },
-      { value: "outer_and_inner", labelKey: "preset_enum_outer_and_inner" },
-    ],
-  },
-  { key: "brim_width", labelKey: "export_param_brim_width", unit: "mm", kind: "number", step: "0.5" },
+  { key: "min_bead_width", labelKey: "export_param_min_bead_width", unit: "%", kind: "text" },
+  { key: "min_feature_size", labelKey: "export_param_min_feature_size", unit: "%", kind: "text" },
   {
     key: "elefant_foot_compensation",
     labelKey: "export_param_elefant_foot_compensation",
     unit: "mm",
     kind: "number",
-    step: "0.05",
+    step: "0.02",
   },
-  { key: "bottom_shell_layers", labelKey: "export_param_bottom_shell_layers", kind: "number", step: "1" },
-  { key: "skirt_loops", labelKey: "export_param_skirt_loops", kind: "number", step: "1" },
 ];
 
 function applyDevicePresetToSettings(preset: DevicePreset): void {
@@ -674,6 +652,17 @@ export default function ExportPresetsPanel() {
                       </option>
                     ))}
                   </select>
+                ) : field.kind === "text" ? (
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    data-testid={`process-override-input-${field.key}`}
+                    value={val}
+                    onChange={(event) =>
+                      setProcessOverride(field.key, event.target.value)
+                    }
+                    className="min-w-0 rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1.5 py-1 text-[11px] text-[var(--studio-text)]"
+                  />
                 ) : (
                   <input
                     type="number"

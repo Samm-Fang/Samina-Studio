@@ -12,6 +12,8 @@ type ObjectSourceKeys = "model_enable" | "model_only" | "model_threshold" | "mod
 export interface PlateConverterSettings {
   base: Pick<ConverterRecipe["base"], "lut" | "color_mode">;
   geometry: Pick<ConverterRecipe["geometry"], SharedGeometryKeys>;
+  /** Plate-global coating setting: affects overall plate Z height across all objects. */
+  coating?: ConverterRecipe["coating"];
   source?: Omit<ConverterRecipeSource, ObjectSourceKeys>;
   device: ConverterRecipe["device"];
 }
@@ -20,7 +22,10 @@ export interface ObjectConverterSettings {
   base: Omit<ConverterRecipe["base"], "lut" | "color_mode" | "target_width_mm" | "target_height_mm">;
   geometry: Omit<ConverterRecipe["geometry"], SharedGeometryKeys>;
   source?: Pick<ConverterRecipeSource, ObjectSourceKeys>;
-  features: Omit<ConverterRecipe, "base" | "geometry" | "source" | "device" | "outline">;
+  features: Omit<ConverterRecipe, "base" | "geometry" | "source" | "device" | "outline" | "coating"> & {
+    /** Legacy saved projects may still carry per-object coating; plate.coating takes precedence. */
+    coating?: ConverterRecipe["coating"];
+  };
   heightmapAssetId: string | null;
   workshopSource: WorkshopRecipeSource | null;
 }
@@ -32,7 +37,7 @@ export function splitConverterSettings(recipe: ConverterRecipe): {
   const value = structuredClone(recipe);
   const { lut, color_mode, target_width_mm: _width, target_height_mm: _height, ...base } = value.base;
   const { spacer_thick, backing_infill_density_percent, structure_mode, separate_backing, backing_output, ...geometry } = value.geometry;
-  const { base: _base, geometry: _geometry, source, device, outline: _outline, ...features } = value;
+  const { base: _base, geometry: _geometry, source, device, outline: _outline, coating, ...features } = value;
   let sharedSource: PlateConverterSettings["source"];
   let localSource: ObjectConverterSettings["source"];
   if (source) {
@@ -45,6 +50,7 @@ export function splitConverterSettings(recipe: ConverterRecipe): {
       geometry: { spacer_thick, structure_mode, separate_backing,
         ...(backing_infill_density_percent === undefined ? {} : { backing_infill_density_percent }),
         ...(backing_output === undefined ? {} : { backing_output }) },
+      ...(coating ? { coating } : {}),
       ...(sharedSource ? { source: sharedSource } : {}),
     },
     object: { base, geometry, features, ...(localSource ? { source: localSource } : {}) },
@@ -73,8 +79,13 @@ export function joinConverterSettings(object: ObjectDocument, plate: PlatePlan):
       };
     }
   }
+  const { coating: legacyLocalCoating, ...localFeatures } = local.features;
+  const resolvedCoating: ConverterRecipe["coating"] = shared.coating
+    ?? legacyLocalCoating
+    ?? { enable_coating: false, coating_height_mm: 0.08 };
   return structuredClone({
-    ...local.features,
+    ...localFeatures,
+    coating: resolvedCoating,
     base: { ...local.base, ...shared.base,
       target_width_mm: object.transform.widthMm, target_height_mm: object.transform.heightMm },
     geometry: { ...local.geometry, ...shared.geometry },
@@ -101,7 +112,14 @@ export function syncPlatePresetSettings(
   converterState: Pick<
     ConverterState,
     "native_filament_profiles" | "nativeFilamentProfileScope"
-  > & Partial<Pick<ConverterState, "selectedMaterialDirNames" | "selectedMaterialVersions" | "source_version">>,
+  > & Partial<Pick<
+    ConverterState,
+    | "selectedMaterialDirNames"
+    | "selectedMaterialVersions"
+    | "source_version"
+    | "enable_coating"
+    | "coating_height_mm"
+  >>,
 ): PlateConverterSettings | undefined {
   if (!currentPlate) return undefined;
   const nativeFilamentProfiles = scopedNativeFilamentProfiles(
@@ -141,8 +159,22 @@ export function syncPlatePresetSettings(
       material_delta_e00_tolerance: settings.materialDeltaE00Tolerance,
     };
   }
+  const nextCoating: ConverterRecipe["coating"] | undefined =
+    converterState.enable_coating !== undefined
+      ? {
+          enable_coating: Boolean(converterState.enable_coating),
+          coating_height_mm:
+            converterState.coating_height_mm
+            ?? currentPlate.coating?.coating_height_mm
+            ?? 0.08,
+          ...(currentPlate.coating?.coating_material !== undefined
+            ? { coating_material: currentPlate.coating.coating_material }
+            : {}),
+        }
+      : currentPlate.coating;
   return {
     ...currentPlate,
+    ...(nextCoating ? { coating: nextCoating } : {}),
     ...(nextSource ? { source: nextSource } : {}),
     device: nextDevice,
   };

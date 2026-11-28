@@ -85,7 +85,6 @@ describe("Widget Workspace Layout", () => {
       "tab-converter",
       "tab-image-editor",
       "tab-model-texture",
-      "tab-creative-center",
       "tab-lut-management",
       "tab-material-management",
       "tab-vectorizer",
@@ -94,9 +93,11 @@ describe("Widget Workspace Layout", () => {
     ]);
   });
 
-  it("keeps the top-level navigation in the centered header column by default", async () => {
+  it("hides the secondary sub-tab bar on converter and keeps the top-level navigation in the centered header column by default", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
+
+    expect(screen.queryByTestId("sub-tab-row")).not.toBeInTheDocument();
 
     const converterTab = screen.getByTestId("tab-converter");
     const nav = converterTab.closest("nav");
@@ -109,7 +110,9 @@ describe("Widget Workspace Layout", () => {
     // Centering spacers flank both strips so the rows share one centre line.
     expect(nav?.previousElementSibling).toHaveAttribute("aria-hidden", "true");
     expect(nav?.nextElementSibling).toHaveAttribute("aria-hidden", "true");
-    const subTabs = screen.getByTestId("subtab-converter-core").closest("nav");
+
+    fireEvent.click(screen.getByTestId("tab-lut-management"));
+    const subTabs = screen.getByTestId("subtab-lut-library").closest("nav");
     expect(subTabs?.previousElementSibling).toHaveAttribute("aria-hidden", "true");
     expect(subTabs?.nextElementSibling).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByTestId("sub-tab-row")).toHaveClass("justify-center");
@@ -128,26 +131,29 @@ describe("Widget Workspace Layout", () => {
     expect(tabWrapper).toHaveClass("col-start-2", "row-start-1", "justify-start");
     expect(nav?.previousElementSibling).toHaveStyle({ display: "none" });
     expect(nav?.nextElementSibling).toHaveStyle({ display: "none" });
+
+    fireEvent.click(screen.getByTestId("tab-lut-management"));
     expect(screen.getByTestId("sub-tab-row")).toHaveClass("justify-start");
   });
 
   it("keeps the sub tabs while the alignment setting changes", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
+    fireEvent.click(screen.getByTestId("tab-lut-management"));
     const primaryTabs = screen.getByTestId("tab-converter").closest("nav");
-    const subTabs = screen.getByTestId("subtab-converter-core").closest("nav");
+    const subTabs = screen.getByTestId("subtab-lut-library").closest("nav");
 
     act(() => useSettingsStore.getState().setHeaderNavAlignment("left"));
     expect(screen.getByTestId("sub-tab-row")).toHaveClass("justify-start");
-    expect(screen.getByTestId("subtab-converter-core")).toBeVisible();
+    expect(screen.getByTestId("subtab-lut-library")).toBeVisible();
 
     act(() => useSettingsStore.getState().setHeaderNavAlignment("center"));
     expect(screen.getByTestId("sub-tab-row")).toHaveClass("justify-center");
-    expect(screen.getByTestId("subtab-converter-core")).toBeVisible();
+    expect(screen.getByTestId("subtab-lut-library")).toBeVisible();
 
     // The same strips stay mounted, keeping their scroll position and focus.
     expect(screen.getByTestId("tab-converter").closest("nav")).toBe(primaryTabs);
-    expect(screen.getByTestId("subtab-converter-core").closest("nav")).toBe(subTabs);
+    expect(screen.getByTestId("subtab-lut-library").closest("nav")).toBe(subTabs);
   });
 
   it("applies the stored dark theme to the page", async () => {

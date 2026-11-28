@@ -58,8 +58,17 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   "tab.creativePuzzle": { zh: "拼图定制", en: "Puzzle" },
   "tab.creativeRelief": { zh: "浮雕定制", en: "Relief" },
   "tab.creativeCloisonne": { zh: "掐丝珐琅", en: "Cloisonné" },
+  "studio.tab.advanced": { zh: "高级设置", en: "Advanced" },
   "studio.tab.color": { zh: "颜色", en: "Color" },
   "studio.tab.stack": { zh: "堆叠", en: "Stack" },
+  studio_feature_enabled: { zh: "已开启", en: "ON" },
+  studio_feature_disabled: { zh: "未开启", en: "OFF" },
+  studio_open_color_2d_editor: { zh: "打开 2D 选色 / 魔棒编辑", en: "Open 2D Color / Magic Wand Editor" },
+  studio_open_color_2d_editor_short: { zh: "2D 选色 / 魔棒", en: "2D Color / Wand" },
+  studio_open_color_2d_editor_hint: { zh: "请先生成预览后再使用 2D 选色与魔棒替换功能。", en: "Generate a preview first to use 2D color replacement and Magic Wand." },
+  studio_open_unified_preview_short: { zh: "全屏预览", en: "Inspect" },
+  coating_global_plate_badge: { zh: "全盘全局", en: "Plate-Global" },
+  coating_global_plate_hint: { zh: "透明镀层为全盘全局开关：开启或关闭会同步影响同盘所有对象（改变整体 Z 高度）。", en: "Transparent coating is plate-global: toggling it applies to every object on the build plate because it shifts overall Z height." },
   model_texture_assets: { zh: "模型与贴图", en: "Model and artwork" },
   model_texture_no_model: { zh: "尚未导入模型", en: "No model imported" },
   model_texture_remove_model: { zh: "移除模型", en: "Remove model" },
@@ -11931,6 +11940,50 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   effective_params_source_hard_constraint: {
     zh: "硬约束",
     en: "Hard Constraint",
+  },
+  effective_params_group_tunable: {
+    zh: "Lumina 工艺核心参数",
+    en: "Lumina Process Parameters",
+  },
+  effective_params_group_fixed: {
+    zh: "Lumina 固定基准参数（3MF 不变项）",
+    en: "Lumina Fixed Baseline (3MF Invariants)",
+  },
+  export_param_initial_layer_speed: {
+    zh: "首层速度",
+    en: "Initial Layer Speed",
+  },
+  export_param_initial_layer_infill_speed: {
+    zh: "首层填充速度",
+    en: "Initial Layer Infill Speed",
+  },
+  export_param_outer_wall_speed: {
+    zh: "外墙速度",
+    en: "Outer Wall Speed",
+  },
+  export_param_inner_wall_speed: {
+    zh: "内墙速度",
+    en: "Inner Wall Speed",
+  },
+  export_param_internal_solid_infill_speed: {
+    zh: "内部实心填充速度",
+    en: "Internal Solid Infill Speed",
+  },
+  export_param_sparse_infill_speed: {
+    zh: "稀疏填充速度",
+    en: "Sparse Infill Speed",
+  },
+  export_param_initial_layer_flow_ratio: {
+    zh: "首层流量比例",
+    en: "Initial Layer Flow Ratio",
+  },
+  export_param_min_bead_width: {
+    zh: "最小挤出线宽 (%)",
+    en: "Min Bead Width (%)",
+  },
+  export_param_min_feature_size: {
+    zh: "最小特征尺寸 (%)",
+    en: "Min Feature Size (%)",
   },
   export_param_layer_height: {
     zh: "层高",
