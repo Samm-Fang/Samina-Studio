@@ -73,16 +73,16 @@ export default function RadioGroup({
               <span
                 aria-hidden="true"
                 className={cx(
-                  "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all duration-200",
+                  "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150 ease-out",
                   isActive
-                    ? "border-blue-500 bg-blue-500"
-                    : "border-slate-300/80 bg-white dark:border-slate-600/80 dark:bg-slate-800"
+                    ? "border-[var(--md-primary)] bg-[var(--md-primary)]"
+                    : "border-[var(--md-outline)] bg-[var(--md-surface-container-lowest)]"
                 )}
               >
                 <span
                   className={cx(
-                    "h-2.5 w-2.5 rounded-full transition-all duration-200",
-                    isActive ? "bg-white" : "bg-transparent"
+                    "h-2 w-2 rounded-full transition-transform duration-150 ease-out",
+                    isActive ? "scale-100 bg-white" : "scale-0 bg-transparent"
                   )}
                 />
               </span>

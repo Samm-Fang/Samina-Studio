@@ -37,7 +37,7 @@ import HelpDot from "./ui/HelpDot";
 import { WIKI_DOCS } from "../utils/wikiDocs";
 
 const textInputClass =
-  "min-h-10 w-full rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-sm text-slate-800 outline-none shadow-[var(--shadow-control)] focus:border-blue-400 focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100";
+  "min-h-10 w-full rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-sm text-slate-800 outline-none shadow-[var(--shadow-control)] focus:border-[var(--md-primary)] focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100";
 
 const isRgbTriplet = (value: number[] | null | undefined): value is [number, number, number] =>
   Array.isArray(value) && value.length === 3;
@@ -60,7 +60,7 @@ const badgeClass =
   "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold leading-4";
 
 const badgeToneFlat = `${badgeClass} bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300`;
-const badgeToneManual = `${badgeClass} bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300`;
+const badgeToneManual = `${badgeClass} border border-[var(--md-pink-accent)]/40 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]`;
 
 const anchorOptionKey = (corner: GradientCardAnchorCorner) =>
   `mat_gradient_anchor_option_${corner}` as const;
@@ -356,7 +356,7 @@ const CornerNudgeControl = ({
                   className={cx(
                     "flex min-h-9 items-center justify-center rounded-xl border px-2 py-1 text-sm font-medium transition-colors",
                     selected
-                      ? "border-blue-500 bg-blue-500 text-white shadow-[var(--shadow-control-hover)]"
+                      ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)] shadow-[var(--shadow-control-hover)]"
                       : "border-slate-200/80 bg-white/70 text-slate-700 hover:border-slate-300 hover:bg-white/90 dark:border-slate-700/80 dark:bg-slate-900/55 dark:text-slate-200 dark:hover:border-slate-600",
                     !placed && "cursor-not-allowed opacity-45"
                   )}
@@ -437,7 +437,7 @@ const InlineStatusMessage = ({
 
 const aggregationBadgeIncluded = `${badgeClass} bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300`;
 const aggregationBadgeExcluded = `${badgeClass} bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300`;
-const aggregationBadgeFresh = `${badgeClass} bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300`;
+const aggregationBadgeFresh = `${badgeClass} border border-[var(--md-pink-accent)]/40 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]`;
 const aggregationBadgeStructural = `${badgeClass} bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300`;
 const aggregationBadgeAdvisory = `${badgeClass} bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300`;
 

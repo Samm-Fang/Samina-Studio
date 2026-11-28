@@ -39,7 +39,7 @@ export default function ObjectTransformPanel() {
   if (!current) return null;
   const transform = current.transform;
   return <section className="studio-transform-panel" aria-label={t("layout_transform")}>
-    <h3 className="studio-group-heading">{t("layout_transform")}</h3>
+    <h3 className="studio-group-heading" title={t("layout_coordinates")}>{t("layout_transform")}</h3>
     <div className="studio-transform-grid" key={current.id}>
       <TransformNumber label="X (mm)" value={transform.xMm} disabled={busy} onCommit={xMm => void workspace.transformObject(current.id, { xMm })} />
       <TransformNumber label="Y (mm)" value={transform.yMm} disabled={busy} onCommit={yMm => void workspace.transformObject(current.id, { yMm })} />
@@ -47,8 +47,9 @@ export default function ObjectTransformPanel() {
       <TransformNumber label={t("layout_height")} value={transform.heightMm} disabled={busy} positive onCommit={heightMm => void workspace.transformObject(current.id, { heightMm })} />
       <TransformNumber label={t("layout_rotation")} value={transform.rotationDeg} disabled={busy} onCommit={rotationDeg => void workspace.transformObject(current.id, { rotationDeg })} />
     </div>
-    <Checkbox label={t("layout_lock_ratio")} checked={transform.lockAspectRatio} disabled={busy}
-      onChange={lockAspectRatio => void workspace.transformObject(current.id, { lockAspectRatio })} />
-    <p className="studio-muted">{t("layout_coordinates")}</p>
+    <div className="mt-1">
+      <Checkbox label={t("layout_lock_ratio")} checked={transform.lockAspectRatio} disabled={busy}
+        onChange={lockAspectRatio => void workspace.transformObject(current.id, { lockAspectRatio })} />
+    </div>
   </section>;
 }

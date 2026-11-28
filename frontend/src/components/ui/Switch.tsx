@@ -9,20 +9,23 @@ interface SwitchProps {
   ariaLabel?: string;
 }
 
-/** The bare pill track + knob, shared by `Switch` and switch-style `Checkbox` rows. */
 export function SwitchTrack({ checked }: { checked: boolean }) {
   return (
     <span
       aria-hidden="true"
       className={cx(
-        "relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors duration-200",
-        checked ? "bg-blue-500" : "bg-slate-300 dark:bg-slate-600"
+        "relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors duration-150 ease-out",
+        checked
+          ? "border-transparent bg-[var(--md-primary)]"
+          : "border-[var(--md-outline)] bg-[var(--md-surface-container-high)]"
       )}
     >
       <span
         className={cx(
-          "absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-all duration-200",
-          checked ? "left-6" : "left-1"
+          "absolute top-1/2 -translate-y-1/2 rounded-full transition-[left,width,height,background-color] duration-150 ease-out",
+          checked
+            ? "left-[22px] h-4 w-4 bg-white"
+            : "left-1 h-3.5 w-3.5 bg-[var(--md-on-surface-variant)]"
         )}
       />
     </span>
@@ -54,8 +57,8 @@ export default function Switch({
       {hasStateLabel && (
         <span
           className={cx(
-            "select-none text-[11px] font-medium transition-colors duration-200",
-            checked ? "text-blue-700 dark:text-blue-200" : "text-slate-500 dark:text-slate-300"
+            "select-none text-[11px] font-medium transition-colors duration-150",
+            checked ? "text-[var(--md-on-primary-container)]" : "text-slate-500 dark:text-slate-400"
           )}
         >
           {checked ? checkedLabel : uncheckedLabel}

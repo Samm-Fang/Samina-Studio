@@ -257,7 +257,7 @@ export default function LutManagerPanel() {
                         checked={secondaryNames.includes(name)}
                         onChange={() => handleSecondaryToggle(name)}
                         disabled={allDisabled}
-                        className="h-4 w-4 rounded border-slate-300 bg-slate-100 accent-blue-500 dark:border-slate-600 dark:bg-slate-800"
+                        className="h-4 w-4 rounded border-slate-300 bg-slate-100 accent-[var(--md-primary)] dark:border-slate-600 dark:bg-slate-800"
                       />
                       <span className="truncate">{name}</span>
                       {info && (

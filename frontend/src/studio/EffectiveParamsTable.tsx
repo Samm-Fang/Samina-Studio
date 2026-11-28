@@ -178,15 +178,15 @@ export default function EffectiveParamsTable() {
         <tr
           key={field.key}
           data-testid={`effective-param-row-${field.key}`}
-          className="border-b border-[var(--studio-line)] last:border-b-0"
+          className="border-b border-[var(--md-outline-variant)] last:border-b-0"
         >
-          <td className="px-2 py-1 align-top font-medium">
+          <td className="px-2.5 py-1.5 align-top font-medium">
             <div className="flex flex-wrap items-center gap-1">
               <span>{t(`export_param_${field.key}`)}</span>
               {field.locked_by_z_plan && (
                 <span
                   data-testid={`effective-param-lock-${field.key}`}
-                  className="inline-flex items-center gap-0.5 rounded border border-[var(--studio-line)] bg-[var(--studio-selected)] px-1 py-0.5 text-[9px] font-semibold text-[var(--studio-text)]"
+                  className="inline-flex items-center gap-0.5 rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-surface-variant)]"
                 >
                   <LockIcon />
                   <span>{t("effective_params_z_locked_badge")}</span>
@@ -196,26 +196,32 @@ export default function EffectiveParamsTable() {
           </td>
           <td
             data-testid={`effective-param-value-${field.key}`}
-            className="whitespace-nowrap px-2 py-1 align-top font-mono"
+            className="whitespace-nowrap px-2.5 py-1.5 align-top font-mono"
           >
             {displayValue}
           </td>
           <td
             data-testid={`effective-param-source-${field.key}`}
             data-source={field.source}
-            className="px-2 py-1 align-top"
+            className="px-2.5 py-1.5 align-top"
           >
             <div className="flex flex-col gap-0.5">
-              <span className="inline-flex w-fit items-center rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1 py-0.5 text-[10px] font-medium">
+              <span
+                className={`inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                  field.source === "user_override"
+                    ? "border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                    : "border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] text-[var(--md-on-surface)]"
+                }`}
+              >
                 {t(SOURCE_LABEL_KEYS[field.source])}
               </span>
-              <span className="text-[10px] text-[var(--studio-muted)]">
+              <span className="text-[10px] text-[var(--md-on-surface-variant)]">
                 {field.source_label}
               </span>
               {field.overridden_from !== null && (
                 <span
                   data-testid={`effective-param-override-${field.key}`}
-                  className="font-mono text-[10px] text-[var(--studio-muted)]"
+                  className="font-mono text-[10px] text-[var(--md-on-surface-variant)]"
                 >
                   {`${field.overridden_from} -> ${field.value}`}
                 </span>
@@ -227,12 +233,12 @@ export default function EffectiveParamsTable() {
     });
 
   return (
-    <div className="flex flex-col gap-2 text-xs text-[var(--studio-text)]">
+    <div className="flex flex-col gap-2 text-xs text-[var(--md-on-surface)]">
       {resolved.blocking_issues.length > 0 && (
         <div
           data-testid="effective-params-blocking-issues"
           role="alert"
-          className="flex flex-col gap-1 rounded border border-[var(--error-text)] bg-[var(--error-soft)] p-2"
+          className="flex flex-col gap-1 rounded-xl border border-[var(--error-text)] bg-[var(--error-soft)] p-2.5"
         >
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--error-text)]">
             <IssueAlertIcon severity="error" />
@@ -244,7 +250,7 @@ export default function EffectiveParamsTable() {
               data-issue-code={issue.code}
               className="flex items-start gap-1.5 text-[11px] leading-4"
             >
-              <span className="shrink-0 rounded border border-[var(--error-text)] px-1 text-[10px] font-bold text-[var(--error-text)]">
+              <span className="shrink-0 rounded-full border border-[var(--error-text)] px-1.5 text-[10px] font-bold text-[var(--error-text)]">
                 {t("effective_params_badge_error")}
               </span>
               <span className="min-w-0 break-words">{issue.message}</span>
@@ -257,7 +263,7 @@ export default function EffectiveParamsTable() {
         <div
           data-testid="effective-params-warnings"
           role="status"
-          className="flex flex-col gap-1 rounded border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2"
+          className="flex flex-col gap-1 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5"
         >
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--warning-text)]">
             <IssueAlertIcon severity="warning" />
@@ -269,7 +275,7 @@ export default function EffectiveParamsTable() {
               data-issue-code={warning.code}
               className="flex items-start gap-1.5 text-[11px] leading-4"
             >
-              <span className="shrink-0 rounded border border-[var(--warning-text)] px-1 text-[10px] font-bold text-[var(--warning-text)]">
+              <span className="shrink-0 rounded-full border border-[var(--warning-text)] px-1.5 text-[10px] font-bold text-[var(--warning-text)]">
                 {t("effective_params_badge_warning")}
               </span>
               <span className="min-w-0 break-words">{warning.message}</span>
@@ -278,16 +284,16 @@ export default function EffectiveParamsTable() {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)]">
+      <div className="overflow-x-auto rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]">
         <table
           data-testid="effective-params-table"
           className="w-full border-collapse text-left text-[11px]"
         >
           <thead>
-            <tr className="border-b border-[var(--studio-line)] bg-[var(--studio-panel)] text-[10px] font-semibold text-[var(--studio-muted)]">
-              <th className="px-2 py-1">{t("effective_params_col_param")}</th>
-              <th className="px-2 py-1">{t("effective_params_col_value")}</th>
-              <th className="px-2 py-1">{t("effective_params_col_source")}</th>
+            <tr className="border-b border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] text-[10px] font-semibold text-[var(--md-on-surface-variant)]">
+              <th className="px-2.5 py-1.5">{t("effective_params_col_param")}</th>
+              <th className="px-2.5 py-1.5">{t("effective_params_col_value")}</th>
+              <th className="px-2.5 py-1.5">{t("effective_params_col_source")}</th>
             </tr>
           </thead>
           <tbody>{renderParamRows(tunableFields)}</tbody>
@@ -299,19 +305,19 @@ export default function EffectiveParamsTable() {
           data-testid="effective-params-fixed-baseline-details"
           open={fixedExpanded || forceOpenFixed}
           onToggle={(event) => setFixedExpanded(event.currentTarget.open)}
-          className="overflow-hidden rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)]"
+          className="overflow-hidden rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
         >
-          <summary className="flex cursor-pointer select-none items-center justify-between gap-2 bg-[var(--studio-panel)] px-2 py-1.5 text-[11px] font-semibold text-[var(--studio-muted)] hover:text-[var(--studio-text)]">
+          <summary className="flex cursor-pointer select-none items-center justify-between gap-2 bg-[var(--md-surface-container)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]">
             <span>{t("effective_params_group_fixed")}</span>
             <span className="font-mono text-[10px]">{fixedBaselineFields.length}</span>
           </summary>
-          <div className="overflow-x-auto border-t border-[var(--studio-line)]">
+          <div className="overflow-x-auto border-t border-[var(--md-outline-variant)]">
             <table className="w-full border-collapse text-left text-[11px]">
               <thead>
-                <tr className="border-b border-[var(--studio-line)] bg-[var(--studio-panel)] text-[10px] font-semibold text-[var(--studio-muted)]">
-                  <th className="px-2 py-1">{t("effective_params_col_param")}</th>
-                  <th className="px-2 py-1">{t("effective_params_col_value")}</th>
-                  <th className="px-2 py-1">{t("effective_params_col_source")}</th>
+                <tr className="border-b border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] text-[10px] font-semibold text-[var(--md-on-surface-variant)]">
+                  <th className="px-2.5 py-1.5">{t("effective_params_col_param")}</th>
+                  <th className="px-2.5 py-1.5">{t("effective_params_col_value")}</th>
+                  <th className="px-2.5 py-1.5">{t("effective_params_col_source")}</th>
                 </tr>
               </thead>
               <tbody>{renderParamRows(fixedBaselineFields)}</tbody>

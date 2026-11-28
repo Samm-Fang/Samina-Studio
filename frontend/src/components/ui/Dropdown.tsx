@@ -269,24 +269,25 @@ export default function Dropdown({
       {open && menuPos && createPortal(
         <div
           ref={menuRef}
-          className="z-[10010] overflow-hidden rounded-xl border border-slate-200/85 bg-slate-100/96 shadow-[var(--shadow-control)] backdrop-blur-xl dark:border-slate-700/85 dark:bg-slate-950/96"
+          className="md3-pop-in z-[10010] overflow-hidden rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]"
           style={{
             position: "fixed",
             top: `${menuPos.top}px`,
             left: `${menuPos.left}px`,
             width: `${menuPos.width}px`,
+            transformOrigin: "top center",
           }}
         >
           <div
             id={listboxId}
             role="listbox"
             aria-label={label}
-            className="dock-scrollbar max-h-72 overflow-y-auto p-2"
+            className="dock-scrollbar max-h-72 overflow-y-auto p-1.5"
           >
             {optionGroups.map((group) => (
               <div key={group.label || "__flat__"} className="min-w-0">
                 {isGroupedMode && group.label && (
-                  <div className="mt-2 px-3 pb-1 text-xs font-medium text-slate-500 first:mt-0 dark:text-slate-400">
+                  <div className="mt-2 px-3 pb-1 text-[11px] font-semibold tracking-wide text-slate-500 first:mt-0 dark:text-slate-400">
                     {group.label}
                   </div>
                 )}
@@ -303,11 +304,11 @@ export default function Dropdown({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => handleSelect(opt.value)}
                       className={cx(
-                        "flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm leading-6 transition-colors duration-150",
+                        "flex min-h-9 w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-sm leading-5 transition-colors duration-120",
                         isSelected
-                          ? "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-200"
-                          : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-900",
-                        opt.index === activeIndex && "bg-[var(--surface-well)] ring-2 ring-inset ring-[var(--focus-ring)]",
+                          ? "bg-[var(--md-primary-container)] font-medium text-[var(--md-on-primary-container)]"
+                          : "text-slate-700 hover:bg-[var(--md-surface-container)] dark:text-slate-200",
+                        opt.index === activeIndex && "ring-2 ring-inset ring-[var(--focus-ring)]",
                       )}
                     >
                       {opt.leading && (

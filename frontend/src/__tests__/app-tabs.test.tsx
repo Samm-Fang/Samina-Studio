@@ -184,8 +184,8 @@ describe("App Widget Toggles", () => {
     const basicToggle = screen.getByTestId("widget-toggle-basic-settings");
     const actionBarToggle = screen.getByTestId("widget-toggle-action-bar");
 
-    expect(basicToggle.className).toContain("bg-blue-50");
-    expect(actionBarToggle.className).toContain("bg-blue-50");
+    expect(basicToggle.className).toContain("bg-[var(--md-primary-container)]");
+    expect(actionBarToggle.className).toContain("bg-[var(--md-primary-container)]");
   });
 
   it("toggles widget visibility when toggle button is clicked", async () => {
@@ -195,12 +195,12 @@ describe("App Widget Toggles", () => {
 
     const basicToggle = screen.getByTestId("widget-toggle-basic-settings");
 
-    expect(basicToggle.className).toContain("bg-blue-50");
+    expect(basicToggle.className).toContain("bg-[var(--md-primary-container)]");
 
     // Click to hide
     fireEvent.click(basicToggle);
 
-    expect(basicToggle.className).not.toContain("bg-blue-50");
+    expect(basicToggle.className).not.toContain("bg-[var(--md-primary-container)]");
     expect(basicToggle.className).toContain("bg-transparent");
   });
 
@@ -217,7 +217,7 @@ describe("App Widget Toggles", () => {
 
     // Click to show again
     fireEvent.click(basicToggle);
-    expect(basicToggle.className).toContain("bg-blue-50");
+    expect(basicToggle.className).toContain("bg-[var(--md-primary-container)]");
   });
 
   it("renders reset layout button", async () => {

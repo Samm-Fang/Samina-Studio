@@ -255,7 +255,7 @@ function ModuleIcon({
       className={cx(
         "flex h-14 w-14 items-center justify-center rounded-[18px] text-xl font-semibold",
         source === "official"
-          ? "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+          ? "border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
           : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
       )}
     >
@@ -1438,7 +1438,7 @@ export function WorkshopPanel({
                 <input
                   type="file"
                   accept=".lumina-workshop"
-                  className="mt-2 block w-full text-sm text-slate-600 file:mr-3 file:rounded-xl file:border-0 file:bg-blue-600 file:px-3 file:py-2 file:text-white dark:text-slate-300"
+                  className="mt-2 block w-full text-sm text-slate-600 file:mr-3 file:rounded-xl file:border-0 file:bg-[var(--md-primary)] file:px-3 file:py-2 file:text-[var(--md-on-primary)] hover:file:bg-[var(--md-primary-hover)] dark:text-slate-300"
                   onChange={(event) =>
                     void installLocal(event.target.files?.[0])
                   }

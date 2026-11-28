@@ -108,7 +108,7 @@ const triggerDownload = (url: string, filename?: string) => {
 };
 
 const textInputClass =
-  "min-h-10 w-full rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-sm text-slate-800 outline-none shadow-[var(--shadow-control)] focus:border-blue-400 focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100";
+  "min-h-10 w-full rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-sm text-slate-800 outline-none shadow-[var(--shadow-control)] focus:border-[var(--md-primary)] focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100";
 
 const colorPickerInputClass =
   "h-10 w-14 shrink-0 cursor-pointer rounded-2xl border border-slate-200/80 bg-white/90 p-1 shadow-[var(--shadow-control)] dark:border-slate-700/80 dark:bg-slate-900";
@@ -788,7 +788,7 @@ export default function MaterialLibraryPanel() {
                 if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
                 setListScrolled(false);
               }}
-              className="w-full rounded-lg border border-transparent bg-slate-100 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:bg-slate-800 dark:text-slate-100" />
+              className="w-full rounded-lg border border-transparent bg-slate-100 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:bg-slate-800 dark:text-slate-100" />
           </div>
           <p aria-live="polite" className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
             {selectionMode ? tRuntime("mat_gradient_library_selection_summary", { selected: selectedCount, total: materials.length }) : tRuntime("mat_gradient_library_inventory_summary", { count: visibleMaterials.length, brands: visibleGroups.length })}
@@ -1144,7 +1144,7 @@ export default function MaterialLibraryPanel() {
                       }}
                       className={`${cardPadClass} material-library-card relative flex min-w-0 items-center gap-4 text-left transition-colors`}
                     >
-                      {selectionMode && <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs ${selected ? "border-blue-500 bg-blue-500 text-white" : "border-slate-300 dark:border-slate-600"}`}>{selected && <CheckIcon className="h-3.5 w-3.5" />}</span>}
+                      {selectionMode && <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs ${selected ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)]" : "border-slate-300 dark:border-slate-600"}`}>{selected && <CheckIcon className="h-3.5 w-3.5" />}</span>}
                       <span aria-hidden="true" className="h-14 w-14 shrink-0 rounded-xl border border-black/10 bg-slate-100 dark:border-white/15 dark:bg-slate-800" style={rgb ? { backgroundColor: toRgbCss(rgb) } : undefined} />
                       <span className="min-w-0 flex-1">
                         <span className="material-library-card-name block break-words text-sm font-semibold">{item.material_name}</span>

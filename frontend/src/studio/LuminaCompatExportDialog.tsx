@@ -261,8 +261,8 @@ export default function LuminaCompatExportDialog({
               title={t("lumina_compat_diff_convertible")}
               items={manifest.convertible}
               emptyText={t("lumina_compat_diff_empty")}
-              toneClass="border-sky-500/30 bg-sky-500/10 text-sky-950 dark:text-sky-100"
-              badgeClass="bg-sky-500/20 text-sky-900 dark:text-sky-100"
+              toneClass="border-[var(--md-pink-accent)]/45 bg-[var(--md-primary-container)]/65 text-[var(--md-on-primary-container)]"
+              badgeClass="bg-[var(--md-primary-container-strong)] text-[var(--md-on-primary-container)]"
             />
             <DiffCategorySection
               testId="compat-diff-must-drop"

@@ -97,8 +97,9 @@ export default function ProjectToolbar({
             <span
               role="status"
               data-testid="project-unsaved-badge"
-              className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-200"
+              className="md3-badge-in inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--md-primary-container)] px-2 py-0.5 text-[11px] font-medium text-[var(--md-on-primary-container)]"
             >
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--md-primary)]" aria-hidden="true" />
               {t("project_unsaved")}
             </span>
           )}
@@ -106,39 +107,46 @@ export default function ProjectToolbar({
         <div className="studio-toolbar-actions shrink-0 flex-nowrap">
           <Button
             size="sm"
+            variant="tonal"
             label={importLabel ?? t("project_import_object")}
-            leadingIcon={<PlusIcon className="size-4" />}
+            leadingIcon={<PlusIcon className="size-3.5" />}
             onClick={onImport}
             disabled={busy}
           />
+          <span className="studio-toolbar-divider" aria-hidden="true" />
           <Button
             size="sm"
+            variant="ghost"
             label={t("project_open")}
-            leadingIcon={<FolderOpenIcon className="size-4" />}
+            leadingIcon={<FolderOpenIcon className="size-3.5" />}
             onClick={() => openInput.current?.click()}
             disabled={busy}
           />
           <Button
             size="sm"
+            variant="ghost"
             data-testid="toolbar-import-lumina-btn"
             label={t("toolbar_import_lumina")}
-            leadingIcon={<ArrowDownTrayIcon className="size-4" />}
+            leadingIcon={<ArrowDownTrayIcon className="size-3.5" />}
             onClick={() => luminaInput.current?.click()}
             disabled={busy}
           />
           <Button
             size="sm"
+            variant="ghost"
             data-testid="toolbar-compat-export-btn"
             label={t("toolbar_compat_export")}
-            leadingIcon={<ArrowUpTrayIcon className="size-4" />}
+            leadingIcon={<ArrowUpTrayIcon className="size-3.5" />}
             onClick={() => setCompatExportOpen(true)}
             disabled={busy}
           />
+          <span className="studio-toolbar-divider" aria-hidden="true" />
           <Button
             size="sm"
+            variant="ghost"
             data-testid="toolbar-large-format-tiling-btn"
             label={t("toolbar_large_format_tiling")}
-            leadingIcon={<Squares2X2Icon className="size-4" />}
+            leadingIcon={<Squares2X2Icon className="size-3.5" />}
             onClick={() => setTilingOpen(true)}
             disabled={busy || objectCount === 0}
           />
@@ -152,7 +160,7 @@ export default function ProjectToolbar({
                 .replace("{maxSteps}", String(HISTORY_MAX_STEPS))
                 .replace("{maxMb}", String(maxHistoryMb))
                 .replace("{count}", String(historyTruncatedTotal))}
-              className="shrink-0 whitespace-nowrap rounded-full border border-slate-400/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-300"
+              className="md3-badge-in shrink-0 whitespace-nowrap rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[11px] font-medium text-[var(--studio-muted)]"
             >
               {t("project_history_truncated").replace(
                 "{count}",
@@ -161,12 +169,16 @@ export default function ProjectToolbar({
             </span>
           )}
           <Button
+            variant="ghost"
+            size="icon"
             label={t("project_undo")}
             icon={<ArrowUturnLeftIcon className="size-4" />}
             onClick={() => void workspace.undo()}
             disabled={busy || !canUndo}
           />
           <Button
+            variant="ghost"
+            size="icon"
             label={t("project_redo")}
             icon={<ArrowUturnRightIcon className="size-4" />}
             onClick={() => void workspace.redo()}

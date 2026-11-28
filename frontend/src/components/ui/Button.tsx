@@ -2,14 +2,8 @@ import ButtonContent from "./ButtonContent";
 import type { ReactNode } from "react";
 import { cx } from "./panelPrimitives";
 
-/** Button emphasis levels. 按钮层级。
- *  - `primary`   the main commit action in an area (blue fill)
- *  - `secondary` ordinary operations and navigation (neutral, default)
- *  - `ghost`     mode selection / toggles / close controls: boundary hidden at rest,
- *                appears on hover and keyboard focus (see `.ghost-control`) */
-export type ButtonVariant = "primary" | "secondary" | "ghost";
+export type ButtonVariant = "primary" | "tonal" | "secondary" | "ghost";
 
-/** Danger changes text color without adding a competing solid fill. */
 export type ButtonTone = "default" | "danger";
 
 interface ButtonProps {
@@ -51,27 +45,25 @@ export default function Button({
   const isDisabled = disabled || loading;
   const isGhost = variant === "ghost";
   const isPrimary = variant === "primary" && tone !== "danger";
+  const isTonal = variant === "tonal" && tone !== "danger";
 
-  // No `shadow-*` utility in any variant: the global rule in index.css strips
-  // box-shadow from matching class strings, which would also drop the focus
-  // ring (Tailwind draws `ring-*` with box-shadow).
-  // 任何变体都不写 `shadow-*`：index.css 的全局规则会清掉阴影，焦点环靠
-  // box-shadow 实现，会一并消失。
   const variantClasses =
     isPrimary
       ? "action-control action-control-primary"
-      : variant === "ghost"
-        ? "ghost-control"
-        : "action-control";
+      : isTonal
+        ? "action-control action-control-tonal"
+        : variant === "ghost"
+          ? "ghost-control"
+          : "action-control";
 
   const sizeClasses =
     size === "sm"
-      ? "min-h-8 rounded-lg px-3 py-1.5 text-xs"
+      ? "min-h-8 rounded-full px-3 py-1 text-xs"
       : size === "icon"
-        ? "h-9 w-9 shrink-0 rounded-full p-0 text-sm"
-        : isPrimary
-          ? "min-h-9 rounded-lg px-4 py-2 text-sm"
-          : "min-h-8 rounded-lg px-3 py-1.5 text-sm";
+        ? "h-8 w-8 shrink-0 rounded-full p-0 text-sm"
+        : isPrimary || isTonal
+          ? "min-h-9 rounded-full px-4 py-1.5 text-sm"
+          : "min-h-8 rounded-full px-3.5 py-1.5 text-sm";
 
   return (
     <button

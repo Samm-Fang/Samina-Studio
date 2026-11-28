@@ -325,7 +325,7 @@ function LuminanceCurve({
     >
       <line x1="12" y1="88" x2="188" y2="88" stroke="currentColor" className="text-slate-300 dark:text-slate-700" />
       <line x1="12" y1="12" x2="12" y2="88" stroke="currentColor" className="text-slate-300 dark:text-slate-700" />
-      <polyline points={path} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-blue-600 dark:text-blue-400" />
+      <polyline points={path} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--md-primary)]" />
       {chartPoints.map((point, index) => (
         <circle
           key={`${point.x}-${point.y}-${index}`}
@@ -333,7 +333,7 @@ function LuminanceCurve({
           cy={scaleY(point.y)}
           r="2.5"
           fill="currentColor"
-          className="text-blue-600 dark:text-blue-400"
+          className="text-[var(--md-primary)]"
         />
       ))}
     </svg>
@@ -1322,7 +1322,7 @@ export function ColorcheckerConfirmDialogInner({
                         className={cx(
                           "absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-[11px] font-bold shadow-lg",
                           activeCornerIndex === corner.index
-                            ? "border-blue-500 bg-blue-500 text-white"
+                            ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)]"
                             : "border-white bg-slate-900/80 text-white",
                         )}
                         style={{ left: corner.left, top: corner.top }}
@@ -1347,7 +1347,7 @@ export function ColorcheckerConfirmDialogInner({
                         role="progressbar"
                       >
                         <div
-                          className="h-full rounded-full bg-blue-500 transition-[width]"
+                          className="h-full rounded-full bg-[var(--md-primary)] transition-[width]"
                           style={{ width: `${sourceUploadProgress}%` }}
                         />
                       </div>
@@ -1477,7 +1477,7 @@ export function ColorcheckerConfirmDialogInner({
                       className={cx(
                         "min-h-10 rounded-2xl border px-3 text-sm font-medium transition-colors",
                         activeCornerIndex === index
-                          ? "border-blue-500 bg-blue-500 text-white"
+                          ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)]"
                           : "border-slate-200/80 text-slate-700 hover:border-slate-300 dark:border-slate-700/80 dark:text-slate-200",
                         index >= corners.length && "cursor-not-allowed opacity-45",
                       )}
@@ -1573,7 +1573,7 @@ export function ColorcheckerConfirmDialogInner({
                     {patchPoints?.map((point, index) => (
                       <span
                         key={`${point.x}-${point.y}-${index}`}
-                        className="absolute flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-blue-600 text-[9px] font-semibold text-white shadow"
+                        className="absolute flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--md-primary)] text-[9px] font-semibold text-[var(--md-on-primary)] shadow"
                         style={{
                           left: `${(point.x / (warpSize?.width ?? 600)) * 100}%`,
                           top: `${(point.y / (warpSize?.height ?? 400)) * 100}%`,

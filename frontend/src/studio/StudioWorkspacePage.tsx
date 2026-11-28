@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import { listGradientCardMaterials } from "../api/extractor";
 import type { SavedMaterialLibraryItem } from "../api/types";
@@ -135,7 +136,7 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
         <div
           role="status"
           data-testid="material-upgrade-available-banner"
-          className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-blue-500/30 bg-blue-500/10 px-4 py-2 text-xs text-blue-900 dark:text-blue-100"
+          className="md3-reveal flex flex-none flex-wrap items-center justify-between gap-2 border-b border-[var(--md-pink-accent)]/45 bg-[var(--md-primary-container)] px-4 py-1.5 text-xs text-[var(--md-on-primary-container)]"
         >
           <span>{t("plate_material_upgrade_banner")}</span>
           <Button
@@ -187,9 +188,25 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
         <section className="studio-viewport" aria-label={t("action_preview")}>
           <div className="studio-viewport-heading">
             <div className="studio-view-switch" role="group" aria-label={t("layout_view")}>
-              <button className="ghost-control" type="button" aria-pressed={view === "layout"} onClick={() => setView("layout")}>{t("layout_view")}</button>
-              <button className="ghost-control" type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{t("layout_preview")}</button>
+              {(["layout", "preview"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={view === mode}
+                  onClick={() => setView(mode)}
+                >
+                  {view === mode && (
+                    <motion.span
+                      layoutId="studio-view-switch-pill"
+                      className="studio-view-switch-pill"
+                      transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                    />
+                  )}
+                  {t(mode === "layout" ? "layout_view" : "layout_preview")}
+                </button>
+              ))}
             </div>
+            <span>{currentName ?? imageFile?.name ?? t("project_untitled")}</span>
             {hasPreview && (
               <button
                 className="ghost-control studio-viewport-action"
@@ -200,7 +217,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
                 {t("studio_open_color_2d_editor_short")}
               </button>
             )}
-            <span>{currentName ?? imageFile?.name ?? t("project_untitled")}</span>
           </div>
           <div className="studio-canvas-boundary" data-testid="studio-canvas-boundary">
             <div className="studio-view-panel" hidden={view !== "layout"}><ProjectLayoutCanvas /></div>

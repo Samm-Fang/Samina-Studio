@@ -226,7 +226,7 @@ export default function LargeFormatTilingDialog({
                 className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                   domain === "native-svg"
                     ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
-                    : "bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                    : "border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
                 }`}
               >
                 {domain === "native-svg"

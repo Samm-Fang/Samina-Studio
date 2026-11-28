@@ -302,20 +302,24 @@ export default function ExportPresetsPanel() {
   ]);
 
   const inputCls =
-    "min-w-0 flex-1 rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)] px-2 py-1 text-xs text-[var(--studio-text)]";
+    "min-w-0 flex-1 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1 text-xs text-[var(--md-on-surface)] outline-none transition-colors focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]";
+  const overrideInputCls =
+    "min-w-0 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2 py-1 text-[11px] text-[var(--md-on-surface)] outline-none transition-colors focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]";
   const btnCls =
-    "rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-[11px] font-medium text-[var(--studio-text)] hover:bg-[var(--studio-selected)] disabled:cursor-not-allowed disabled:opacity-45";
+    "rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1 text-[11px] font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[var(--md-surface-container)] disabled:cursor-not-allowed disabled:opacity-45";
+  const sectionCardCls =
+    "flex flex-col gap-1.5 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-2.5";
 
   return (
     <div
       data-testid="export-presets-panel"
-      className="flex flex-col gap-2.5 text-xs text-[var(--studio-text)]"
+      className="flex flex-col gap-2.5 text-xs text-[var(--md-on-surface)]"
     >
       {/* 1. Device Preset */}
-      <section className="flex flex-col gap-1.5 rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)] p-2">
+      <section className={sectionCardCls}>
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold">{t("preset_device_title")}</span>
-          <span className="truncate font-mono text-[10px] text-[var(--studio-muted)]">
+          <span className="truncate font-mono text-[10px] text-[var(--md-on-surface-variant)]">
             {`${printerModel} · ${slicerSoftware} · ${nozzleSize} mm`}
           </span>
         </div>
@@ -405,10 +409,10 @@ export default function ExportPresetsPanel() {
       </section>
 
       {/* 2. Filament Preset */}
-      <section className="flex flex-col gap-1.5 rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)] p-2">
+      <section className={sectionCardCls}>
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold">{t("preset_filament_title")}</span>
-          <span className="truncate font-mono text-[10px] text-[var(--studio-muted)]">
+          <span className="truncate font-mono text-[10px] text-[var(--md-on-surface-variant)]">
             {filamentSummary}
           </span>
         </div>
@@ -499,14 +503,14 @@ export default function ExportPresetsPanel() {
       </section>
 
       {/* 3. Process Preset */}
-      <section className="flex flex-col gap-2 rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)] p-2">
+      <section className={`${sectionCardCls} gap-2`}>
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="font-semibold">{t("preset_process_title")}</span>
           <div className="flex items-center gap-1">
             {activeProcessPreset.readonly && (
               <span
                 data-testid="process-preset-readonly-badge"
-                className="rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-muted)]"
+                className="rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-on-surface-variant)]"
               >
                 {t("preset_readonly_badge")}
               </span>
@@ -514,7 +518,7 @@ export default function ExportPresetsPanel() {
             {hasUnsaved && (
               <span
                 data-testid="process-preset-unsaved-badge"
-                className="rounded border border-[var(--warning-text)] bg-[var(--warning-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--warning-text)]"
+                className="rounded-full border border-[var(--warning-text)] bg-[var(--warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--warning-text)]"
               >
                 {t("preset_unsaved_badge")}
               </span>
@@ -545,12 +549,12 @@ export default function ExportPresetsPanel() {
           <div
             data-testid="preset-unsaved-prompt"
             role="alertdialog"
-            className="flex flex-col gap-1.5 rounded border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2"
+            className="flex flex-col gap-1.5 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5"
           >
-            <div className="text-[11px] font-semibold text-[var(--studio-text)]">
+            <div className="text-[11px] font-semibold text-[var(--md-on-surface)]">
               {t("preset_unsaved_prompt_title")}
             </div>
-            <div className="text-[11px] text-[var(--studio-muted)]">
+            <div className="text-[11px] text-[var(--md-on-surface-variant)]">
               {t("preset_unsaved_prompt_desc")}
             </div>
             <input
@@ -610,7 +614,7 @@ export default function ExportPresetsPanel() {
         )}
 
         {/* Key 3MF Override Editors */}
-        <div className="text-[11px] font-medium text-[var(--studio-muted)]">
+        <div className="text-[11px] font-medium text-[var(--md-on-surface-variant)]">
           {t("preset_overrides_heading")}
         </div>
         <div className="grid grid-cols-2 gap-1.5">
@@ -629,10 +633,10 @@ export default function ExportPresetsPanel() {
                 key={field.key}
                 className="flex min-w-0 flex-col gap-0.5 text-[11px]"
               >
-                <span className="flex items-center justify-between gap-1 text-[var(--studio-muted)]">
+                <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
                   <span className="truncate">{t(field.labelKey)}</span>
                   {overridden && (
-                    <span className="shrink-0 rounded bg-[var(--studio-selected)] px-1 text-[9px] text-[var(--studio-text)]">
+                    <span className="shrink-0 rounded-full border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-primary-container)]">
                       {t("preset_override_active_tag")}
                     </span>
                   )}
@@ -644,7 +648,7 @@ export default function ExportPresetsPanel() {
                     onChange={(event) =>
                       setProcessOverride(field.key, event.target.value)
                     }
-                    className="min-w-0 rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1.5 py-1 text-[11px] text-[var(--studio-text)]"
+                    className={overrideInputCls}
                   >
                     {field.options.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -661,7 +665,7 @@ export default function ExportPresetsPanel() {
                     onChange={(event) =>
                       setProcessOverride(field.key, event.target.value)
                     }
-                    className="min-w-0 rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1.5 py-1 text-[11px] text-[var(--studio-text)]"
+                    className={overrideInputCls}
                   />
                 ) : (
                   <input
@@ -672,7 +676,7 @@ export default function ExportPresetsPanel() {
                     onChange={(event) =>
                       setProcessOverride(field.key, event.target.value)
                     }
-                    className="min-w-0 rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1.5 py-1 text-[11px] text-[var(--studio-text)]"
+                    className={overrideInputCls}
                   />
                 )}
               </label>
@@ -765,7 +769,7 @@ export default function ExportPresetsPanel() {
       </section>
 
       {/* 4. Saved Combos */}
-      <section className="flex flex-col gap-1.5 rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)] p-2">
+      <section className={sectionCardCls}>
         <span className="font-semibold">{t("preset_combos_title")}</span>
         <div className="flex items-center gap-1.5">
           <input
@@ -802,7 +806,7 @@ export default function ExportPresetsPanel() {
           </p>
         )}
         {combos.length === 0 ? (
-          <p className="text-[11px] text-[var(--studio-muted)]">
+          <p className="text-[11px] text-[var(--md-on-surface-variant)]">
             {t("preset_no_combos")}
           </p>
         ) : (
@@ -811,7 +815,7 @@ export default function ExportPresetsPanel() {
               <li
                 key={combo.id}
                 data-testid={`combo-item-${combo.id}`}
-                className="flex items-center justify-between gap-1.5 rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1"
+                className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1.5"
               >
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {combo.name}

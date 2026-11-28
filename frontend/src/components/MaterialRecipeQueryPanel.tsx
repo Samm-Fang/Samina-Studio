@@ -476,7 +476,7 @@ export default function MaterialRecipeQueryPanel() {
                         }}
                         className={`h-9 rounded-lg border text-xs font-medium transition-all ${
                           isActive
-                            ? "border-blue-400 bg-blue-500/10 text-blue-600 ring-1 ring-blue-500/20 dark:border-blue-500 dark:text-blue-400"
+                            ? "border-[var(--md-pink-accent)]/60 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)] ring-1 ring-[var(--focus-ring)]"
                             : "border-slate-200 bg-slate-100 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600"
                         }`}
                         data-testid={`material-recipe-substrate-${option}`}
@@ -503,7 +503,7 @@ export default function MaterialRecipeQueryPanel() {
                     setResult(null);
                     setError(null);
                   }}
-                  className="min-h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  className="min-h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   data-testid="material-recipe-layer-height"
                 >
                   {ALLOWED_LAYER_HEIGHTS_MM.map((value) => (
@@ -587,7 +587,7 @@ export default function MaterialRecipeQueryPanel() {
                           step={1}
                           value={swatchBlockSize}
                           onChange={(e) => setSwatchBlockSize(Math.max(5, Math.min(50, Number(e.target.value))))}
-                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         />
                       </label>
                       <label className="flex flex-col gap-1">
@@ -599,7 +599,7 @@ export default function MaterialRecipeQueryPanel() {
                           step={0.5}
                           value={swatchGap}
                           onChange={(e) => setSwatchGap(Math.max(0.5, Math.min(10, Number(e.target.value))))}
-                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         />
                       </label>
                       <label className="flex flex-col gap-1">
@@ -611,7 +611,7 @@ export default function MaterialRecipeQueryPanel() {
                           step={1}
                           value={swatchCols}
                           onChange={(e) => setSwatchCols(Math.max(0, Math.min(20, Math.round(Number(e.target.value)))))}
-                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         />
                       </label>
                   </div>
@@ -629,7 +629,7 @@ export default function MaterialRecipeQueryPanel() {
                               onClick={() => setSwatchStructureMode(mode)}
                               className={`h-9 rounded-lg border text-xs font-medium transition-all ${
                                 isActive
-                                  ? "border-blue-400 bg-blue-500/10 text-blue-600 ring-1 ring-blue-500/20 dark:border-blue-500 dark:text-blue-400"
+                                  ? "border-[var(--md-pink-accent)]/60 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)] ring-1 ring-[var(--focus-ring)]"
                                   : "border-slate-200 bg-slate-100 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600"
                               }`}
                             >
@@ -701,7 +701,7 @@ export default function MaterialRecipeQueryPanel() {
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
                   placeholder={t("material_recipe_search_placeholder")}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-100 px-3 pr-8 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-100 px-3 pr-8 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   data-testid="material-recipe-search-input"
                 />
                 {searchQuery && (

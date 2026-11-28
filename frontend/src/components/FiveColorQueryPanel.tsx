@@ -190,7 +190,7 @@ export default function FiveColorQueryPanel() {
                 <div className="flex flex-col gap-3">
                   {combinations && combinations.length > 0 && (
                     <div className="flex flex-col gap-1 px-2">
-                      <div className="text-xs text-blue-600 dark:text-blue-400 font-medium">
+                      <div className="text-xs font-medium text-[var(--md-primary)]">
                         {t("five_color_combinations_loaded").replace("{count}", String(combinations.length))}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -213,8 +213,8 @@ export default function FiveColorQueryPanel() {
                           className={`group relative flex flex-col items-center gap-1 rounded-[20px] border p-2 transition-all ${
                             isSelected
                               ? disabled
-                                ? "border-blue-400/50 bg-blue-500/5 ring-2 ring-blue-500/10 opacity-60"
-                                : "border-blue-400 bg-blue-500/10 ring-2 ring-blue-500/20"
+                                ? "border-[var(--md-pink-accent)]/60 bg-[var(--md-primary-container)]/60 ring-2 ring-[var(--md-pink-accent)]/20 opacity-60"
+                                : "border-[var(--md-primary)] bg-[var(--md-primary-container)] ring-2 ring-[var(--focus-ring)]"
                               : isValidNext
                                 ? "border-transparent bg-slate-100/60 hover:border-slate-300 hover:bg-slate-100/80 dark:bg-slate-900/45 dark:hover:border-slate-600 dark:hover:bg-slate-900/75"
                                 : "border-transparent bg-slate-100/30 opacity-40 grayscale"
@@ -226,7 +226,7 @@ export default function FiveColorQueryPanel() {
                             style={{ backgroundColor: color.hex }}
                           />
                           {isSelected && (
-                            <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-blue-500 text-xs font-bold text-white">
+                            <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--md-primary)] text-xs font-bold text-[var(--md-on-primary)]">
                               {selOrder + 1}
                             </span>
                           )}
@@ -262,7 +262,7 @@ export default function FiveColorQueryPanel() {
                   value={targetHex}
                   onChange={(event) => setTargetHex(event.target.value)}
                   placeholder={t("five_color_match_input_placeholder")}
-                  className="min-h-11 rounded-2xl border border-slate-200/80 bg-slate-100 px-3.5 py-2 text-sm font-mono text-slate-800 shadow-[var(--shadow-control)] outline-none transition-all focus:border-blue-400 focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900/72 dark:text-slate-100"
+                  className="min-h-11 rounded-2xl border border-slate-200/80 bg-slate-100 px-3.5 py-2 text-sm font-mono text-slate-800 shadow-[var(--shadow-control)] outline-none transition-all focus:border-[var(--md-primary)] focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900/72 dark:text-slate-100"
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -387,7 +387,7 @@ export default function FiveColorQueryPanel() {
                           step={1}
                           value={swatchBlockSize}
                           onChange={(e) => setSwatchBlockSize(Number(e.target.value))}
-                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         />
                       </label>
                       <label className="flex flex-col gap-1">
@@ -399,7 +399,7 @@ export default function FiveColorQueryPanel() {
                           step={0.5}
                           value={swatchGap}
                           onChange={(e) => setSwatchGap(Number(e.target.value))}
-                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         />
                       </label>
                       <label className="flex flex-col gap-1">
@@ -411,7 +411,7 @@ export default function FiveColorQueryPanel() {
                           step={1}
                           value={swatchCols}
                           onChange={(e) => setSwatchCols(Number(e.target.value))}
-                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          className="h-9 rounded-lg border border-slate-200 bg-slate-100 px-2 text-sm text-slate-700 shadow-sm focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         />
                       </label>
                   </div>
@@ -429,7 +429,7 @@ export default function FiveColorQueryPanel() {
                               onClick={() => setSwatchStructureMode(mode)}
                               className={`h-9 rounded-lg border text-xs font-medium transition-all ${
                                 isActive
-                                  ? "border-blue-400 bg-blue-500/10 text-blue-600 ring-1 ring-blue-500/20 dark:border-blue-500 dark:text-blue-400"
+                                  ? "border-[var(--md-pink-accent)]/60 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)] ring-1 ring-[var(--focus-ring)]"
                                   : "border-slate-200 bg-slate-100 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600"
                               }`}
                             >
@@ -567,7 +567,7 @@ export default function FiveColorQueryPanel() {
         )}
 
         <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center overflow-hidden p-4 sm:p-8 pt-12 sm:pt-16">
-          <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-blue-500/5 to-transparent pointer-events-none" />
+          <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-[var(--md-pink-accent)]/10 to-transparent pointer-events-none" />
           <div className="relative flex w-full max-w-2xl flex-1 items-center justify-center translate-y-4">
             <div className="h-full w-full">
               <FiveColorCanvas
@@ -704,7 +704,7 @@ function MatchColorDetails({
                   cell.hex
                     ? "border-slate-200/80 dark:border-slate-700/80"
                     : "border-dashed border-slate-200/80 bg-slate-100/40 dark:border-slate-700/80 dark:bg-slate-950/30"
-                } ${cell.is_match ? "ring-2 ring-blue-500 ring-offset-1 ring-offset-slate-50 dark:ring-offset-slate-900" : ""}`}
+                } ${cell.is_match ? "ring-2 ring-[var(--md-primary)] ring-offset-1 ring-offset-slate-50 dark:ring-offset-slate-900" : ""}`}
                 style={{ backgroundColor: cell.hex ?? undefined }}
               />
             )

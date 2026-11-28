@@ -173,10 +173,10 @@ function WidgetToggles() {
         <AnimatePresence>
           {isOpen && (
             <motion.div
-              initial={{ opacity: 0, y: -10, scale: 0.95 }}
+              initial={{ opacity: 0, y: -6, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.95 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
+              exit={{ opacity: 0, y: -6, scale: 0.97 }}
+              transition={{ duration: 0.13, ease: [0.2, 0, 0, 1] }}
               className={`${HEADER_MENU_PANEL_CLASS} w-56`}
             >
               {filteredRegistry.map((config) => {
@@ -186,17 +186,17 @@ function WidgetToggles() {
                     key={config.id}
                     data-testid={`widget-toggle-${config.id}`}
                     className={`
-                      flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold tracking-wide transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]
+                      flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium tracking-wide transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]
                       ${
                         isActive
-                          ? "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400"
-                          : "bg-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-[var(--nav-chip-hover)]"
+                          ? "bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                          : "bg-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-[var(--nav-chip-hover)]"
                       }
                     `}
                     onClick={() => toggleVisible(config.id)}
                   >
                     <span
-                      className={`w-2 h-2 rounded-full transition-colors duration-300 ${isActive ? 'bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.6)]' : 'bg-slate-300 dark:bg-slate-600'}`}
+                      className={`w-2 h-2 rounded-full transition-colors duration-150 ${isActive ? 'bg-[var(--md-primary)]' : 'bg-slate-300 dark:bg-slate-600'}`}
                     />
                     {t(config.titleKey)}
                   </button>
@@ -436,7 +436,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
   }, []);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-200 text-slate-900 dark:bg-slate-950 dark:text-white">
+    <div className="flex h-screen flex-col overflow-hidden bg-[var(--md-surface)] text-[var(--md-on-surface)]">
       <header
         ref={headerRef}
         inert={infoOpen}
@@ -447,8 +447,8 @@ function AppContent({ connected }: { connected: boolean | null }) {
           paddingRight: "calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100% - 180px)) + 12px)",
           minHeight: "max(3rem, env(titlebar-area-height, 40px))",
         } : undefined}
-        className={`${mergedTitlebar ? "desktop-titlebar min-h-12" : ""} relative z-50 grid items-center gap-x-6 gap-y-2 border-b panel-divider ${headerPaddingXClass} ${
-          workspace.isCompact ? "py-1.5" : "py-2.5"
+        className={`${mergedTitlebar ? "desktop-titlebar min-h-12" : ""} relative z-50 grid items-center gap-x-6 gap-y-2 border-b panel-divider bg-[var(--md-surface-container-low)] ${headerPaddingXClass} ${
+          workspace.isCompact ? "py-1.5" : "py-2"
         } ${HEADER_NAV_GRID_CLASS}`}
       >
         {electronAPI?.platform === "darwin" && (

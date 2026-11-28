@@ -277,10 +277,6 @@ export default function SlicerSelector({
   );
   const activeSlicerId = activeSlicer?.id ?? null;
   const canOpenInSlicer = activeSlicer !== null;
-  const brandSlicerId = activeSlicerId;
-  const brandStyle = brandSlicerId
-    ? getSlicerBrandStyle(brandSlicerId)
-    : DEFAULT_BRAND_STYLE;
   const preferredSlicerName =
     preferredInstalledSlicer?.display_name ??
     getSlicerSoftwareDisplayName(slicerSoftware);
@@ -439,7 +435,7 @@ export default function SlicerSelector({
                 disabled={isDisabled}
                 aria-label={mainButtonLabel}
                 aria-busy={actionBusy || undefined}
-                className={`relative flex min-h-10 flex-1 items-center justify-center gap-2 rounded-l-md px-4 py-1.5 text-sm font-medium transition-colors ${brandStyle.bg} ${brandStyle.hover} ${brandStyle.text} disabled:opacity-40 disabled:cursor-not-allowed`}
+                className="action-control action-control-primary relative flex min-h-9 flex-1 items-center justify-center gap-2 rounded-l-full px-4 py-1.5 text-sm font-medium disabled:cursor-not-allowed"
               >
                 <ButtonContent loading={actionBusy}>
                   {showActiveSlicerLogo && <SlicerLogo slicerId={activeSlicerId} variant="onBrand" />}
@@ -448,33 +444,32 @@ export default function SlicerSelector({
               </button>
             </WikiTooltip>
 
-            {/* Dropdown arrow button */}
             <button
               type="button"
               onClick={() => setIsDropdownOpen((prev) => !prev)}
               disabled={isDisabled}
-              className={`flex items-center justify-center rounded-r-md border-l border-white/20 px-2 py-2 text-sm transition-colors ${brandStyle.bg} ${brandStyle.hover} ${brandStyle.text} disabled:opacity-40 disabled:cursor-not-allowed`}
+              className="action-control action-control-primary flex items-center justify-center rounded-r-full border-l border-white/25 px-2.5 py-1.5 text-sm disabled:cursor-not-allowed"
               aria-label={t("slicer_toggle_list")}
               aria-expanded={isDropdownOpen}
               aria-haspopup="listbox"
             >
-              <svg className={`h-4 w-4 transition-transform ${isDropdownOpen ? "rotate-180" : ""}`} viewBox="0 0 20 20" fill="currentColor">
+              <svg className={`h-4 w-4 transition-transform duration-150 ${isDropdownOpen ? "rotate-180" : ""}`} viewBox="0 0 20 20" fill="currentColor">
                 <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
               </svg>
             </button>
           </div>
 
-          {/* Dropdown menu — rendered via Portal to escape overflow clipping */}
           {isDropdownOpen && dropdownPos && createPortal(
             <div
               ref={dropdownRef}
               style={{
                 position: "fixed",
-                bottom: `${window.innerHeight - dropdownPos.top + 4}px`,
+                bottom: `${window.innerHeight - dropdownPos.top + 6}px`,
                 left: `${dropdownPos.left}px`,
                 width: `${Math.max(dropdownPos.width, 200)}px`,
+                transformOrigin: "bottom center",
               }}
-              className="z-[9999] rounded-md border border-slate-200 bg-slate-100 dark:border-slate-600 dark:bg-slate-800 py-1 shadow-lg"
+              className="md3-pop-in z-[9999] rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] p-1.5"
               role="listbox"
             >
               {orderedSlicers.map((slicer) => {
@@ -486,22 +481,25 @@ export default function SlicerSelector({
                     role="option"
                     aria-selected={isSelected}
                     onClick={() => handleSelectSlicer(slicer.id)}
-                    className={`flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors hover:bg-slate-100 dark:hover:bg-slate-700 ${isSelected ? "bg-slate-100 dark:bg-slate-700" : ""}`}
+                    className={`flex min-h-9 w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-sm transition-colors duration-120 ${
+                      isSelected
+                        ? "bg-[var(--md-primary-container)] font-medium text-[var(--md-on-primary-container)]"
+                        : "text-slate-700 hover:bg-[var(--md-surface-container)] dark:text-slate-200"
+                    }`}
                   >
                     <SlicerLogo slicerId={slicer.id} />
-                    <span className="text-slate-700 dark:text-slate-200">{slicer.display_name}</span>
-                    {isSelected && <span className="ml-auto text-xs text-slate-500 dark:text-slate-400">✓</span>}
+                    <span>{slicer.display_name}</span>
+                    {isSelected && <span className="ml-auto text-xs font-semibold text-[var(--md-primary)]">✓</span>}
                   </button>
                 );
               })}
 
-              {/* Divider + Download 3MF option */}
-              <div className="my-1 border-t border-slate-200 dark:border-slate-600" />
+              <div className="my-1 border-t border-[var(--md-outline-variant)]" />
               <button
                 type="button"
                 onClick={() => void handleDownloadFromMenu()}
                 disabled={isDisabled}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 dark:text-slate-200 transition-colors hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-sm text-slate-700 transition-colors duration-120 hover:bg-[var(--md-surface-container)] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200"
               >
                 <svg className="h-4 w-4 text-slate-500 dark:text-slate-400" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M10.75 2.75a.75.75 0 00-1.5 0v8.614L6.295 8.235a.75.75 0 10-1.09 1.03l4.25 4.5a.75.75 0 001.09 0l4.25-4.5a.75.75 0 00-1.09-1.03l-2.955 3.129V2.75z" />
@@ -532,7 +530,7 @@ export default function SlicerSelector({
                   disabled={isDisabled}
                   aria-label={getButtonLabel(false, launchArtifactSource, null, t, largeFormat)}
                   aria-busy={(isAutoGenerating || isDownloading) || undefined}
-                  className={`relative flex w-full items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors ${brandStyle.bg} ${brandStyle.hover} ${brandStyle.text} disabled:opacity-40 disabled:cursor-not-allowed`}
+                  className="action-control action-control-primary relative flex min-h-9 w-full items-center justify-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium disabled:cursor-not-allowed"
                 >
                   <ButtonContent loading={isAutoGenerating || isDownloading}>
                     {getButtonLabel(false, launchArtifactSource, null, t, largeFormat)}

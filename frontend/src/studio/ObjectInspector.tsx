@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
+import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
@@ -104,9 +105,30 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
     <aside className="studio-inspector" aria-label={t("project_objects")}>
       <div className="studio-inspector-heading"><strong title={current?.name ?? imageFile?.name}>{current?.name ?? imageFile?.name ?? t("project_objects")}</strong></div>
       <div className="studio-inspector-tabs" role="tablist" aria-label={t("project_objects")}>
-        {INSPECTOR_TABS.map((item, index) => <button key={item.id} ref={element => { tabButtons.current[index] = element; }} type="button"
-          id={`${id}-${item.id}-tab`} data-testid={item.testId} role="tab" aria-selected={tab === item.id} aria-controls={`${id}-${item.id}-panel`}
-          tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)} onKeyDown={event => handleTabKeys(event, index)}>{t(item.key)}</button>)}
+        {INSPECTOR_TABS.map((item, index) => (
+          <button
+            key={item.id}
+            ref={element => { tabButtons.current[index] = element; }}
+            type="button"
+            id={`${id}-${item.id}-tab`}
+            data-testid={item.testId}
+            role="tab"
+            aria-selected={tab === item.id}
+            aria-controls={`${id}-${item.id}-panel`}
+            tabIndex={tab === item.id ? 0 : -1}
+            onClick={() => setTab(item.id)}
+            onKeyDown={event => handleTabKeys(event, index)}
+          >
+            {tab === item.id && (
+              <motion.span
+                layoutId="studio-inspector-tab-pill"
+                className="studio-inspector-tab-pill"
+                transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+              />
+            )}
+            {t(item.key)}
+          </button>
+        ))}
       </div>
       <div className="studio-inspector-content">
         <div role="tabpanel" id={`${id}-object-panel`} aria-labelledby={`${id}-object-tab`} hidden={tab !== "object"} tabIndex={0} className="studio-tab-panel">
@@ -137,7 +159,12 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
                 }}
               >
                 <summary>
-                  <span className="min-w-0 truncate">{t(feature.titleKey)}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+                    </svg>
+                    <span className="min-w-0 truncate">{t(feature.titleKey)}</span>
+                  </span>
                   <span className="studio-feature-badges">
                     {feature.globalPlateBadge && (
                       <span
@@ -167,21 +194,17 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
           {!hasActiveObject && (
             <div className="studio-inspector-empty">{t("layout_empty")}</div>
           )}
-          <div className="mb-3 flex flex-col gap-1.5">
+          <div className="mb-3">
             <Button
-              variant="secondary"
+              variant="tonal"
               size="sm"
               data-testid="inspector-open-color-2d-btn"
               label={t("studio_open_color_2d_editor")}
+              title={!hasPreview ? t("studio_open_color_2d_editor_hint") : undefined}
               disabled={!hasPreview}
               onClick={() => useWidgetStore.getState().openColor2DOverlay()}
               className="w-full"
             />
-            {!hasPreview && (
-              <p className="text-[11px] leading-4 text-[var(--studio-muted)]">
-                {t("studio_open_color_2d_editor_hint")}
-              </p>
-            )}
           </div>
           <AdvancedSettings />
         </div>

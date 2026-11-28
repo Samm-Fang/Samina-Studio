@@ -175,10 +175,12 @@ export default function ProjectLayoutCanvas() {
         </g>;
       })}
     </svg>
-    <div className="studio-layout-hint" role="status">
-      {outOfBounds.length > 0 && <span className="studio-layout-warning">{t("layout_out_of_bounds")}: {outOfBounds.map(object => object.name).join(", ")}</span>}
-      {overlapping.length > 0 && <span className="studio-layout-warning">{t("layout_overlapping_bounds")} ({overlapping.length})</span>}
-      {outOfBounds.length === 0 && overlapping.length === 0 && (objects.length === 0 ? t("layout_empty") : t("layout_interaction_hint"))}
-    </div>
+    {(outOfBounds.length > 0 || overlapping.length > 0 || objects.length === 0) && (
+      <div className="studio-layout-hint md3-reveal" role="status">
+        {outOfBounds.length > 0 && <span className="studio-layout-warning">{t("layout_out_of_bounds")}: {outOfBounds.map(object => object.name).join(", ")}</span>}
+        {overlapping.length > 0 && <span className="studio-layout-warning">{t("layout_overlapping_bounds")} ({overlapping.length})</span>}
+        {outOfBounds.length === 0 && overlapping.length === 0 && objects.length === 0 && t("layout_empty")}
+      </div>
+    )}
   </div>;
 }

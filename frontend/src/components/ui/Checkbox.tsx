@@ -99,13 +99,13 @@ export default function Checkbox({
         <span
           aria-hidden="true"
           className={cx(
-            "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-all duration-200",
+            "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-[background-color,border-color,transform] duration-150 ease-out",
             checked
-              ? "border-blue-500 bg-blue-500"
-              : "border-slate-300/80 bg-white dark:border-slate-600/80 dark:bg-slate-800"
+              ? "border-[var(--md-primary)] bg-[var(--md-primary)] scale-100"
+              : "border-[var(--md-outline)] bg-[var(--md-surface-container-lowest)]"
           )}
         >
-          <span className={cx("h-2.5 w-2.5 rounded-sm", checked ? "bg-white" : "bg-transparent")} />
+          <span className={cx("h-2.5 w-2.5 rounded-sm transition-transform duration-150", checked ? "scale-100 bg-white" : "scale-0 bg-transparent")} />
         </span>
         <span className={cx("flex-1", labelTextClass)}>{label}</span>
         {tooltip && <span aria-hidden="true" className="h-4 w-4 shrink-0" />}

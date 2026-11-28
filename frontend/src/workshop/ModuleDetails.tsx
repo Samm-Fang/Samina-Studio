@@ -71,7 +71,7 @@ function inlineMarkdown(value: string): ReactNode[] {
             href={href}
             target="_blank"
             rel="noreferrer noopener"
-            className="text-blue-600 underline decoration-blue-300 underline-offset-2 dark:text-blue-300"
+            className="text-[var(--md-primary)] underline decoration-[var(--md-pink-accent)] underline-offset-2 hover:text-[var(--md-primary-hover)]"
           >
             {parts?.[1]}
           </a>

@@ -1010,7 +1010,7 @@ export default function ObjectStackTab() {
             className="inline-flex items-center gap-1 rounded-full border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-0.5 text-[11px] text-[var(--studio-text)]"
           >
             <span className="max-w-28 truncate">{slot.directoryName ?? slot.profileId}</span>
-            <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+            <span className="font-mono font-semibold text-[var(--md-primary)]">
               {slot.profileVersion}
             </span>
             {slot.pinnedSnapshot?.secondaryCalibration && (

@@ -50,7 +50,7 @@ export function ThemeToggle() {
       <div
         role="group"
         aria-label={t("header_menu_theme_mode")}
-        className="mx-1 grid grid-cols-3 gap-1 rounded-xl border border-stone-300/80 bg-stone-200/75 p-1 dark:border-zinc-700/80 dark:bg-zinc-800/75"
+        className="mx-1 grid grid-cols-3 gap-1 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] p-1"
       >
         {THEME_PREFERENCE_OPTIONS.map((option) => {
           const active = themePreference === option.value;
@@ -63,8 +63,8 @@ export function ThemeToggle() {
               onClick={() => setThemePreference(option.value)}
               className={`rounded-lg px-1.5 py-1 text-center text-xs font-medium whitespace-nowrap truncate transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                 active
-                  ? "bg-stone-50 text-stone-900 dark:bg-zinc-700 dark:text-stone-100"
-                  : "text-stone-600 hover:text-stone-900 dark:text-zinc-400 dark:hover:text-stone-100"
+                  ? "border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                  : "border border-transparent text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]"
               }`}
             >
               {t(option.labelKey)}
@@ -81,11 +81,11 @@ function SwitchIndicator({ on }: { on: boolean }) {
     <span
       aria-hidden="true"
       className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-200 ${
-        on ? "bg-[#e6442c]" : "bg-stone-300 dark:bg-zinc-600"
+        on ? "bg-[var(--md-primary)]" : "bg-slate-300 dark:bg-slate-600"
       }`}
     >
       <span
-        className={`h-3 w-3 rounded-full bg-stone-50 transition-transform duration-200 ${
+        className={`h-3 w-3 rounded-full bg-[var(--md-on-primary)] transition-transform duration-200 ${
           on ? "translate-x-3.5" : "translate-x-0.5"
         }`}
       />

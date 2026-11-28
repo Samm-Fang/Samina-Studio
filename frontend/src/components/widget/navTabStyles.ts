@@ -18,23 +18,22 @@
  * 占位挤窄。滚动容器会裁剪子元素，内边距用于保留焦点环和弹性动画余量。
  */
 export const NAV_TAB_STRIP_CLASS =
-  "scrollbar-hidden flex w-fit max-w-full shrink-0 items-center overflow-x-auto overflow-y-hidden p-1";
+  "scrollbar-hidden flex w-fit max-w-full shrink-0 items-center gap-0.5 overflow-x-auto overflow-y-hidden p-1";
 
 const NAV_TAB_BASE_CLASS =
-  "relative z-10 shrink-0 rounded-lg outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]";
+  "relative z-10 shrink-0 rounded-full outline-none transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]";
 
 const NAV_TAB_INACTIVE_HOVER_CLASS = "hover:bg-[var(--nav-chip-hover)]";
 const NAV_TAB_ACTIVE_TEXT_CLASS = "text-[color:var(--nav-tab-selected-text)]";
 
 export const NAV_TAB_INDICATOR_CLASS =
-  "absolute inset-0 rounded-lg bg-[var(--nav-tab-selected-bg)]";
+  "absolute inset-0 rounded-full bg-[var(--nav-tab-selected-bg)]";
 
-// Overshoot must stay inside the strip padding; a larger bounce gets clipped
-// by the scroll container.
 export const NAV_TAB_INDICATOR_TRANSITION = {
   type: "spring",
-  bounce: 0.1,
-  duration: 0.5,
+  stiffness: 560,
+  damping: 38,
+  mass: 0.55,
 } as const;
 
 export const SECONDARY_NAV_TAB_ICON_CLASS =
@@ -47,13 +46,13 @@ function navTabSizeClass(compact: boolean): string {
 export function primaryNavTabClass(isActive: boolean, compact: boolean): string {
   const tone = isActive
     ? NAV_TAB_ACTIVE_TEXT_CLASS
-    : `text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 ${NAV_TAB_INACTIVE_HOVER_CLASS}`;
+    : `text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 ${NAV_TAB_INACTIVE_HOVER_CLASS}`;
   return `${NAV_TAB_BASE_CLASS} ${navTabSizeClass(compact)} py-1.5 font-semibold ${tone}`;
 }
 
 export function secondaryNavTabClass(isActive: boolean, compact: boolean): string {
   const tone = isActive
     ? NAV_TAB_ACTIVE_TEXT_CLASS
-    : `text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 ${NAV_TAB_INACTIVE_HOVER_CLASS}`;
+    : `text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 ${NAV_TAB_INACTIVE_HOVER_CLASS}`;
   return `${NAV_TAB_BASE_CLASS} ${navTabSizeClass(compact)} py-1 font-semibold ${tone}`;
 }

@@ -704,7 +704,7 @@ export default function ActionBar({
     >
       <Button
         label={t(isLoading && sourceSelection.isMaterial && autoReplaceGradientBanding ? "action_preview_with_gradient" : "action_preview")}
-        variant={previewContainer ? "secondary" : "primary"}
+        variant={previewContainer ? "tonal" : "primary"}
         onClick={() => {
           fetchedLayerSourceRef.current = null
           void submitPreview()
@@ -717,7 +717,7 @@ export default function ActionBar({
         <Button
           label={t("viewer_overall_open_btn")}
           title={t("viewer_overall_open_btn")}
-          variant="secondary"
+          variant="tonal"
           size="icon"
           data-testid="footer-open-overall-preview-btn"
           icon={<EyeIcon />}
@@ -726,7 +726,7 @@ export default function ActionBar({
             setViewerMode("overall")
             setViewerOpen(true)
           }}
-          className="h-auto w-8 shrink-0 rounded-lg p-0"
+          className="h-auto w-8 shrink-0 p-0"
         />
       )}
     </div>
@@ -880,14 +880,14 @@ export default function ActionBar({
             data-status={overallStatus}
             data-owned-key={layerImagesCurrentKey ?? ""}
             role="status"
-            className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+            className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
               overallStatus === "failed"
-                ? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300"
+                ? "border-[var(--error-border)] bg-[var(--error-soft)] text-[var(--error-text)]"
                 : overallStatus === "stale"
                   ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
                   : overallStatus === "loading"
-                    ? "border-sky-500/35 bg-sky-500/10 text-sky-800 dark:text-sky-200"
-                    : "border-slate-300/60 bg-slate-100/60 text-slate-700 dark:border-slate-700/60 dark:bg-slate-800/40 dark:text-slate-200"
+                    ? "border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                    : "border-[var(--studio-line)] bg-[var(--md-surface-container)] text-[var(--studio-text)]"
             }`}
           >
             <span className="min-w-0 truncate">

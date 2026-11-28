@@ -151,7 +151,7 @@ export default function Slider(props: SliderProps) {
         )}
         <div
           className={cx(
-            "slider-value-field flex shrink-0 items-center gap-1 rounded-[8px] border border-transparent bg-[var(--surface-well)] pr-1.5 transition-all duration-200 hover:border-[color:var(--surface-card-outline)] focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-[var(--focus-ring)]",
+            "slider-value-field flex shrink-0 items-center gap-1 rounded-[8px] border border-transparent bg-[var(--surface-well)] pr-1.5 transition-[border-color,box-shadow] duration-150 hover:border-[color:var(--md-outline)] focus-within:border-[var(--md-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]",
             disabled && "cursor-not-allowed opacity-45",
           )}
         >
@@ -185,8 +185,8 @@ export default function Slider(props: SliderProps) {
           data-testid={testId}
           onChange={(e) => onChange(clampAndRound(Number(e.target.value)))}
           className={cx(
-            "slider-track w-full min-w-0 appearance-none cursor-pointer rounded-full accent-blue-500 transition-all duration-200",
-            "h-1.5 bg-[var(--surface-well)] dark:bg-slate-700",
+            "slider-track w-full min-w-0 appearance-none cursor-pointer rounded-full accent-[var(--md-primary)] transition-colors duration-150",
+            "h-1 bg-[var(--md-surface-container-high)]",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-45"
           )}
         />

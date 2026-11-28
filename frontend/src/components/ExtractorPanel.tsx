@@ -43,7 +43,7 @@ const materialOptions = MATERIAL_OPTIONS.map((material) => ({
 }));
 
 const textInputClass =
-  "min-h-10 w-full rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-sm text-slate-800 outline-none shadow-[var(--shadow-control)] focus:border-blue-400 focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100";
+  "min-h-10 w-full rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-sm text-slate-800 outline-none shadow-[var(--shadow-control)] focus:border-[var(--md-primary)] focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100";
 
 const manufacturerMenuClass =
   "absolute z-20 mt-2 w-full overflow-hidden rounded-2xl border border-slate-200/85 bg-slate-100/96 shadow-[var(--shadow-control)] backdrop-blur-xl dark:border-slate-700/85 dark:bg-slate-950/96";
@@ -554,7 +554,7 @@ export default function ExtractorPanel() {
                           className={cx(
                             "flex min-h-11 items-center justify-center rounded-2xl border px-3 py-2 text-sm font-medium transition-colors",
                             selected
-                              ? "border-blue-500 bg-blue-500 text-white shadow-[var(--shadow-control-hover)]"
+                              ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)] shadow-[var(--shadow-control-hover)]"
                               : "border-slate-200/80 bg-white/70 text-slate-700 hover:border-slate-300 hover:bg-white/90 dark:border-slate-700/80 dark:bg-slate-900/55 dark:text-slate-200 dark:hover:border-slate-600",
                             !placed && "cursor-not-allowed opacity-45",
                           )}
@@ -883,7 +883,7 @@ export default function ExtractorPanel() {
               data-testid="lut-download-link"
               href={lut_download_url}
               download
-              className="inline-flex min-h-11 items-center justify-center rounded-2xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white shadow-[var(--shadow-control-hover)] transition-colors hover:bg-blue-700"
+              className="inline-flex min-h-11 items-center justify-center rounded-2xl bg-[var(--md-primary)] px-4 py-2.5 text-sm font-medium text-[var(--md-on-primary)] shadow-[var(--shadow-control-hover)] transition-colors hover:bg-[var(--md-primary-hover)]"
             >
               {t("ext_download_lut")}
             </a>

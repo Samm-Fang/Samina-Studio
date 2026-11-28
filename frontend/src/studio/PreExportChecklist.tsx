@@ -235,7 +235,7 @@ export default function PreExportChecklist() {
   return (
     <ul
       data-testid="pre-export-checklist"
-      className="flex flex-col gap-1.5 text-xs text-[var(--studio-text)]"
+      className="flex flex-col gap-1.5 text-xs text-[var(--md-on-surface)]"
     >
       {items.map((item) => {
         const badgeStyle =
@@ -252,9 +252,9 @@ export default function PreExportChecklist() {
                   color: "var(--warning-text)",
                 }
               : {
-                  borderColor: "var(--studio-line)",
+                  borderColor: "var(--md-outline-variant)",
                   background: "var(--success-soft)",
-                  color: "var(--studio-text)",
+                  color: "var(--md-on-surface)",
                 };
 
         return (
@@ -262,7 +262,7 @@ export default function PreExportChecklist() {
             key={item.id}
             data-testid={`pre-export-check-${item.id}`}
             data-status={item.status}
-            className="flex items-start justify-between gap-2 rounded border border-[var(--studio-line)] bg-[var(--studio-canvas)] p-2"
+            className="flex items-start justify-between gap-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-2.5"
           >
             <div className="flex min-w-0 flex-1 items-start gap-1.5">
               <span className="mt-0.5 shrink-0" style={{ color: badgeStyle.color }}>
@@ -272,13 +272,13 @@ export default function PreExportChecklist() {
                 <div className="text-[11px] font-semibold">
                   {t(item.titleKey)}
                 </div>
-                <div className="break-words text-[11px] text-[var(--studio-muted)]">
+                <div className="break-words text-[11px] text-[var(--md-on-surface-variant)]">
                   {item.detail}
                 </div>
               </div>
             </div>
             <span
-              className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold"
+              className="shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold"
               style={badgeStyle}
             >
               {t(statusBadgeKey(item.status))}
