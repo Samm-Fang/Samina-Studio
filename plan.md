@@ -4,7 +4,7 @@
 
 > 需求修订（2026-11-08）：创意中心使用下拉菜单，选择功能后进入专用定制操作页；模型贴图为独立板块，不与图像转换共用页面。本文已同步替换旧左下工具区方案，详见 R16/R19、3.3、A16/A19 与 P03/P11。
 
-> 需求修订（2026-11-28）：1）主工作台 Web Demo 评审后，已收拢顶栏（移除顶栏创意中心、将外轮廓/透明镀层/挂件环/磁铁槽/拼图/浮雕/掐丝统一收入图像转换右栏「高级设置」，透明镀层改为全盘全局开关、预览按钮常驻底栏、工艺预设重构为真实 Lumina 速度/首层流量/Arachne 参数、接入 Lumina 官方耗材与 LUT Registry，并统一全站 MD3 克制暖灰+粉+赤红视觉与迅捷微动效）；2）新增后续迭代规划 **R20 / A20 / P14**：将「图像转矢量」并入「图像编辑」成为双视图，重做图像转矢量前端以与图像编辑页一致，在图像编辑页支持「导入新对象」并支持满意后「原地替换为 SVG（可撤销）」。详见 §1.2、§8.7、§18.2、§19（P14）与第 26 章。
+> 需求修订（2026-11-28）：1）主工作台 Web Demo 评审后，已收拢顶栏（移除顶栏创意中心、将外轮廓/透明镀层/挂件环/磁铁槽/拼图/浮雕/掐丝统一收入图像转换右栏「高级设置」，透明镀层改为全盘全局开关、预览按钮常驻底栏、工艺预设重构为真实 Lumina 速度/首层流量/Arachne 参数、接入 Lumina 官方耗材与 LUT Registry，并统一全站 MD3 克制暖灰+粉+赤红视觉与迅捷微动效）；2）新增后续迭代规划 **R20 / A20 / P14**：将「图像转矢量」并入「图像编辑」成为双视图，重做图像转矢量前端以与图像编辑页一致，在图像编辑页支持「导入新对象」并支持满意后「原地替换为 SVG（可撤销）」。详见 §1.2、§18.2、§19（P14）与第 26 章；3）新增后续迭代规划 **R21 / A21 / P15**（2026-11-29）：收敛工艺预设速度/线宽参数（内墙/稀疏填充/内部实心填充/顶面速度四合一，非外墙线宽统一且外墙线宽独立，支持 Arachne `min_feature_size`），固化导出预设全套默认与不变式（单调线、1 底 0 顶壳层、关闭狭窄内部实心填充识别、100% 直线稀疏填充、1 墙、分辨率 `0.0`、切片间隙闭合半径 `0.04`、默认线宽 `0.45`、首层流量 `1.1`、速度 `50/100/50/500`），并将预设板块迁入原「堆叠」页签、页签更名为「配置」、原堆叠内容下移至底部。详见 §1.2、§18.2、§19（P15）与第 27 章。
 
 > 实施进度（2026-11-17 核对同步）：分支 `Samm-Fang/feat/project-refactor-foundation`（HEAD `e431c301`，位于 Codex worktree `C:/Users/Samm Fang/.codex/.chatgpt-projects/g-p-6aeb4df4e720819182d5ec00630f4b5b/material-color-optimization`，领先 `main` `1308c06f` 共 16 个提交，另有 3 个未提交文件正在推进整盘输入快照捕获 `capturePlateInputs`）。已推进 P00 基线、P01/P02 项目文档与恢复核心、P03 三栏工作台外壳与独立模型贴图导航、P04 交互式二维排版与显式整数微米物理 Z 计划核心（`core/plate_z_plan.py`）、P10 合包绝对 12 项变换锁定（`MergedSlicer3MFWriter.write_layout`）与旋转包围盒擦料塔规划、P11 模型贴图独立工作区（含配置、配色预览、原生耗材与打印板预检/选择、复用源底模材料槽 `a49c8e05`、连续拖动合并为单步历史事务 `65ec70b3`、3MF 生成及源会话关闭后下载）。图像转换当前仍生成活动单对象，整盘快照导出 API/UI、完整切片与实物验收仍待落实。实际证据见 [实施记录](docs/samina-refactor-progress.md)，未完成的整阶段保持不勾选。
 
@@ -145,6 +145,7 @@
 | R18 | 创意工坊保留独立板块；大画幅分块独立于趣味创作工具 | 所有功能堆进同一创意菜单 |
 | R19 | 模型贴图拥有独立导航板块和操作页面，与图像转换工作台分开 | 在图像转换页堆模型控件、作为创意下拉中的普通工具，或切页后丢模型/UV/相机状态 |
 | R20 | 「图像转矢量」并入「图像编辑」成为其第二个视图，重做前端与图像编辑三栏 MD3 风格一致；图像编辑支持「导入新对象」，选中位图对象转矢量预览满意后支持「原地替换为 SVG（保留位置/尺寸/姿态，可撤销）」 | 保留独立顶级「图像转矢量」导航页、直接塞入旧卡片页、用全局 store 覆盖当前对象，或不可撤销地破坏原位图 |
+| R21 | 工艺预设速度与线宽收敛（内墙/稀疏填充/内部实心填充/顶面速度四合一；默认/首层填充/内墙/顶面/稀疏填充/内部实心填充线宽统一设置且外墙线宽独立；支持 Arachne `min_feature_size`），固化全套导出预设基线默认值与切片不变式；右栏预设相关板块迁入原「堆叠」页签，页签按钮更名为「配置」，原堆叠展示下移至最底部 | 保留拆散的 4 个内部/顶面速度输入框、把外墙线宽锁死与内部线宽相同、仅改 UI 默认值而 3MF 导出不生效，或删除原堆叠信息 |
 
 ### 1.3 非目标
 
@@ -158,6 +159,7 @@
 - 2026-11-08：“创作工具选中后拆分左栏、下半部显示参数”已被“创意中心下拉进入功能定制页”覆盖；不再实施该上下分区。
 - 2026-11-08：“模型贴图属于创意工具并与图像转换共用页面”已被“模型贴图独立板块”覆盖。
 - 2026-11-28：“顶栏独立创意中心入口”已被“主工作台右侧「高级设置」统一收拢 + 透明镀层全盘全局化”覆盖；“独立顶级「图像转矢量」页面”将由“并入「图像编辑」双视图 + 可撤销原地 SVG 替换（R20/P14）”覆盖（详见第 26 章）。
+- 2026-11-29：“预设板块置于右栏「预览」页签、第 4 页签仅名「堆叠」”将由“第 4 页签更名为「配置」并上置预设/生效参数/导出前检查、下置原堆叠内容，同时收敛工艺预设速度/线宽并固化导出默认基线（R21/P15）”覆盖（详见第 27 章）。
 - “堆叠和预览在同页”已被“右栏分开页签”覆盖。
 - 顶部产品标题与主导航合成一行；项目标题与项目工具合成下一行。
 - 保存/导出不再占用顶部独立行，位于右栏固定底部。
@@ -852,6 +854,7 @@ Samina 使用独立用户配置命名空间，不覆盖 Lumina 的目录/键。�
 | A18 | 导出后关闭源 session 再下载 | 文件在 TTL 内仍可取得 |
 | A19 | 独立进入模型贴图，导入模型、选表面并放置贴图，再切图像转换、返回及保存重开 | 独立页面与控件；模型/UV/姿态/贴图/相机保留，两个板块互不覆盖；真实预览/生成与原几何契约一致 |
 | A20 | 在图像编辑页导入或选中位图对象 → 切换「图像转矢量」视图 → 调参转换并分屏预览 → 点击「替换为 SVG」→ 撤销/重做 → 保存重开 | 原位图被生成的 SVG 原地替换（位置/物理尺寸/旋转/描边一致且进入原生 SVG 管线）；撤销完整恢复原位图与局部编辑快照、重做无损切回 SVG；保存重开不依赖临时 API URL |
+| A21 | 打开右栏「配置」页签查看预设/生效参数/堆叠顺序，修改合并速度（内墙/稀疏/实心/顶面联动）、统一线宽与独立外墙线宽及 Arachne `min_feature_size`，导出 3MF 并在切片器/读取器核对 | 「配置」页签上方承载预设与生效参数、底部展示原堆叠内容，「预览」页签不再堆砌预设面板；导出 3MF 内 4 项速度值恒等、非外墙线宽恒等且外墙线宽独立、默认与固定切片不变式（单调线、1 底 0 顶壳、关闭狭窄内部实心填充识别、100% 直线稀疏填充、1 墙、分辨率 `0.0`、间隙闭合半径 `0.04`、默认线宽 `0.45`、首层流量 `1.1`、速度 `50/100/50/500`）与 UI 生效表 1:1 一致 |
 
 ### 18.3 性能原则
 
@@ -1088,6 +1091,17 @@ SVG 小细节测试不能为性能让步被删除。若成本高，优化缓存/
 
 退出门槛：A20 全链路（位图导入 → 矢量化预览 → 原地替换 → 撤销回位图 → 重做回 SVG → 切回工作台预览/导出 3MF → 保存重开）验证通过，且不破坏既有图像编辑与 SVG 管线回归。
 
+### P15：工艺预设与导出基线收敛及右栏「配置」页签重排（待安排实施）
+
+前置依赖：P10 单一有效参数解析器（`core/effective_export_params.py` + `frontend/src/project/effectiveExportParams.ts`）与 `core/machine_process_overlay.py` 均已落库；建议安排在 **Round 5 首个轻量独立分支（Round 5A，优先于 P14 或与 P14 解耦并行）** 实施——其改动集中于参数解析器、3MF 工艺 overlay 与右栏检查器，零耦合图像编辑页，且能最快兑现切片打印质量收益。详细设计与分步拆解见第 27 章。
+
+- [ ] 核实 FatCat / Bambu Studio / OrcaSlicer / PrusaSlicer 中直线稀疏填充、单调线顶/底/实心填充图案、`detect_narrow_internal_solid_infill`、`resolution`、`slice_closing_radius`、`top_surface_speed` 及 7 项线宽键的精确原生字段与枚举值。
+- [ ] 更新 `core/machine_process_overlay.py`、`core/effective_export_params.py` 及前端镜像 `frontend/src/project/effectiveExportParams.ts`：落地四合一联动速度、统一线宽 + 独立外墙线宽、Arachne `min_feature_size` 可配置、全套新默认参数（`0.45` / `1.1` / `50` / `100` / `50` / `500`）及导出硬基线不变式，并保持旧用户预设/旧 `.samina.json` 兼容迁移。
+- [ ] 更新 `ExportPresetsPanel.tsx` 与 `EffectiveParamsTable.tsx`：提供简洁清晰的合并速度、统一/外墙线宽、首层速度与流量、空移速度、Arachne 最小线宽/最小特征尺寸编辑控件与来源展示。
+- [ ] 调整 `ObjectInspector.tsx` 与 `translations.ts`：将预设、生效参数与导出前检查板块从 `预览` 页签迁入原 `堆叠` 页签，页签按钮更名为「配置」（`Config`），原 `ObjectStackTab` 展示内容移至「配置」页签最下方；完成 A21 单元测试、3MF 字段读回与 Bambu Studio 实切验收。
+
+退出门槛：A21 全链路（UI 控件 → 单一有效参数解析器 → 3MF `project_settings` 读回 → Bambu Studio 实切核对）与既有 A12/A15 回归全部通过。
+
 ## 20. 每次任务交接格式
 
 后续 agent 在阶段结束时写简短交接记录，至少包含：
@@ -1186,7 +1200,8 @@ Samm 已认可的前端范例位于 `C:/Users/Samm Fang/.codex/visualizations/20
 | R15 预览 | P09 | A17 |
 | R16/R18 创意定制页、工坊与分块 | P03/P11 | A10/A16 与现有模块回归 |
 | R19 独立模型贴图板块 | P03/P11/P12 | A04/A05/A19 与模型表面几何回归 |
-| R20 图像编辑双视图与原地矢量化替换 | P14（下一迭代） | A20，原地替换/撤销重做/保存重开/3MF 导出回归 |
+| R20 图像编辑双视图与原地矢量化替换 | P14（下一迭代 Round 5B） | A20，原地替换/撤销重做/保存重开/3MF 导出回归 |
+| R21 工艺预设参数收敛、导出不变式与右栏「配置」页签 | P15（下一迭代 Round 5A） | A21，前后端生效表与 3MF 字段 1:1 对齐及 Bambu 实切回归 |
 
 ## 24. 本次文档交付的验证边界
 
@@ -1308,3 +1323,80 @@ Samm 已认可的前端范例位于 `C:/Users/Samm Fang/.codex/visualizations/20
 | **Step 1：核心替换事务** | `frontend/src/project/{types,store,workspace,document}.ts` + 单测 | 实现 `replaceObjectAssetWithSvg` 原子命令、旧资产与局部编辑快照保留、Undo/Redo 与 `.samina.json` round-trip 单测 |
 | **Step 2：双视图与新矢量化 UI** | `ImageEditorWorkspacePage.tsx`、新增 `ImageEditorVectorizerView.tsx`、`vectorizerStore.ts`（按对象隔离草稿） | 图像编辑页新增双视图切换与 `+ 导入新对象`；三栏 MD3 矢量化界面、分屏对比、取消请求、草稿提醒、原地替换与另存新对象 |
 | **Step 3：顶栏收敛与 A20 验收** | `TabNavBar.tsx`、`App.tsx`、清理旧 `VectorizerPanel`、补齐 i18n 与 E2E | 移除顶栏独立 `vectorizer` 标签（保留路由兼容重定向）；跑通 A20（导入位图 → 转矢量预览 → 原地替换 → 撤销/重做 → 工作台 3MF 导出与保存重开） |
+
+## 27. 工艺预设参数收敛、导出基线不变式与右栏「配置」页签重排规划（2026-11-29）
+
+> 状态：**已规划、待合适时机实施**（对应 R21 / A21 / P15）。本节完整记录参数合并语义、导出基线默认值/不变式、右栏信息架构迁移及推荐落实时机，本轮不改动预设业务代码。
+
+### 27.1 工艺预设可调参数重构（更聚焦、无冗余拆分）
+
+在单一有效参数解析器（`core/effective_export_params.py` 与前端镜像 `frontend/src/project/effectiveExportParams.ts`）以及 `ExportPresetsPanel.tsx` 中，按以下规则收敛用户可调参数：
+
+1. **内部与顶面打印速度四合一（联动唯一设置）**：
+   - 将 **内墙速度（`inner_wall_speed`）**、**稀疏填充速度（`sparse_infill_speed`）**、**内部实心填充速度（`internal_solid_infill_speed`）** 与 **顶面速度（`top_surface_speed`）** 合并为单一工艺参数（UI 展示为「其他打印速度 / 内墙·填充·顶面速度」），这 4 项在导出与生效表中**始终保持完全相同**；
+   - **外墙速度（`outer_wall_speed`）** 保持独立可调（默认 `50 mm/s`）；
+   - **首层速度**：首层外墙速度（`initial_layer_speed`）与首层其他/填充速度（`initial_layer_infill_speed`）默认均为 `50 mm/s`（实施时按需保留独立微调或统一默认 `50`）；
+   - **空移速度（`travel_speed`）**：默认 `500 mm/s`。
+2. **线宽设置（统一内部/顶面/首层 + 独立外墙）**：
+   - 新增工艺级线宽可配置能力，所有线宽默认值统一为 **`0.45 mm`**（替代原先按 `nozzle + 0.02` 锁死不可调的策略；若切换非 `0.4 mm` 喷嘴，实施时核实是否仅在用户未显式覆写时给出喷嘴安全校验提示而非偷偷覆盖默认值）；
+   - **统一线宽（联动写入）**：默认线宽（`line_width`）、首层填充/首层线宽（`initial_layer_line_width`）、内墙线宽（`inner_wall_line_width`）、顶面线宽（`top_surface_line_width`）、稀疏填充线宽（`sparse_infill_line_width`）及内部实心填充线宽（`internal_solid_infill_line_width`）统一为一个设置项，修改即同步写入上述全部键；
+   - **外墙线宽（`outer_wall_line_width`）**：保持**独立设置**，默认同样为 **`0.45 mm`**。
+3. **Arachne 与首层流量**：
+   - 支持配置 Arachne **最小特征尺寸（`min_feature_size`）**（与现有 `wall_generator`、`min_bead_width` 同组呈现，支持 `%` 或合法格式校验）；
+   - **首层流量比（`initial_layer_flow_ratio`）** 默认调整为 **`1.1`**。
+
+### 27.2 导出预设固定不变式与默认基线清单
+
+所有通过 Samina 导出的 3MF 工艺配置（`core/machine_process_overlay.py` + `core/effective_export_params.py`）必须严格满足以下基线（实施前第一步先核对 FatCat / Bambu Studio / OrcaSlicer / PrusaSlicer 的精确原生字段名与枚举值，严禁猜测枚举）：
+
+| 参数项 | 语义 / 预期原生键（实施时向 FatCat 核实） | 目标值 / 约束 | 类型 |
+| --- | --- | --- | --- |
+| 顶面图案 | `top_surface_pattern` | 单调线（`monotonicline`） | 导出固定基线 |
+| 底面图案 | `bottom_surface_pattern` | 单调线（`monotonicline`） | 导出固定基线 |
+| 内部实心填充图案 | `internal_solid_infill_pattern` | 单调线（`monotonicline`） | 导出固定基线 |
+| 底部壳体层数 | `bottom_shell_layers` | `1` | 导出固定基线 |
+| 顶部壳体层数 | `top_shell_layers` | `0` | 导出固定基线 |
+| 识别狭窄内部实心填充 | `detect_narrow_internal_solid_infill` | 关闭（`"0"`） | 导出固定基线 |
+| 稀疏填充密度 | `sparse_infill_density` | 始终 `100%` | 导出固定基线 |
+| 稀疏填充图案 | `sparse_infill_pattern` | 直线（核实 Bambu/FatCat 对应「直线」的精确枚举，如 `line` / `alignedrectilinear`） | 导出固定基线 |
+| 墙层数 | `wall_loops` | `1` | 导出固定基线 |
+| 分辨率 | `resolution` | `0.0` | 导出固定基线 |
+| 切片间隙闭合半径 | `slice_closing_radius` | `0.04` | 导出固定基线 |
+| 全部线宽（统一 + 独立外墙） | `line_width` / `initial_layer_line_width` / `inner_wall_line_width` / `top_surface_line_width` / `sparse_infill_line_width` / `internal_solid_infill_line_width` + `outer_wall_line_width` | 默认 `0.45`（mm） | 可调默认 |
+| 首层流量比 | `initial_layer_flow_ratio` | 默认 `1.1` | 可调默认 |
+| 外墙速度 | `outer_wall_speed` | 默认 `50`（mm/s） | 可调默认 |
+| 其他速度（四合一） | `inner_wall_speed` = `sparse_infill_speed` = `internal_solid_infill_speed` = `top_surface_speed` | 默认 `100`（mm/s） | 可调默认（四键恒等） |
+| 首层外墙及其他首层速度 | `initial_layer_speed` / `initial_layer_infill_speed` | 默认 `50`（mm/s） | 可调默认 |
+| 空移速度 | `travel_speed` | 默认 `500`（mm/s） | 可调默认 |
+| Arachne 最小特征尺寸 | `min_feature_size` | 支持用户设置（保留合法范围与 `%` 校验） | 可调参数 |
+
+**兼容与迁移边界**：
+- 旧版用户自定义工艺预设或已保存 `.samina.json` 中若带有独立的 `inner_wall_speed` / `sparse_infill_speed` / `internal_solid_infill_speed` / `top_surface_speed` 历史覆盖，读取迁移时按确定优先级归一到合并速度（并保留版本标记），不静默崩溃；
+- PrusaSlicer 等不支持特定字段的切片器仍通过现有 `_PRUSA_UNSUPPORTED_PROCESS_KEYS` / FatCat 兼容表显式过滤或映射并在生效表中说明。
+
+### 27.3 右栏信息架构重排：预设迁入「配置」页签，原堆叠内容下移底部
+
+调整 `frontend/src/studio/ObjectInspector.tsx` 与 `frontend/src/i18n/translations.ts`：
+
+1. **页签更名**：将右栏第 4 页签（原 `id: "stack"`、`studio.tab.stack` = 「堆叠 / Stack」）的按钮文案更改为 **「配置」**（英文 `Config`，内部路由/测试兼容可保持明确语义并同步更新相关测试）。
+2. **预设相关板块迁入「配置」页签顶部**：
+   - 将原本位于第 5 页签（`预览`）中的「导出预设（`ExportPresetsPanel`）」「生效参数与来源（`EffectiveParamsTable`）」「导出前检查（`PreExportChecklist`）」整体迁移到「配置」页签上部；
+   - 保持现有折叠 `<details>` 紧凑高密度布局与内部滚动，不拉高根页面。
+3. **原堆叠展示内容下移至「配置」页签最下方**：
+   - 将原 `ObjectStackTab`（层计划、物理 Z 区间、耗材槽与堆叠配方详情）置于「配置」页签的预设/检查板块之下（最底部），用户往下滚动即可查看或微调堆叠；
+   - 原第 5 页签「预览」回归纯粹的 2D/分层预览缩略图、整体预测色/分层查看入口及预览状态提示，消除预览页签过长与概念混杂。
+
+### 27.4 最佳落实时机与实施拆分
+
+**推荐顺序：作为 Round 5A 首个短周期特性分支（优先于 P14 实施）**
+
+- **理由 1（零冲突、高收益）**：P15 聚焦于参数解析器（`core/machine_process_overlay.py`、`core/effective_export_params.py`、`frontend/src/project/effectiveExportParams.ts`）与主工作台右栏（`ObjectInspector.tsx`、`ExportPresetsPanel.tsx`），与当前已验证的 Round 4 基线边界清晰，也不与 P14（图像编辑页双视图）争抢任何文件；
+- **理由 2（切片质量立竿见影）**：先落 P15 并用 Bambu Studio 实切验证上述 100% 直线填充、单调线顶底、0.45 线宽、1.1 首层流量与 50/100/50/500 速度，后续 P14 验收导出 3MF 时即可直接受益于新版默认工艺；
+- **理由 3（避免污染当前多对象 3D 预览修复提交）**：当前分支已完成 Round 4 验收与多对象 3D 预览实时修复，先收口合入后再以独立分支 `Samm-Fang/feat/process-presets-config-tab` 交付 P15，提交历史干净可回溯。
+
+**实施时按 2 个独立验证批次推进：**
+
+| 批次 | 范围 | 核心交付与验收 |
+| --- | --- | --- |
+| **Step 1：前后端参数解析器与 3MF 导出基线** | `core/machine_process_overlay.py`、`core/effective_export_params.py`、`frontend/src/project/effectiveExportParams.ts`、前后端单测与 3MF 读回测试 | 核实 FatCat 原生字段与枚举；落地四合一速度、统一/独立外墙线宽、`min_feature_size`、新默认值与全部固定切片不变式；Pytest + 3MF `project_settings` 读回 + Bambu Studio 实切核对 |
+| **Step 2：预设 UI 重构与右栏「配置」页签迁移** | `ExportPresetsPanel.tsx`、`EffectiveParamsTable.tsx`、`ObjectInspector.tsx`、`translations.ts`、前端 Vitest 与 A15 视口回归 | 落地简化后的速度/线宽/Arachne 控件；右栏「堆叠」改名「配置」、预设/生效参数/检查上置、原堆叠下置到底部；完成 A21 全链路与深浅主题滚动检查 |
