@@ -58,12 +58,12 @@
 
 ### 0.4 Codex 与 Antigravity Gemini 共享工作区协作
 
-#### 当前工作位置与责任（2026-11-29）
+#### 当前工作位置与责任（2026-11-29 Round 5 收口）
 
 - 日常开发、验收和主题分支提交由 Antigravity 主责。Codex / Topaz 按 Samm 指派参与独立复审和专项排查。Antigravity 统一协调 Swarm、明确各子任务文件范围并操作暂存区。
-- 工作目录为 `D:/CodePrograms/Samina`。从已合并的本地 `main` 创建下一轮主题分支，先确认当前工作区、`main` 和分支状态。远程发布继续按授权和仓库规则执行。
-- 原 Codex `Samm-Fang/feat/project-refactor-foundation` 检出的历史未提交文件（`editorBridge.ts`、`store.ts`、`workspace.ts`、`plan.md`）及未跟踪 `.agents/` 保留在原位置。共享实现目录自身未跟踪的 `.agents/` 也保留。由 Antigravity 从已合并版本接续。
-- 下一轮先修复桌面回归的新版入口与样例 4 的高级设置流程，再按 §27 推进 P15（A21），随后按 §26 推进 P14（A20）。P08 光学准确性和硬件实体打印仍待实测。详细验证缺口见实施记录末节。
+- 工作目录为 `D:/CodePrograms/Samina`。Round 5A（`Samm-Fang/feat/round5a-e2e-and-process-presets`，基于 `main` `aa795612`，提交 `a3b11c8c` → `b0ec4426` → `b584547c`）与 Round 5B（`Samm-Fang/feat/round5b-image-editor-three-view`，基于 `b584547c`，代码与测试提交 `8cfcf03f` → `dd689d64` → `eda37ba7`）均已完成本地实现与验证，未推送远程、未合并 `main`。
+- 共享实现目录未跟踪的 `.agents/` 继续保留，不纳入提交。
+- 剩余未完成边界仍为：P08 耗材二校的真实梯度实测样本光学精度验证、Phase 2 图像编辑器高级工具（套索/画笔/曲线），以及物理 3D 硬件实体打印验收。详细验证证据见实施记录末节。
 
 #### 本次接入检查（2026-11-17）
 
@@ -95,6 +95,7 @@
 | Antigravity Gemini (Neon + Hydrogen Round 4) | 第四轮交付：Step 1 真实整体/分层预览（P09/A17）与分离预设/单一有效参数解析器（P10/A12）、Step 2 双向 Lumina 兼容/独立配置/原子磁盘恢复与 256 MiB 历史预算（P12/A13·A14 §15.2–15.5）、Step 3 创意草稿持久化/大画幅原生矢量分块/模型贴图收口（P11/A10·A16·A19）、Step 4 多视口主题验收（P03/A15）与 Wave 3 双独立复审加固 | 分支 `Samm-Fang/feat/round4-preview-presets-compat-p11`（基于 Round 3 HEAD `dde17019`）；最终代码 HEAD `0c2d5e4afdbe654cedf8e2d0c11dc4af9b6c35d5`（`0c2d5e4a`）；5 个代码提交链：`48d2effd` → `e7d709ac` → `08455eba` → `3dd3ec1` → `0c2d5e4a`；收尾文档：`docs/samina-refactor-progress.md` 与 `plan.md` §0.4 | `completed (released)` — 全部验收与同 HEAD（`0c2d5e4a`）回归（后端定向 123 + smoke 176 + 日志 fast PASS + Electron 13/13 + P07 8-stage 8/8 + 前端 `tsc`/`vite build`/`eslint` 0 错 + Vitest 52 suites / 198 tests + A15 多视口 8/8 + 5 样例桌面 E2E 含 Bambu Studio 实切 5/5）全绿；文件占用已全部释放（未推送远程、未合并 `main`），交接发布 |
 
 | Codex / Topaz | Round 3–4 合并抽查与协作交接 | `AGENTS.md`、`plan.md`、`docs/samina-refactor-progress.md`、`frontend/src/project/{plateExport,platePreview}.ts`、`frontend/src/__tests__/plate-preview-3d.test.tsx` | 本次合并抽查结束，文件占用释放。Antigravity 接手开发、验收和暂存区协调，剩余验证见实施记录末节 |
+| Antigravity Gemini | Round 5A（Phase 5.0 桌面回归对齐 + P15/R21/A21 工艺预设收敛、3MF 导出基线与右栏「配置」页签重排）与 Round 5B（P14/R20/A20 原子可撤销 `replaceObjectAssetWithSvg`、图像编辑三视图统一、`Color2D` 迁入、MD3 矢量化视图与顶栏 7 项收敛） | 分支 `Samm-Fang/feat/round5a-e2e-and-process-presets`（`a3b11c8c`、`b0ec4426`、`b584547c`）与 `Samm-Fang/feat/round5b-image-editor-three-view`（`8cfcf03f`、`dd689d64`、`eda37ba7`）；收尾文档：`plan.md`、`docs/samina-refactor-progress.md` | `completed (released)` — Round 5A（后端定向 118 + smoke 176 + 日志 fast PASS + 37 字段 3MF 1:1 读回 + 前端构建/Lint/Vitest + A15 8/8 + 5 样例桌面 E2E 含 Bambu Studio 02.09.01.70 实切 5/5）与 Round 5B（`tsc`/`vite build`/`eslint` 0 错 + A20/项目替换/布局/App Vitest 全绿 + A15 8/8 + 6 样例桌面 E2E 含新增 `sample6` A20 与 Bambu Studio 实切 6/6）全绿；文件占用已全部释放（未推送远程、未合并 `main`） |
 
 本轮仅更新协作文档，`git diff --check` 无错误；三份在建源码的更新前后 SHA-256 一致，未纳入文档提交。根 `AGENTS.md` 写入后恢复原只读属性。未重新运行业务测试，也未把此前测试记录当作本轮新增验证。根目录两份入口文档不在子仓库 Git 范围内；本轮仓库提交范围为 `AGENTS.md` 与 `plan.md`，包含保留并审查的既有阶段进度补充。
 
@@ -1080,27 +1081,27 @@ SVG 小细节测试不能为性能让步被删除。若成本高，优化缓存/
 
 退出门槛：实际端到端桌面工作流、持久化和切片器证据齐全。未实际验证的项明确标注，不能以文档或 agent 自评代替。
 
-### P14：图像编辑三视图统一（像素编辑 / 2D 选色与魔棒 / 图像转矢量）与可撤销原地矢量化替换（待安排实施）
+### P14：图像编辑三视图统一（像素编辑 / 2D 选色与魔棒 / 图像转矢量）与可撤销原地矢量化替换（Round 5B 已完成软件与实切验收）
 
-前置依赖：P01/P02 资产与历史事务、P05 图像编辑工作区、P07 原生 SVG 管线及 2026-11-28 全站 MD3 视觉统一均已就绪；建议在 Round 4 分支合入主干并落地 P15 后作为 **Round 5B 特性分支** 实施，避免把新功能重构混入已验收的 Round 4 基线。详细设计与分步拆解见第 26 章。
+前置依赖：P01/P02 资产与历史事务、P05 图像编辑工作区、P07 原生 SVG 管线及 2026-11-28 全站 MD3 视觉统一均已就绪；已于 2026-11-29 在分支 `Samm-Fang/feat/round5b-image-editor-three-view`（`8cfcf03f`、`dd689d64`、`eda37ba7`）实施并完成 A20 全链路及 6 样例 E2E（含 Bambu Studio `02.09.01.70` 实切）验收。详细设计与实施记录见第 26 章与实施记录末节。
 
-- [ ] 项目核心层新增原子可撤销命令 `replaceObjectAssetWithSvg`：保留原对象身份、位置/物理尺寸/旋转/描边，写入 SVG 项目资产并保留原位图资产与局部编辑快照供 Undo/Redo，确保 `.samina.json` 保存重开与磁盘恢复自包含。
-- [ ] `ImageEditorWorkspacePage` 接入顶部三视图分段切换（`像素与几何编辑` | `2D 选色与魔棒` | `图像转矢量`）及 `+ 导入新对象` 入口（含空项目引导与拖放导入）。
-- [ ] 将原工作台颜色页签与视口顶栏的「打开 2D 选色/魔棒编辑」（`Color2DOverlay` + `ColorPreview2D`）整体迁入图像编辑页第 2 视图（`2D 选色与魔棒`），沿用既有 `editor_commit` 确认回执与 `selectionDocument` / 局部配色覆盖契约；原工作台颜色设置页签仅保留轻量「前往图像编辑 · 2D 选色/魔棒」跳转入口（切至 `image-editor` 并激活对应视图），移除悬浮全屏覆盖层。
-- [ ] 重做图像转矢量前端（`ImageEditorVectorizerView`），完全对齐图像编辑页高密度 MD3 三栏布局（参数滑块/开关、进度与取消、原图/SVG 同坐标缩放平移与分屏对比、SVG 对象保护提示）。
-- [ ] 接通「替换为 SVG」（原地替换，可撤销）与「另存为新对象 / 下载 SVG」操作；处理未应用像素草稿提示与切页状态保留。
-- [ ] 顶栏导航移除独立 `vectorizer` 一级页签（保留兼容路由重定向至 `image-editor` 的矢量化视图），清理旧独立页面与废弃覆盖层死代码并完成 A20 回归验收。
+- [x] 项目核心层新增原子可撤销命令 `replaceObjectAssetWithSvg`：保留原对象身份、位置/物理尺寸/旋转/描边，写入 SVG 项目资产并保留原位图资产与局部编辑快照供 Undo/Redo，确保 `.samina.json` 保存重开与磁盘恢复自包含。
+- [x] `ImageEditorWorkspacePage` 接入顶部三视图分段切换（`像素与几何编辑` | `2D 选色与魔棒` | `图像转矢量`）及 `+ 导入新对象` 入口（含空项目引导与拖放导入）。
+- [x] 将原工作台颜色页签与视口顶栏的「打开 2D 选色/魔棒编辑」（`Color2DOverlay` + `ColorPreview2D`）整体迁入图像编辑页第 2 视图（`2D 选色与魔棒`），沿用既有 `editor_commit` 确认回执与 `selectionDocument` / 局部配色覆盖契约；原工作台颜色设置页签仅保留轻量「前往图像编辑 · 2D 选色/魔棒」跳转入口（切至 `image-editor` 并激活对应视图），移除悬浮全屏覆盖层。
+- [x] 重做图像转矢量前端（`ImageEditorVectorizerView`），完全对齐图像编辑页高密度 MD3 三栏布局（参数滑块/开关、进度与取消、原图/SVG 同坐标缩放平移与分屏对比、SVG 对象保护提示）。
+- [x] 接通「替换为 SVG」（原地替换，可撤销）与「另存为新对象 / 下载 SVG」操作；处理未应用像素草稿提示与切页状态保留。
+- [x] 顶栏导航移除独立 `vectorizer` 一级页签（保留兼容路由重定向至 `image-editor` 的矢量化视图），完成 A20 全链路自动化与 Bambu 实切回归验收。
 
 退出门槛：A20 全链路（位图导入 → 2D 选色/魔棒局部改色回执同步 → 矢量化预览 → 原地替换 → 撤销回位图 → 重做回 SVG → 切回工作台预览/导出 3MF → 保存重开）验证通过，且不破坏既有图像编辑与 SVG 管线回归。
 
-### P15：工艺预设与导出基线收敛及右栏「配置」页签重排（待安排实施）
+### P15：工艺预设与导出基线收敛及右栏「配置」页签重排（Round 5A 已完成软件与实切验收）
 
-前置依赖：P10 单一有效参数解析器（`core/effective_export_params.py` + `frontend/src/project/effectiveExportParams.ts`）与 `core/machine_process_overlay.py` 均已落库；建议安排在 **Round 5 首个轻量独立分支（Round 5A，优先于 P14 或与 P14 解耦并行）** 实施——其改动集中于参数解析器、3MF 工艺 overlay 与右栏检查器，零耦合图像编辑页，且能最快兑现切片打印质量收益。详细设计与分步拆解见第 27 章。
+前置依赖：P10 单一有效参数解析器（`core/export_effective_params.py` + `frontend/src/project/effectiveExportParams.ts`）与 `core/machine_process_overlay.py` 均已落库；已于 2026-11-29 在分支 `Samm-Fang/feat/round5a-e2e-and-process-presets`（`a3b11c8c`、`b0ec4426`、`b584547c`）实施并完成 37 字段 3MF 1:1 读回、A21 与 5 样例 E2E（含 Bambu Studio `02.09.01.70` 实切）验收。详细设计与核实结果见第 27 章与实施记录末节。
 
-- [ ] 核实 FatCat / Bambu Studio / OrcaSlicer / PrusaSlicer 中直线稀疏填充、单调线顶/底/实心填充图案、`detect_narrow_internal_solid_infill`、`resolution`、`slice_closing_radius`、`top_surface_speed` 及 7 项线宽键的精确原生字段与枚举值。
-- [ ] 更新 `core/machine_process_overlay.py`、`core/effective_export_params.py` 及前端镜像 `frontend/src/project/effectiveExportParams.ts`：落地四合一联动速度、统一线宽 + 独立外墙线宽、Arachne `min_feature_size` 可配置、全套新默认参数（`0.45` / `1.1` / `50` / `100` / `50` / `500`）及导出硬基线不变式，并保持旧用户预设/旧 `.samina.json` 兼容迁移。
-- [ ] 更新 `ExportPresetsPanel.tsx` 与 `EffectiveParamsTable.tsx`：提供简洁清晰的合并速度、统一/外墙线宽、首层速度与流量、空移速度、Arachne 最小线宽/最小特征尺寸编辑控件与来源展示。
-- [ ] 调整 `ObjectInspector.tsx` 与 `translations.ts`：将预设、生效参数与导出前检查板块从 `预览` 页签迁入原 `堆叠` 页签，页签按钮更名为「配置」（`Config`），原 `ObjectStackTab` 展示内容移至「配置」页签最下方；完成 A21 单元测试、3MF 字段读回与 Bambu Studio 实切验收。
+- [x] 核实 FatCat / Bambu Studio / OrcaSlicer / PrusaSlicer 中直线稀疏填充（实测 Bambu Studio `02.09.01.70` 拒绝 `"line"` 返回 `-18`，`"直线"` 对应 `"zig-zag"` 且 FatCat 自动映射到 Orca `"rectilinear"`）、单调线顶/底/实心填充图案、`detect_narrow_internal_solid_infill`、`resolution`、`slice_closing_radius`、`top_surface_speed` 及 7 项线宽键的精确原生字段与枚举值。
+- [x] 更新 `core/machine_process_overlay.py`、`core/export_effective_params.py`、`utils/bambu_3mf_writer.py` 及前端镜像 `frontend/src/project/effectiveExportParams.ts`：落地内墙/填充三合一 + 独立顶面速度（并支持合并/独立模式下拉切换与 Mixed 保留）、统一线宽 + 独立外墙线宽（`0.4 mm -> 0.45 mm`、非 0.4 喷嘴按 `nozzle * 1.125` 安全缩放）、Arachne `min_feature_size` 可配置、全套新默认参数及导出硬基线不变式，并保持旧用户预设/旧 `.samina.json` 兼容迁移。
+- [x] 更新 `ExportPresetsPanel.tsx` 与 `EffectiveParamsTable.tsx`：提供合并/独立模式下拉切换的速度/线宽、双独立首层速度、首层流量、空移速度、Arachne 最小线宽/最小特征尺寸编辑控件与来源展示。
+- [x] 调整 `ObjectInspector.tsx` 与 `translations.ts`：将预设、生效参数与导出前检查板块从 `预览` 页签迁入原 `堆叠` 页签，页签按钮更名为「配置」（`Config`），原 `ObjectStackTab` 展示内容移至「配置」页签最下方；完成 A21 单元测试、3MF 字段读回与 Bambu Studio 实切验收。
 
 退出门槛：A21 全链路（UI 控件 → 单一有效参数解析器 → 3MF `project_settings` 读回 → Bambu Studio 实切核对）与既有 A12/A15 回归全部通过。
 
@@ -1274,7 +1275,7 @@ Samm 已认可的前端范例位于 `C:/Users/Samm Fang/.codex/visualizations/20
 
 ## 26. 图像编辑三视图统一：像素编辑 + 2D 选色/魔棒 + 图像转矢量（2026-11-28/29）
 
-> 状态：**已规划、待合适时机实施**（对应 R20 / A20 / P14）。本节明确产品交互、前端架构、状态/撤销事务契约与最佳落实时机，暂不修改业务代码。
+> 状态：**已实现并完成软件与 Bambu Studio 实切验收（2026-11-29）**（对应 R20 / A20 / P14，分支 `Samm-Fang/feat/round5b-image-editor-three-view`，提交 `8cfcf03f`、`dd689d64`、`eda37ba7`）。详尽实跑证据见 `docs/samina-refactor-progress.md`。
 
 ### 26.1 目标与信息架构调整
 
@@ -1336,7 +1337,7 @@ Samm 已认可的前端范例位于 `C:/Users/Samm Fang/.codex/visualizations/20
 
 ## 27. 工艺预设参数收敛、导出基线不变式与右栏「配置」页签重排规划（2026-11-29）
 
-> 状态：**已规划、待合适时机实施**（对应 R21 / A21 / P15）。本节完整记录参数合并语义、导出基线默认值/不变式、右栏信息架构迁移及推荐落实时机，本轮不改动预设业务代码。
+> 状态：**已实现并完成软件与 Bambu Studio 实切验收（2026-11-29）**（对应 R21 / A21 / P15，分支 `Samm-Fang/feat/round5a-e2e-and-process-presets`，提交 `a3b11c8c`、`b0ec4426`、`b584547c`）。注：经 2026-11-29 评审确认与实切核实，最终落地包含三项精确细化：① 速度与线宽同时提供「合并模式（默认）↔ 独立模式」下拉切换（支持 Mixed 保留），内部速度为内墙/稀疏填充/内部实心填充三合一 + 顶面速度独立，首层保持双独立输入框；② 线宽仅 `0.4 mm` 喷嘴默认 `0.45 mm`，其他喷嘴按 `nozzle * 1.125` 自适应；③ Bambu Studio `02.09.01.70` 实测 `"直线"` 对应 `sparse_infill_pattern="zig-zag"`（`"line"` 会返回 `-18`），FatCat 对 OrcaSlicer 自动映射到 `"rectilinear"`。详尽实跑证据见 `docs/samina-refactor-progress.md`。
 
 ### 27.1 工艺预设可调参数重构（更聚焦、无冗余拆分）
 

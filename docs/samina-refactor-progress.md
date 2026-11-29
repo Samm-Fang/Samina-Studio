@@ -658,3 +658,52 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - 候选定向后端 285 项、Electron 13 项、前端定向 86 项通过，`tsc -b` 与 Vite 生产构建退出 0。修复后复跑整盘预览、整盘导出和项目工作区 54 项通过，并复核类型检查。这次复核采用定向检查。
 - 在候选上用独立设置和输出目录实际运行 5 个桌面样例及 Bambu Studio 切片。样例 1 和 5 通过，样例 2 和 3 在旧「颜色调整」入口查找处超时，样例 4 仍要求旧的顶栏创意入口并断言主工作台无创意控件。11 月 28 日确认的产品入口见计划 §1.4。修复这些脚本后重新验收各自流程。在新版上尚无这三份样例的通过证据。源设置未改写，测试服务已退出。报告位于本地 `.scratch/topaz-handoff-20261129/e2e/workbench_e2e_summary.json`（Codex 镜像检出）。
 - Antigravity 自合并后的本地 `main` 接手开发、回归及主题分支提交。先对齐样例 2/3 的「颜色设置 → 打开 2D 选色」和样例 4 的「高级设置」拼图流程，保留局部改色、冷重开、对象隔离、锁定 Z 与切片断言，再接 P15/P14。现有项目与历史草稿的兼容边界由新流程回归覆盖。P08 二校光学精度和实体打印仍待验证。
+
+
+## 2026-11-29：Round 5A（P15 / A21）与 Round 5B（P14 / A20）交付与验证
+
+本轮从本地 `main`（`aa795612`）出发，按审批通过的 Round 5 执行计划分两批主题分支完成交付与实切回归（均保留于本地主题分支，未推送远程、未合并 `main`）。
+
+### 1. Round 5A：桌面回归对齐 + P15 工艺预设收敛、3MF 基线与右栏「配置」页签
+
+- **分支与提交**：`Samm-Fang/feat/round5a-e2e-and-process-presets`（基于 `main` `aa795612`）
+  1. `a3b11c8c` — `test(e2e): align workbench E2E and A15 viewport audit to streamlined workbench UI`
+  2. `b0ec4426` — `feat(presets): consolidate P15 process presets, nozzle line-width scaling, and 3MF export baselines`
+  3. `b584547c` — `feat(studio): add merged/individual process preset modes and migrate presets into Config tab`
+- **关键核实与实现**：
+  - **FatCat / Bambu Studio 枚举实测**：在 Bambu Studio `02.09.01.70` 实切二分定位中，`sparse_infill_pattern="line"` 在 100% 填充下返回 `-18`（`Invalid parameter value(s)`）；经对照 `BambuStudio.mo` 与 FatCat SDK 确认，「直线（Rectilinear）」在 Bambu Studio 中为 `"zig-zag"`，FatCat 对 OrcaSlicer 自动映射到 `"rectilinear"`。
+  - **Post-compose 基线字段**：`internal_solid_infill_pattern`、`detect_narrow_internal_solid_infill`、`resolution`、`slice_closing_radius`、`initial_layer_flow_ratio`、`min_bead_width`、`min_feature_size` 在 FatCat override API 中标记 `sdk_not_supported`，通过 `core/machine_process_overlay.py`（`POST_COMPOSE_NATIVE_PROCESS_DEFAULTS`）与 `utils/bambu_3mf_writer.py` 在 compose 后写入并经 Bambu Studio 实切 `rc=0` 验收。
+  - **预设收敛与 UI**：内置 3 套只读工艺预设（`Balanced Recommended` 默认 / `Precision Slow` / `Fast Draft`）；支持速度（内墙/稀疏填充/内部实心填充 3 合 1 + 独立顶面/外墙/双首层/空移）与线宽（6 合 1 统一线宽 + 独立外墙线宽，`0.4 mm` 默认 `0.45 mm`，其他喷嘴按 `nozzle * 1.125` 自适应）的「合并模式（默认）↔ 独立模式」下拉切换并保留 Mixed 混合态；右栏第 4 页签由「堆叠」更名为「配置（`Config`）」，预设/生效参数/导出前检查上置，原 `ObjectStackTab` 下置到底部。
+- **Round 5A 验证证据（对应 `b584547c`）**：
+  - 后端：`pytest tests/test_effective_export_params_unit.py` **8/8 passed**（含 37 字段 3MF 1:1 读回核对）；定向后端测试 **118/118 passed**；`pytest -m smoke` **176/176 passed**；`scripts/log_quality_check.py --mode fast` **PASS**。
+  - 前端：`tsc -b`、`vite build`、`eslint` **0 errors**；Vitest `effective-export-params-a12.test.tsx` + `studio-stack-tab.test.tsx` 全绿。
+  - A15 多视口审计（`.scratch/round5a-a15-v5/a15_viewport_audit.json`）：**8/8 passed**（`all_passed: true`）。
+  - 5 样例桌面 E2E + Bambu Studio `02.09.01.70` 实切（`.scratch/round5a-e2e-v2/workbench_e2e_summary.json`）：**5/5 passed**（`all_passed: true`，`repo_user_settings_untouched: true`）。
+
+### 2. Round 5B：P14 图像编辑三视图统一、2D 选色/魔棒迁入、MD3 矢量化视图与可撤销原地替换
+
+- **分支与提交**：`Samm-Fang/feat/round5b-image-editor-three-view`（基于 `b584547c`）
+  1. `8cfcf03f` — `feat(project): add atomic reversible replaceObjectAssetWithSvg transaction`
+  2. `dd689d64` — `feat(studio): unify three-view Image Editor with 2D Color/Wand and MD3 Vectorizer`
+  3. `eda37ba7` — `test(e2e): align Color2D flow and add sample6 A20 three-view E2E regression`
+- **关键实现**：
+  - **原子可撤销替换**：在 `frontend/src/project/{types,document,workspace}.ts` 实现 `replaceObjectAssetWithSvg`，严格保留原对象 `id`、`placement`、`transform`、`outline`，写入自包含 SVG 资产并切换至 `ModelingMode.VECTOR`，同时在 Undo 快照保留原位图资产与局部编辑检查点；存在局部编辑时需显式确认 `clearLocalEdits: true`。
+  - **三视图容器与 2D 选色迁入**：`ImageEditorWorkspacePage.tsx` 升级为三视图分段切换（`像素与几何编辑` | `2D 选色与魔棒` | `图像转矢量`）+ 顶栏 `+ 导入新对象` + 锚定轻量 Popover 确认（未应用像素草稿切换确认与局部编辑替换确认）。`ImageEditorColor2DView.tsx` 承接 `ColorPreview2D` / `PalettePanel` / `ColorQuickReplacePanel` / `LutColorGrid`（无预览时先显示手动「立即匹配颜色」门禁，匹配后实时走既有 `editor_commit` 回执）；移除主工作台 `Color2DOverlay` 悬浮覆盖层与冗余顶栏按钮，右栏颜色页签改为一键跳转至图像编辑 `color2d` 视图。
+  - **MD3 矢量化视图与顶栏收敛**：新建 `ImageEditorVectorizerView.tsx` 与按 `${projectId}:${objectId}` 隔离的 `imageEditorVectorizerStore.ts`（含风格预设、SVG 只读保护、原图/SVG/左右分屏同坐标缩放、可取消 `/api/vectorize`、原地替换为 SVG / 另存为新对象 / 下载 SVG）。`TabNavBar.tsx` 移除独立 `vectorizer` 一级页签（顶栏收敛为 7 项），`App.tsx` 保留旧 `vectorizer` 路由自动重定向至 `image-editor` 的矢量化视图。
+- **Round 5B 验证证据（对应 `eda37ba7`）**：
+  - 前端静态检查与构建：`tsc -b`、`vite build`（2222 modules）、`eslint` 覆盖全部 14 个新增/修改 TS/TSX 文件均 **0 errors**。
+  - 前端 Vitest：`project-replace-svg.test.ts`、`image-editor-three-view-a20.test.tsx`、`studio-image-editor.test.ts`、`effective-export-params-a12.test.tsx`、`App.test.tsx`、`layout.test.tsx`、`project-workspace.test.ts` **全部通过**。
+  - A15 多视口与深浅主题审计（`.scratch/round5b-a15-v2/a15_viewport_audit.json`）：**8/8 passed**（`all_passed: true`）。
+  - 6 样例桌面工作台 E2E + Bambu Studio `02.09.01.70` 实切（新增 `sample6_image_editor_a20.py` 覆盖图像编辑页导入 → View 2 手动匹配门禁 → View 3 `/api/vectorize` → 原地替换 SVG → Undo 回 PNG → Redo 回 SVG → 导出 3MF + Bambu 实切 → 保存冷重开保持 SVG）：
+    - `sample1` / `sample2` / `sample4` / `sample5` / `sample6`：**5/5 passed**（`.scratch/round5b-e2e-full6/workbench_e2e_summary.json`，`repo_user_settings_untouched: true`）；
+    - `sample3`（补齐冷重开后连续写 `X/Y/旋转` 之间的 `wait_for_workspace_idle` 后复跑）：**passed**（`.scratch/round5b-e2e-sample3-fix/workbench_e2e_summary.json`，`all_passed: true`，`repo_user_settings_untouched: true`），服务均已干净关闭。
+
+### 3. A20–A21 验收追溯增补与已知边界
+
+| ID | 验收场景（`plan.md §18.2`） | 核心实现模块 | 自动化测试 / E2E 证据 | 状态与关键提交 |
+| --- | --- | --- | --- | --- |
+| A20 | 图像编辑三视图导入 → 2D 选色/魔棒回执 → 矢量化原地替换 → 撤销回 PNG / 重做回 SVG → 3MF 实切与冷重开 | `frontend/src/project/{types,document,workspace}.ts`、`frontend/src/studio/{imageEditorViewStore,imageEditorVectorizerStore}.ts`、`ImageEditor{WorkspacePage,Color2DView,VectorizerView}.tsx`、`TabNavBar.tsx`、`App.tsx` | `project-replace-svg.test.ts`、`image-editor-three-view-a20.test.tsx`、`scripts/workbench_e2e/sample6_image_editor_a20.py`（含 Bambu Studio `02.09.01.70` 实切） | 已验证（`8cfcf03f`、`dd689d64`、`eda37ba7`） |
+| A21 | 工艺预设参数收敛（合并/独立切换、喷嘴线宽缩放）、3MF 基线不变式 1:1 读回、右栏「配置」页签重排与实切 | `core/{machine_process_overlay,export_effective_params}.py`、`utils/bambu_3mf_writer.py`、`frontend/src/project/effectiveExportParams.ts`、`frontend/src/studio/{ExportPresetsPanel,EffectiveParamsTable,ObjectInspector}.tsx` | `tests/test_effective_export_params_unit.py`（37 字段 3MF 1:1 读回）、`effective-export-params-a12.test.tsx`、`studio-stack-tab.test.tsx`、`audit_viewport_a15.py`（8/8）、`sample1`–`sample6` Bambu 实切 | 已验证（`a3b11c8c`、`b0ec4426`、`b584547c`） |
+
+- **已知未完成边界**：P08 耗材二校的真实实测梯度样本光学精度校验、Phase 2 图像编辑器高级工具（套索/画笔/曲线）、物理 3D 打印机实体硬件打印验收仍不在本轮交付范围内。
+- **AI 协助披露**：本轮由 Antigravity 协调器（实际运行模型族：Antigravity Gemini，精确变体未在运行时暴露）主导规划、前后端实现、E2E 修复与验收；全部测试与实切结论均来自上述实际命令与报告产物。
