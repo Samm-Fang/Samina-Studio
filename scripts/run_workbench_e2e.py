@@ -27,6 +27,7 @@ SAMPLE_MODULES: dict[str, str] = {
     "sample3": "scripts.workbench_e2e.sample3_edit_recovery_chain",
     "sample4": "scripts.workbench_e2e.sample4_creative_custom_pages",
     "sample5": "scripts.workbench_e2e.sample5_model_texture_e2e",
+    "sample6": "scripts.workbench_e2e.sample6_image_editor_a20",
 }
 
 

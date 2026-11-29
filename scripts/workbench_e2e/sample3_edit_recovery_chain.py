@@ -216,6 +216,9 @@ def run_sample(
         page1.get_by_test_id("tab-image-editor").click()
         editor_ws = page1.get_by_test_id("image-editor-workspace")
         editor_ws.wait_for(state="visible", timeout=15_000)
+        pixel_view_tab = editor_ws.get_by_test_id("image-editor-view-tab-pixel")
+        if pixel_view_tab.count() > 0 and pixel_view_tab.first.is_visible():
+            pixel_view_tab.first.click()
         editor_ws.get_by_test_id("image-editor-preview-canvas").wait_for(state="visible", timeout=15_000)
 
         geom_tool_btn = editor_ws.get_by_role("button", name="裁剪与几何")
@@ -316,12 +319,18 @@ def run_sample(
 
         page2.locator(".studio-inspector-tabs [role='tab']").first.click()
         page2.wait_for_timeout(200)
+        ec.wait_for_workspace_idle(page2)
         ec.unlock_aspect_ratio(page2)
         ec.set_transform_field(page2, "X (mm)", "95")
+        ec.wait_for_workspace_idle(page2)
         ec.set_transform_field(page2, "Y (mm)", "115")
+        ec.wait_for_workspace_idle(page2)
         ec.set_transform_field(page2, "宽度 (mm)", "45")
+        ec.wait_for_workspace_idle(page2)
         ec.set_transform_field(page2, "高度 (mm)", "35")
+        ec.wait_for_workspace_idle(page2)
         ec.set_transform_field(page2, "旋转", "30")
+        ec.wait_for_workspace_idle(page2)
 
         page2.get_by_test_id("inspector-tab-stack").click()
         page2.wait_for_timeout(300)

@@ -625,7 +625,9 @@ def apply_local_recolor(
         else:
             page.get_by_role("tab", name="颜色调整", exact=False).first.click()
 
-    overlay = page.get_by_test_id("color-2d-overlay")
+    overlay = page.get_by_test_id("image-editor-color2d-view")
+    if overlay.count() == 0:
+        overlay = page.get_by_test_id("color-2d-overlay")
     overlay.wait_for(state="visible", timeout=20_000)
     container = overlay.get_by_test_id("color-preview-2d-container").first
     if container.count() == 0:
@@ -634,6 +636,7 @@ def apply_local_recolor(
     page.wait_for_function(
         """() => {
             const el = document.querySelector('[data-testid="color-preview-2d-container"]')
+                || document.querySelector('[data-testid="image-editor-color2d-view"] canvas')
                 || document.querySelector('[data-testid="color-2d-overlay"] canvas');
             if (!el) return false;
             const r = el.getBoundingClientRect();
@@ -695,12 +698,17 @@ def apply_local_recolor(
         out_screenshot.parent.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(out_screenshot))
 
-    core_subtab = page.get_by_test_id("subtab-converter-core")
-    if core_subtab.count() > 0 and core_subtab.first.is_visible():
-        core_subtab.first.click()
+    back_btn = page.get_by_test_id("image-editor-back-btn")
+    if back_btn.count() > 0 and back_btn.first.is_visible():
+        back_btn.first.click()
+        page.get_by_test_id("studio-workspace").wait_for(state="visible", timeout=15_000)
     else:
-        page.keyboard.press("Escape")
-    overlay.wait_for(state="hidden", timeout=10_000)
+        core_subtab = page.get_by_test_id("subtab-converter-core")
+        if core_subtab.count() > 0 and core_subtab.first.is_visible():
+            core_subtab.first.click()
+        else:
+            page.keyboard.press("Escape")
+        overlay.wait_for(state="hidden", timeout=10_000)
     page.wait_for_timeout(400)
     return {
         "u": u,
