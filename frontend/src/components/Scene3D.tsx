@@ -165,6 +165,20 @@ const DEFAULT_CAMERA_CLIPPING_PLANES = resolveCameraClippingPlanes(
     DEFAULT_CAMERA_POSITION[2] - DEFAULT_ORBIT_TARGET[2],
   ),
 );
+const DEFAULT_CANVAS_CAMERA = {
+  position: [...DEFAULT_CAMERA_POSITION] as [number, number, number],
+  fov: 45,
+  near: DEFAULT_CAMERA_CLIPPING_PLANES.near,
+  far: DEFAULT_CAMERA_CLIPPING_PLANES.far,
+};
+const DEFAULT_CANVAS_GL = {
+  preserveDrawingBuffer: true,
+  toneMapping: THREE.NeutralToneMapping,
+} as const;
+const DEFAULT_CANVAS_DPR: [number, number] = [1, 1.5];
+const DEFAULT_KEY_LIGHT_POSITION: [number, number, number] = [
+  ...LIGHTING_CONFIG.keyLight.position,
+];
 const CLIPPING_PLANE_RELATIVE_TOLERANCE = 1e-6;
 
 function dispatchPointerCancel(element: HTMLElement, pointerId: number): void {
@@ -512,7 +526,6 @@ const ORBIT_CAMERA_MIN_FAR = 2000;
 const ORBIT_CAMERA_FAR_PADDING_RATIO = 0.25;
 const ORBIT_CAMERA_FAR_PADDING_MIN = 100;
 const ORBIT_CAMERA_MIN_NEAR = 0.1;
-const ORBIT_CAMERA_NEAR_DISTANCE_RATIO = 0.01;
 
 function syncOrbitCameraDepthClipping(
   camera: THREE.Camera,
@@ -530,20 +543,21 @@ function syncOrbitCameraDepthClipping(
     return false;
   }
 
+  // Use the exact same clipping-plane formula as CameraDepthPrecisionGuard so the two
+  // listeners never overwrite each other's near/far on every OrbitControls "change".
+  const clippingPlanes = resolveCameraClippingPlanes(distance);
   const requiredFar = Math.max(
     ORBIT_CAMERA_MIN_FAR,
+    clippingPlanes.far,
     distance * (1 + ORBIT_CAMERA_FAR_PADDING_RATIO) + ORBIT_CAMERA_FAR_PADDING_MIN,
   );
-  const nextNear = Math.max(
-    ORBIT_CAMERA_MIN_NEAR,
-    distance * ORBIT_CAMERA_NEAR_DISTANCE_RATIO,
-  );
+  const nextNear = Math.max(ORBIT_CAMERA_MIN_NEAR, clippingPlanes.near);
   let changed = false;
-  if (requiredFar > clippingCamera.far) {
+  if (clippingPlaneNeedsUpdate(clippingCamera.far, requiredFar) && requiredFar > clippingCamera.far) {
     clippingCamera.far = requiredFar;
     changed = true;
   }
-  if (Math.abs(nextNear - clippingCamera.near) > 1e-6) {
+  if (clippingPlaneNeedsUpdate(clippingCamera.near, nextNear)) {
     clippingCamera.near = nextNear;
     changed = true;
   }
@@ -1616,13 +1630,9 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         ref={requireCanvasContext}
         style={visibleSnapshot ? { visibility: "hidden" } : undefined}
         frameloop={effectiveSuspended ? "never" : "demand"}
-        camera={{
-          position: [...DEFAULT_CAMERA_POSITION],
-          fov: 45,
-          near: DEFAULT_CAMERA_CLIPPING_PLANES.near,
-          far: DEFAULT_CAMERA_CLIPPING_PLANES.far,
-        }}
-        gl={{ preserveDrawingBuffer: true, toneMapping: THREE.NeutralToneMapping }}
+        dpr={DEFAULT_CANVAS_DPR}
+        camera={DEFAULT_CANVAS_CAMERA}
+        gl={DEFAULT_CANVAS_GL}
         onPointerMissed={() => {
           if (enableFridgeMagnet) {
             selectFridgeMagnet(null);
@@ -1707,7 +1717,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           <SceneAssetReady onReadyChange={setEnvironmentReady} />
         </Suspense></SceneErrorBoundary>
         <directionalLight
-          position={[...LIGHTING_CONFIG.keyLight.position]}
+          position={DEFAULT_KEY_LIGHT_POSITION}
           intensity={themeColors.keyLightIntensity}
           color={themeColors.keyLightColor}
         />

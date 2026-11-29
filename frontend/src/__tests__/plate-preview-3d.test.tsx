@@ -501,6 +501,43 @@ describe("multi-object plate 3D preview", () => {
     expect(entry?.wireWidthMm).toBe(0.6);
     expect(entry?.wireHeightMm).toBe(0.2);
   });
+
+  it("stops background GLB polling cleanly after repeated idle responses instead of looping forever", async () => {
+    const plate = makePlate();
+    const obj1 = makeObject("obj-idle", "idle.png", "hash-idle");
+    const doc: ProjectDocument = {
+      ...createProject("proj-idle-poll", "IdlePoll", plate),
+      objects: [obj1],
+    };
+
+    mockGetGlbStatus.mockResolvedValue({ status: "idle", glb_url: null });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      useConverterStore.setState({
+        sessionId: "sess-idle",
+        previewImageUrl: "/api/files/idle.png",
+        previewBaseImageUrl: "/api/files/idle.png",
+        previewGlbUrl: null,
+        colorRemapMap: {},
+        color_height_map: {},
+      });
+
+      const first = syncActiveObjectPreviewFromConverter(doc, 0, "obj-idle");
+      const second = syncActiveObjectPreviewFromConverter(doc, 0, "obj-idle");
+      expect(first?.colorRemapMap).toBe(second?.colorRemapMap);
+      expect(first?.colorHeightMap).toBe(second?.colorHeightMap);
+
+      for (let i = 0; i < 12; i += 1) {
+        await vi.advanceTimersByTimeAsync(650);
+      }
+
+      // Should terminate at MAX_PEER_GLB_IDLE_ATTEMPTS (6), not keep polling indefinitely.
+      expect(mockGetGlbStatus).toHaveBeenCalledTimes(6);
+      expect(usePlatePreviewStore.getState().entries["obj-idle"]?.glbStatus).toBe("idle");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // Keep importProjectFiles referenced cleanly for type coverage if needed.

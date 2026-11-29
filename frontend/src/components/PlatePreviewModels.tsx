@@ -467,12 +467,16 @@ const PlateObject3DItem = memo(function PlateObject3DItem({
   const wireHeightMm = isSelected
     ? liveWireHeightMm
     : entry?.wireHeightMm ?? docFeatures?.cloisonne?.wire_height_mm ?? 0.1;
-  const colorRemapMap = isSelected
+  const rawColorRemapMap = isSelected
     ? liveColorRemapMap
     : entry?.colorRemapMap ?? EMPTY_STRING_RECORD;
-  const colorHeightMap = isSelected
+  const colorRemapMap =
+    Object.keys(rawColorRemapMap).length === 0 ? EMPTY_STRING_RECORD : rawColorRemapMap;
+  const rawColorHeightMap = isSelected
     ? liveColorHeightMap
     : entry?.colorHeightMap ?? EMPTY_NUMBER_RECORD;
+  const colorHeightMap =
+    Object.keys(rawColorHeightMap).length === 0 ? EMPTY_NUMBER_RECORD : rawColorHeightMap;
 
   // Per-object keychain loop & fridge magnet params
   const addLoop = isSelected
@@ -722,15 +726,33 @@ const PlateObject3DItem = memo(function PlateObject3DItem({
     spacerThick,
   ]);
 
+  const hitboxZ = Math.max(0.2, spacerThick + colorLayerHeightMm + 0.05);
+
   return (
     <group
       name={`plate-object-${object.id}`}
       position={pose.position}
       rotation={[0, 0, pose.rotationZ]}
-      onClick={handleClick}
-      onPointerOver={handlePointerOver}
-      onPointerOut={handlePointerOut}
     >
+      {/* 2-triangle invisible picking proxy — keeps R3F pointer raycasting O(1)
+          instead of scanning millions of GLB triangles on the main thread! */}
+      <mesh
+        name={`plate-hitbox-${object.id}`}
+        position={[0, 0, hitboxZ]}
+        onClick={handleClick}
+        onPointerOver={handlePointerOver}
+        onPointerOut={handlePointerOut}
+      >
+        <planeGeometry args={[Math.max(1, object.transform.widthMm), Math.max(1, object.transform.heightMm)]} />
+        <meshBasicMaterial
+          transparent
+          opacity={0}
+          depthWrite={false}
+          colorWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
       {canMountFullGlb && effectiveGlbUrl ? (
         <SceneErrorBoundary
           key={effectiveGlbUrl}
@@ -762,6 +784,7 @@ const PlateObject3DItem = memo(function PlateObject3DItem({
               onPreviewCanvasBoundsChange={handleCanvasBounds}
               onModelBoundsChange={handleModelBoundsChange}
               syncBoundsToConverterStore={isSelected}
+              disableRaycast={true}
               heightmapReliefUrl={heightmapReliefUrl}
               heightmapArtworkUrl={heightmapArtworkUrl}
               heightmapReliefMaxHeightMm={liveHeightmapMaxHeight}
@@ -855,7 +878,7 @@ export interface PlatePreviewModelsProps {
  * on `BedPlatform`, keeps every object's real 3D GLB + outline + keychain loop + magnets
  * persistently mounted & cached across selection switches, and isolates errors per object.
  */
-export default function PlatePreviewModels({
+export default memo(function PlatePreviewModels({
   objects,
   plate,
   selectedObjectId,
@@ -962,4 +985,4 @@ export default function PlatePreviewModels({
       ))}
     </group>
   );
-}
+});

@@ -13,6 +13,8 @@ import * as THREE from "three";
 import { useConverterStore } from "../stores/converter";
 import type { PreviewSpacePoint } from "../utils/previewSpace";
 
+const NOOP_RAYCAST: THREE.Object3D["raycast"] = () => undefined;
+
 /** Shared raycaster for window-level pointer tracking during drag. */
 const _raycaster = new THREE.Raycaster();
 const _pointer = new THREE.Vector2();
@@ -654,9 +656,10 @@ function KeychainRing3D({
       geometry={geometry}
       position={[posX, posY, posZ]}
       rotation={[0, 0, angleRad]}
-      onPointerDown={handlePointerDown}
-      onPointerOver={handlePointerOver}
-      onPointerOut={handlePointerOut}
+      raycast={interactive ? undefined : NOOP_RAYCAST}
+      onPointerDown={interactive ? handlePointerDown : undefined}
+      onPointerOver={interactive ? handlePointerOver : undefined}
+      onPointerOut={interactive ? handlePointerOut : undefined}
     >
       <meshStandardMaterial
         color={visual.color}

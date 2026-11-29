@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useMemo, useEffect, useRef } from "react";
+import { useMemo, useEffect, useRef, type RefObject } from "react";
+import { useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import { configureGltfTransport } from "../utils/gltfTransport";
 import * as THREE from "three";
@@ -93,6 +94,8 @@ export interface InteractiveModelViewerProps {
   onModelBoundsChange?: (bounds: PuzzleOverlayBounds | null) => void;
   /** Mirror model bounds into global converterStore (true for single/active object, false for peers). */
   syncBoundsToConverterStore?: boolean;
+  /** Disable CPU raycasting on high-poly GLB meshes (e.g. when a lightweight proxy hitbox handles picking). */
+  disableRaycast?: boolean;
   heightmapReliefUrl?: string | null;
   heightmapArtworkUrl?: string | null;
   heightmapReliefMaxHeightMm?: number;
@@ -119,6 +122,49 @@ export const DEFAULT_COLOR_LAYER_HEIGHT_MM = 0.4;
 const PREVIEW_CANVAS_BOUNDS_NODE_NAME = "preview_canvas_bounds";
 const EMBEDDED_OUTLINE_NODE_NAME = "Outline";
 const PREVIEW_LAYER_Z_EPSILON_MM = 0.002;
+const NOOP_RAYCAST: THREE.Object3D["raycast"] = () => undefined;
+
+function disableObjectTreeRaycast(root: THREE.Object3D | null | undefined): void {
+  if (!root) return;
+  root.traverse((child) => {
+    child.raycast = NOOP_RAYCAST;
+  });
+}
+
+function MirrorUndersideCuller({
+  mirrorGroupRef,
+}: {
+  mirrorGroupRef: RefObject<THREE.Group | null>;
+}) {
+  const camera = useThree((state) => state.camera);
+  const controls = useThree((state) => state.controls);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      const group = mirrorGroupRef.current;
+      if (!group) return;
+      const shouldShow = camera.position.z < 0;
+      if (group.visible !== shouldShow) {
+        group.visible = shouldShow;
+      }
+    };
+
+    syncVisibility();
+    const orbitControls =
+      controls && "addEventListener" in controls
+        ? (controls as {
+            addEventListener: (type: "change", listener: () => void) => void;
+            removeEventListener: (type: "change", listener: () => void) => void;
+          })
+        : null;
+    orbitControls?.addEventListener("change", syncVisibility);
+    return () => {
+      orbitControls?.removeEventListener("change", syncVisibility);
+    };
+  }, [camera, controls, mirrorGroupRef]);
+
+  return null;
+}
 
 export function applyInteractiveModelPreviewMaterials(
   root: THREE.Object3D,
@@ -711,6 +757,7 @@ function InteractiveModelViewer({
   onPreviewCanvasBoundsChange,
   onModelBoundsChange,
   syncBoundsToConverterStore = true,
+  disableRaycast = false,
   heightmapReliefUrl = null,
   heightmapArtworkUrl = null,
   heightmapReliefMaxHeightMm = 3.0,
@@ -720,6 +767,7 @@ function InteractiveModelViewer({
 }: InteractiveModelViewerProps) {
   const { scene } = useGLTF(url, true, true, configureGltfTransport);
   const groupRef = useRef<THREE.Group>(null);
+  const mirrorGroupRef = useRef<THREE.Group>(null);
   useGltfCacheLifecycle(url, useGLTF.clear);
   const applyQuickPreviewGeometry = shouldApplyQuickPreviewGeometry(sourceRole);
   const previewColorLayerHeightMm = resolvePreviewColorLayerHeightMm(colorLayerHeightMm);
@@ -888,12 +936,10 @@ function InteractiveModelViewer({
       ) {
         configureBatchedPaletteTexture(mesh);
       }
-      if (isBatchedMaterialAppearanceMeshName(mesh.name)) {
-        const positions = mesh.geometry.getAttribute("position");
-        mesh.userData.luminaOriginalPositions = new Float32Array(
-          positions.array as ArrayLike<number>,
-        );
-      }
+      // Lazily allocate luminaOriginalPositions only when relief is actually enabled,
+      // saving ~100+ MB JS heap per high-res object on multi-object build plates.
+      mesh.userData.luminaReliefApplied = false;
+      mesh.userData.luminaReliefSignature = null;
     }
 
     // Detach color meshes from the clone tree so they can be rendered as individual JSX
@@ -902,13 +948,17 @@ function InteractiveModelViewer({
     }
 
     // Compute model bounding box from color meshes only (after centering).
-    // Do NOT include the clone — it may be empty or contain stale transforms
-    // that pollute the bounds and cause pixel coordinate offsets.
+    // Also cache native Z extents once on userData so imperative updates never
+    // rescan millions of vertices with computeBoundingBox().
     const boundsBox = new THREE.Box3();
     for (const mesh of colorMeshList) {
       mesh.geometry.computeBoundingBox();
       if (mesh.geometry.boundingBox) {
         boundsBox.union(mesh.geometry.boundingBox);
+        mesh.userData.luminaNativeMinZ = mesh.geometry.boundingBox.min.z;
+        mesh.userData.luminaNativeMaxZ = mesh.geometry.boundingBox.max.z;
+        mesh.userData.luminaNativeHeight =
+          mesh.geometry.boundingBox.max.z - mesh.geometry.boundingBox.min.z;
       }
     }
     // Include backing plate in bounds calculation
@@ -917,6 +967,18 @@ function InteractiveModelViewer({
       bp.geometry.computeBoundingBox();
       if (bp.geometry.boundingBox) {
         boundsBox.union(bp.geometry.boundingBox);
+        bp.userData.luminaNativeHeight =
+          bp.geometry.boundingBox.max.z - bp.geometry.boundingBox.min.z;
+      }
+    }
+
+    if (disableRaycast) {
+      disableObjectTreeRaycast(clone);
+      for (const mesh of colorMeshList) {
+        mesh.raycast = NOOP_RAYCAST;
+      }
+      if (extractedBackingPlate !== null) {
+        (extractedBackingPlate as THREE.Mesh).raycast = NOOP_RAYCAST;
       }
     }
 
@@ -959,7 +1021,7 @@ function InteractiveModelViewer({
       puzzleOverlayBounds: resolvedPuzzleOverlayBounds,
       buildSummary,
     };
-  }, [applyQuickPreviewGeometry, scene, sourceRole, url]);
+  }, [applyQuickPreviewGeometry, disableRaycast, scene, sourceRole, url]);
 
   const previewSpace = useMemo(
     () =>
@@ -1054,12 +1116,15 @@ function InteractiveModelViewer({
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = "__backing_plate_fallback";
+    if (disableRaycast) {
+      mesh.raycast = NOOP_RAYCAST;
+    }
 
     const cx = (modelBounds.minX + modelBounds.maxX) / 2;
     const cy = (modelBounds.minY + modelBounds.maxY) / 2;
     mesh.position.set(cx, cy, spacerThick / 2);
     return mesh;
-  }, [applyQuickPreviewGeometry, backingPlateMesh, modelBounds, spacerThick]);
+  }, [applyQuickPreviewGeometry, backingPlateMesh, disableRaycast, modelBounds, spacerThick]);
 
   useEffect(() => {
     return () => {
@@ -1081,9 +1146,12 @@ function InteractiveModelViewer({
       // Share the same material instance so color remap applies to both
       mirror.material = mesh.material;
       mirror.name = `mirror_${mesh.name}`;
+      if (disableRaycast) {
+        mirror.raycast = NOOP_RAYCAST;
+      }
       return mirror;
     });
-  }, [colorMeshes, isDoubleSided]);
+  }, [colorMeshes, disableRaycast, isDoubleSided]);
 
 
   // Imperative Three.js mutations: color remap, relief scaling.
@@ -1097,12 +1165,14 @@ function InteractiveModelViewer({
     if (backingMesh) {
       if (backingPlateMesh && backingMesh === backingPlateMesh) {
         // GLB-extracted backing plate: scale Z to match spacerThick
-        // The native mesh has Z height = 1 voxel layer × LAYER_HEIGHT
-        backingMesh.geometry.computeBoundingBox();
-        const backingBBox = backingMesh.geometry.boundingBox;
-        const nativeH = backingBBox
-          ? backingBBox.max.z - backingBBox.min.z
-          : 1;
+        // Use cached native Z height instead of rescanning geometry on every update.
+        let nativeH = backingMesh.userData.luminaNativeHeight as number | undefined;
+        if (nativeH === undefined) {
+          backingMesh.geometry.computeBoundingBox();
+          const backingBBox = backingMesh.geometry.boundingBox;
+          nativeH = backingBBox ? backingBBox.max.z - backingBBox.min.z : 1;
+          backingMesh.userData.luminaNativeHeight = nativeH;
+        }
         backingMesh.scale.z = nativeH > 0 ? spacerThick / nativeH : 1;
         // Bottom-aligned at Z=0; top face at Z=spacerThick (Requirement 3.1, 3.2)
         backingMesh.position.z = 0;
@@ -1121,48 +1191,73 @@ function InteractiveModelViewer({
       // Drive the colour solely from the mesh-name hex for both GLB contracts.
       // Legacy matched-colour meshes still accept optimistic remaps; physical
       // layered meshes wait for their rebuilt GLB and keep the encoded colour.
+      const prevVertexColors = mat.vertexColors;
       applyPreviewMeshDisplayColor(mat, mesh.name, colorRemapMap);
 
-      // Keep all meshes fully opaque and unchanged
+      // Keep all meshes fully opaque and unchanged; only flag needsUpdate when
+      // a shader-affecting property actually changed.
+      const shaderFlagsChanged =
+        prevVertexColors !== mat.vertexColors ||
+        mat.transparent !== false ||
+        mat.side !== THREE.DoubleSide ||
+        mat.depthTest !== true ||
+        mat.depthWrite !== true ||
+        mat.toneMapped !== false;
       mat.opacity = 1.0;
       mat.transparent = false;
       mat.side = THREE.DoubleSide;
       mat.depthTest = true;
       mat.depthWrite = true;
       mat.toneMapped = false;
-      mat.needsUpdate = true;
+      if (shaderFlagsChanged) {
+        mat.needsUpdate = true;
+      }
 
       if (isBatchedAppearance) {
-        const originalPositions = mesh.userData
-          .luminaOriginalPositions as Float32Array | undefined;
-        const rawSegments = mesh.userData.height_segments;
-        const heightSegments = Array.isArray(rawSegments)
-          ? (rawSegments as BatchedHeightSegment[])
-          : [];
-        if (originalPositions) {
-          let nativeMinZ = Number.POSITIVE_INFINITY;
-          let nativeMaxZ = Number.NEGATIVE_INFINITY;
-          for (let offset = 2; offset < originalPositions.length; offset += 3) {
-            nativeMinZ = Math.min(nativeMinZ, originalPositions[offset]);
-            nativeMaxZ = Math.max(nativeMaxZ, originalPositions[offset]);
+        const positionAttribute = mesh.geometry.getAttribute("position");
+        const reliefApplied = Boolean(mesh.userData.luminaReliefApplied);
+        if (enableRelief || reliefApplied) {
+          let originalPositions = mesh.userData
+            .luminaOriginalPositions as Float32Array | undefined;
+          if (!originalPositions && positionAttribute) {
+            originalPositions = new Float32Array(
+              positionAttribute.array as ArrayLike<number>,
+            );
+            mesh.userData.luminaOriginalPositions = originalPositions;
           }
-          const nextPositions = enableRelief
-            ? buildBatchedReliefPositionArray({
-                originalPositions,
-                heightSegments,
-                nativeMinZ,
-                nativeMaxZ,
-                colorHeightMap: spatialHeightmapEnabled ? {} : colorHeightMap,
-                fallbackHeightMm: spatialHeightmapEnabled
-                  ? 0.08
-                  : previewColorLayerHeightMm,
-              })
-            : originalPositions;
-          const positionAttribute = mesh.geometry.getAttribute("position");
-          (positionAttribute.array as Float32Array).set(nextPositions);
-          positionAttribute.needsUpdate = true;
-          mesh.geometry.computeBoundingBox();
-          mesh.geometry.computeBoundingSphere();
+          const reliefSignature = enableRelief
+            ? JSON.stringify([
+                spatialHeightmapEnabled,
+                spatialHeightmapEnabled ? 0.08 : previewColorLayerHeightMm,
+                spatialHeightmapEnabled ? null : colorHeightMap,
+              ])
+            : "flat";
+          if (originalPositions && mesh.userData.luminaReliefSignature !== reliefSignature) {
+            const rawSegments = mesh.userData.height_segments;
+            const heightSegments = Array.isArray(rawSegments)
+              ? (rawSegments as BatchedHeightSegment[])
+              : [];
+            const nativeMinZ = (mesh.userData.luminaNativeMinZ as number | undefined) ?? 0;
+            const nativeMaxZ = (mesh.userData.luminaNativeMaxZ as number | undefined) ?? 0;
+            const nextPositions = enableRelief
+              ? buildBatchedReliefPositionArray({
+                  originalPositions,
+                  heightSegments,
+                  nativeMinZ,
+                  nativeMaxZ,
+                  colorHeightMap: spatialHeightmapEnabled ? {} : colorHeightMap,
+                  fallbackHeightMm: spatialHeightmapEnabled
+                    ? 0.08
+                    : previewColorLayerHeightMm,
+                })
+              : originalPositions;
+            (positionAttribute.array as Float32Array).set(nextPositions);
+            positionAttribute.needsUpdate = true;
+            mesh.geometry.computeBoundingBox();
+            mesh.geometry.computeBoundingSphere();
+            mesh.userData.luminaReliefApplied = enableRelief;
+            mesh.userData.luminaReliefSignature = reliefSignature;
+          }
         }
         mesh.visible = true;
         mesh.scale.z = 1;
@@ -1177,16 +1272,23 @@ function InteractiveModelViewer({
         continue;
       }
 
-      // Compute Z scale: map the GLB's native color height to the target height
-      // GLB color meshes span [0, nativeH] where nativeH ≈ 2.0mm (25 layers × 0.08)
-      mesh.geometry.computeBoundingBox();
-      const nativeH = mesh.geometry.boundingBox
-        ? mesh.geometry.boundingBox.max.z - mesh.geometry.boundingBox.min.z
-        : 1;
+      // Compute Z scale using cached native bounds instead of rescanning geometry.
+      let nativeMinZ = mesh.userData.luminaNativeMinZ as number | undefined;
+      let nativeMaxZ = mesh.userData.luminaNativeMaxZ as number | undefined;
+      let nativeH = mesh.userData.luminaNativeHeight as number | undefined;
+      if (nativeMinZ === undefined || nativeMaxZ === undefined || nativeH === undefined) {
+        mesh.geometry.computeBoundingBox();
+        nativeMinZ = mesh.geometry.boundingBox?.min.z ?? 0;
+        nativeMaxZ = mesh.geometry.boundingBox?.max.z ?? nativeMinZ;
+        nativeH = mesh.geometry.boundingBox
+          ? mesh.geometry.boundingBox.max.z - mesh.geometry.boundingBox.min.z
+          : 1;
+        mesh.userData.luminaNativeMinZ = nativeMinZ;
+        mesh.userData.luminaNativeMaxZ = nativeMaxZ;
+        mesh.userData.luminaNativeHeight = nativeH;
+      }
 
       if (isLayeredMaterialMesh) {
-        const nativeMinZ = mesh.geometry.boundingBox?.min.z ?? 0;
-        const nativeMaxZ = mesh.geometry.boundingBox?.max.z ?? nativeMinZ;
         const transform = resolveLayeredMaterialPreviewTransform({
           meshName: mesh.name,
           nativeMinZ,
@@ -1242,6 +1344,9 @@ function InteractiveModelViewer({
 
   return (
     <group ref={groupRef}>
+      {isDoubleSided && mirrorMeshes.length > 0 && (
+        <MirrorUndersideCuller mirrorGroupRef={mirrorGroupRef} />
+      )}
       <group
         name="preview-asset-space"
         position={previewSpace
@@ -1252,10 +1357,14 @@ function InteractiveModelViewer({
           : [1, 1, 1]}
       >
         <primitive object={nonColorObject} />
-        {/* Double-sided: mirror color layers below the backing plate (Z < 0) */}
-        {mirrorMeshes.map((mesh) => (
-          <primitive key={mesh.uuid} object={mesh} />
-        ))}
+        {/* Double-sided: mirror color layers below the backing plate (Z < 0), culled when camera is above bed */}
+        {mirrorMeshes.length > 0 && (
+          <group ref={mirrorGroupRef} name="preview-mirror-meshes">
+            {mirrorMeshes.map((mesh) => (
+              <primitive key={mesh.uuid} object={mesh} />
+            ))}
+          </group>
+        )}
         {/* White backing plate — GLB-extracted shape or rectangular fallback (Z ∈ [0, spacerThick]) */}
         {backingMesh && <primitive object={backingMesh} />}
         {/* Color layers on top of backing plate (Z ≥ spacerThick) */}

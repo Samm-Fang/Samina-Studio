@@ -98,6 +98,70 @@ import {
   type LargeFormatTilingResult,
 } from "./largeFormatTiling";
 
+const RECOVERY_IGNORED_CONVERTER_KEYS = new Set<string>([
+  "isLoading",
+  "isGenerating",
+  "isCropping",
+  "isReplacing",
+  "replacePreviewLoading",
+  "error",
+  "sessionId",
+  "previewImageUrl",
+  "previewBaseImageUrl",
+  "originalPreviewUrl",
+  "previewGlbUrl",
+  "modelUrl",
+  "downloadUrl",
+  "threemfDiskPath",
+  "generateWarnings",
+  "batchPreviewItems",
+  "palette",
+  "colorContours",
+  "modelBounds",
+  "preview_width_mm",
+  "preview_height_mm",
+  "previewPixelWidth",
+  "previewPixelHeight",
+  "layerImages",
+  "layerImagesLoading",
+  "layerImagesOpen",
+  "layerImagesSourceKey",
+  "previewPerformanceTiming",
+  "generatePerformanceTiming",
+  "previewSubmissionSequence",
+  "previewAutoRefreshPending",
+  "hasManualPreview",
+  "selectedFridgeMagnetId",
+  "bedSizes",
+  "lutListFull",
+  "legacyCatalogGroups",
+  "nativeBrandGroups",
+  "resolvedMaterialVersions",
+  "lutMatchMode",
+  "lutMatchInfo",
+  "puzzleOverlayUrl",
+  "puzzleWarnings",
+  "puzzleResolvedRows",
+  "puzzleResolvedCols",
+  "puzzleResolvedPieceCount",
+  "puzzleDerivedPieceWidthMm",
+  "puzzleDerivedPieceHeightMm",
+]);
+
+function hasRecoveryRelevantConverterChange(
+  next: ConverterState,
+  previous: ConverterState,
+): boolean {
+  const keys = Object.keys(next) as Array<keyof ConverterState>;
+  for (const key of keys) {
+    if (RECOVERY_IGNORED_CONVERTER_KEYS.has(key as string)) continue;
+    if (!Object.is(next[key], previous[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const WINDOWS_RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const MAX_PROJECT_FILENAME_BASE_LENGTH = 140;
 
@@ -1131,12 +1195,15 @@ export function createProjectWorkspace() {
       }).catch(error => {
         if (!disposed) ui.setState({ error: `${tRuntime("project_recovery_failed")}: ${String(error)}` });
       });
-      const unsubscribe = useConverterStore.subscribe(() => {
-        if (useConverterStore.getState().contentCommitStatus === "unknown") {
+      const unsubscribe = useConverterStore.subscribe((next, previous) => {
+        if (next.contentCommitStatus === "unknown") {
           if (timer) {
             clearTimeout(timer);
             timer = undefined;
           }
+          return;
+        }
+        if (!hasRecoveryRelevantConverterChange(next, previous)) {
           return;
         }
         if (ui.getState().busy || !recoveryReady || ui.getState().recovery) return;

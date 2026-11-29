@@ -448,9 +448,9 @@ function FridgeMagnetProxy({
     <group
       name={`fridge-magnet-proxy-${magnet.id}`}
       position={position}
-      onPointerDown={handlePointerDown}
-      onPointerOver={handlePointerOver}
-      onPointerOut={handlePointerOut}
+      onPointerDown={interactive ? handlePointerDown : undefined}
+      onPointerOver={interactive ? handlePointerOver : undefined}
+      onPointerOut={interactive ? handlePointerOut : undefined}
     >
       <mesh rotation={dimensions.rotation} geometry={geometry} renderOrder={PROXY_FILL_RENDER_ORDER}>
         <meshBasicMaterial

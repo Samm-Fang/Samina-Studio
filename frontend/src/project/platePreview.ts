@@ -171,6 +171,10 @@ interface PlatePreviewStoreState {
 
 const releasedSessionListeners = new Set<(sessionId: string) => void>();
 const PEER_GLB_POLL_INTERVAL_MS = 600;
+const MAX_PEER_GLB_POLL_ATTEMPTS = 180;
+const MAX_PEER_GLB_IDLE_ATTEMPTS = 6;
+const EMPTY_STRING_RECORD: Record<string, string> = Object.freeze({});
+const EMPTY_NUMBER_RECORD: Record<string, number> = Object.freeze({});
 const peerGlbPollTokens = new Map<string, number>();
 let peerGlbPollSequence = 0;
 
@@ -197,9 +201,16 @@ function startPeerGlbPolling(
 ): void {
   const token = ++peerGlbPollSequence;
   peerGlbPollTokens.set(objectId, token);
+  let attempts = 0;
+  let idleAttempts = 0;
 
   const tick = async (): Promise<void> => {
     if (peerGlbPollTokens.get(objectId) !== token) return;
+    attempts += 1;
+    if (attempts > MAX_PEER_GLB_POLL_ATTEMPTS) {
+      peerGlbPollTokens.delete(objectId);
+      return;
+    }
     const store = usePlatePreviewStore.getState();
     const current = store.entries[objectId];
     if (
@@ -257,6 +268,17 @@ function startPeerGlbPolling(
         peerGlbPollTokens.delete(objectId);
         latestStore.patchEntry(objectId, { glbStatus: "error" });
         return;
+      }
+
+      if (status.status === "idle") {
+        idleAttempts += 1;
+        if (idleAttempts >= MAX_PEER_GLB_IDLE_ATTEMPTS) {
+          peerGlbPollTokens.delete(objectId);
+          latestStore.patchEntry(objectId, { glbStatus: "idle" });
+          return;
+        }
+      } else {
+        idleAttempts = 0;
       }
 
       window.setTimeout(() => {
@@ -570,8 +592,14 @@ export function syncActiveObjectPreviewFromConverter(
     loopPositionPreset: converterState.loop_position_preset,
     enableFridgeMagnet: converterState.enable_fridge_magnet,
     fridgeMagnets: structuredClone(converterState.fridge_magnets),
-    colorRemapMap: { ...converterState.colorRemapMap },
-    colorHeightMap: { ...converterState.color_height_map },
+    colorRemapMap:
+      Object.keys(converterState.colorRemapMap).length === 0
+        ? EMPTY_STRING_RECORD
+        : { ...converterState.colorRemapMap },
+    colorHeightMap:
+      Object.keys(converterState.color_height_map).length === 0
+        ? EMPTY_NUMBER_RECORD
+        : { ...converterState.color_height_map },
     resolvedMaterialVersions: converterState.resolvedMaterialVersions
       ? { ...converterState.resolvedMaterialVersions }
       : null,
@@ -843,8 +871,14 @@ async function previewIsolatedPlateObject(params: {
     loopPositionPreset: objectState.loop_position_preset,
     enableFridgeMagnet: objectState.enable_fridge_magnet,
     fridgeMagnets: structuredClone(objectState.fridge_magnets),
-    colorRemapMap: { ...objectState.colorRemapMap },
-    colorHeightMap: { ...objectState.color_height_map },
+    colorRemapMap:
+      Object.keys(objectState.colorRemapMap).length === 0
+        ? EMPTY_STRING_RECORD
+        : { ...objectState.colorRemapMap },
+    colorHeightMap:
+      Object.keys(objectState.color_height_map).length === 0
+        ? EMPTY_NUMBER_RECORD
+        : { ...objectState.color_height_map },
     resolvedMaterialVersions: response.resolved_material_versions ?? null,
     lutMatchMode: response.lut_match_mode ?? "legacy",
     lutMatchInfo: response.lut_match_info ?? { match_mode: response.lut_match_mode ?? "legacy" },
