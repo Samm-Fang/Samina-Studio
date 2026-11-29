@@ -20,8 +20,9 @@ from typing import Any, Literal, Mapping, Sequence
 from config import PrinterConfig, format_native_nozzle_size, normalize_slicer_software_id
 from core.errors import CoreValidationError
 from core.machine_process_overlay import (
+    POST_COMPOSE_NATIVE_PROCESS_DEFAULTS,
     PROTECTED_LUMINA_PROCESS_SETTINGS,
-    _PROTECTED_LINE_WIDTH_KEYS,
+    UNIFIED_LINE_WIDTH_KEYS,
     resolve_lumina_line_width_mm,
 )
 from core.plate_z_plan import PlateZPlanError, plate_z_process_settings, validate_plate_z_boundaries
@@ -56,69 +57,72 @@ class BuiltinProcessPreset:
 BUILTIN_PROCESS_PRESETS: tuple[BuiltinProcessPreset, ...] = (
     BuiltinProcessPreset(
         id=BUILTIN_PROCESS_PRESET_STANDARD_ID,
-        version=2,
-        name_zh="Lumina 标准工艺（内置）",
-        name_en="Lumina Standard (Built-in)",
-        description_zh="Lumina 推荐的默认速度、首层流量与 Arachne 线宽配置，适合绝大多数全彩平面作品。",
-        description_en="Lumina default speed, first-layer flow ratio, and Arachne bead width for everyday full-color prints.",
+        version=3,
+        name_zh="均衡推荐（内置）",
+        name_en="Balanced Recommended (Built-in)",
+        description_zh="兼顾表面质感与打印效率的默认工艺（首层 50/50、外墙 100、内墙与填充 150、顶面 120、空移 500、首层流量 1.1、Arachne 65%/15%）。",
+        description_en="Balanced default process (first-layer 50/50, outer wall 100, inner/infill 150, top 120, travel 500, flow 1.1, Arachne 65%/15%).",
         readonly=True,
         settings={
             "initial_layer_speed": "50",
-            "initial_layer_infill_speed": "105",
-            "outer_wall_speed": "200",
-            "inner_wall_speed": "300",
-            "internal_solid_infill_speed": "250",
-            "sparse_infill_speed": "300",
-            "travel_speed": "150",
-            "initial_layer_flow_ratio": "1",
+            "initial_layer_infill_speed": "50",
+            "outer_wall_speed": "100",
+            "inner_wall_speed": "150",
+            "internal_solid_infill_speed": "150",
+            "sparse_infill_speed": "150",
+            "top_surface_speed": "120",
+            "travel_speed": "500",
+            "initial_layer_flow_ratio": "1.1",
             "wall_generator": "arachne",
-            "min_bead_width": "85%",
-            "min_feature_size": "25%",
+            "min_bead_width": "65%",
+            "min_feature_size": "15%",
             "elefant_foot_compensation": "0",
         },
     ),
     BuiltinProcessPreset(
         id=BUILTIN_PROCESS_PRESET_PRECISION_ID,
-        version=2,
+        version=3,
         name_zh="精细慢打（内置）",
         name_en="Precision Slow (Built-in)",
-        description_zh="降低首层与各层打印速度、微增首层流量并收紧 Arachne 最小线宽，适合细腻人物、小字与高密矢量稿。",
-        description_en="Reduced first-layer and print speeds, slight first-layer flow boost, and tighter Arachne min bead width for fine detail/SVG.",
+        description_zh="低速精细工艺（首层 50/50、外墙 50、内墙与填充及顶面 100、空移 500、首层流量 1.1、Arachne 65%/15%），适合细腻人物、小字与高密矢量稿。",
+        description_en="Slow precision process (first-layer 50/50, outer wall 50, inner/infill/top 100, travel 500, flow 1.1, Arachne 65%/15%) for fine detail/SVG.",
         readonly=True,
         settings={
-            "initial_layer_speed": "30",
-            "initial_layer_infill_speed": "60",
-            "outer_wall_speed": "100",
-            "inner_wall_speed": "150",
-            "internal_solid_infill_speed": "120",
-            "sparse_infill_speed": "150",
-            "travel_speed": "100",
-            "initial_layer_flow_ratio": "1.02",
+            "initial_layer_speed": "50",
+            "initial_layer_infill_speed": "50",
+            "outer_wall_speed": "50",
+            "inner_wall_speed": "100",
+            "internal_solid_infill_speed": "100",
+            "sparse_infill_speed": "100",
+            "top_surface_speed": "100",
+            "travel_speed": "500",
+            "initial_layer_flow_ratio": "1.1",
             "wall_generator": "arachne",
             "min_bead_width": "65%",
             "min_feature_size": "15%",
-            "elefant_foot_compensation": "0.08",
+            "elefant_foot_compensation": "0",
         },
     ),
     BuiltinProcessPreset(
         id=BUILTIN_PROCESS_PRESET_DRAFT_ID,
-        version=2,
+        version=3,
         name_zh="快速打样（内置）",
         name_en="Fast Draft (Built-in)",
-        description_zh="提升打印与空驶速度，保持 Lumina 固定层高与壳体基准不变，用于快速试色打样。",
-        description_en="Higher print and travel speeds while keeping Lumina fixed layer/shell invariants for rapid color proof prints.",
+        description_zh="高效率试色打样工艺（首层 50/50、外墙 150、内墙与填充 220、顶面 200、空移 500、首层流量 1.1、Arachne 75%/25%），保持导出基线不变。",
+        description_en="Higher-speed proofing process (first-layer 50/50, outer wall 150, inner/infill 220, top 200, travel 500, flow 1.1, Arachne 75%/25%).",
         readonly=True,
         settings={
-            "initial_layer_speed": "60",
-            "initial_layer_infill_speed": "120",
-            "outer_wall_speed": "260",
-            "inner_wall_speed": "360",
-            "internal_solid_infill_speed": "300",
-            "sparse_infill_speed": "360",
-            "travel_speed": "220",
-            "initial_layer_flow_ratio": "1",
+            "initial_layer_speed": "50",
+            "initial_layer_infill_speed": "50",
+            "outer_wall_speed": "150",
+            "inner_wall_speed": "220",
+            "internal_solid_infill_speed": "220",
+            "sparse_infill_speed": "220",
+            "top_surface_speed": "200",
+            "travel_speed": "500",
+            "initial_layer_flow_ratio": "1.1",
             "wall_generator": "arachne",
-            "min_bead_width": "85%",
+            "min_bead_width": "75%",
             "min_feature_size": "25%",
             "elefant_foot_compensation": "0",
         },
@@ -132,21 +136,27 @@ BUILTIN_PROCESS_PRESET_MAP: dict[str, BuiltinProcessPreset] = {
 # Primary Lumina process defaults for speed, first-layer flow, and Arachne width.
 _LUMINA_TUNABLE_DEFAULTS: dict[str, str] = {
     "initial_layer_speed": "50",
-    "initial_layer_infill_speed": "105",
-    "outer_wall_speed": "200",
-    "inner_wall_speed": "300",
-    "internal_solid_infill_speed": "250",
-    "sparse_infill_speed": "300",
-    "travel_speed": "150",
-    "initial_layer_flow_ratio": "1",
+    "initial_layer_infill_speed": "50",
+    "outer_wall_speed": "100",
+    "inner_wall_speed": "150",
+    "internal_solid_infill_speed": "150",
+    "sparse_infill_speed": "150",
+    "top_surface_speed": "120",
+    "travel_speed": "500",
+    "initial_layer_flow_ratio": "1.1",
     "wall_generator": "arachne",
-    "min_bead_width": "85%",
-    "min_feature_size": "25%",
+    "min_bead_width": "65%",
+    "min_feature_size": "15%",
     "elefant_foot_compensation": "0",
 }
 
 _PRUSA_UNSUPPORTED_PROCESS_KEYS: frozenset[str] = frozenset(
-    {"initial_layer_infill_speed", "initial_layer_flow_ratio"}
+    {
+        "initial_layer_infill_speed",
+        "initial_layer_flow_ratio",
+        "internal_solid_infill_pattern",
+        "detect_narrow_internal_solid_infill",
+    }
 )
 
 _SPEED_KEYS: frozenset[str] = frozenset(
@@ -157,20 +167,36 @@ _SPEED_KEYS: frozenset[str] = frozenset(
         "inner_wall_speed",
         "internal_solid_infill_speed",
         "sparse_infill_speed",
+        "top_surface_speed",
         "travel_speed",
     }
 )
 
+_LINE_WIDTH_TUNABLE_KEYS: tuple[str, ...] = (
+    *UNIFIED_LINE_WIDTH_KEYS,
+    "outer_wall_line_width",
+)
+
+_LINE_WIDTH_KEY_SET: frozenset[str] = frozenset(_LINE_WIDTH_TUNABLE_KEYS)
+
 SUPPORTED_PROCESS_OVERRIDE_KEYS: frozenset[str] = frozenset(
     {
-        # Primary Lumina process preset parameters (speeds, flow ratio, Arachne)
+        # Primary Lumina process preset parameters (speeds, line widths, flow ratio, Arachne)
         "initial_layer_speed",
         "initial_layer_infill_speed",
         "outer_wall_speed",
         "inner_wall_speed",
         "internal_solid_infill_speed",
         "sparse_infill_speed",
+        "top_surface_speed",
         "travel_speed",
+        "line_width",
+        "initial_layer_line_width",
+        "inner_wall_line_width",
+        "outer_wall_line_width",
+        "top_surface_line_width",
+        "sparse_infill_line_width",
+        "internal_solid_infill_line_width",
         "initial_layer_flow_ratio",
         "wall_generator",
         "min_bead_width",
@@ -179,7 +205,6 @@ SUPPORTED_PROCESS_OVERRIDE_KEYS: frozenset[str] = frozenset(
         # Lumina baseline invariants (still validated if explicitly supplied by legacy presets/tests)
         "layer_height",
         "initial_layer_height",
-        "line_width",
         "wall_loops",
         "sparse_infill_density",
         "sparse_infill_pattern",
@@ -189,18 +214,26 @@ SUPPORTED_PROCESS_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "skirt_loops",
         "top_shell_layers",
         "bottom_shell_layers",
+        "top_surface_pattern",
         "bottom_surface_pattern",
+        "internal_solid_infill_pattern",
+        "detect_narrow_internal_solid_infill",
+        "resolution",
+        "slice_closing_radius",
     }
 )
 
 _ALLOWED_ENUMS: dict[str, frozenset[str]] = {
     "wall_generator": frozenset({"arachne", "classic"}),
     "sparse_infill_pattern": frozenset(
-        {"zig-zag", "alignedrectilinear", "line", "grid", "gyroid", "concentric", "cubic", "honeycomb"}
+        {"zig-zag", "rectilinear", "alignedrectilinear", "line", "grid", "gyroid", "concentric", "cubic", "honeycomb"}
     ),
     "brim_type": frozenset({"auto_brim", "outer_only", "no_brim", "outer_and_inner"}),
     "enable_support": frozenset({"0", "1"}),
+    "detect_narrow_internal_solid_infill": frozenset({"0", "1"}),
+    "top_surface_pattern": frozenset({"monotonicline", "monotonic", "concentric", "alignedrectilinear"}),
     "bottom_surface_pattern": frozenset({"monotonicline", "monotonic", "concentric", "alignedrectilinear"}),
+    "internal_solid_infill_pattern": frozenset({"monotonicline", "monotonic", "concentric", "alignedrectilinear"}),
 }
 
 _FIELD_UNITS: dict[str, str] = {
@@ -210,16 +243,25 @@ _FIELD_UNITS: dict[str, str] = {
     "inner_wall_speed": "mm/s",
     "internal_solid_infill_speed": "mm/s",
     "sparse_infill_speed": "mm/s",
+    "top_surface_speed": "mm/s",
     "travel_speed": "mm/s",
+    "line_width": "mm",
+    "initial_layer_line_width": "mm",
+    "inner_wall_line_width": "mm",
+    "outer_wall_line_width": "mm",
+    "top_surface_line_width": "mm",
+    "sparse_infill_line_width": "mm",
+    "internal_solid_infill_line_width": "mm",
     "initial_layer_flow_ratio": "",
     "min_bead_width": "%",
     "min_feature_size": "%",
     "elefant_foot_compensation": "mm",
     "layer_height": "mm",
     "initial_layer_height": "mm",
-    "line_width": "mm",
     "brim_width": "mm",
     "sparse_infill_density": "%",
+    "resolution": "mm",
+    "slice_closing_radius": "mm",
 }
 
 _ORDERED_DISPLAY_KEYS: tuple[str, ...] = (
@@ -230,7 +272,15 @@ _ORDERED_DISPLAY_KEYS: tuple[str, ...] = (
     "inner_wall_speed",
     "internal_solid_infill_speed",
     "sparse_infill_speed",
+    "top_surface_speed",
     "travel_speed",
+    "line_width",
+    "initial_layer_line_width",
+    "inner_wall_line_width",
+    "outer_wall_line_width",
+    "top_surface_line_width",
+    "sparse_infill_line_width",
+    "internal_solid_infill_line_width",
     "initial_layer_flow_ratio",
     "wall_generator",
     "min_bead_width",
@@ -239,16 +289,20 @@ _ORDERED_DISPLAY_KEYS: tuple[str, ...] = (
     # Lumina fixed baseline invariants (read-only reference in UI)
     "layer_height",
     "initial_layer_height",
-    "line_width",
     "wall_loops",
     "sparse_infill_density",
     "sparse_infill_pattern",
+    "top_surface_pattern",
+    "bottom_surface_pattern",
+    "internal_solid_infill_pattern",
+    "detect_narrow_internal_solid_infill",
+    "top_shell_layers",
+    "bottom_shell_layers",
+    "resolution",
+    "slice_closing_radius",
     "brim_type",
     "brim_width",
     "skirt_loops",
-    "top_shell_layers",
-    "bottom_shell_layers",
-    "bottom_surface_pattern",
     "enable_support",
 )
 
@@ -408,14 +462,14 @@ def _validate_and_normalize_field(
             )
         return _format_float(val), None
 
-    if key == "line_width":
+    if key in _LINE_WIDTH_KEY_SET:
         val = _parse_positive_float(text)
         min_w = round(nozzle_mm * 0.5, 4)
         max_w = round(nozzle_mm * 2.0, 4)
         if val is None or val < min_w - 1e-9 or val > max_w + 1e-9:
             return (
                 None,
-                f"'line_width'={text} mm is outside [{min_w:g}, {max_w:g}] mm for a {nozzle_mm:g} mm nozzle.",
+                f"'{key}'={text} mm is outside [{min_w:g}, {max_w:g}] mm for a {nozzle_mm:g} mm nozzle.",
             )
         return _format_float(val), None
 
@@ -465,6 +519,13 @@ def _validate_and_normalize_field(
         if val is None or val > 1.0:
             return None, f"'elefant_foot_compensation' must be between 0 and 1.0 mm (got '{text}')."
         return _format_float(val), None
+
+    if key in ("resolution", "slice_closing_radius"):
+        val = _parse_non_negative_float(text)
+        max_v = 1.0 if key == "resolution" else 2.0
+        if val is None or val > max_v:
+            return None, f"'{key}' must be between 0 and {max_v:g} mm (got '{text}')."
+        return "0.0" if key == "resolution" and val == 0.0 else _format_float(val), None
 
     if key == "sparse_infill_density":
         normalized = _normalize_infill_density(text)
@@ -580,9 +641,11 @@ def resolve_effective_export_params(
     # 1. Engine defaults
     default_layer_h = _format_float(float(PrinterConfig.LAYER_HEIGHT))
     for key in _ORDERED_DISPLAY_KEYS:
-        if key == "line_width":
+        if key in _LINE_WIDTH_KEY_SET:
             continue
         raw_default = PROTECTED_LUMINA_PROCESS_SETTINGS.get(key)
+        if raw_default is None:
+            raw_default = POST_COMPOSE_NATIVE_PROCESS_DEFAULTS.get(key)
         if raw_default is None:
             raw_default = _LUMINA_TUNABLE_DEFAULTS.get(key)
         if raw_default is not None:
@@ -590,9 +653,10 @@ def resolve_effective_export_params(
     _apply("layer_height", default_layer_h, "engine_default", "Engine default", record_override=False)
     _apply("initial_layer_height", default_layer_h, "engine_default", "Engine default", record_override=False)
 
-    # 2. Device preset defaults (nozzle line width + slicer-compatible brim default)
+    # 2. Device preset defaults (nozzle line widths + slicer-compatible brim default)
     device_line_width = resolve_lumina_line_width_mm(nozzle_str)
-    _apply("line_width", device_line_width, "device_preset", f"Nozzle {nozzle_str} mm", record_override=False)
+    for lw_key in _LINE_WIDTH_TUNABLE_KEYS:
+        _apply(lw_key, device_line_width, "device_preset", f"Nozzle {nozzle_str} mm", record_override=False)
     if slicer_id == "PrusaSlicer":
         _apply("brim_type", "outer_only", "device_preset", "PrusaSlicer", record_override=True)
 
@@ -634,6 +698,10 @@ def resolve_effective_export_params(
             )
         if values.get(key) != norm or resolved_preset_id != BUILTIN_PROCESS_PRESET_STANDARD_ID:
             _apply(key, norm, "process_preset", effective_preset_label, record_override=True)
+            if key == "line_width":
+                for sub_lw in UNIFIED_LINE_WIDTH_KEYS:
+                    if sub_lw != "line_width" and sub_lw not in preset_map:
+                        _apply(sub_lw, norm, "process_preset", effective_preset_label, record_override=True)
 
     # 5. Explicit user overrides
     override_requested_layer_fields: dict[str, str] = {}
@@ -668,6 +736,10 @@ def resolve_effective_export_params(
                 )
             )
         _apply(key, norm, "user_override", "User override", record_override=True)
+        if key == "line_width":
+            for sub_lw in UNIFIED_LINE_WIDTH_KEYS:
+                if sub_lw != "line_width" and sub_lw not in (user_overrides or {}):
+                    _apply(sub_lw, norm, "user_override", "User override", record_override=True)
 
     # 6. Locked project Z plan (highest priority; NEVER silently overridden by process preset)
     z_plan_locked = False
@@ -779,13 +851,8 @@ def resolve_effective_export_params(
     for key in _ORDERED_DISPLAY_KEYS:
         if slicer_id == "PrusaSlicer" and key in _PRUSA_UNSUPPORTED_PROCESS_KEYS:
             continue
-        if key == "line_width":
-            lw = values["line_width"]
-            for lw_key in _PROTECTED_LINE_WIDTH_KEYS:
-                effective_process_settings[lw_key] = lw
-            effective_process_settings["initial_layer_line_width"] = lw
-        else:
-            effective_process_settings[key] = values[key]
+        effective_process_settings[key] = values[key]
+    effective_process_settings["support_line_width"] = values["line_width"]
 
     entries = tuple(
         EffectiveParamEntry(

@@ -2070,8 +2070,8 @@ def test_generate_plate_propagates_switched_presets_02_nozzle_orca_and_survives_
 
     assert "A1 mini" in project_settings["printer_settings_id"]
     assert project_settings["nozzle_diameter"] == ["0.2"]
-    assert project_settings["line_width"] == "0.22"
-    assert project_settings["initial_layer_line_width"] == "0.22"
+    assert project_settings["line_width"] == "0.23"
+    assert project_settings["initial_layer_line_width"] == "0.23"
     assert project_settings["filament_settings_id"] == [
         "Bambu PLA Matte @BBL A1M 0.2 nozzle",
     ] * 4

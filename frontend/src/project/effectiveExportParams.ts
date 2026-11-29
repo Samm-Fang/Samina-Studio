@@ -60,78 +60,96 @@ export interface ProcessPresetDefinition {
   settings: Record<string, string>;
 }
 
+export const INNER_AND_INFILL_SPEED_KEYS = [
+  "inner_wall_speed",
+  "sparse_infill_speed",
+  "internal_solid_infill_speed",
+] as const;
+
+export const UNIFIED_LINE_WIDTH_KEYS = [
+  "line_width",
+  "initial_layer_line_width",
+  "inner_wall_line_width",
+  "top_surface_line_width",
+  "sparse_infill_line_width",
+  "internal_solid_infill_line_width",
+] as const;
+
 export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
   {
     id: BUILTIN_PROCESS_PRESET_STANDARD_ID,
-    version: 2,
-    name: "Lumina 标准工艺（内置）",
-    nameZh: "Lumina 标准工艺（内置）",
-    nameEn: "Lumina Standard (Built-in)",
-    description: "Lumina 推荐的默认速度、首层流量与 Arachne 线宽配置，适合绝大多数全彩平面作品。",
-    descriptionZh: "Lumina 推荐的默认速度、首层流量与 Arachne 线宽配置，适合绝大多数全彩平面作品。",
-    descriptionEn: "Lumina default speed, first-layer flow ratio, and Arachne bead width for everyday full-color prints.",
+    version: 3,
+    name: "均衡推荐（内置）",
+    nameZh: "均衡推荐（内置）",
+    nameEn: "Balanced Recommended (Built-in)",
+    description: "兼顾表面质感与打印效率的默认工艺（首层 50/50、外墙 100、内墙与填充 150、顶面 120、空移 500、首层流量 1.1、Arachne 65%/15%）。",
+    descriptionZh: "兼顾表面质感与打印效率的默认工艺（首层 50/50、外墙 100、内墙与填充 150、顶面 120、空移 500、首层流量 1.1、Arachne 65%/15%）。",
+    descriptionEn: "Balanced default process (first-layer 50/50, outer wall 100, inner/infill 150, top 120, travel 500, flow 1.1, Arachne 65%/15%).",
     readonly: true,
     settings: {
       initial_layer_speed: "50",
-      initial_layer_infill_speed: "105",
-      outer_wall_speed: "200",
-      inner_wall_speed: "300",
-      internal_solid_infill_speed: "250",
-      sparse_infill_speed: "300",
-      travel_speed: "150",
-      initial_layer_flow_ratio: "1",
+      initial_layer_infill_speed: "50",
+      outer_wall_speed: "100",
+      inner_wall_speed: "150",
+      internal_solid_infill_speed: "150",
+      sparse_infill_speed: "150",
+      top_surface_speed: "120",
+      travel_speed: "500",
+      initial_layer_flow_ratio: "1.1",
       wall_generator: "arachne",
-      min_bead_width: "85%",
-      min_feature_size: "25%",
+      min_bead_width: "65%",
+      min_feature_size: "15%",
       elefant_foot_compensation: "0",
     },
   },
   {
     id: BUILTIN_PROCESS_PRESET_PRECISION_ID,
-    version: 2,
+    version: 3,
     name: "精细慢打（内置）",
     nameZh: "精细慢打（内置）",
     nameEn: "Precision Slow (Built-in)",
-    description: "降低首层与各层打印速度、微增首层流量并收紧 Arachne 最小线宽，适合细腻人物、小字与高密矢量稿。",
-    descriptionZh: "降低首层与各层打印速度、微增首层流量并收紧 Arachne 最小线宽，适合细腻人物、小字与高密矢量稿。",
-    descriptionEn: "Reduced first-layer and print speeds, slight first-layer flow boost, and tighter Arachne min bead width for fine detail/SVG.",
+    description: "低速精细工艺（首层 50/50、外墙 50、内墙与填充及顶面 100、空移 500、首层流量 1.1、Arachne 65%/15%），适合细腻人物、小字与高密矢量稿。",
+    descriptionZh: "低速精细工艺（首层 50/50、外墙 50、内墙与填充及顶面 100、空移 500、首层流量 1.1、Arachne 65%/15%），适合细腻人物、小字与高密矢量稿。",
+    descriptionEn: "Slow precision process (first-layer 50/50, outer wall 50, inner/infill/top 100, travel 500, flow 1.1, Arachne 65%/15%) for fine detail/SVG.",
     readonly: true,
     settings: {
-      initial_layer_speed: "30",
-      initial_layer_infill_speed: "60",
-      outer_wall_speed: "100",
-      inner_wall_speed: "150",
-      internal_solid_infill_speed: "120",
-      sparse_infill_speed: "150",
-      travel_speed: "100",
-      initial_layer_flow_ratio: "1.02",
+      initial_layer_speed: "50",
+      initial_layer_infill_speed: "50",
+      outer_wall_speed: "50",
+      inner_wall_speed: "100",
+      internal_solid_infill_speed: "100",
+      sparse_infill_speed: "100",
+      top_surface_speed: "100",
+      travel_speed: "500",
+      initial_layer_flow_ratio: "1.1",
       wall_generator: "arachne",
       min_bead_width: "65%",
       min_feature_size: "15%",
-      elefant_foot_compensation: "0.08",
+      elefant_foot_compensation: "0",
     },
   },
   {
     id: BUILTIN_PROCESS_PRESET_DRAFT_ID,
-    version: 2,
+    version: 3,
     name: "快速打样（内置）",
     nameZh: "快速打样（内置）",
     nameEn: "Fast Draft (Built-in)",
-    description: "提升打印与空驶速度，保持 Lumina 固定层高与壳体基准不变，用于快速试色打样。",
-    descriptionZh: "提升打印与空驶速度，保持 Lumina 固定层高与壳体基准不变，用于快速试色打样。",
-    descriptionEn: "Higher print and travel speeds while keeping Lumina fixed layer/shell invariants for rapid color proof prints.",
+    description: "高效率试色打样工艺（首层 50/50、外墙 150、内墙与填充 220、顶面 200、空移 500、首层流量 1.1、Arachne 75%/25%），保持导出基线不变。",
+    descriptionZh: "高效率试色打样工艺（首层 50/50、外墙 150、内墙与填充 220、顶面 200、空移 500、首层流量 1.1、Arachne 75%/25%），保持导出基线不变。",
+    descriptionEn: "Higher-speed proofing process (first-layer 50/50, outer wall 150, inner/infill 220, top 200, travel 500, flow 1.1, Arachne 75%/25%).",
     readonly: true,
     settings: {
-      initial_layer_speed: "60",
-      initial_layer_infill_speed: "120",
-      outer_wall_speed: "260",
-      inner_wall_speed: "360",
-      internal_solid_infill_speed: "300",
-      sparse_infill_speed: "360",
-      travel_speed: "220",
-      initial_layer_flow_ratio: "1",
+      initial_layer_speed: "50",
+      initial_layer_infill_speed: "50",
+      outer_wall_speed: "150",
+      inner_wall_speed: "220",
+      internal_solid_infill_speed: "220",
+      sparse_infill_speed: "220",
+      top_surface_speed: "200",
+      travel_speed: "500",
+      initial_layer_flow_ratio: "1.1",
       wall_generator: "arachne",
-      min_bead_width: "85%",
+      min_bead_width: "75%",
       min_feature_size: "25%",
       elefant_foot_compensation: "0",
     },
@@ -145,7 +163,15 @@ export const LUMINA_TUNABLE_PROCESS_KEYS = new Set<string>([
   "inner_wall_speed",
   "internal_solid_infill_speed",
   "sparse_infill_speed",
+  "top_surface_speed",
   "travel_speed",
+  "line_width",
+  "initial_layer_line_width",
+  "inner_wall_line_width",
+  "outer_wall_line_width",
+  "top_surface_line_width",
+  "sparse_infill_line_width",
+  "internal_solid_infill_line_width",
   "initial_layer_flow_ratio",
   "wall_generator",
   "min_bead_width",
@@ -160,12 +186,22 @@ const SPEED_KEYS = new Set<string>([
   "inner_wall_speed",
   "internal_solid_infill_speed",
   "sparse_infill_speed",
+  "top_surface_speed",
   "travel_speed",
 ]);
+
+const LINE_WIDTH_TUNABLE_KEYS = [
+  ...UNIFIED_LINE_WIDTH_KEYS,
+  "outer_wall_line_width",
+] as const;
+
+const LINE_WIDTH_KEY_SET = new Set<string>(LINE_WIDTH_TUNABLE_KEYS);
 
 const PRUSA_UNSUPPORTED_PROCESS_KEYS = new Set<string>([
   "initial_layer_infill_speed",
   "initial_layer_flow_ratio",
+  "internal_solid_infill_pattern",
+  "detect_narrow_internal_solid_infill",
 ]);
 
 export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
@@ -175,7 +211,15 @@ export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
   "inner_wall_speed",
   "internal_solid_infill_speed",
   "sparse_infill_speed",
+  "top_surface_speed",
   "travel_speed",
+  "line_width",
+  "initial_layer_line_width",
+  "inner_wall_line_width",
+  "outer_wall_line_width",
+  "top_surface_line_width",
+  "sparse_infill_line_width",
+  "internal_solid_infill_line_width",
   "initial_layer_flow_ratio",
   "wall_generator",
   "min_bead_width",
@@ -183,56 +227,55 @@ export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
   "elefant_foot_compensation",
   "layer_height",
   "initial_layer_height",
-  "line_width",
   "wall_loops",
   "sparse_infill_density",
   "sparse_infill_pattern",
+  "top_surface_pattern",
+  "bottom_surface_pattern",
+  "internal_solid_infill_pattern",
+  "detect_narrow_internal_solid_infill",
+  "top_shell_layers",
+  "bottom_shell_layers",
+  "resolution",
+  "slice_closing_radius",
   "brim_type",
   "brim_width",
   "enable_support",
   "skirt_loops",
-  "top_shell_layers",
-  "bottom_shell_layers",
-  "bottom_surface_pattern",
 ]);
 
 const PROTECTED_DEFAULTS: Record<string, string> = {
   initial_layer_speed: "50",
-  initial_layer_infill_speed: "105",
-  outer_wall_speed: "200",
-  inner_wall_speed: "300",
-  internal_solid_infill_speed: "250",
-  sparse_infill_speed: "300",
-  travel_speed: "150",
-  initial_layer_flow_ratio: "1",
+  initial_layer_infill_speed: "50",
+  outer_wall_speed: "100",
+  inner_wall_speed: "150",
+  internal_solid_infill_speed: "150",
+  sparse_infill_speed: "150",
+  top_surface_speed: "120",
+  travel_speed: "500",
+  initial_layer_flow_ratio: "1.1",
   wall_generator: "arachne",
-  min_bead_width: "85%",
-  min_feature_size: "25%",
+  min_bead_width: "65%",
+  min_feature_size: "15%",
   elefant_foot_compensation: "0",
   layer_height: "0.08",
   initial_layer_height: "0.08",
   wall_loops: "1",
   sparse_infill_density: "100%",
   sparse_infill_pattern: "zig-zag",
+  top_surface_pattern: "monotonicline",
+  bottom_surface_pattern: "monotonicline",
+  internal_solid_infill_pattern: "monotonicline",
+  detect_narrow_internal_solid_infill: "0",
+  top_shell_layers: "0",
+  bottom_shell_layers: "1",
+  resolution: "0.0",
+  slice_closing_radius: "0.04",
   brim_type: "auto_brim",
   brim_width: "5",
   enable_support: "0",
   skirt_loops: "0",
-  top_shell_layers: "0",
-  bottom_shell_layers: "1",
-  bottom_surface_pattern: "monotonicline",
 };
-
-const LINE_WIDTH_KEYS = [
-  "line_width",
-  "inner_wall_line_width",
-  "outer_wall_line_width",
-  "top_surface_line_width",
-  "sparse_infill_line_width",
-  "internal_solid_infill_line_width",
-  "support_line_width",
-  "initial_layer_line_width",
-] as const;
 
 const ORDERED_DISPLAY_KEYS = [
   "initial_layer_speed",
@@ -241,7 +284,15 @@ const ORDERED_DISPLAY_KEYS = [
   "inner_wall_speed",
   "internal_solid_infill_speed",
   "sparse_infill_speed",
+  "top_surface_speed",
   "travel_speed",
+  "line_width",
+  "initial_layer_line_width",
+  "inner_wall_line_width",
+  "outer_wall_line_width",
+  "top_surface_line_width",
+  "sparse_infill_line_width",
+  "internal_solid_infill_line_width",
   "initial_layer_flow_ratio",
   "wall_generator",
   "min_bead_width",
@@ -249,16 +300,20 @@ const ORDERED_DISPLAY_KEYS = [
   "elefant_foot_compensation",
   "layer_height",
   "initial_layer_height",
-  "line_width",
   "wall_loops",
   "sparse_infill_density",
   "sparse_infill_pattern",
+  "top_surface_pattern",
+  "bottom_surface_pattern",
+  "internal_solid_infill_pattern",
+  "detect_narrow_internal_solid_infill",
+  "top_shell_layers",
+  "bottom_shell_layers",
+  "resolution",
+  "slice_closing_radius",
   "brim_type",
   "brim_width",
   "skirt_loops",
-  "top_shell_layers",
-  "bottom_shell_layers",
-  "bottom_surface_pattern",
   "enable_support",
 ] as const;
 
@@ -269,32 +324,48 @@ const FIELD_UNITS: Record<string, string> = {
   inner_wall_speed: "mm/s",
   internal_solid_infill_speed: "mm/s",
   sparse_infill_speed: "mm/s",
+  top_surface_speed: "mm/s",
   travel_speed: "mm/s",
+  line_width: "mm",
+  initial_layer_line_width: "mm",
+  inner_wall_line_width: "mm",
+  outer_wall_line_width: "mm",
+  top_surface_line_width: "mm",
+  sparse_infill_line_width: "mm",
+  internal_solid_infill_line_width: "mm",
   initial_layer_flow_ratio: "",
   min_bead_width: "%",
   min_feature_size: "%",
   elefant_foot_compensation: "mm",
   layer_height: "mm",
   initial_layer_height: "mm",
-  line_width: "mm",
   brim_width: "mm",
   sparse_infill_density: "%",
+  resolution: "mm",
+  slice_closing_radius: "mm",
 };
 
 const ALLOWED_ENUMS: Record<string, Set<string>> = {
   wall_generator: new Set(["arachne", "classic"]),
-  sparse_infill_pattern: new Set(["zig-zag", "alignedrectilinear", "line", "grid", "gyroid", "concentric", "cubic", "honeycomb"]),
+  sparse_infill_pattern: new Set(["zig-zag", "rectilinear", "alignedrectilinear", "line", "grid", "gyroid", "concentric", "cubic", "honeycomb"]),
   brim_type: new Set(["auto_brim", "outer_only", "no_brim", "outer_and_inner"]),
   enable_support: new Set(["0", "1"]),
+  detect_narrow_internal_solid_infill: new Set(["0", "1"]),
+  top_surface_pattern: new Set(["monotonicline", "monotonic", "concentric", "alignedrectilinear"]),
   bottom_surface_pattern: new Set(["monotonicline", "monotonic", "concentric", "alignedrectilinear"]),
+  internal_solid_infill_pattern: new Set(["monotonicline", "monotonic", "concentric", "alignedrectilinear"]),
 };
 
 function formatFloat(value: number): string {
   return value.toFixed(4).replace(/\.?0+$/, "");
 }
 
-function formatLineWidth(nozzleMm: number): string {
-  return (nozzleMm + 0.02).toFixed(2).replace(/\.?0+$/, "");
+export function formatLineWidth(nozzleMm: number): string {
+  if (Math.abs(nozzleMm - 0.4) < 1e-6) {
+    return "0.45";
+  }
+  const scaled = Math.floor(nozzleMm * 1.125 * 100 + 0.5) / 100;
+  return scaled.toFixed(2).replace(/\.?0+$/, "");
 }
 
 function parsePositiveFloat(raw: unknown): number | null {
@@ -350,14 +421,14 @@ function validateAndNormalizeField(
     return { value: formatFloat(val), error: null };
   }
 
-  if (key === "line_width") {
+  if (LINE_WIDTH_KEY_SET.has(key)) {
     const val = parsePositiveFloat(text);
     const minW = Number((nozzleMm * 0.5).toFixed(4));
     const maxW = Number((nozzleMm * 2.0).toFixed(4));
     if (val === null || val < minW - 1e-9 || val > maxW + 1e-9) {
       return {
         value: null,
-        error: `'line_width'=${text} mm is outside [${minW}, ${maxW}] mm for a ${nozzleMm} mm nozzle.`,
+        error: `'${key}'=${text} mm is outside [${minW}, ${maxW}] mm for a ${nozzleMm} mm nozzle.`,
       };
     }
     return { value: formatFloat(val), error: null };
@@ -415,6 +486,15 @@ function validateAndNormalizeField(
     return val === null || val > 1.0
       ? { value: null, error: `'elefant_foot_compensation' must be between 0 and 1.0 mm (got '${text}').` }
       : { value: formatFloat(val), error: null };
+  }
+
+  if (key === "resolution" || key === "slice_closing_radius") {
+    const val = parseNonNegativeFloat(text);
+    const maxV = key === "resolution" ? 1.0 : 2.0;
+    if (val === null || val > maxV) {
+      return { value: null, error: `'${key}' must be between 0 and ${maxV} mm (got '${text}').` };
+    }
+    return { value: key === "resolution" && val === 0 ? "0.0" : formatFloat(val), error: null };
   }
 
   if (key === "sparse_infill_density") {
@@ -502,7 +582,7 @@ export function resolveEffectiveExportParams(
 
   // 1. Engine defaults
   for (const key of ORDERED_DISPLAY_KEYS) {
-    if (key === "line_width") continue;
+    if (LINE_WIDTH_KEY_SET.has(key)) continue;
     const def = PROTECTED_DEFAULTS[key];
     if (def !== undefined) {
       apply(key, def, "engine_default", "Engine default", false);
@@ -510,7 +590,10 @@ export function resolveEffectiveExportParams(
   }
 
   // 2. Device preset defaults
-  apply("line_width", formatLineWidth(nozzleMm), "device_preset", `Nozzle ${nozzleStr} mm`, false);
+  const defaultLineWidth = formatLineWidth(nozzleMm);
+  for (const lwKey of LINE_WIDTH_TUNABLE_KEYS) {
+    apply(lwKey, defaultLineWidth, "device_preset", `Nozzle ${nozzleStr} mm`, false);
+  }
   if (slicerId === "PrusaSlicer") {
     apply("brim_type", "outer_only", "device_preset", "PrusaSlicer", true);
   }
@@ -554,6 +637,13 @@ export function resolveEffectiveExportParams(
     }
     if (values[key] !== finalVal || resolvedPresetId !== BUILTIN_PROCESS_PRESET_STANDARD_ID) {
       apply(key, finalVal, "process_preset", presetLabel, true);
+      if (key === "line_width") {
+        for (const subLw of UNIFIED_LINE_WIDTH_KEYS) {
+          if (subLw !== "line_width" && !(subLw in presetSettings)) {
+            apply(subLw, finalVal, "process_preset", presetLabel, true);
+          }
+        }
+      }
     }
   }
 
@@ -587,6 +677,13 @@ export function resolveEffectiveExportParams(
       });
     }
     apply(key, finalVal, "user_override", "User override", true);
+    if (key === "line_width") {
+      for (const subLw of UNIFIED_LINE_WIDTH_KEYS) {
+        if (subLw !== "line_width" && !(subLw in (input.userOverrides ?? {}))) {
+          apply(subLw, finalVal, "user_override", "User override", true);
+        }
+      }
+    }
   }
 
   // 6. Locked project Z plan
@@ -679,14 +776,9 @@ export function resolveEffectiveExportParams(
     if (slicerId === "PrusaSlicer" && PRUSA_UNSUPPORTED_PROCESS_KEYS.has(key)) {
       continue;
     }
-    if (key === "line_width") {
-      for (const lwKey of LINE_WIDTH_KEYS) {
-        effectiveProcessSettings[lwKey] = values.line_width;
-      }
-    } else {
-      effectiveProcessSettings[key] = values[key];
-    }
+    effectiveProcessSettings[key] = values[key];
   }
+  effectiveProcessSettings.support_line_width = values.line_width;
 
   const fields: EffectiveParamEntry[] = ORDERED_DISPLAY_KEYS.map((key) => ({
     key,

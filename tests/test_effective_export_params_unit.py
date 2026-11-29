@@ -53,20 +53,31 @@ def test_precedence_and_provenance_layers():
     )
     assert res.is_valid
     by_key = {entry.key: entry for entry in res.fields}
-    assert by_key["line_width"].value == "0.22"
+    assert by_key["line_width"].value == "0.23"
     assert by_key["line_width"].source == "device_preset"
-    assert by_key["initial_layer_speed"].value == "30"
+    assert by_key["outer_wall_line_width"].value == "0.23"
+    assert by_key["initial_layer_speed"].value == "50"
     assert by_key["initial_layer_speed"].source == "process_preset"
+    assert by_key["outer_wall_speed"].value == "50"
+    assert by_key["outer_wall_speed"].source == "process_preset"
     assert by_key["min_bead_width"].value == "65%"
     assert by_key["min_bead_width"].source == "process_preset"
-    assert by_key["initial_layer_flow_ratio"].value == "1.02"
+    assert by_key["min_feature_size"].value == "15%"
+    assert by_key["initial_layer_flow_ratio"].value == "1.1"
     assert by_key["initial_layer_flow_ratio"].source == "process_preset"
     # Fixed Lumina invariants stay owned by engine_default
     assert by_key["wall_loops"].value == "1"
     assert by_key["wall_loops"].source == "engine_default"
+    assert by_key["sparse_infill_pattern"].value == "zig-zag"
+    assert by_key["top_surface_pattern"].value == "monotonicline"
+    assert by_key["bottom_surface_pattern"].value == "monotonicline"
+    assert by_key["internal_solid_infill_pattern"].value == "monotonicline"
+    assert by_key["detect_narrow_internal_solid_infill"].value == "0"
+    assert by_key["resolution"].value == "0.0"
+    assert by_key["slice_closing_radius"].value == "0.04"
     assert by_key["travel_speed"].value == "125"
     assert by_key["travel_speed"].source == "user_override"
-    assert by_key["travel_speed"].overridden_from == "100"
+    assert by_key["travel_speed"].overridden_from == "500"
     assert by_key["layer_height"].value == "0.08"
     assert by_key["layer_height"].source == "project_z_plan"
     assert by_key["layer_height"].locked_by_z_plan is True
@@ -160,8 +171,10 @@ def test_api_endpoints_return_builtin_presets_and_effective_params():
     assert resolved_resp["is_valid"] is True
     assert resolved_resp["effective_process_settings"]["initial_layer_speed"] == "35"
     assert resolved_resp["effective_process_settings"]["min_bead_width"] == "70%"
-    assert resolved_resp["effective_process_settings"]["travel_speed"] == "220"
-    assert resolved_resp["effective_process_settings"]["outer_wall_speed"] == "260"
+    assert resolved_resp["effective_process_settings"]["travel_speed"] == "500"
+    assert resolved_resp["effective_process_settings"]["outer_wall_speed"] == "150"
+    assert resolved_resp["effective_process_settings"]["inner_wall_speed"] == "220"
+    assert resolved_resp["effective_process_settings"]["top_surface_speed"] == "200"
     assert resolved_resp["effective_process_settings"]["wall_generator"] == "arachne"
 
 
@@ -226,30 +239,112 @@ def test_a12_two_distinct_process_presets_3mf_readback_parity(tmp_path: Path):
         return str(val)
 
     # Confirm the two presets actually produced different 3MF values on Lumina tunable fields
-    assert _scalar(readbacks[0]["initial_layer_speed"]) == "30"
-    assert _scalar(readbacks[1]["initial_layer_speed"]) == "60"
-    assert _scalar(readbacks[0]["initial_layer_infill_speed"]) == "60"
-    assert _scalar(readbacks[1]["initial_layer_infill_speed"]) == "120"
-    assert _scalar(readbacks[0]["outer_wall_speed"]) == "100"
-    assert _scalar(readbacks[1]["outer_wall_speed"]) == "260"
-    assert _scalar(readbacks[0]["inner_wall_speed"]) == "150"
-    assert _scalar(readbacks[1]["inner_wall_speed"]) == "360"
-    assert _scalar(readbacks[0]["internal_solid_infill_speed"]) == "120"
-    assert _scalar(readbacks[1]["internal_solid_infill_speed"]) == "300"
-    assert _scalar(readbacks[0]["sparse_infill_speed"]) == "150"
-    assert _scalar(readbacks[1]["sparse_infill_speed"]) == "360"
+    assert _scalar(readbacks[0]["initial_layer_speed"]) == "50"
+    assert _scalar(readbacks[1]["initial_layer_speed"]) == "50"
+    assert _scalar(readbacks[0]["initial_layer_infill_speed"]) == "50"
+    assert _scalar(readbacks[1]["initial_layer_infill_speed"]) == "50"
+    assert _scalar(readbacks[0]["outer_wall_speed"]) == "50"
+    assert _scalar(readbacks[1]["outer_wall_speed"]) == "150"
+    assert _scalar(readbacks[0]["inner_wall_speed"]) == "100"
+    assert _scalar(readbacks[1]["inner_wall_speed"]) == "220"
+    assert _scalar(readbacks[0]["internal_solid_infill_speed"]) == "100"
+    assert _scalar(readbacks[1]["internal_solid_infill_speed"]) == "220"
+    assert _scalar(readbacks[0]["sparse_infill_speed"]) == "100"
+    assert _scalar(readbacks[1]["sparse_infill_speed"]) == "220"
+    assert _scalar(readbacks[0]["top_surface_speed"]) == "100"
+    assert _scalar(readbacks[1]["top_surface_speed"]) == "200"
     assert _scalar(readbacks[0]["travel_speed"]) == "95"
-    assert _scalar(readbacks[1]["travel_speed"]) == "220"
-    assert _scalar(readbacks[0]["initial_layer_flow_ratio"]) == "1.02"
-    assert _scalar(readbacks[1]["initial_layer_flow_ratio"]) == "1"
+    assert _scalar(readbacks[1]["travel_speed"]) == "500"
+    assert _scalar(readbacks[0]["initial_layer_flow_ratio"]) == "1.1"
+    assert _scalar(readbacks[1]["initial_layer_flow_ratio"]) == "1.1"
     assert _scalar(readbacks[0]["min_bead_width"]) == "65%"
-    assert _scalar(readbacks[1]["min_bead_width"]) == "85%"
+    assert _scalar(readbacks[1]["min_bead_width"]) == "75%"
     assert _scalar(readbacks[0]["min_feature_size"]) == "15%"
     assert _scalar(readbacks[1]["min_feature_size"]) == "25%"
-    assert _scalar(readbacks[0]["elefant_foot_compensation"]) == "0.08"
-    assert _scalar(readbacks[1]["elefant_foot_compensation"]) == "0"
+    assert _scalar(readbacks[0]["line_width"]) == "0.45"
+    assert _scalar(readbacks[0]["outer_wall_line_width"]) == "0.45"
     # Fixed Lumina geometry invariants remain constant across process presets
     assert _scalar(readbacks[0]["wall_loops"]) == "1"
     assert _scalar(readbacks[1]["wall_loops"]) == "1"
     assert _scalar(readbacks[0]["bottom_shell_layers"]) == "1"
     assert _scalar(readbacks[1]["bottom_shell_layers"]) == "1"
+    assert _scalar(readbacks[0]["top_shell_layers"]) == "0"
+    assert _scalar(readbacks[0]["sparse_infill_density"]) == "100%"
+    assert _scalar(readbacks[0]["sparse_infill_pattern"]) == "zig-zag"
+    assert _scalar(readbacks[0]["top_surface_pattern"]) == "monotonicline"
+    assert _scalar(readbacks[0]["bottom_surface_pattern"]) == "monotonicline"
+    assert _scalar(readbacks[0]["internal_solid_infill_pattern"]) == "monotonicline"
+    assert _scalar(readbacks[0]["detect_narrow_internal_solid_infill"]) == "0"
+    assert _scalar(readbacks[0]["resolution"]) == "0.0"
+    assert _scalar(readbacks[0]["slice_closing_radius"]) == "0.04"
+
+
+def test_p15_nozzle_line_width_scaling_and_independent_outer_wall(tmp_path: Path):
+    """P15/A21: 0.4mm -> 0.45mm, other nozzles scale by 1.125; outer_wall_line_width stays independent."""
+    expected_by_nozzle = {
+        "0.2": "0.23",
+        "0.25": "0.28",
+        "0.4": "0.45",
+        "0.6": "0.68",
+        "0.8": "0.9",
+    }
+    for nozzle, expected_lw in expected_by_nozzle.items():
+        res = resolve_effective_export_params(
+            printer_id="bambu-h2d",
+            slicer_id="BambuStudio",
+            nozzle_size=nozzle,
+            process_preset_id=BUILTIN_PROCESS_PRESET_STANDARD_ID,
+            strict=True,
+        )
+        assert res.effective_process_settings["line_width"] == expected_lw
+        assert res.effective_process_settings["outer_wall_line_width"] == expected_lw
+        assert res.effective_process_settings["initial_layer_line_width"] == expected_lw
+
+    # Unified 6-key line width override keeps outer_wall_line_width independent in 3MF readback
+    res_split = resolve_effective_export_params(
+        printer_id="bambu-h2d",
+        slicer_id="BambuStudio",
+        nozzle_size="0.4",
+        process_preset_id=BUILTIN_PROCESS_PRESET_STANDARD_ID,
+        user_overrides={
+            "line_width": "0.48",
+            "outer_wall_line_width": "0.42",
+            "inner_wall_speed": "140",
+            "sparse_infill_speed": "160",
+            "internal_solid_infill_speed": "155",
+            "top_surface_speed": "115",
+            "min_feature_size": "18%",
+        },
+        strict=True,
+    )
+    assert res_split.effective_process_settings["line_width"] == "0.48"
+    assert res_split.effective_process_settings["initial_layer_line_width"] == "0.48"
+    assert res_split.effective_process_settings["inner_wall_line_width"] == "0.48"
+    assert res_split.effective_process_settings["top_surface_line_width"] == "0.48"
+    assert res_split.effective_process_settings["sparse_infill_line_width"] == "0.48"
+    assert res_split.effective_process_settings["internal_solid_infill_line_width"] == "0.48"
+    assert res_split.effective_process_settings["outer_wall_line_width"] == "0.42"
+
+    out_path = tmp_path / "p15_split_overrides.3mf"
+    export_scene_with_slicer_metadata(
+        scene=_make_tiny_scene(),
+        output_path=str(out_path),
+        slot_names=["White"],
+        preview_colors={"White": (255, 255, 255)},
+        settings=res_split.effective_process_settings,
+        color_mode="4-Color (RYBW)",
+        printer_id="bambu-h2d",
+        slicer="BambuStudio",
+        nozzle_size="0.4",
+        enable_base_layer_height_modifier=False,
+    )
+    cfg = _read_project_settings_from_3mf(out_path)
+    assert str(cfg["line_width"]) == "0.48"
+    assert str(cfg["initial_layer_line_width"]) == "0.48"
+    assert str(cfg["outer_wall_line_width"]) == "0.42"
+    assert str(cfg["min_feature_size"]) == "18%"
+    assert str(cfg["sparse_infill_pattern"]) == "zig-zag"
+    assert str(cfg["internal_solid_infill_pattern"]) == "monotonicline"
+    assert str(cfg["detect_narrow_internal_solid_infill"]) == "0"
+    assert str(cfg["resolution"]) == "0.0"
+    assert str(cfg["slice_closing_radius"]) == "0.04"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 from config import format_native_nozzle_size
@@ -20,14 +21,28 @@ PROTECTED_LUMINA_PROCESS_SETTINGS: dict[str, Any] = {
     "draft_shield": "disabled",
     "top_shell_layers": "0",
     "bottom_shell_layers": "1",
+    "top_surface_pattern": "monotonicline",
     "bottom_surface_pattern": "monotonicline",
     "elefant_foot_compensation": "0",
     "sparse_infill_density": "100%",
     "sparse_infill_pattern": "zig-zag",
-    "travel_speed": "150",
+    "travel_speed": "500",
     "enable_support": "0",
     "brim_width": "5",
     "brim_type": "auto_brim",
+}
+
+# Native BambuStudio / OrcaSlicer PrintConfig scalar fields that FatCat's narrow
+# process override API marks ``sdk_not_supported``; applied directly onto the
+# composed project settings JSON after FatCat composition.
+POST_COMPOSE_NATIVE_PROCESS_DEFAULTS: dict[str, str] = {
+    "internal_solid_infill_pattern": "monotonicline",
+    "detect_narrow_internal_solid_infill": "0",
+    "resolution": "0.0",
+    "slice_closing_radius": "0.04",
+    "initial_layer_flow_ratio": "1.1",
+    "min_bead_width": "65%",
+    "min_feature_size": "15%",
 }
 
 _PROTECTED_LINE_WIDTH_KEYS = (
@@ -40,19 +55,33 @@ _PROTECTED_LINE_WIDTH_KEYS = (
     "support_line_width",
 )
 
+UNIFIED_LINE_WIDTH_KEYS = (
+    "line_width",
+    "initial_layer_line_width",
+    "inner_wall_line_width",
+    "top_surface_line_width",
+    "sparse_infill_line_width",
+    "internal_solid_infill_line_width",
+)
+
 
 def _format_mm(value: float) -> str:
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
 def resolve_lumina_line_width_mm(nozzle_size: object) -> str:
-    """Return the canonical Lumina line width (nozzle + 0.02 mm) for raster and vector exports."""
+    """Return the canonical Lumina default line width (0.45 mm for 0.4 mm nozzle; nozzle * 1.125 otherwise)."""
     nozzle = format_native_nozzle_size(nozzle_size) or "0.4"
     try:
         nozzle_mm = float(nozzle)
     except (TypeError, ValueError):
         nozzle_mm = 0.4
-    return _format_mm(nozzle_mm + 0.02)
+    if nozzle_mm <= 0.0:
+        nozzle_mm = 0.4
+    if abs(nozzle_mm - 0.4) < 1e-6:
+        return "0.45"
+    scaled = math.floor(nozzle_mm * 1.125 * 100.0 + 0.5) / 100.0
+    return _format_mm(scaled)
 
 
 def merge_lumina_process_settings(

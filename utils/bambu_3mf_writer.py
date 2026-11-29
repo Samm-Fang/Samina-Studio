@@ -1185,7 +1185,10 @@ class Slicer3MFWriter:
                 request["build_plate_uid"] = target.build_plate_uid
             return request
 
-        from core.machine_process_overlay import build_lumina_process_settings
+        from core.machine_process_overlay import (
+            POST_COMPOSE_NATIVE_PROCESS_DEFAULTS,
+            build_lumina_process_settings,
+        )
 
         materials = [
             {
@@ -1199,9 +1202,14 @@ class Slicer3MFWriter:
         # Native BambuStudio/OrcaSlicer scalar fields validated against PrintConfig.cpp
         # that are patched directly onto composed project_settings after FatCat compose.
         post_compose_keys = (
-            {"initial_layer_flow_ratio", "min_bead_width", "min_feature_size"}
+            set(POST_COMPOSE_NATIVE_PROCESS_DEFAULTS.keys())
             if target.slicer_id != "PrusaSlicer"
-            else {"initial_layer_infill_speed", "initial_layer_flow_ratio"}
+            else {
+                "initial_layer_infill_speed",
+                "initial_layer_flow_ratio",
+                "internal_solid_infill_pattern",
+                "detect_narrow_internal_solid_infill",
+            }
         )
         fatcat_settings = {
             key: value for key, value in self.settings.items()
@@ -1376,12 +1384,16 @@ class Slicer3MFWriter:
         # Apply validated native BambuStudio/OrcaSlicer PrintConfig scalar fields
         # that FatCat's narrow override whitelist does not expose yet.
         if self.slicer != "PrusaSlicer" and isinstance(final_project, dict):
-            for native_key in ("initial_layer_flow_ratio", "min_bead_width", "min_feature_size"):
+            from core.machine_process_overlay import POST_COMPOSE_NATIVE_PROCESS_DEFAULTS
+
+            for native_key, default_val in POST_COMPOSE_NATIVE_PROCESS_DEFAULTS.items():
                 raw_val = self.settings.get(native_key)
                 if raw_val is not None and not isinstance(raw_val, (dict, list, tuple, bool)):
                     val_str = str(raw_val).strip()
                     if val_str:
                         final_project[native_key] = val_str
+                        continue
+                final_project[native_key] = default_val
 
         # Layout consumes the exact project produced by the one C++ compose
         # call.  The placement result is then patched through Fat Cat's
