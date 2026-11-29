@@ -109,6 +109,12 @@ export type ProjectCommand =
   | { type: "transaction"; commands: ProjectCommand[] }
   | { type: "import"; sources: SourceAsset[]; objects: ObjectDocument[] }
   | { type: "edit-object"; objectId: string; changes: ObjectChanges }
+  | {
+      type: "replace-object-source";
+      objectId: string;
+      source: SourceAsset;
+      changes: ObjectChanges;
+    }
   | { type: "duplicate"; objectId: string; newId: string }
   | { type: "delete"; objectId: string }
   | { type: "set-plate"; plate: PlatePlan }

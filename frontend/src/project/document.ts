@@ -160,6 +160,16 @@ export function applyProjectCommand(document: ProjectDocument, command: ProjectC
       Object.assign(object, structuredClone(command.changes));
       break;
     }
+    case "replace-object-source": {
+      const object = next.objects.find(item => item.id === command.objectId);
+      if (!object) throw new Error("Object no longer exists");
+      if (!next.sources.some(src => src.id === command.source.id)) {
+        next.sources.push(structuredClone(command.source));
+      }
+      object.sourceId = command.source.id;
+      Object.assign(object, structuredClone(command.changes));
+      break;
+    }
     case "duplicate": {
       const original = next.objects.find(item => item.id === command.objectId);
       if (!original) throw new Error("Object no longer exists");

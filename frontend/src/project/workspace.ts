@@ -48,11 +48,12 @@ import type {
   PlatePlan,
   ProjectCommand,
   ProjectDocument,
+  SourceAsset,
 } from "./types";
 import { arrangeCommand, transformCommand } from "./layout";
 import { applyProjectCommand, createProject, validatePlate } from "./document";
 import { createProjectStore, freezeTree, hasUnsavedChanges } from "./store";
-import { importProjectFiles, ProjectAssets } from "./importFiles";
+import { importProjectFiles, ProjectAssets, readImageDimensions } from "./importFiles";
 import {
   joinConverterSettings,
   splitConverterSettings,
@@ -432,6 +433,22 @@ export interface ApplyImageEditResult {
   widthMm: number;
   heightMm: number;
   migration: ImageEditMaskMigrationSummary;
+}
+
+export interface ReplaceObjectAssetWithSvgOptions {
+  /** Must be true when the bitmap has existing local color/recipe edits to clear into Undo history. */
+  clearLocalEdits?: boolean;
+  /** Optional custom display name (defaults to original stem + ".svg"). */
+  svgFileName?: string;
+}
+
+export interface ReplaceObjectAssetWithSvgResult {
+  objectId: string;
+  sourceId: string;
+  workingAssetId: string;
+  revision: number;
+  hadLocalEdits: boolean;
+  clearedLocalEdits: boolean;
 }
 
 export interface PlateMaterialUpgradeCandidate {
@@ -1714,6 +1731,222 @@ export function createProjectWorkspace() {
           widthMm: dims.widthMm,
           heightMm: dims.heightMm,
           migration,
+        };
+      });
+      return success ? result : null;
+    },
+    async replaceObjectAssetWithSvg(
+      objectId: string,
+      svgFile: File,
+      options: ReplaceObjectAssetWithSvgOptions = {},
+    ): Promise<ReplaceObjectAssetWithSvgResult | null> {
+      let result: ReplaceObjectAssetWithSvgResult | null = null;
+      const success = await perform(async () => {
+        if (useConverterStore.getState().contentCommitStatus === "unknown") {
+          throw new Error(tRuntime("recipe_export_wait_edits"));
+        }
+        const initialState = project.getState();
+        const initialDoc = initialState.document;
+        const initialObject = initialDoc.objects.find(item => item.id === objectId);
+        if (!initialObject) throw new Error("Object no longer exists");
+        const oldSource = initialDoc.sources.find(item => item.id === initialObject.sourceId);
+        if (!oldSource) throw new Error("Missing object source");
+        const initialWorkingFile = assets.get(initialObject.workingImage.assetId);
+        if (oldSource.kind === "svg" || isSvgImageFile(initialWorkingFile)) {
+          throw new Error("Object is already a native SVG asset");
+        }
+
+        // Validate SVG payload before mutating anything
+        const svgText = await svgFile.text();
+        if (!/<svg[\s>]/i.test(svgText)) {
+          throw new Error("Replacement file is not a valid SVG document");
+        }
+        const normalizedFileName =
+          options.svgFileName?.trim() ||
+          `${initialObject.name.replace(/\.[^/.]+$/, "")}.svg`;
+        const canonicalSvgFile = new File([svgText], normalizedFileName, {
+          type: "image/svg+xml",
+        });
+        const svgDims = await readImageDimensions(canonicalSvgFile);
+
+        const isTargetActive = bridge.activeObjectId === objectId;
+        const liveConverterState = isTargetActive ? useConverterStore.getState() : null;
+        const hasLiveSpatialEdits = Boolean(
+          liveConverterState &&
+            (liveConverterState.regionReplacementCount > 0 ||
+              liveConverterState.recipe_overrides.length > 0 ||
+              (liveConverterState.selectionDocument?.selected_pixel_count ?? 0) > 0 ||
+              liveConverterState.pendingEditorProject !== null),
+        );
+        const hadLocalEdits = Boolean(
+          initialObject.editorCheckpointAssetId ||
+            initialObject.colorEdits.length > 0 ||
+            hasLiveSpatialEdits,
+        );
+        if (hadLocalEdits && options.clearLocalEdits !== true) {
+          throw new Error("svg_replace_requires_confirm");
+        }
+
+        // Capture confirmed live edits into pre-replace baseline so Undo restores them intact
+        let effectiveWorkingAssetId = initialObject.workingImage.assetId;
+        let effectiveCheckpointId = initialObject.editorCheckpointAssetId;
+        let effectiveWidthMm = initialObject.transform.widthMm;
+        let effectiveHeightMm = initialObject.transform.heightMm;
+        let effectiveOutline = initialObject.outline;
+        let baseConverterSettings = initialObject.converterSettings
+          ? structuredClone(initialObject.converterSettings)
+          : undefined;
+        let capturedPlateSettings: ProjectDocument["plate"]["converterSettings"] | null = null;
+
+        if (isTargetActive) {
+          const captured = await port.capture();
+          const [capturedWorkingId, capturedHeightmapId, capturedCheckpointId] = await Promise.all([
+            assets.add(captured.workingFile),
+            captured.heightmapFile ? assets.add(captured.heightmapFile) : Promise.resolve(null),
+            captured.editorFile ? assets.add(captured.editorFile) : Promise.resolve(null),
+          ]);
+          if (
+            !captured.isCurrent() ||
+            project.getState().document !== initialDoc ||
+            project.getState().projectEpoch !== initialState.projectEpoch
+          ) {
+            throw new Error("Editor changed while capturing the object");
+          }
+          const split = splitConverterSettings(captured.recipe);
+          effectiveWorkingAssetId = capturedWorkingId;
+          effectiveCheckpointId = capturedCheckpointId ?? initialObject.editorCheckpointAssetId;
+          effectiveWidthMm = captured.recipe.base.target_width_mm;
+          effectiveHeightMm = captured.recipe.base.target_height_mm;
+          effectiveOutline = {
+            enabled: captured.recipe.outline.enable_outline,
+            widthMm: captured.recipe.outline.outline_width,
+          };
+          baseConverterSettings = {
+            ...split.object,
+            heightmapAssetId: capturedHeightmapId,
+            workshopSource: structuredClone(captured.workshopSource),
+          };
+          capturedPlateSettings = split.plate;
+        }
+
+        const svgAssetId = await assets.add(canonicalSvgFile);
+        const latestState = project.getState();
+        if (latestState.projectEpoch !== initialState.projectEpoch) {
+          throw new Error("Project changed while replacing object with SVG");
+        }
+        const latestDoc = latestState.document;
+        const latestObject = latestDoc.objects.find(item => item.id === objectId);
+        if (!latestObject) throw new Error("Object no longer exists");
+
+        const nextSourceId = crypto.randomUUID();
+        const nextSource: SourceAsset = {
+          id: nextSourceId,
+          kind: "svg",
+          filename: normalizedFileName,
+          mimeType: "image/svg+xml",
+          byteLength: canonicalSvgFile.size,
+          sha256: svgAssetId,
+          width: svgDims.width,
+          height: svgDims.height,
+          ...(svgDims.viewport ? { viewport: svgDims.viewport } : {}),
+        };
+
+        const nextConverterSettings = baseConverterSettings
+          ? structuredClone(baseConverterSettings)
+          : undefined;
+        if (nextConverterSettings) {
+          nextConverterSettings.base.modeling_mode = ModelingMode.VECTOR;
+          nextConverterSettings.features.color_ops.recipe_overrides = [];
+          nextConverterSettings.features.color_ops.replacement_regions = [];
+          nextConverterSettings.features.color_ops.free_color_set = [];
+        }
+
+        const nextRevision = latestObject.workingImage.revision + 1;
+        const replaceCommand: ProjectCommand = {
+          type: "replace-object-source",
+          objectId,
+          source: nextSource,
+          changes: {
+            name: normalizedFileName,
+            // Strictly preserve placement, transform (position/size/rotation/aspect lock), and outline
+            placement: latestObject.placement,
+            transform: {
+              ...latestObject.transform,
+              widthMm: effectiveWidthMm,
+              heightMm: effectiveHeightMm,
+            },
+            outline: effectiveOutline,
+            workingImage: { assetId: svgAssetId, revision: nextRevision },
+            editorCheckpointAssetId: null,
+            colorEdits: [],
+            ...(nextConverterSettings ? { converterSettings: nextConverterSettings } : {}),
+          },
+        };
+
+        let preEditSyncCommand: ProjectCommand | null = null;
+        if (isTargetActive) {
+          const preEditObjectCommand: ProjectCommand = {
+            type: "edit-object",
+            objectId,
+            changes: {
+              workingImage: {
+                assetId: effectiveWorkingAssetId,
+                revision: latestObject.workingImage.revision,
+              },
+              transform: {
+                ...latestObject.transform,
+                widthMm: effectiveWidthMm,
+                heightMm: effectiveHeightMm,
+              },
+              outline: effectiveOutline,
+              editorCheckpointAssetId: effectiveCheckpointId,
+              ...(baseConverterSettings
+                ? { converterSettings: structuredClone(baseConverterSettings) }
+                : {}),
+            },
+          };
+          if (
+            capturedPlateSettings &&
+            JSON.stringify(capturedPlateSettings) !==
+              JSON.stringify(latestDoc.plate.converterSettings)
+          ) {
+            preEditSyncCommand = {
+              type: "transaction",
+              commands: [
+                {
+                  type: "set-plate",
+                  plate: { ...latestDoc.plate, converterSettings: capturedPlateSettings },
+                },
+                preEditObjectCommand,
+              ],
+            };
+          } else {
+            preEditSyncCommand = preEditObjectCommand;
+          }
+        }
+
+        const preEditDoc = preEditSyncCommand
+          ? applyProjectCommand(latestDoc, preEditSyncCommand)
+          : latestDoc;
+        const target = applyProjectCommand(preEditDoc, replaceCommand);
+        await loadDocument(
+          target,
+          assets,
+          () => {
+            if (preEditSyncCommand) {
+              project.getState().syncDocumentInPlace(preEditSyncCommand);
+            }
+            project.getState().execute(replaceCommand);
+          },
+          objectId,
+        );
+        result = {
+          objectId,
+          sourceId: nextSourceId,
+          workingAssetId: svgAssetId,
+          revision: nextRevision,
+          hadLocalEdits,
+          clearedLocalEdits: hadLocalEdits,
         };
       });
       return success ? result : null;
