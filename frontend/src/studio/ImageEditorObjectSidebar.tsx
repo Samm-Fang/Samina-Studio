@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
-import { PhotoIcon, PlusIcon } from "@heroicons/react/24/outline";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowPathIcon, PhotoIcon, PlusIcon, SwatchIcon } from "@heroicons/react/24/outline";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
+import { listGradientCardMaterials } from "../api/extractor";
+import type { SavedMaterialLibraryItem } from "../api/types";
 import Button from "../components/ui/Button";
-import { cx } from "../components/ui/panelPrimitives";
+import MaterialPickerDialog from "../components/ui/MaterialPickerDialog";
+import { cx, workstationInputClass } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
 import type { ObjectDocument, SourceAsset } from "../project/types";
 import { getProjectWorkspace } from "../project/workspace";
+import { useConverterStore } from "../stores/converter";
 import {
   hasImageEditAdjustments,
   imageEditorDraftStore,
@@ -162,6 +167,72 @@ export default function ImageEditorObjectSidebar({
   const pixelDrafts = useStore(imageEditorDraftStore, (s) => s.drafts);
   const vectorDrafts = useImageEditorVectorizerStore((s) => s.drafts);
 
+  const {
+    sourceVersion,
+    lutName,
+    lutList,
+    selectedLutInfo,
+    selectedMaterialDirNames,
+    converterLoading,
+    sessionId,
+    setSourceVersion,
+    setLutName,
+    setSelectedMaterialDirNames,
+    fetchLutList,
+    submitPreview,
+  } = useConverterStore(
+    useShallow((s) => ({
+      sourceVersion: s.source_version,
+      lutName: s.lut_name,
+      lutList: s.lutList,
+      selectedLutInfo: s.selectedLutInfo,
+      selectedMaterialDirNames: s.selectedMaterialDirNames,
+      converterLoading: s.isLoading,
+      sessionId: s.sessionId,
+      setSourceVersion: s.setSourceVersion,
+      setLutName: s.setLutName,
+      setSelectedMaterialDirNames: s.setSelectedMaterialDirNames,
+      fetchLutList: s.fetchLutList,
+      submitPreview: s.submitPreview,
+    })),
+  );
+
+  const [materialPickerOpen, setMaterialPickerOpen] = useState(false);
+  const [materials, setMaterials] = useState<SavedMaterialLibraryItem[]>([]);
+  const [materialsLoading, setMaterialsLoading] = useState(false);
+  const [materialsError, setMaterialsError] = useState(false);
+
+  // Ensure LUT list is populated when sidebar mounts
+  useEffect(() => {
+    if (lutList.length === 0) {
+      void fetchLutList();
+    }
+  }, [fetchLutList, lutList.length]);
+
+  const loadMaterials = useCallback(() => {
+    setMaterialsLoading(true);
+    setMaterialsError(false);
+    void listGradientCardMaterials()
+      .then((res) => {
+        setMaterials(res.materials ?? []);
+      })
+      .catch(() => {
+        setMaterialsError(true);
+      })
+      .finally(() => {
+        setMaterialsLoading(false);
+      });
+  }, []);
+
+  const handleOpenMaterialPicker = useCallback(() => {
+    setMaterialPickerOpen(true);
+    if (materials.length === 0 && !materialsLoading) {
+      loadMaterials();
+    }
+  }, [loadMaterials, materials.length, materialsLoading]);
+
+  const uniqueLutList = useMemo(() => Array.from(new Set(lutList)), [lutList]);
+
   const sourceMap = useMemo(() => {
     const map = new Map<string, SourceAsset>();
     for (const src of sources) map.set(src.id, src);
@@ -205,6 +276,29 @@ export default function ImageEditorObjectSidebar({
     );
   };
 
+  const materialColorDots = useMemo(() => {
+    if (sourceVersion === "material") {
+      return selectedMaterialDirNames.map((dirName) => {
+        const found = materials.find((m) => m.directory_name === dirName);
+        const rgb = found?.display_rgb;
+        const hex =
+          Array.isArray(rgb) && rgb.length >= 3
+            ? `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`
+            : null;
+        return {
+          key: dirName,
+          label: found?.material_name || dirName,
+          hex,
+        };
+      });
+    }
+    return (selectedLutInfo?.palette ?? []).map((entry, idx) => ({
+      key: `${entry.color_name ?? entry.color}-${idx}`,
+      label: entry.color_name ?? entry.color,
+      hex: entry.hex_color ?? null,
+    }));
+  }, [materials, selectedLutInfo?.palette, selectedMaterialDirNames, sourceVersion]);
+
   return (
     <aside
       aria-label={t("image_editor_sidebar_heading")}
@@ -224,8 +318,8 @@ export default function ImageEditorObjectSidebar({
         <button
           type="button"
           disabled={busy}
-          title={t("project_import")}
-          aria-label={t("project_import")}
+          title={t("project_import_object")}
+          aria-label={t("project_import_object")}
           data-testid="image-editor-sidebar-import-btn"
           onClick={onImportClick}
           className="inline-flex size-6 items-center justify-center rounded-full bg-[var(--md-pink)] text-[var(--md-on-pink)] transition-transform hover:opacity-90 active:scale-95 disabled:opacity-45"
@@ -247,7 +341,7 @@ export default function ImageEditorObjectSidebar({
               variant="tonal"
               leadingIcon={<PlusIcon className="size-3.5" />}
               disabled={busy}
-              label={t("project_import")}
+              label={t("project_import_object")}
               onClick={onImportClick}
             />
           </div>
@@ -275,6 +369,151 @@ export default function ImageEditorObjectSidebar({
           </>
         )}
       </div>
+
+      {/* Bottom Material / LUT Switcher */}
+      <details
+        open
+        data-testid="image-editor-material-section"
+        className="flex-none border-t border-[var(--studio-line)] bg-[var(--studio-panel)] p-2.5 text-xs"
+      >
+        <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-semibold text-[var(--studio-text)]">
+          <SwatchIcon className="size-3.5 shrink-0 text-[var(--md-primary)]" />
+          <span className="truncate">{t("image_editor_sidebar_materials")}</span>
+        </summary>
+
+        <div className="mt-2 flex flex-col gap-2">
+          {/* Source version pills */}
+          <div className="grid grid-cols-2 gap-1 rounded-full bg-[var(--md-surface-container)] p-0.5 text-[10px]">
+            <button
+              type="button"
+              disabled={busy || converterLoading}
+              aria-pressed={sourceVersion !== "material"}
+              data-testid="image-editor-source-legacy-btn"
+              onClick={() => setSourceVersion("legacy")}
+              className={cx(
+                "rounded-full px-2 py-1 font-medium transition-colors",
+                sourceVersion !== "material"
+                  ? "bg-[var(--md-pink)] text-[var(--md-on-pink)]"
+                  : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+              )}
+            >
+              {t("image_editor_sidebar_source_legacy")}
+            </button>
+            <button
+              type="button"
+              disabled={busy || converterLoading}
+              aria-pressed={sourceVersion === "material"}
+              data-testid="image-editor-source-material-btn"
+              onClick={() => {
+                setSourceVersion("material");
+                if (materials.length === 0 && !materialsLoading) loadMaterials();
+              }}
+              className={cx(
+                "rounded-full px-2 py-1 font-medium transition-colors",
+                sourceVersion === "material"
+                  ? "bg-[var(--md-pink)] text-[var(--md-on-pink)]"
+                  : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+              )}
+            >
+              {t("image_editor_sidebar_source_material")}
+            </button>
+          </div>
+
+          {sourceVersion === "material" ? (
+            <div className="flex flex-col gap-1.5">
+              {selectedMaterialDirNames.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {materialColorDots.map((dot) => (
+                    <span
+                      key={dot.key}
+                      title={dot.label}
+                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--studio-line)] bg-[var(--studio-surface)] px-1.5 py-0.5 text-[10px] text-[var(--studio-text)]"
+                    >
+                      <span
+                        className="size-2 shrink-0 rounded-full ring-1 ring-black/15"
+                        style={{ backgroundColor: dot.hex ?? "var(--studio-muted)" }}
+                      />
+                      <span className="max-w-[90px] truncate">{dot.label}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <Button
+                size="sm"
+                variant="tonal"
+                className="w-full"
+                data-testid="image-editor-pick-materials-btn"
+                disabled={busy || converterLoading}
+                label={t("image_editor_sidebar_pick_materials")}
+                onClick={handleOpenMaterialPicker}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <select
+                aria-label={t("image_editor_sidebar_source_legacy")}
+                data-testid="image-editor-lut-select"
+                value={lutName}
+                disabled={busy || converterLoading || uniqueLutList.length === 0}
+                onChange={(e) => setLutName(e.target.value)}
+                className={cx(
+                  workstationInputClass,
+                  "!min-h-7 !w-full !rounded-lg !px-2 !py-1 !text-[11px]",
+                )}
+              >
+                {uniqueLutList.length === 0 ? (
+                  <option value={lutName}>{lutName || "—"}</option>
+                ) : (
+                  uniqueLutList.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))
+                )}
+              </select>
+              {materialColorDots.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 px-0.5">
+                  {materialColorDots.map((dot) => (
+                    <span
+                      key={dot.key}
+                      title={dot.label}
+                      className="size-3 rounded-full ring-1 ring-black/20 dark:ring-white/25"
+                      style={{ backgroundColor: dot.hex ?? "var(--studio-muted)" }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {sessionId && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-full"
+              data-testid="image-editor-sidebar-rematch-btn"
+              leadingIcon={<ArrowPathIcon className={cx("size-3.5", converterLoading && "animate-spin")} />}
+              disabled={busy || converterLoading}
+              label={t("image_editor_sidebar_rematch")}
+              onClick={() => void submitPreview()}
+            />
+          )}
+        </div>
+      </details>
+
+      <MaterialPickerDialog
+        open={materialPickerOpen}
+        materials={materials}
+        loading={materialsLoading}
+        loadError={materialsError}
+        initialSelected={selectedMaterialDirNames}
+        onRetry={loadMaterials}
+        onCancel={() => setMaterialPickerOpen(false)}
+        onConfirm={(selected) => {
+          setSelectedMaterialDirNames(selected);
+          setMaterialPickerOpen(false);
+        }}
+      />
     </aside>
   );
 }

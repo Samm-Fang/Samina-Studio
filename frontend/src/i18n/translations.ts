@@ -12506,4 +12506,40 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "高级参数",
     en: "Advanced",
   },
+  "vec.convert": {
+    zh: "开始矢量化转换",
+    en: "Start Vectorization",
+  },
+  image_editor_sidebar_materials: {
+    zh: "当前耗材 / 材料",
+    en: "Materials / LUT",
+  },
+  image_editor_sidebar_source_legacy: {
+    zh: "经典 LUT",
+    en: "Classic LUT",
+  },
+  image_editor_sidebar_source_material: {
+    zh: "耗材档案",
+    en: "Materials",
+  },
+  image_editor_sidebar_pick_materials: {
+    zh: "选择 / 修改耗材…",
+    en: "Pick Materials…",
+  },
+  image_editor_sidebar_rematch: {
+    zh: "重新匹配颜色",
+    en: "Re-match Colors",
+  },
+  quick_replace_cache_recommendations: {
+    zh: "可达色库推荐",
+    en: "Achievable Cache Matches",
+  },
+  quick_replace_cache_recommendations_hint: {
+    zh: "从当前耗材/LUT 全量可达色库检索最接近目标色的可打印颜色",
+    en: "Nearest printable colors across the full loaded LUT / material cache",
+  },
+  image_editor_vec_drag_split_hint: {
+    zh: "拖动中线对比原图与 SVG · 滚轮缩放 · 拖动平移 · 双击复位",
+    en: "Drag divider to compare · Wheel to zoom · Drag to pan · Double-click to fit",
+  },
 };

@@ -53,18 +53,33 @@ function replaceSelectionWithExactColor(hex: string) {
 
 export default function ColorQuickReplacePanel() {
   const { t } = useI18n();
-  const { sessionId, palette, selectedLutInfo, sourceVersion, colorLayers, selectionDocument, busy } =
-    useConverterStore(
-      useShallow((s) => ({
-        sessionId: s.sessionId,
-        palette: s.palette,
-        selectedLutInfo: s.selectedLutInfo,
-        sourceVersion: s.source_version,
-        colorLayers: s.color_layers,
-        selectionDocument: s.selectionDocument,
-        busy: s.replacePreviewLoading,
-      })),
-    );
+  const {
+    sessionId,
+    palette,
+    lutColors,
+    selectedLutInfo,
+    sourceVersion,
+    colorLayers,
+    selectionDocument,
+    busy,
+    materialSuggestions,
+    materialSuggestionsLoading,
+    fetchMaterialSuggestions,
+  } = useConverterStore(
+    useShallow((s) => ({
+      sessionId: s.sessionId,
+      palette: s.palette,
+      lutColors: s.lutColors,
+      selectedLutInfo: s.selectedLutInfo,
+      sourceVersion: s.source_version,
+      colorLayers: s.color_layers,
+      selectionDocument: s.selectionDocument,
+      busy: s.replacePreviewLoading,
+      materialSuggestions: s.materialSuggestions,
+      materialSuggestionsLoading: s.materialSuggestionsLoading,
+      fetchMaterialSuggestions: s.fetchMaterialSuggestions,
+    })),
+  );
 
   const [expanded, setExpanded] = useState(true);
   const [targetInput, setTargetInput] = useState("");
@@ -98,6 +113,15 @@ export default function ColorQuickReplacePanel() {
     refreshKey,
   );
   const listRecipes = recipeReference === targetHex ? targetRecipes : referenceRecipes;
+
+  // Also query material-archive achievable cache suggestions when in material mode
+  useEffect(() => {
+    if (!expanded || sourceVersion !== "material" || !targetHex) return;
+    const timer = window.setTimeout(() => {
+      void fetchMaterialSuggestions(targetHex);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [expanded, fetchMaterialSuggestions, sourceVersion, targetHex]);
 
   const channels: RecipeChannel[] = useMemo(
     () =>
@@ -146,6 +170,10 @@ export default function ColorQuickReplacePanel() {
             eyedropperActive={eyedropperActive}
             onToggleEyedropper={toggleEyedropper}
             palette={palette}
+            lutColors={lutColors}
+            targetSuggestions={targetRecipes.items}
+            materialSuggestions={materialSuggestions}
+            materialSuggestionsLoading={materialSuggestionsLoading}
             snapToPrintable={snapTargetToPrintable}
             nearest={targetRecipes.items[0] ?? null}
             nearestLoading={targetRecipes.status === "loading"}

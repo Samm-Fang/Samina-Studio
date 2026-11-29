@@ -1210,7 +1210,7 @@ export default function ImageEditorWorkspacePage({
             data-testid="image-editor-import-btn"
             leadingIcon={<PlusIcon className="size-3.5" />}
             disabled={controlsBusy}
-            label={t("project_import")}
+            label={t("project_import_object")}
             onClick={triggerImportDialog}
           />
         </div>

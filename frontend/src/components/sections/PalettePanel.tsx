@@ -110,8 +110,52 @@ function PaletteItem({
       ? "border border-yellow-500"
       : "border border-slate-600";
 
-  // Compact block mode (no height slider)
+  // Compact block mode (no height slider) — high-density swatch tile
   if (!showHeightSlider) {
+    if (dynamicRecipe) {
+      return (
+        <div
+          role="button"
+          tabIndex={0}
+          data-testid={`palette-item-${entry.matched_hex}`}
+          aria-label={accessibleLabel}
+          aria-pressed={isSelected}
+          onClick={onSelect}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onSelect();
+            }
+          }}
+          title={`${conceptAccessibleText}${dynamicAccessibleText ? ` · ${dynamicAccessibleText}` : ""}`}
+          className={`relative flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 cursor-pointer border transition-all duration-150 ${
+            isSelected
+              ? "border-amber-400 bg-amber-400/12"
+              : "border-[color:var(--surface-card-outline)]/60 hover:border-[color:var(--surface-card-outline)] hover:bg-[var(--nav-chip-hover)]"
+          }`}
+        >
+          <span
+            className={`inline-block size-6 shrink-0 rounded-md ${borderClass}`}
+            style={{ backgroundColor: `#${displayHex}` }}
+          />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5 leading-none">
+            <div className="flex items-center justify-between gap-1 text-[10px] tabular-nums">
+              <span className="truncate font-mono font-medium text-slate-700 dark:text-slate-200">
+                {`#${displayHex.toUpperCase()}`}
+              </span>
+              <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                {entry.percentage.toFixed(1)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1 text-[9px] tabular-nums text-slate-500 dark:text-slate-400">
+              <span>{`${dynamicRecipe.actual_layer_count}L (-${dynamicRecipe.padding_layer_count})`}</span>
+              <span>{`ΔE ${dynamicRecipe.selected_delta_e00.toFixed(1)}`}</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         role="button"
@@ -126,27 +170,24 @@ function PaletteItem({
             onSelect();
           }
         }}
-        className={`relative flex w-full min-w-0 flex-col items-center gap-1 rounded-[10px] px-1.5 py-2 cursor-pointer border transition-all duration-150 ${
+        title={conceptAccessibleText}
+        className={`relative flex w-full min-w-0 flex-col items-center gap-0.5 rounded-lg p-1 cursor-pointer border transition-all duration-150 ${
           isSelected
-            ? "border-amber-400 bg-amber-400/10"
+            ? "border-amber-400 bg-amber-400/12"
             : "border-transparent hover:border-[color:var(--surface-card-outline)] hover:bg-[var(--nav-chip-hover)]"
         }`}
       >
         <span
-          className={`inline-block h-[clamp(1.4rem,2vw,1.75rem)] w-[clamp(1.4rem,2vw,1.75rem)] rounded-md ${borderClass}`}
+          className={`inline-block size-6 rounded-md ${borderClass}`}
           style={{ backgroundColor: `#${displayHex}` }}
-          title={conceptAccessibleText}
         />
-        <span className="text-[clamp(0.55rem,0.75vw,0.625rem)] tabular-nums leading-none text-slate-500 dark:text-slate-400">
+        <span className="text-[10px] tabular-nums leading-tight text-slate-600 dark:text-slate-300">
           {entry.percentage.toFixed(1)}%
         </span>
-        {(deltaE00Text !== null || recipeLabel !== "—") && (
-          <span className="max-w-full truncate font-mono text-[9px] leading-none text-slate-500 dark:text-slate-400">
-            {deltaE00Text ? `ΔE ${deltaE00Text}` : recipeLabel}
+        {deltaE00Text !== null && (
+          <span className="max-w-full truncate font-mono text-[8.5px] leading-none text-slate-500 dark:text-slate-400">
+            {`ΔE ${deltaE00Text}`}
           </span>
-        )}
-        {dynamicRecipe && (
-          <DynamicMaterialRecipeMetrics recipe={dynamicRecipe} />
         )}
       </div>
     );
@@ -821,10 +862,10 @@ export default function PalettePanel({
             <div
               className={
                 hasDynamicRecipeData
-                  ? "grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-2"
+                  ? "grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-1.5"
                   : enable_relief
-                  ? "grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-2"
-                  : "grid grid-cols-[repeat(auto-fit,minmax(3.4rem,1fr))] gap-2"
+                  ? "grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-1.5"
+                  : "grid grid-cols-[repeat(auto-fill,minmax(2.85rem,1fr))] gap-1"
               }
             >
               {palette.map((entry) => (

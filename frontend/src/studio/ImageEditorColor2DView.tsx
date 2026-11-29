@@ -61,7 +61,7 @@ export default function ImageEditorColor2DView({
         <Button
           size="sm"
           variant="tonal"
-          label={t("project_import")}
+          label={t("project_import_object")}
           onClick={onImportClick}
         />
       </div>
@@ -115,7 +115,7 @@ export default function ImageEditorColor2DView({
   return (
     <div
       data-testid="image-editor-color2d-view"
-      className="color-adjustment-workspace grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(310px,28vw,390px)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--studio-canvas)]"
+      className="color-adjustment-workspace grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(500px,46vw,660px)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--studio-canvas)]"
     >
       {/* Center: 2D preview image (click to select color/region) */}
       <div className="min-h-0 min-w-0">
@@ -125,56 +125,63 @@ export default function ImageEditorColor2DView({
         />
       </div>
 
-      {/* Right Inspector: Quick Recolor + Horizontal Tabs (Palette | LUT Grid) */}
-      <aside className="studio-inspector">
-        <div className="flex-none border-b border-[var(--studio-line)]">
+      {/* Widened Dual-Column Right Sidebar: Quick Replace (left) + Palette/LUT (right) */}
+      <aside
+        data-testid="color2d-dual-right-sidebar"
+        className="grid min-h-0 min-w-0 grid-cols-[minmax(236px,0.95fr)_minmax(254px,1.05fr)] grid-rows-[minmax(0,1fr)] overflow-hidden border-l border-[var(--studio-line)] bg-[var(--studio-panel)]"
+      >
+        {/* Right-Left Column: Quick Recolor & Achievable Cache Recommendations */}
+        <div className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain border-r border-[var(--studio-line)] p-2">
           <ColorQuickReplacePanel />
         </div>
 
-        <div
-          className="studio-inspector-tabs mt-2"
-          role="group"
-          aria-label={t("image_editor_view_color2d")}
-        >
-          {(
-            [
-              { id: "palette", key: "image_editor_color2d_tab_palette" },
-              { id: "lut", key: "image_editor_color2d_tab_lut" },
-            ] as const
-          ).map((item) => {
-            const active = rightTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                data-testid={`color2d-tab-${item.id}`}
-                onClick={() => setRightTab(item.id)}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="color2d-inspector-pill"
-                    className="studio-inspector-tab-pill"
-                    transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
-                  />
-                )}
-                {t(item.key)}
-              </button>
-            );
-          })}
-        </div>
+        {/* Right-Right Column: Independent Palette & LUT Grid Switcher */}
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--studio-panel)]">
+          <div
+            className="studio-inspector-tabs mt-2"
+            role="group"
+            aria-label={t("image_editor_view_color2d")}
+          >
+            {(
+              [
+                { id: "palette", key: "image_editor_color2d_tab_palette" },
+                { id: "lut", key: "image_editor_color2d_tab_lut" },
+              ] as const
+            ).map((item) => {
+              const active = rightTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`color2d-tab-${item.id}`}
+                  onClick={() => setRightTab(item.id)}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="color2d-inspector-pill"
+                      className="studio-inspector-tab-pill"
+                      transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                    />
+                  )}
+                  {t(item.key)}
+                </button>
+              );
+            })}
+          </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain border-t border-[var(--studio-line)]">
-          {rightTab === "palette" ? (
-            <PalettePanel
-              showHoverMagnifier={showHoverMagnifier}
-              showHoverLayerDetails={showHoverLayerDetails}
-              onToggleHoverMagnifier={setShowHoverMagnifier}
-              onToggleHoverLayerDetails={setShowHoverLayerDetails}
-            />
-          ) : (
-            <LutColorGrid />
-          )}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain border-t border-[var(--studio-line)]">
+            {rightTab === "palette" ? (
+              <PalettePanel
+                showHoverMagnifier={showHoverMagnifier}
+                showHoverLayerDetails={showHoverLayerDetails}
+                onToggleHoverMagnifier={setShowHoverMagnifier}
+                onToggleHoverLayerDetails={setShowHoverLayerDetails}
+              />
+            ) : (
+              <LutColorGrid />
+            )}
+          </div>
         </div>
       </aside>
     </div>

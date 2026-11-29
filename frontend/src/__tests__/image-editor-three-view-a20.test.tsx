@@ -83,17 +83,15 @@ describe("P14 / A20 Three-View Image Editor & Top Nav Convergence", () => {
     fireEvent.click(matchBtn);
     expect(submitPreviewSpy).toHaveBeenCalledTimes(1);
 
-    // Switch to View 3 (Image to Vector) -> left object sidebar stays mounted, right horizontal tabs work
+    // Switch to View 3 (Image to Vector) -> left object sidebar + material switcher stay mounted, single-column params + full-height stage
     fireEvent.click(screen.getByTestId("image-editor-view-tab-vectorizer"));
     expect(screen.getByTestId("image-editor-object-sidebar")).toBeInTheDocument();
+    expect(screen.getByTestId("image-editor-material-section")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-vectorizer-view")).toBeInTheDocument();
-    expect(screen.getByTestId("vectorizer-tab-basic")).toBeInTheDocument();
-    expect(screen.getByTestId("vectorizer-tab-advanced")).toBeInTheDocument();
+    expect(screen.getByTestId("vectorizer-preview-stage")).toBeInTheDocument();
     expect(screen.getByTestId("vectorizer-preset-flat")).toBeInTheDocument();
+    expect(screen.getByTestId("vectorizer-advanced-details")).toBeInTheDocument();
     expect(screen.getByTestId("vectorizer-convert-btn")).toBeInTheDocument();
     expect(screen.getByTestId("vectorizer-replace-svg-btn")).toBeDisabled();
-
-    fireEvent.click(screen.getByTestId("vectorizer-tab-advanced"));
-    expect(screen.queryByTestId("vectorizer-preset-flat")).not.toBeInTheDocument();
   });
 });

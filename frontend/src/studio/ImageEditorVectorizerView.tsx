@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from "react";
 import {
   ArrowDownTrayIcon,
   ArrowPathIcon,
+  ArrowsRightLeftIcon,
   CheckIcon,
   DocumentDuplicateIcon,
   ExclamationTriangleIcon,
+  MagnifyingGlassMinusIcon,
+  MagnifyingGlassPlusIcon,
   SparklesIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
-import { usePanZoom } from "../hooks/usePanZoom";
 import Button from "../components/ui/Button";
 import Slider from "../components/ui/Slider";
 import Switch from "../components/ui/Switch";
 import Checkbox from "../components/ui/Checkbox";
-import ZoomViewport from "../components/ui/ZoomViewport";
 import {
   createEmptyVectorizerDraft,
   makeVectorizerDraftKey,
@@ -77,10 +78,24 @@ export default function ImageEditorVectorizerView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [confirmPopoverOpen, setConfirmPopoverOpen] = useState(false);
-  const [rightTab, setRightTab] = useState<"basic" | "advanced">("basic");
-  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const zoom = usePanZoom();
+  // Full-bleed responsive pan/zoom state (replaces fixed-height ZoomViewport)
+  const [zoomScale, setZoomScale] = useState(1);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const panDragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+
+  // Interactive on-canvas split curtain drag state
+  const splitBoxRef = useRef<HTMLDivElement | null>(null);
+  const splitDraggingRef = useRef(false);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
 
   // Check live converter edits too so we never silently drop uncaptured local edits
   const regionReplacementCount = useConverterStore((s) => s.regionReplacementCount);
@@ -110,6 +125,8 @@ export default function ImageEditorVectorizerView({
     setConfirmPopoverOpen(false);
     setActionError(null);
     setActionSuccess(null);
+    setZoomScale(1);
+    setPanOffset({ x: 0, y: 0 });
   }, [draftKey]);
 
   const hasResult = Boolean(draft.svgText && draft.svgObjectUrl);
@@ -119,6 +136,93 @@ export default function ImageEditorVectorizerView({
     draft.sourceWorkingAssetId !== null &&
     draft.sourceWorkingAssetId !== workingAssetId;
 
+  const resetViewport = useCallback(() => {
+    setZoomScale(1);
+    setPanOffset({ x: 0, y: 0 });
+  }, []);
+
+  const adjustZoom = useCallback((factor: number) => {
+    setZoomScale((prev) => Number(Math.min(8, Math.max(0.25, prev * factor)).toFixed(2)));
+  }, []);
+
+  const handleWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+    setZoomScale((prev) => Number(Math.min(8, Math.max(0.25, prev * factor)).toFixed(2)));
+  }, []);
+
+  const handleStagePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (splitDraggingRef.current) return;
+      if (event.button !== 0) return;
+      panDragRef.current = {
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: panOffset.x,
+        originY: panOffset.y,
+      };
+      setIsPanning(true);
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    [panOffset.x, panOffset.y],
+  );
+
+  const handleStagePointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    if (!drag) return;
+    setPanOffset({
+      x: drag.originX + (event.clientX - drag.startX),
+      y: drag.originY + (event.clientY - drag.startY),
+    });
+  }, []);
+
+  const handleStagePointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!panDragRef.current) return;
+    panDragRef.current = null;
+    setIsPanning(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }, []);
+
+  const updateSplitFromClientX = useCallback((clientX: number) => {
+    const box = splitBoxRef.current?.getBoundingClientRect();
+    if (!box || box.width < 4) return;
+    const pct = ((clientX - box.left) / box.width) * 100;
+    setSplitPercent(Math.round(Math.min(98, Math.max(2, pct))));
+  }, []);
+
+  const handleSplitPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      splitDraggingRef.current = true;
+      setIsDraggingSplit(true);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      updateSplitFromClientX(event.clientX);
+    },
+    [updateSplitFromClientX],
+  );
+
+  const handleSplitPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!splitDraggingRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      updateSplitFromClientX(event.clientX);
+    },
+    [updateSplitFromClientX],
+  );
+
+  const handleSplitPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitDraggingRef.current) return;
+    splitDraggingRef.current = false;
+    setIsDraggingSplit(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }, []);
+
   const handleConvertClick = useCallback(() => {
     if (draft.isProcessing) {
       cancel(draftKey);
@@ -127,7 +231,9 @@ export default function ImageEditorVectorizerView({
     if (!workingFile || isSvg) return;
     setActionError(null);
     setActionSuccess(null);
-    void submit(draftKey, workingFile, workingAssetId);
+    void submit(draftKey, workingFile, workingAssetId).then(() => {
+      setCompareMode("split");
+    });
   }, [cancel, draft.isProcessing, draftKey, isSvg, submit, workingAssetId, workingFile]);
 
   const buildSvgFile = useCallback((): File | null => {
@@ -221,7 +327,12 @@ export default function ImageEditorVectorizerView({
         <p className="max-w-md text-xs text-[var(--studio-muted)]">
           {t("image_editor_vec_empty_hint")}
         </p>
-        <Button size="sm" variant="tonal" label={t("project_import")} onClick={onImportClick} />
+        <Button
+          size="sm"
+          variant="tonal"
+          label={t("project_import_object")}
+          onClick={onImportClick}
+        />
       </div>
     );
   }
@@ -258,16 +369,18 @@ export default function ImageEditorVectorizerView({
   }
 
   const isDetailEnabled = draft.params.detail_level >= 0;
+  const activeDisplayMode: CompareViewMode = hasResult ? compareMode : "original";
 
   return (
     <div
       data-testid="image-editor-vectorizer-view"
-      className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(290px,26vw,354px)] grid-rows-[minmax(0,1fr)] overflow-hidden"
+      className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(296px,25vw,350px)] grid-rows-[minmax(0,1fr)] overflow-hidden"
     >
-      {/* Center Canvas: Synchronized Original / SVG / Split Comparison */}
+      {/* Center Canvas: Full-Height Responsive Checkerboard Stage with Direct Interactive Split Curtain */}
       <section className="flex min-h-0 min-w-0 flex-col bg-[var(--studio-canvas)]">
-        {/* Canvas toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-line)] bg-[var(--studio-panel)] px-3 py-1.5">
+        {/* Top Canvas Toolbar */}
+        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-line)] bg-[var(--studio-panel)] px-3 py-1.5 text-xs">
+          {/* Mode Switcher */}
           <div
             role="group"
             aria-label={t("image_editor_vec_compare_mode")}
@@ -280,7 +393,7 @@ export default function ImageEditorVectorizerView({
                 { id: "split", labelKey: "image_editor_vec_mode_split" },
               ] as const
             ).map((item) => {
-              const active = compareMode === item.id;
+              const active = activeDisplayMode === item.id;
               return (
                 <button
                   key={item.id}
@@ -300,18 +413,45 @@ export default function ImageEditorVectorizerView({
             })}
           </div>
 
-          {compareMode === "split" && hasResult && (
-            <label className="flex items-center gap-2 text-[11px] text-[var(--studio-muted)]">
-              <span>{`${splitPercent}%`}</span>
-              <input
-                type="range"
-                min={5}
-                max={95}
-                value={splitPercent}
-                onChange={(e) => setSplitPercent(Number(e.target.value))}
-                className="w-28 accent-[var(--md-primary)]"
-              />
-            </label>
+          {/* Zoom Controls */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => adjustZoom(0.8)}
+              className="ghost-control rounded-md p-1"
+            >
+              <MagnifyingGlassMinusIcon className="size-3.5" />
+            </button>
+            <span className="min-w-11 text-center font-mono text-[11px] tabular-nums text-[var(--studio-muted)]">
+              {`${Math.round(zoomScale * 100)}%`}
+            </span>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={() => adjustZoom(1.25)}
+              className="ghost-control rounded-md p-1"
+            >
+              <MagnifyingGlassPlusIcon className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={resetViewport}
+              className="ghost-control rounded-md px-2 py-0.5 text-[11px]"
+            >
+              1:1
+            </button>
+          </div>
+
+          {/* Result Stats */}
+          {draft.result && (
+            <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--studio-muted)]">
+              <span>{`${draft.result.width}×${draft.result.height}`}</span>
+              <span>·</span>
+              <span>{`${draft.result.num_colors} colors`}</span>
+              <span>·</span>
+              <span>{`${draft.result.num_shapes} shapes`}</span>
+            </div>
           )}
         </div>
 
@@ -319,7 +459,7 @@ export default function ImageEditorVectorizerView({
         {draft.isProcessing && (
           <div
             data-testid="vectorizer-progress-banner"
-            className="flex items-center justify-between gap-2 border-b border-[var(--studio-line)] bg-[var(--studio-surface)] px-3 py-1.5 text-xs"
+            className="flex flex-none items-center justify-between gap-2 border-b border-[var(--studio-line)] bg-[var(--studio-surface)] px-3 py-1.5 text-xs"
           >
             <span className="flex items-center gap-1.5 text-[var(--studio-text)]">
               <ArrowPathIcon className="size-3.5 animate-spin text-[var(--md-primary)]" />
@@ -337,256 +477,276 @@ export default function ImageEditorVectorizerView({
         {(draft.error || actionError) && (
           <div
             role="alert"
-            className="border-b border-[var(--error-text)] bg-[var(--error-soft)] px-3 py-1.5 text-xs text-[var(--error-text)]"
+            className="flex-none border-b border-[var(--error-text)] bg-[var(--error-soft)] px-3 py-1.5 text-xs text-[var(--error-text)]"
           >
             {actionError ?? draft.error}
           </div>
         )}
         {isResultStale && (
-          <div className="border-b border-[var(--warning-text)] bg-[var(--warning-soft)] px-3 py-1 text-[11px] text-[var(--warning-text)]">
+          <div className="flex-none border-b border-[var(--warning-text)] bg-[var(--warning-soft)] px-3 py-1 text-[11px] text-[var(--warning-text)]">
             {t("image_editor_vec_result_stale")}
           </div>
         )}
 
-        {/* Zoomable checkerboard viewport */}
-        <div className="relative min-h-0 flex-1 overflow-hidden">
-          <ZoomViewport
-            scale={zoom.scale}
-            translate={zoom.translate}
-            zoom={zoom.zoom}
-            mouseHandlers={zoom.mouseHandlers}
-            height={560}
+        {/* Full-Height Interactive Checkerboard Viewport */}
+        <div
+          data-testid="vectorizer-preview-stage"
+          onWheel={handleWheel}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={handleStagePointerUp}
+          onDoubleClick={resetViewport}
+          className={`relative m-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-[var(--studio-line)] select-none touch-none ${
+            isPanning ? "cursor-grabbing" : "cursor-grab"
+          }`}
+          style={{
+            backgroundImage:
+              "repeating-conic-gradient(var(--studio-surface) 0% 25%, var(--studio-line) 0% 50%)",
+            backgroundSize: "16px 16px",
+          }}
+        >
+          <div
+            className="flex max-h-full max-w-full items-center justify-center p-4"
+            style={{
+              transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
+              transformOrigin: "center center",
+            }}
           >
-            <div className="relative inline-flex items-center justify-center rounded-lg p-2">
-              {sourcePreviewUrl && (compareMode === "original" || !hasResult) && (
-                <img
-                  src={sourcePreviewUrl}
-                  alt={objectName}
-                  draggable={false}
-                  className="max-h-[65vh] max-w-[65vw] object-contain"
-                />
-              )}
-              {hasResult && draft.svgObjectUrl && compareMode === "svg" && (
+            {sourcePreviewUrl && activeDisplayMode === "original" && (
+              <img
+                src={sourcePreviewUrl}
+                alt={objectName}
+                draggable={false}
+                className="block max-h-[calc(100dvh-230px)] max-w-full rounded-sm object-contain shadow-md"
+              />
+            )}
+
+            {hasResult && draft.svgObjectUrl && activeDisplayMode === "svg" && (
+              <img
+                src={draft.svgObjectUrl}
+                alt={`${objectName} SVG`}
+                draggable={false}
+                className="block max-h-[calc(100dvh-230px)] max-w-full rounded-sm object-contain shadow-md"
+              />
+            )}
+
+            {hasResult && draft.svgObjectUrl && sourcePreviewUrl && activeDisplayMode === "split" && (
+              <div
+                ref={splitBoxRef}
+                className="relative inline-block max-h-[calc(100dvh-230px)] max-w-full rounded-sm shadow-md"
+              >
+                {/* Right side: Vectorized SVG */}
                 <img
                   src={draft.svgObjectUrl}
                   alt={`${objectName} SVG`}
                   draggable={false}
-                  className="max-h-[65vh] max-w-[65vw] object-contain"
+                  className="block max-h-[calc(100dvh-230px)] max-w-full object-contain"
                 />
-              )}
-              {hasResult && draft.svgObjectUrl && sourcePreviewUrl && compareMode === "split" && (
-                <div className="relative inline-block">
-                  <img
-                    src={draft.svgObjectUrl}
-                    alt={`${objectName} SVG`}
-                    draggable={false}
-                    className="block max-h-[65vh] max-w-[65vw] object-contain"
-                  />
-                  <img
-                    src={sourcePreviewUrl}
-                    alt={objectName}
-                    draggable={false}
-                    style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
-                    className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-                  />
+                {/* Left side: Original Bitmap clipped at splitPercent */}
+                <img
+                  src={sourcePreviewUrl}
+                  alt={objectName}
+                  draggable={false}
+                  style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                />
+
+                {/* Corner labels */}
+                <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                  {t("image_editor_vec_mode_original")}
+                </span>
+                <span className="pointer-events-none absolute right-2 top-2 rounded-full bg-[var(--md-primary)]/90 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                  {t("image_editor_vec_mode_svg")}
+                </span>
+
+                {/* Interactive draggable vertical split curtain */}
+                <div
+                  role="slider"
+                  aria-label={t("image_editor_vec_mode_split")}
+                  aria-valuemin={2}
+                  aria-valuemax={98}
+                  aria-valuenow={splitPercent}
+                  data-testid="vectorizer-split-handle"
+                  onPointerDown={handleSplitPointerDown}
+                  onPointerMove={handleSplitPointerMove}
+                  onPointerUp={handleSplitPointerUp}
+                  onPointerCancel={handleSplitPointerUp}
+                  style={{ left: `${splitPercent}%` }}
+                  className="absolute inset-y-0 z-20 -ml-3 flex w-6 cursor-ew-resize items-center justify-center touch-none"
+                >
+                  <div className="h-full w-0.5 bg-white shadow-[0_0_4px_rgba(0,0,0,0.7)]" />
                   <div
-                    style={{ left: `${splitPercent}%` }}
-                    className="pointer-events-none absolute inset-y-0 w-0.5 bg-[var(--md-primary)] shadow"
-                  />
+                    className={`absolute flex size-7 items-center justify-center rounded-full border-2 border-white bg-[var(--md-primary)] text-white shadow-lg transition-transform ${
+                      isDraggingSplit ? "scale-110" : "hover:scale-105"
+                    }`}
+                  >
+                    <ArrowsRightLeftIcon className="size-3.5" />
+                  </div>
                 </div>
-              )}
-            </div>
-          </ZoomViewport>
+              </div>
+            )}
+          </div>
+
+          {/* Subtle bottom gesture hint */}
+          <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] text-white/90 backdrop-blur-xs">
+            {t("image_editor_vec_drag_split_hint")}
+          </div>
         </div>
       </section>
 
-      {/* Right Rail: Horizontal Tabs (Presets & Basic | Advanced) + Fixed Bottom Actions */}
+      {/* Single Unified Right Column: Presets + Basic + Stroke + Collapsible Advanced + Fixed Footer */}
       <aside className="studio-inspector">
-        <div
-          className="studio-inspector-tabs mt-2"
-          role="group"
-          aria-label={t("image_editor_view_vectorizer")}
-        >
-          {(
-            [
-              { id: "basic", key: "image_editor_vec_tab_basic" },
-              { id: "advanced", key: "image_editor_vec_tab_advanced" },
-            ] as const
-          ).map((item) => {
-            const active = rightTab === item.id;
-            return (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3 text-xs">
+          {hasUnappliedPixelDraft && (
+            <div
+              data-testid="vectorizer-pixel-draft-notice"
+              className="flex flex-col gap-1.5 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5 text-[11px]"
+            >
+              <div className="flex items-start gap-1.5 font-medium text-[var(--warning-text)]">
+                <ExclamationTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span>{t("image_editor_vec_unapplied_pixel_draft")}</span>
+              </div>
+              <Button
+                size="sm"
+                variant="tonal"
+                label={t("image_editor_draft_switch_apply")}
+                onClick={() => void onApplyPixelDraftFirst()}
+              />
+            </div>
+          )}
+
+          {/* Style Presets */}
+          <div className="flex flex-col gap-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--studio-text)]">
+                {t("image_editor_vec_presets_heading")}
+              </span>
               <button
-                key={item.id}
                 type="button"
-                aria-pressed={active}
-                data-testid={`vectorizer-tab-${item.id}`}
-                onClick={() => setRightTab(item.id)}
+                data-testid="vectorizer-reset-params-btn"
+                onClick={() => resetParams(draftKey)}
+                className="text-[11px] text-[var(--studio-muted)] hover:text-[var(--studio-text)]"
               >
-                {active && (
-                  <motion.span
-                    layoutId="vectorizer-inspector-pill"
-                    className="studio-inspector-tab-pill"
-                    transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
-                  />
-                )}
-                {t(item.key)}
+                {t("image_editor_vec_reset_params")}
               </button>
-            );
-          })}
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain border-t border-[var(--studio-line)] p-3 text-xs">
-          {rightTab === "basic" ? (
-            <>
-              {hasUnappliedPixelDraft && (
-                <div
-                  data-testid="vectorizer-pixel-draft-notice"
-                  className="flex flex-col gap-1.5 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5 text-[11px]"
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: "flat", labelKey: "image_editor_vec_preset_flat" },
+                  { id: "detail", labelKey: "image_editor_vec_preset_detail" },
+                  { id: "lineart", labelKey: "image_editor_vec_preset_lineart" },
+                ] as const satisfies readonly { id: VectorizerStylePresetId; labelKey: string }[]
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`vectorizer-preset-${preset.id}`}
+                  onClick={() => applyStylePreset(draftKey, preset.id)}
+                  className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1.5 text-center text-[11px] font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)]"
                 >
-                  <div className="flex items-start gap-1.5 font-medium text-[var(--warning-text)]">
-                    <ExclamationTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
-                    <span>{t("image_editor_vec_unapplied_pixel_draft")}</span>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="tonal"
-                    label={t("image_editor_draft_switch_apply")}
-                    onClick={() => void onApplyPixelDraftFirst()}
-                  />
-                </div>
-              )}
+                  {t(preset.labelKey)}
+                </button>
+              ))}
+            </div>
+          </div>
 
-              {/* Style Presets */}
-              <div className="flex flex-col gap-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[var(--studio-text)]">
-                    {t("image_editor_vec_presets_heading")}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="vectorizer-reset-params-btn"
-                    onClick={() => resetParams(draftKey)}
-                    className="text-[11px] text-[var(--studio-muted)] hover:text-[var(--studio-text)]"
-                  >
-                    {t("image_editor_vec_reset_params")}
-                  </button>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: "flat", labelKey: "image_editor_vec_preset_flat" },
-                      { id: "detail", labelKey: "image_editor_vec_preset_detail" },
-                      { id: "lineart", labelKey: "image_editor_vec_preset_lineart" },
-                    ] as const satisfies readonly { id: VectorizerStylePresetId; labelKey: string }[]
-                  ).map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      data-testid={`vectorizer-preset-${preset.id}`}
-                      onClick={() => applyStylePreset(draftKey, preset.id)}
-                      className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1.5 text-center text-[11px] font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)]"
-                    >
-                      {t(preset.labelKey)}
-                    </button>
-                  ))}
-                </div>
-                {draft.result && (
-                  <div className="flex flex-wrap items-center justify-between gap-1 border-t border-[var(--studio-line)] pt-1.5 font-mono text-[10px] text-[var(--studio-muted)]">
-                    <span>{`${t("vec.num_colors")}: ${draft.result.num_colors}`}</span>
-                    <span>{`${draft.result.width}×${draft.result.height} · ${draft.result.num_shapes} shapes`}</span>
-                  </div>
-                )}
-              </div>
+          {/* Basic Params */}
+          <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+            <div className="font-semibold text-[var(--studio-text)]">
+              {t("vec.basic_params")}
+            </div>
 
-              {/* Basic Params */}
-              <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
-                <div className="font-semibold text-[var(--studio-text)]">
-                  {t("vec.basic_params")}
-                </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[var(--studio-muted)]">
+                {t("vec.num_colors")}
+              </span>
+              <Switch
+                checked={draft.params.num_colors === 0}
+                onChange={(v) => setParam(draftKey, "num_colors", v ? 0 : 16)}
+                checkedLabel={t("vec.num_colors_auto")}
+                uncheckedLabel={t("vec.num_colors_manual")}
+              />
+            </div>
+            {draft.params.num_colors > 0 && (
+              <Slider
+                label={t("vec.num_colors")}
+                value={draft.params.num_colors}
+                min={2}
+                max={256}
+                step={1}
+                onChange={(v) => setParam(draftKey, "num_colors", v)}
+              />
+            )}
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[var(--studio-muted)]">
-                    {t("vec.num_colors")}
-                  </span>
-                  <Switch
-                    checked={draft.params.num_colors === 0}
-                    onChange={(v) => setParam(draftKey, "num_colors", v ? 0 : 16)}
-                    checkedLabel={t("vec.num_colors_auto")}
-                    uncheckedLabel={t("vec.num_colors_manual")}
-                  />
-                </div>
-                {draft.params.num_colors > 0 && (
-                  <Slider
-                    label={t("vec.num_colors")}
-                    value={draft.params.num_colors}
-                    min={2}
-                    max={256}
-                    step={1}
-                    onChange={(v) => setParam(draftKey, "num_colors", v)}
-                  />
-                )}
+            <Slider
+              label={t("vec.smoothness")}
+              value={draft.params.smoothness}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => setParam(draftKey, "smoothness", v)}
+            />
 
-                <Slider
-                  label={t("vec.smoothness")}
-                  value={draft.params.smoothness}
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  onChange={(v) => setParam(draftKey, "smoothness", v)}
-                />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[var(--studio-muted)]">
+                {t("vec.detail_level")}
+              </span>
+              <Switch
+                checked={isDetailEnabled}
+                onChange={(v) => setParam(draftKey, "detail_level", v ? 0.5 : -1)}
+                checkedLabel={t("vec.detail_level_on")}
+                uncheckedLabel={t("vec.detail_level_off")}
+              />
+            </div>
+            {isDetailEnabled && (
+              <Slider
+                label={t("vec.detail_level")}
+                value={draft.params.detail_level}
+                min={0}
+                max={1}
+                step={0.01}
+                onChange={(v) => setParam(draftKey, "detail_level", v)}
+              />
+            )}
+          </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[var(--studio-muted)]">
-                    {t("vec.detail_level")}
-                  </span>
-                  <Switch
-                    checked={isDetailEnabled}
-                    onChange={(v) => setParam(draftKey, "detail_level", v ? 0.5 : -1)}
-                    checkedLabel={t("vec.detail_level_on")}
-                    uncheckedLabel={t("vec.detail_level_off")}
-                  />
-                </div>
-                {isDetailEnabled && (
-                  <Slider
-                    label={t("vec.detail_level")}
-                    value={draft.params.detail_level}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(v) => setParam(draftKey, "detail_level", v)}
-                  />
-                )}
-              </div>
+          {/* Stroke & Coverage */}
+          <div className="flex flex-col gap-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+            <Checkbox
+              label={t("vec.svg_enable_stroke")}
+              checked={draft.params.svg_enable_stroke}
+              onChange={(v) => setParam(draftKey, "svg_enable_stroke", v)}
+            />
+            {draft.params.svg_enable_stroke && (
+              <Slider
+                label={t("vec.svg_stroke_width")}
+                value={draft.params.svg_stroke_width}
+                min={0.1}
+                max={2.0}
+                step={0.05}
+                onChange={(v) => setParam(draftKey, "svg_stroke_width", v)}
+              />
+            )}
+            <Checkbox
+              label={t("vec.enable_coverage_fix")}
+              checked={draft.params.enable_coverage_fix}
+              onChange={(v) => setParam(draftKey, "enable_coverage_fix", v)}
+            />
+          </div>
 
-              {/* Stroke & Coverage */}
-              <div className="flex flex-col gap-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
-                <Checkbox
-                  label={t("vec.svg_enable_stroke")}
-                  checked={draft.params.svg_enable_stroke}
-                  onChange={(v) => setParam(draftKey, "svg_enable_stroke", v)}
-                />
-                {draft.params.svg_enable_stroke && (
-                  <Slider
-                    label={t("vec.svg_stroke_width")}
-                    value={draft.params.svg_stroke_width}
-                    min={0.1}
-                    max={2.0}
-                    step={0.05}
-                    onChange={(v) => setParam(draftKey, "svg_stroke_width", v)}
-                  />
-                )}
-                <Checkbox
-                  label={t("vec.enable_coverage_fix")}
-                  checked={draft.params.enable_coverage_fix}
-                  onChange={(v) => setParam(draftKey, "enable_coverage_fix", v)}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
-              <div className="font-semibold text-[var(--studio-text)]">
-                {t("vec.advanced_params")}
-              </div>
+          {/* Collapsible Advanced Params (merged in the same single column) */}
+          <details
+            open={advancedOpen}
+            onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+            data-testid="vectorizer-advanced-details"
+            className="rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5"
+          >
+            <summary className="cursor-pointer select-none text-[11px] font-semibold text-[var(--studio-text)]">
+              {t("vec.advanced_params")}
+            </summary>
+            <div className="mt-2.5 flex flex-col gap-2">
               <Slider
                 label={t("vec.curve_fit_error")}
                 value={draft.params.curve_fit_error}
@@ -633,12 +793,11 @@ export default function ImageEditorVectorizerView({
                 onChange={(v) => setParam(draftKey, "enable_antialias_detect", v)}
               />
             </div>
-          )}
+          </details>
         </div>
 
         {/* Fixed Bottom Action Footer */}
         <div className="relative flex flex-none flex-col gap-2 border-t border-[var(--studio-line)] bg-[var(--studio-panel)] p-2.5">
-          {/* Lightweight Anchored Popover Confirmation (NOT fullscreen modal) */}
           {confirmPopoverOpen && (
             <div
               ref={popoverRef}
