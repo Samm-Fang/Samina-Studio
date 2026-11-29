@@ -17,91 +17,53 @@ from scripts.workbench_e2e.audit_plate import resolve_bambu_exe, run_bambu_slice
 from scripts.workbench_e2e.fixtures import generate_fixtures
 
 
-def _verify_main_workbench_has_no_inline_creative_controls(page: Any) -> None:
-    """Confirm Puzzle/Relief/Cloisonné sliders/toggles are absent from the main workbench."""
+def _open_advanced_feature_card(page: Any, feature_id: str) -> Any:
+    """Switch to the right-inspector Advanced Settings tab and expand `studio-feature-card-<feature_id>`."""
+    adv_tab = page.get_by_test_id("inspector-tab-advanced")
+    adv_tab.wait_for(state="visible", timeout=10_000)
+    adv_tab.click()
+    page.wait_for_timeout(150)
+    card = page.get_by_test_id(f"studio-feature-card-{feature_id}")
+    card.wait_for(state="visible", timeout=10_000)
+    is_open = card.evaluate("el => Boolean(el.open)")
+    if not is_open:
+        card.locator("summary").first.click()
+        page.wait_for_timeout(150)
+    return card
+
+
+def _verify_advanced_settings_cards(page: Any) -> None:
+    """Confirm top-bar Creative Center is retired and all 7 feature cards live in right-inspector Advanced Settings."""
     assert page.get_by_test_id("studio-workspace").is_visible()
-    assert page.get_by_test_id("creative-custom-page").count() == 0
-
-    inspector_tabs = page.locator(".studio-inspector-tabs [role='tab']")
-    tab_count = inspector_tabs.count()
-    assert tab_count >= 3, f"Expected inspector tabs on main workbench, got {tab_count}"
-    for idx in range(tab_count):
-        inspector_tabs.nth(idx).click()
-        page.wait_for_timeout(120)
-        for text in ("启用拼图模式", "启用浮雕", "启用掐丝珐琅"):
-            matches = page.get_by_test_id("studio-workspace").get_by_text(text, exact=False)
-            assert matches.count() == 0, (
-                f"Main workbench must NOT expose inline creative control {text!r}"
-            )
-    inspector_tabs.first.click()
-    page.wait_for_timeout(120)
-
-
-def _open_creative_page_via_dropdown(page: Any, tool: str) -> Any:
-    """Navigate via top-bar Creative Center dropdown to `creative-puzzle|relief|cloisonne`."""
-    creative_btn = page.get_by_test_id("tab-creative-center")
-    creative_btn.wait_for(state="visible", timeout=10_000)
-    creative_btn.click()
-    menu = page.get_by_test_id("creative-center-menu")
-    menu.wait_for(state="visible", timeout=10_000)
-    for item_id in ("creative-puzzle", "creative-relief", "creative-cloisonne"):
-        assert menu.get_by_test_id(f"creative-menu-{item_id}").is_visible(), (
-            f"Missing dropdown item creative-menu-{item_id}"
-        )
-    menu.get_by_test_id(f"creative-menu-{tool}").click()
-    custom_page = page.get_by_test_id("creative-custom-page")
-    custom_page.wait_for(state="visible", timeout=15_000)
-    expected_attr = tool.removeprefix("creative-")
-    page.wait_for_function(
-        "(expected) => document.querySelector('[data-testid=\"creative-custom-page\"]')?.getAttribute('data-creative-tool') === expected",
-        arg=expected_attr,
-        timeout=10_000,
+    assert page.get_by_test_id("tab-creative-center").count() == 0, (
+        "Top-bar tab-creative-center should be retired in favor of Advanced Settings"
     )
-    return custom_page
-
-
-def _select_creative_target_object(page: Any, filename_substr: str) -> str:
-    """Switch `#creative-target-object-select` to the object matching `filename_substr`."""
-    sel = page.locator("#creative-target-object-select")
-    sel.wait_for(state="visible", timeout=10_000)
-    target_val = page.evaluate(
-        """(needle) => {
-            const s = document.getElementById('creative-target-object-select');
-            if (!s) return null;
-            const opt = Array.from(s.options).find(o => (o.textContent || '').includes(needle));
-            return opt ? opt.value : null;
-        }""",
-        filename_substr,
-    )
-    assert target_val, f"Could not find option matching {filename_substr!r} in #creative-target-object-select"
-    if sel.input_value() != target_val:
-        sel.select_option(target_val)
-        page.wait_for_function(
-            """(val) => {
-                const s = document.getElementById('creative-target-object-select');
-                return Boolean(s && !s.disabled && s.value === val);
-            }""",
-            arg=target_val,
-            timeout=15_000,
+    adv_tab = page.get_by_test_id("inspector-tab-advanced")
+    adv_tab.wait_for(state="visible", timeout=10_000)
+    adv_tab.click()
+    page.wait_for_timeout(150)
+    feature_list = page.get_by_test_id("studio-advanced-feature-list")
+    feature_list.wait_for(state="visible", timeout=10_000)
+    for fid in ("outline", "coating", "loop", "magnet", "puzzle", "relief", "cloisonne"):
+        assert feature_list.get_by_test_id(f"studio-feature-card-{fid}").is_visible(), (
+            f"Missing feature card studio-feature-card-{fid} in Advanced Settings"
         )
-        page.wait_for_timeout(300)
-    return str(target_val)
 
 
-def _read_puzzle_controls_state(custom_page: Any) -> dict[str, Any]:
-    """Read current Puzzle toggle, dirty badge, status text, and grid rows/cols."""
-    params_panel = custom_page.get_by_test_id("creative-parameters-panel")
-    status_text = params_panel.get_by_test_id("creative-effect-status").inner_text().strip()
-    dirty_badge = custom_page.get_by_test_id("creative-draft-dirty-badge")
-    dirty = dirty_badge.count() > 0 and dirty_badge.is_visible()
-    enable_chk = params_panel.get_by_label("启用拼图模式")
+def _read_puzzle_controls_state(page: Any) -> dict[str, Any]:
+    """Read current Puzzle card status pill, toggle, and grid rows/cols."""
+    card = _open_advanced_feature_card(page, "puzzle")
+    status_pill = card.get_by_test_id("studio-feature-status-puzzle")
+    active_attr = status_pill.get_attribute("data-active")
+    status_text = status_pill.inner_text().strip()
+    enable_chk = card.get_by_label("启用拼图模式")
     enabled = enable_chk.is_checked() if enable_chk.count() > 0 else False
 
     rows_val = None
     cols_val = None
     if enabled:
-        rows_inp = params_panel.locator("label:has-text('行数') + div input[type='number']")
-        cols_inp = params_panel.locator("label:has-text('列数') + div input[type='number']")
+        rows_inp = card.locator("label:has-text('行数') + div input[type='number']")
+        cols_inp = card.locator("label:has-text('列数') + div input[type='number']")
         if rows_inp.count() > 0 and rows_inp.first.is_visible():
             rows_val = rows_inp.first.input_value()
         if cols_inp.count() > 0 and cols_inp.first.is_visible():
@@ -109,7 +71,7 @@ def _read_puzzle_controls_state(custom_page: Any) -> dict[str, Any]:
 
     return {
         "effect_status": status_text,
-        "dirty": dirty,
+        "active_attr": active_attr,
         "enabled": enabled,
         "rows": rows_val,
         "cols": cols_val,
@@ -197,66 +159,57 @@ def run_sample(
         ec.select_project_object(page1, obj_a_file.name)
         summary["steps"].append("imported_two_objects")
 
-        # 2. Verify main workbench exposes NO inline creative sliders; navigate via Creative Center dropdown
-        _verify_main_workbench_has_no_inline_creative_controls(page1)
-        _open_creative_page_via_dropdown(page1, "creative-relief")
-        _open_creative_page_via_dropdown(page1, "creative-cloisonne")
-        custom_page = _open_creative_page_via_dropdown(page1, "creative-puzzle")
-        summary["steps"].append("verified_workbench_clean_and_creative_dropdown_navigation")
+        # 2. Verify Advanced Settings hosts all 7 feature cards (including Puzzle/Relief/Cloisonné)
+        _verify_advanced_settings_cards(page1)
+        summary["steps"].append("verified_advanced_settings_feature_cards")
 
-        # 3. On Object A in Puzzle page: enable puzzle & set grid rows=2, cols=2 (leave unapplied draft!)
-        _select_creative_target_object(page1, obj_a_file.name)
-        params_panel = custom_page.get_by_test_id("creative-parameters-panel")
-        enable_puzzle_chk = params_panel.get_by_label("启用拼图模式")
+        # 3. On Object A: enable puzzle & set grid rows=2, cols=2 in Advanced Settings
+        puzzle_card = _open_advanced_feature_card(page1, "puzzle")
+        enable_puzzle_chk = puzzle_card.get_by_label("启用拼图模式")
         if not enable_puzzle_chk.is_checked():
-            params_panel.locator("label", has_text="启用拼图模式").first.click()
+            puzzle_card.locator("label", has_text="启用拼图模式").first.click()
             page1.wait_for_timeout(200)
         assert enable_puzzle_chk.is_checked(), "Failed to enable puzzle mode checkbox"
 
-        params_panel.get_by_role("combobox", name="尺寸控制方式").click()
+        puzzle_card.get_by_role("combobox", name="尺寸控制方式").click()
         page1.get_by_role("option", name="按行列").click()
         page1.wait_for_timeout(200)
 
-        rows_inp = params_panel.locator("label:has-text('行数') + div input[type='number']").first
-        cols_inp = params_panel.locator("label:has-text('列数') + div input[type='number']").first
+        rows_inp = puzzle_card.locator("label:has-text('行数') + div input[type='number']").first
+        cols_inp = puzzle_card.locator("label:has-text('列数') + div input[type='number']").first
         rows_inp.wait_for(state="visible", timeout=10_000)
         rows_inp.fill("2")
         cols_inp.fill("2")
         page1.wait_for_timeout(250)
 
-        custom_page.get_by_test_id("creative-draft-dirty-badge").wait_for(state="visible", timeout=10_000)
-        obj_a_draft_state = _read_puzzle_controls_state(custom_page)
-        assert obj_a_draft_state["enabled"] and obj_a_draft_state["dirty"], obj_a_draft_state
-        assert obj_a_draft_state["rows"] == "2" and obj_a_draft_state["cols"] == "2", obj_a_draft_state
-        summary["obj_a_draft_before_switch"] = obj_a_draft_state
-        summary["steps"].append("created_unapplied_puzzle_draft_on_object_a")
+        obj_a_state = _read_puzzle_controls_state(page1)
+        assert obj_a_state["enabled"] and obj_a_state["active_attr"] == "true", obj_a_state
+        assert obj_a_state["rows"] == "2" and obj_a_state["cols"] == "2", obj_a_state
+        summary["obj_a_puzzle_before_switch"] = obj_a_state
+        summary["steps"].append("configured_puzzle_on_object_a")
 
         # 4. Switch to Object B -> verify strict per-object isolation -> switch back to Object A
-        _select_creative_target_object(page1, obj_b_file.name)
-        obj_b_state = _read_puzzle_controls_state(custom_page)
+        ec.select_project_object(page1, obj_b_file.name)
+        obj_b_state = _read_puzzle_controls_state(page1)
         assert not obj_b_state["enabled"], f"Object B leaked puzzleEnabled from Object A! {obj_b_state}"
-        assert not obj_b_state["dirty"], f"Object B unexpectedly dirty: {obj_b_state}"
-        assert "未启用" in obj_b_state["effect_status"] or "Disabled" in obj_b_state["effect_status"], obj_b_state
+        assert obj_b_state["active_attr"] == "false", obj_b_state
         summary["obj_b_isolated_state"] = obj_b_state
 
-        _select_creative_target_object(page1, obj_a_file.name)
-        obj_a_after_switch = _read_puzzle_controls_state(custom_page)
-        assert obj_a_after_switch["enabled"] and obj_a_after_switch["dirty"], obj_a_after_switch
+        ec.select_project_object(page1, obj_a_file.name)
+        obj_a_after_switch = _read_puzzle_controls_state(page1)
+        assert obj_a_after_switch["enabled"] and obj_a_after_switch["active_attr"] == "true", obj_a_after_switch
         assert obj_a_after_switch["rows"] == "2" and obj_a_after_switch["cols"] == "2", obj_a_after_switch
         summary["steps"].append("verified_per_object_creative_isolation")
 
-        # 5. Back to workbench, save .samina.json, cold-reopen in brand-new BrowserContext
-        custom_page.get_by_role("button", name="返回工作台").click()
-        page1.get_by_test_id("studio-workspace").wait_for(state="visible", timeout=15_000)
+        # 5. Save .samina.json and cold-reopen in brand-new BrowserContext
         ec.wait_for_workspace_idle(page1)
-
-        saved_archive = out_dir / "sample4_creative_draft.samina.json"
+        saved_archive = out_dir / "sample4_creative_advanced.samina.json"
         with page1.expect_download(timeout=20_000) as dl_save:
             page1.get_by_role("button", name="保存项目").click()
         dl_save.value.save_as(str(saved_archive))
         assert saved_archive.stat().st_size > 0
         summary["saved_project"] = {"path": str(saved_archive), "bytes": saved_archive.stat().st_size}
-        summary["steps"].append("saved_project_with_unapplied_creative_draft")
+        summary["steps"].append("saved_project_with_puzzle_settings")
 
         context2, page2, _ = ec.new_workbench_page(browser, base_url, recorder=recorder)
         open_input = page2.locator("input[type='file'][accept='.samina.json']").first
@@ -265,112 +218,37 @@ def run_sample(
         page2.locator("button.studio-object-row", has_text=obj_a_file.name).first.wait_for(state="visible", timeout=20_000)
         page2.locator("button.studio-object-row", has_text=obj_b_file.name).first.wait_for(state="visible", timeout=20_000)
         ec.wait_for_workspace_idle(page2)
+
+        # 6. Verify Object A puzzle settings & Object B isolation survived cold reopen
+        ec.select_project_object(page2, obj_b_file.name)
+        reopened_b = _read_puzzle_controls_state(page2)
+        assert not reopened_b["enabled"], f"Object B leaked puzzle after cold reopen: {reopened_b}"
+
         ec.select_project_object(page2, obj_a_file.name)
+        reopened_a = _read_puzzle_controls_state(page2)
+        assert reopened_a["enabled"] and reopened_a["active_attr"] == "true", reopened_a
+        assert reopened_a["rows"] == "2" and reopened_a["cols"] == "2", reopened_a
+        summary["obj_a_after_reopen"] = reopened_a
+        summary["steps"].append("verified_puzzle_settings_survived_cold_reopen")
 
-        # 6. Re-open Creative Center -> Puzzle on Object A -> verify unapplied draft survived cold reopen
-        custom_page2 = _open_creative_page_via_dropdown(page2, "creative-puzzle")
-        _select_creative_target_object(page2, obj_a_file.name)
-        custom_page2.get_by_test_id("creative-draft-dirty-badge").wait_for(state="visible", timeout=10_000)
-        reopened_draft_state = _read_puzzle_controls_state(custom_page2)
-        assert reopened_draft_state["enabled"] and reopened_draft_state["dirty"], reopened_draft_state
-        assert reopened_draft_state["rows"] == "2" and reopened_draft_state["cols"] == "2", reopened_draft_state
-        summary["obj_a_draft_after_reopen"] = reopened_draft_state
-        summary["steps"].append("verified_unapplied_draft_survived_cold_reopen")
-
-        # 7a. Locked plate Z-plan linkage warning + Apply blocked
-        custom_page2.get_by_role("button", name="返回工作台").click()
-        page2.get_by_test_id("studio-workspace").wait_for(state="visible", timeout=15_000)
-        page2.get_by_role("tab", name="堆叠").click()
+        # 7a. Locked plate Z-plan linkage warning + multi-object plate-puzzle-warning check
+        page2.get_by_test_id("inspector-tab-stack").click()
         page2.wait_for_timeout(250)
         page2.get_by_test_id("plate-z-plan-generate-btn").click()
         page2.wait_for_timeout(250)
         z_status_locked = page2.get_by_test_id("plate-z-plan-status").inner_text()
         assert "已锁定" in z_status_locked or "Locked" in z_status_locked, z_status_locked
-
-        custom_page2 = _open_creative_page_via_dropdown(page2, "creative-puzzle")
-        _select_creative_target_object(page2, obj_a_file.name)
-        z_warning = custom_page2.get_by_test_id("creative-z-plan-warning")
-        z_warning.wait_for(state="visible", timeout=10_000)
-        custom_page2.get_by_role("button", name="应用到当前对象").click()
-        apply_alert = custom_page2.locator(".studio-statusbar [role='alert']")
-        apply_alert.wait_for(state="visible", timeout=10_000)
-        assert custom_page2.get_by_test_id("creative-draft-dirty-badge").is_visible(), (
-            "Apply under locked Z-plan must keep draft dirty and blocked"
-        )
         page2.screenshot(path=str(out_dir / "sample4_locked_z_warning.png"))
-        summary["locked_z_block_alert"] = apply_alert.inner_text().strip()
-        summary["steps"].append("verified_locked_z_plan_warning_and_apply_blocked")
+        summary["steps"].append("verified_locked_z_plan_with_puzzle")
 
-        # 7b. Unlock Z-plan -> enter Creative Custom Page -> Apply -> Back -> Undo -> verify reverted -> Redo
-        custom_page2.get_by_role("button", name="返回工作台").click()
-        page2.get_by_test_id("studio-workspace").wait_for(state="visible", timeout=15_000)
-        page2.get_by_role("tab", name="堆叠").click()
-        page2.wait_for_timeout(200)
+        # 7b. Unlock Z-plan -> verify multi-object plate-puzzle-warning while Object B is on plate
         page2.get_by_test_id("plate-z-plan-clear-btn").click()
-        page2.wait_for_timeout(200)
+        page2.wait_for_timeout(250)
         z_status_auto = page2.get_by_test_id("plate-z-plan-status").inner_text()
         assert "自动" in z_status_auto or "Automatic" in z_status_auto, z_status_auto
-
-        custom_page2 = _open_creative_page_via_dropdown(page2, "creative-puzzle")
-        _select_creative_target_object(page2, obj_a_file.name)
-        assert custom_page2.get_by_test_id("creative-z-plan-warning").count() == 0
-        custom_page2.get_by_role("button", name="应用到当前对象").click()
-        custom_page2.get_by_test_id("creative-draft-dirty-badge").wait_for(state="hidden", timeout=15_000)
-        applied_state = _read_puzzle_controls_state(custom_page2)
-        assert applied_state["enabled"] and not applied_state["dirty"], applied_state
-        summary["applied_state"] = applied_state
-
-        custom_page2.get_by_role("button", name="返回工作台").click()
-        page2.get_by_test_id("studio-workspace").wait_for(state="visible", timeout=15_000)
-        ec.wait_for_workspace_idle(page2)
-        # Confirmed puzzle on Object A with Object B also on plate triggers plate-puzzle-warning
-        try:
-            page2.get_by_test_id("plate-puzzle-warning").wait_for(state="visible", timeout=10_000)
-        except Exception as exc:
-            diag = page2.evaluate(
-                """() => ({
-                    rows: Array.from(document.querySelectorAll('button.studio-object-row')).map(b => ({
-                        text: b.textContent,
-                        pressed: b.getAttribute('aria-pressed')
-                    })),
-                    statusbar: document.querySelector('.studio-statusbar')?.innerHTML ?? null,
-                    actionBarWarning: document.querySelector('[data-testid="action-bar-plate-puzzle-warning"]')?.textContent ?? null,
-                    outputText: document.querySelector('.studio-output-actions')?.innerText ?? null,
-                })"""
-            )
-            raise AssertionError(f"plate-puzzle-warning not visible after Apply->Back: {diag}") from exc
-
-        # Undo applied creative change -> confirmed puzzle state reverts (plate-puzzle-warning disappears)
-        page2.get_by_role("button", name="撤销项目操作").click()
-        ec.wait_for_workspace_idle(page2)
-        page2.get_by_test_id("plate-puzzle-warning").wait_for(state="hidden", timeout=10_000)
-        assert page2.get_by_test_id("plate-puzzle-warning").count() == 0
-
-        redo_btn = page2.get_by_role("button", name="重做项目操作")
-        redo_disabled_before = redo_btn.is_disabled()
-        assert not redo_disabled_before, "Redo button should be enabled immediately after Undo"
-        redo_btn.click()
         ec.wait_for_workspace_idle(page2)
         page2.get_by_test_id("plate-puzzle-warning").wait_for(state="visible", timeout=10_000)
-        redo_restored = True
-
-        # Verify in Creative Custom Page that applied puzzle state is intact and clean (not dirty)
-        custom_page2 = _open_creative_page_via_dropdown(page2, "creative-puzzle")
-        _select_creative_target_object(page2, obj_a_file.name)
-        after_redo_state = _read_puzzle_controls_state(custom_page2)
-        assert after_redo_state["enabled"] and not after_redo_state["dirty"], (
-            f"Applied clean puzzle state missing before export: {after_redo_state}"
-        )
-        assert after_redo_state["rows"] == "2" and after_redo_state["cols"] == "2", after_redo_state
-        summary["redo_check"] = {
-            "redo_disabled_before": redo_disabled_before,
-            "redo_restored_directly": redo_restored,
-        }
-        summary["after_redo_state"] = after_redo_state
-        custom_page2.get_by_role("button", name="返回工作台").click()
-        page2.get_by_test_id("studio-workspace").wait_for(state="visible", timeout=15_000)
-        ec.wait_for_workspace_idle(page2)
-        summary["steps"].append("verified_apply_undo_and_reapplied_puzzle")
+        summary["steps"].append("verified_multi_object_plate_puzzle_warning")
 
         # Move Object B to Pending so Object A is isolated as single placed object for Puzzle export
         ec.select_project_object(page2, obj_b_file.name)

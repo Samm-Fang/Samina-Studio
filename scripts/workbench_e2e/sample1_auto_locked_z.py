@@ -139,7 +139,7 @@ def run_sample(
         summary["configured_transform"] = ec.read_transform_fields(page)
         summary["steps"].append("configured_transform")
 
-        page.get_by_role("tab", name="堆叠").click()
+        page.get_by_test_id("inspector-tab-stack").click()
         page.wait_for_timeout(200)
         z_status_auto = page.get_by_test_id("plate-z-plan-status").inner_text()
         assert "自动" in z_status_auto or "Automatic" in z_status_auto, f"Expected Auto Z status, got: {z_status_auto}"

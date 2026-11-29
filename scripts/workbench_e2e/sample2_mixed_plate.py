@@ -242,7 +242,7 @@ def run_sample(
         )
         summary["steps"].append("applied_local_recolor")
 
-        page.get_by_role("tab", name="堆叠").click()
+        page.get_by_test_id("inspector-tab-stack").click()
         page.wait_for_timeout(300)
         page.get_by_test_id("plate-z-plan-generate-btn").click()
         page.wait_for_timeout(250)
@@ -300,7 +300,7 @@ def run_sample(
         assert abs(float(tf_png["x"]) - 75.0) < 0.05 and abs(float(tf_png["w"]) - 50.0) < 0.05 and abs(float(tf_png["h"]) - 36.0) < 0.05 and abs(float(tf_png["rot"]) - 25.0) < 0.05, tf_png
         assert abs(float(tf_svg["x"]) - 170.0) < 0.05 and abs(float(tf_svg["w"]) - 48.0) < 0.05 and abs(float(tf_svg["h"]) - 32.0) < 0.05 and abs(float(tf_svg["rot"]) - 15.0) < 0.05, tf_svg
 
-        page2.get_by_role("tab", name="堆叠").click()
+        page2.get_by_test_id("inspector-tab-stack").click()
         page2.wait_for_timeout(300)
         z_input_after = page2.get_by_test_id("plate-z-plan-input").input_value()
         z_status_after = page2.get_by_test_id("plate-z-plan-status").inner_text()

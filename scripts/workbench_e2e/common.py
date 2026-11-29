@@ -535,7 +535,11 @@ def read_transform_fields(page: Any) -> dict[str, Any]:
 
 def read_stack_tab_rows(page: Any) -> dict[str, Any]:
     """Read active selection swatch, source badge, and physical B2T stack rows from ObjectStackTab."""
-    page.get_by_role("tab", name="堆叠").click()
+    stack_tab = page.get_by_test_id("inspector-tab-stack")
+    if stack_tab.count() > 0:
+        stack_tab.first.click()
+    else:
+        page.get_by_role("tab", name="堆叠").click()
     page.wait_for_timeout(300)
     layer_list = page.get_by_test_id("stack-layer-list")
     if layer_list.count() == 0 or not layer_list.first.is_visible():
@@ -592,10 +596,8 @@ def apply_local_recolor(
     trigger_preview: bool = True,
     clear_existing_selection: bool = False,
 ) -> dict[str, Any]:
-    """Open Preview -> Color2DOverlay, click normalized (u, v), and replace with ``target_hex``."""
+    """Open Preview -> Color Settings -> 2D Color/Magic-Wand overlay, click normalized (u, v), and replace with ``target_hex``."""
     if trigger_preview:
-        page.get_by_role("tab", name="预览").click()
-        page.wait_for_timeout(300)
         preview_btn = page.locator("[data-tutorial='preview-button'] button").first
         preview_btn.wait_for(state="visible", timeout=10_000)
         page.wait_for_function(
@@ -605,11 +607,23 @@ def apply_local_recolor(
         preview_btn.click()
         page.wait_for_timeout(600)
 
-    color_subtab = page.get_by_test_id("subtab-converter-color")
-    if color_subtab.count() > 0 and color_subtab.first.is_visible():
-        color_subtab.first.click()
+    color_tab = page.get_by_test_id("inspector-tab-color")
+    if color_tab.count() > 0 and color_tab.first.is_visible():
+        color_tab.first.click()
+        page.wait_for_timeout(250)
+        open_2d_btn = page.get_by_test_id("inspector-open-color-2d-btn")
+        open_2d_btn.wait_for(state="visible", timeout=15_000)
+        page.wait_for_function(
+            "() => { const b = document.querySelector('[data-testid=\"inspector-open-color-2d-btn\"]'); return Boolean(b && !b.disabled); }",
+            timeout=25_000,
+        )
+        open_2d_btn.click()
     else:
-        page.get_by_role("tab", name="颜色调整", exact=False).first.click()
+        color_subtab = page.get_by_test_id("subtab-converter-color")
+        if color_subtab.count() > 0 and color_subtab.first.is_visible():
+            color_subtab.first.click()
+        else:
+            page.get_by_role("tab", name="颜色调整", exact=False).first.click()
 
     overlay = page.get_by_test_id("color-2d-overlay")
     overlay.wait_for(state="visible", timeout=20_000)

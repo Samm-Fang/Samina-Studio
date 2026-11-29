@@ -241,7 +241,7 @@ def _seed_dense_workbench(page: Any, fixtures_dir: Path) -> dict[str, Any]:
         backing_input.blur()
         page.wait_for_timeout(150)
 
-    page.locator(".studio-inspector").get_by_role("tab", name="堆叠").click()
+    page.locator(".studio-inspector").get_by_test_id("inspector-tab-stack").click()
     page.wait_for_timeout(200)
     step_select = page.get_by_test_id("plate-z-plan-backing-step")
     if step_select.count() > 0 and step_select.is_visible():
@@ -402,13 +402,14 @@ def run_audit(
 
                     seed_info = _seed_dense_workbench(page, fixtures_dir)
 
-                    # 1. Root overflow on Object tab
+                    # 1. Root overflow on Object tab (allow spring tab-pill animation to settle before measuring)
+                    page.wait_for_timeout(350)
                     root_object = _check_root_overflow(page)
                     tabs_fit = _check_inspector_tabs_fit(page)
 
                     # 2. Fixed footer Save & Export buttons inside viewport
                     save_btn_check = _check_locator_in_viewport(
-                        page, ".studio-inspector-footer > button", "save_project_btn"
+                        page, ".studio-footer-secondary-row > button", "save_project_btn"
                     )
                     export_btn_check = _check_locator_in_viewport(
                         page, ".studio-output-actions button", "export_3mf_btn"
@@ -433,7 +434,7 @@ def run_audit(
                         page, ".studio-inspector-content", "right_inspector_color"
                     )
 
-                    inspector.get_by_role("tab", name="堆叠").click()
+                    inspector.get_by_test_id("inspector-tab-stack").click()
                     page.wait_for_timeout(200)
                     root_stack = _check_root_overflow(page)
                     right_stack_scroll = _check_scroll_container_to_bottom(

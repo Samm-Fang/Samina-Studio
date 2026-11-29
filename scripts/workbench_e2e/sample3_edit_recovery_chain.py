@@ -233,7 +233,14 @@ def run_sample(
         apply_btn = editor_ws.get_by_test_id("image-editor-apply-btn")
         apply_btn.click()
         page1.wait_for_function(
-            "() => { const b = document.querySelector('[data-testid=\"image-editor-apply-btn\"]'); return Boolean(b && b.disabled); }",
+            """() => {
+                const b = document.querySelector('[data-testid="image-editor-apply-btn"]');
+                const sb = document.querySelector('[data-testid="image-editor-statusbar"]');
+                const sbText = sb ? (sb.textContent || '') : '';
+                const stillDirty = sbText.includes('未应用草稿') || sbText.includes('Unapplied draft');
+                const stillBusy = b ? (b.getAttribute('aria-busy') === 'true') : true;
+                return Boolean(b && b.disabled && !stillBusy && !stillDirty);
+            }""",
             timeout=25_000,
         )
         confirm_dlg = page1.get_by_test_id("image-editor-unmappable-confirm-dialog")
@@ -316,7 +323,7 @@ def run_sample(
         ec.set_transform_field(page2, "高度 (mm)", "35")
         ec.set_transform_field(page2, "旋转", "30")
 
-        page2.get_by_role("tab", name="堆叠").click()
+        page2.get_by_test_id("inspector-tab-stack").click()
         page2.wait_for_timeout(300)
         page2.get_by_test_id("plate-z-plan-generate-btn").click()
         page2.wait_for_timeout(250)
