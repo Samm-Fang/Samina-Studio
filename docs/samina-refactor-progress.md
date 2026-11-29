@@ -649,3 +649,12 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 | A17 | 整体预测色/分层切换、缩放/取色，同快照、真值、窗口内操作 | `ActionBar.tsx`、`CanvasPreviewSurface.tsx`、`PreviewHoverInspector.tsx`、`LayerMaskViewerDialog.tsx`、`physicalStackPlan.ts`、`ObjectInspector.tsx` | `preview-overall-layers-a17.test.tsx`、`tests/test_stack_preview_export_alignment_unit.py` | 已验证（`bb3379c7`、`fe21a98e`、`e7d709ac`、`2805b6b1`） |
 | A18 | 导出后关闭源 session 再下载，文件在 TTL 内仍可取得 | `api/routers/converter/generate.py`、`api/session_cleanup.py`、`frontend/src/project/plateExport.ts` | `tests/test_converter_generate_unit.py`（`generated_download_survives_source_session_close`）、`tests/test_plate_layout_export_unit.py`、`scripts/workbench_e2e/`（`sample1`–`sample5`） | 已验证（`c14f8884`、`433ca031`、`0c2d5e4a`） |
 | A19 | 独立模型贴图板块导入/选面/放置贴图、与转换页隔离及保存重开导出 | `ModelTextureWorkspacePage.tsx`、`frontend/src/project/{modelTextureRuntime,modelTextureConversion}.ts`、`ModelSurfaceSelector3D.tsx` | `model-texture` 相关单测、`scripts/workbench_e2e/`（`sample5` 含 WebGL 拾取、TTL 与 250 层 Bambu 实切） | 已验证（`a49c8e05`、`65ec70b3`、`3dd3ec10`、`0c2d5e4a`） |
+
+## 2026-11-29：Round 3–4 合并复核与 Antigravity 接手
+
+复核基线为本地 `main` `84140ec1`，候选为 `c1dff512`，包含 Round 3、Round 4、后续工作台改版与整盘 3D 预览。前述各轮验收记录对应记录中标明的版本，P14/P15 已排期、待实施。
+
+- 合并前补齐整盘后台预览的快照恢复边界。重建网格时使用快照绑定宽度，恢复失败时关闭临时会话并显示失败，恢复成功后使用编辑后的预览并等待对应 GLB。带快照的对象进入编辑器时沿用标准恢复路径，确保确认版本和选区正确装载。回归在修复前复现 2 项失败。
+- 候选定向后端 285 项、Electron 13 项、前端定向 86 项通过，`tsc -b` 与 Vite 生产构建退出 0。修复后复跑整盘预览、整盘导出和项目工作区 54 项通过，并复核类型检查。这次复核采用定向检查。
+- 在候选上用独立设置和输出目录实际运行 5 个桌面样例及 Bambu Studio 切片。样例 1 和 5 通过，样例 2 和 3 在旧「颜色调整」入口查找处超时，样例 4 仍要求旧的顶栏创意入口并断言主工作台无创意控件。11 月 28 日确认的产品入口见计划 §1.4。修复这些脚本后重新验收各自流程。在新版上尚无这三份样例的通过证据。源设置未改写，测试服务已退出。报告位于本地 `.scratch/topaz-handoff-20261129/e2e/workbench_e2e_summary.json`（Codex 镜像检出）。
+- Antigravity 自合并后的本地 `main` 接手开发、回归及主题分支提交。先对齐样例 2/3 的「颜色设置 → 打开 2D 选色」和样例 4 的「高级设置」拼图流程，保留局部改色、冷重开、对象隔离、锁定 Z 与切片断言，再接 P15/P14。现有项目与历史草稿的兼容边界由新流程回归覆盖。P08 二校光学精度和实体打印仍待验证。

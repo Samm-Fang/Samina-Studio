@@ -58,13 +58,12 @@
 
 ### 0.4 Codex 与 Antigravity Gemini 共享工作区协作
 
-#### 工作位置与责任
+#### 当前工作位置与责任（2026-11-29）
 
-- 唯一共享实现目录：`C:/Users/Samm Fang/.codex/.chatgpt-projects/g-p-6aeb4df4e720819182d5ec00630f4b5b/material-color-optimization`。
-- 共享分支：`Samm-Fang/feat/project-refactor-foundation`。检查起点为 `e431c301`，相对本地 `main`（`1308c06f`）有 16 个提交；这是本次接入时的快照，后续以 Git 实际状态为准。
-- `D:/CodePrograms/Samina` 是另一个停在 `main` 的 worktree，不作为本轮协作实现目录；`.scratch/baseline` 是独立基线 worktree。父目录不是 Git 仓库，`sources/` 始终只读。
-- 双方共同负责本计划的全部交付。Codex 更偏后端，Gemini 更偏前端；任何一方均可承接核心代码、架构、后端、前端和跨端集成，不设模块专属权限。按任务内容和当前文件占用自主接续，遇到交叉时交接具体文件及接口。
-- Codex 的细节与重复应用/浏览器操作继续优先使用 GPT-6.1 Sol high 子 agent，不使用 ultra。Gemini 是通过 Antigravity 参与的独立协作者，具体模型版本未提供，不猜测；本表的候选任务不表示其已接手。
+- 日常开发、验收和主题分支提交由 Antigravity 主责。Codex / Topaz 按 Samm 指派参与独立复审和专项排查。Antigravity 统一协调 Swarm、明确各子任务文件范围并操作暂存区。
+- 工作目录为 `D:/CodePrograms/Samina`。从已合并的本地 `main` 创建下一轮主题分支，先确认当前工作区、`main` 和分支状态。远程发布继续按授权和仓库规则执行。
+- 原 Codex `Samm-Fang/feat/project-refactor-foundation` 检出的历史未提交文件（`editorBridge.ts`、`store.ts`、`workspace.ts`、`plan.md`）及未跟踪 `.agents/` 保留在原位置。共享实现目录自身未跟踪的 `.agents/` 也保留。由 Antigravity 从已合并版本接续。
+- 下一轮先修复桌面回归的新版入口与样例 4 的高级设置流程，再按 §27 推进 P15（A21），随后按 §26 推进 P14（A20）。P08 光学准确性和硬件实体打印仍待实测。详细验证缺口见实施记录末节。
 
 #### 本次接入检查（2026-11-17）
 
@@ -95,9 +94,11 @@
 | Antigravity Gemini (Swarm Round 3) | 第三轮三步并行交付：Step 1 编辑与恢复事务（P02/P05/P12：清除配方覆盖精确保留局部换色、丢回执与保存失败硬化、三份桌面工作台可重复回归）、Step 2 矢量可靠性（P07：8 阶段最早丢失定位、多尺寸 3MF 读回+实切与透明边缘统一尺寸契约）、Step 3 双颜色分配模式（P06）与校准版本绑定/可插拔 TD 适配器（P08）及第三波独立复审加固 | 分支 `Samm-Fang/feat/round3-transactions-vector-color`（基于 `main` `84140ec1`）：代码与测试提交 `a2133f6f`、`98482acd`、`1399bed2`、`01497ea9`、`534b3a4c`、`82154e84`、`b5fdb2c9`、`b3ed631b`、`433ca031`，本文档提交收尾 `plan.md` 与 `docs/samina-refactor-progress.md` | 全部三步交付、独立复审加固与最终代码 HEAD（`433ca031`）验证已落库：后端定向 589 + smoke 176 + TTL + 日志 fast 全绿，Electron 8/8，前端 `tsc`/`vite build`/`eslint` 0 错 0 警 + Vitest 299/299，P07 8 阶段 `20/40/80/120 mm × 0.4/0.2 mm` 8/8 含 Bambu Studio 实切全绿，P06 双模式对比基准通过，三份桌面工作台 E2E（含 `pytest -m release`）与 Bambu Studio 02.09.01.70 实切全绿；P08 二校光学精度待实测梯度样本验收、未做实体 3D 打印；文件占用已全部释放，移交 Topaz 独立复审并合并 `main` |
 | Antigravity Gemini (Neon + Hydrogen Round 4) | 第四轮交付：Step 1 真实整体/分层预览（P09/A17）与分离预设/单一有效参数解析器（P10/A12）、Step 2 双向 Lumina 兼容/独立配置/原子磁盘恢复与 256 MiB 历史预算（P12/A13·A14 §15.2–15.5）、Step 3 创意草稿持久化/大画幅原生矢量分块/模型贴图收口（P11/A10·A16·A19）、Step 4 多视口主题验收（P03/A15）与 Wave 3 双独立复审加固 | 分支 `Samm-Fang/feat/round4-preview-presets-compat-p11`（基于 Round 3 HEAD `dde17019`）；最终代码 HEAD `0c2d5e4afdbe654cedf8e2d0c11dc4af9b6c35d5`（`0c2d5e4a`）；5 个代码提交链：`48d2effd` → `e7d709ac` → `08455eba` → `3dd3ec1` → `0c2d5e4a`；收尾文档：`docs/samina-refactor-progress.md` 与 `plan.md` §0.4 | `completed (released)` — 全部验收与同 HEAD（`0c2d5e4a`）回归（后端定向 123 + smoke 176 + 日志 fast PASS + Electron 13/13 + P07 8-stage 8/8 + 前端 `tsc`/`vite build`/`eslint` 0 错 + Vitest 52 suites / 198 tests + A15 多视口 8/8 + 5 样例桌面 E2E 含 Bambu Studio 实切 5/5）全绿；文件占用已全部释放（未推送远程、未合并 `main`），交接发布 |
 
+| Codex / Topaz | Round 3–4 合并抽查与协作交接 | `AGENTS.md`、`plan.md`、`docs/samina-refactor-progress.md`、`frontend/src/project/{plateExport,platePreview}.ts`、`frontend/src/__tests__/plate-preview-3d.test.tsx` | 本次合并抽查结束，文件占用释放。Antigravity 接手开发、验收和暂存区协调，剩余验证见实施记录末节 |
+
 本轮仅更新协作文档，`git diff --check` 无错误；三份在建源码的更新前后 SHA-256 一致，未纳入文档提交。根 `AGENTS.md` 写入后恢复原只读属性。未重新运行业务测试，也未把此前测试记录当作本轮新增验证。根目录两份入口文档不在子仓库 Git 范围内；本轮仓库提交范围为 `AGENTS.md` 与 `plan.md`，包含保留并审查的既有阶段进度补充。
 
-下一批可接续工作（按依赖推进，可由任一方领取）：
+2026-11-17 接入时的候选工作（历史记录）：
 
 1. 收尾整盘输入快照回归：确认编辑屏障、盘外对象排除、完整资产与检查点、迟到更新拒绝和旧快照保留；已有三份代码先验证后提交。
 2. 接通 `plate_z_boundaries_um` 在请求 schema、API 校验、worker 和真实生成间的传递。平面核心已存在，不将其误当作全链路已接通。
@@ -107,7 +108,7 @@
 
 #### 共享 Git、运行服务与交接
 
-- 默认由 Codex 统一操作暂存区并按验证节点提交；Gemini 与子 agent 保留未暂存改动，交接文件及实际验证证据。需要换人提交时明确转交该职责，不能并行操作同一个 index。
+- 默认由 Antigravity 统一操作暂存区并按验证节点提交。子 agent 交接未暂存改动、文件和实际验证证据。需要换人提交时明确转交职责，同一 index 由一名协调者操作。
 - 提交前重读 HEAD、工作树和完整暂存差异，仅暂存本任务明确文件/已审查片段；禁止用 `git add .`、`git add -A` 顺带提交对方代码。不 reset、clean、stash、丢弃或 amend 对方成果来清理工作区，不仅凭 lock 文件存在就删除它。共享分支出现新提交时先核对再续写；发布/推送另按用户授权。
 - 同一文件不并行写入，包含共享计划、翻译和测试文件。发现新改动先读差异，保留意图并交接，不能覆盖再要求对方补回。API/schema/项目格式有变化时同步字段、语义、兼容和调用方，不按前后端倾向单方面决定接口。
 - 服务启动/停止前检查实际监听、进程身份及负责人，适用时复用已有服务；重启前协调正在进行的验收及所需代码版本，只停止自己任务启动且已核对归属的进程。浏览器用独立 profile，测试/报告/临时目录按任务区分，保留旧证据。
