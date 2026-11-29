@@ -69,7 +69,7 @@ vi.mock("../hooks/useWorkspaceMode", () => ({
 }));
 vi.mock("../components/Scene3D", () => ({ default: ({ suspended }: { suspended?: boolean }) => <div data-testid="scene-stub" data-suspended={String(suspended ?? false)} /> }));
 vi.mock("../components/SettingsPanel", () => ({ default: () => null }));
-vi.mock("../components/VectorizerPanel", () => ({ default: () => <input aria-label="Vector draft" defaultValue="" /> }));
+vi.mock("../studio/ImageEditorWorkspacePage", () => ({ default: () => <input aria-label="Vector draft" defaultValue="" /> }));
 const menuCommands = vi.hoisted(() => new Map<string, () => void>());
 vi.mock("../integrations/applicationMenu", () => ({
   useApplicationMenuLanguage: vi.fn(),

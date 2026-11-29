@@ -94,7 +94,6 @@ const PRIMARY_TAB_LIST: { id: PrimaryTabId; titleKey: string }[] = [
   { id: 'model-texture', titleKey: 'tab.modelTexture' },
   { id: 'lut-management', titleKey: 'tab.lutManagement' },
   { id: 'material-management', titleKey: 'tab.materialManagement' },
-  { id: 'vectorizer', titleKey: 'tab.vectorizer' },
   { id: 'workshop', titleKey: 'tab.workshop' },
   { id: 'settings', titleKey: 'tab.settings' },
 ];
@@ -112,6 +111,7 @@ export function isMaterialSubTab(tab: TabId): tab is MaterialSubTabId {
 }
 
 export function resolvePrimaryTab(activeTab: TabId): PrimaryTabId {
+  if (activeTab === 'vectorizer') return 'image-editor';
   if (isCreativeSubTab(activeTab)) return 'converter';
   if (isLutSubTab(activeTab)) return 'lut-management';
   if (isMaterialSubTab(activeTab)) return 'material-management';

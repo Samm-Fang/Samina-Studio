@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { ChangeEvent, PointerEvent as ReactPointerEvent } from "react";
+import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import {
   AdjustmentsHorizontalIcon,
@@ -15,11 +16,18 @@ import {
   MagnifyingGlassPlusIcon,
   PaintBrushIcon,
   PhotoIcon,
+  PlusIcon,
   ScissorsIcon,
   SparklesIcon,
   SwatchIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
+import ImageEditorColor2DView from "./ImageEditorColor2DView";
+import ImageEditorVectorizerView from "./ImageEditorVectorizerView";
+import {
+  useImageEditorViewStore,
+  type ImageEditorViewMode,
+} from "./imageEditorViewStore";
 import Button from "../components/ui/Button";
 import { cx, workstationInputClass } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
@@ -50,6 +58,7 @@ import "./studio.css";
 
 export interface ImageEditorWorkspacePageProps {
   onBack: () => void;
+  initialView?: ImageEditorViewMode;
 }
 
 type ToolCategory = "geometry" | "tone" | "color";
@@ -383,8 +392,20 @@ function paintRgbaOnCanvas(
   ctx.putImageData(imageData, 0, 0);
 }
 
-export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspacePageProps) {
+export default function ImageEditorWorkspacePage({
+  onBack,
+  initialView,
+}: ImageEditorWorkspacePageProps) {
   const { lang, t } = useI18n();
+  const activeView = useImageEditorViewStore((s) => s.activeView);
+  const setActiveView = useImageEditorViewStore((s) => s.setActiveView);
+  useEffect(() => {
+    if (initialView) {
+      setActiveView(initialView);
+    }
+  }, [initialView, setActiveView]);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingViewSwitch, setPendingViewSwitch] = useState<ImageEditorViewMode | null>(null);
   const copy = lang === "en" ? EN_COPY : ZH_COPY;
   const tr = useCallback(
     (key: keyof typeof translations): string => {
@@ -965,6 +986,38 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
     }
   };
 
+  const handleImportInputChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(event.target.files ?? []);
+      event.target.value = "";
+      if (files.length === 0) return;
+      setErrorMessage(null);
+      setStatusMessage(null);
+      const ok = await workspace.importFiles(files);
+      if (!ok) {
+        setErrorMessage(workspace.ui.getState().error ?? copy.applyFailed);
+      }
+    },
+    [copy.applyFailed, workspace],
+  );
+
+  const triggerImportDialog = useCallback(() => {
+    importInputRef.current?.click();
+  }, []);
+
+  const handleRequestViewSwitch = useCallback(
+    (nextView: ImageEditorViewMode) => {
+      if (nextView === activeView) return;
+      if (activeView === "pixel" && hasChanges && !isSvg) {
+        setPendingViewSwitch(nextView);
+        return;
+      }
+      setPendingViewSwitch(null);
+      setActiveView(nextView);
+    },
+    [activeView, hasChanges, isSvg, setActiveView],
+  );
+
   const canvasTransformStyle =
     zoomMode === "fit"
       ? undefined
@@ -979,6 +1032,16 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
       data-testid="image-editor-workspace"
       aria-label={copy.pageLabel}
     >
+      <input
+        ref={importInputRef}
+        type="file"
+        multiple
+        accept="image/*,.svg"
+        data-testid="image-editor-import-input"
+        className="hidden"
+        onChange={(event) => void handleImportInputChange(event)}
+      />
+
       {/* Top Bar */}
       <header className="studio-project-toolbar flex-wrap gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -990,7 +1053,7 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
             onChange={event => void handleObjectSwitch(event.target.value)}
             className={cx(
               workstationInputClass,
-              "!min-h-8 !w-auto max-w-[220px] !rounded-lg !px-2.5 !py-1 !text-xs",
+              "!min-h-8 !w-auto max-w-[200px] !rounded-lg !px-2.5 !py-1 !text-xs",
             )}
           >
             {objects.length === 0 ? (
@@ -1007,65 +1070,173 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
               })
             )}
           </select>
+
+          <Button
+            size="sm"
+            variant="tonal"
+            data-testid="image-editor-import-btn"
+            leadingIcon={<PlusIcon className="size-3.5" />}
+            disabled={controlsBusy}
+            label={t("project_import")}
+            onClick={triggerImportDialog}
+          />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            label={copy.localUndo}
-            title={`${copy.localUndo} (Ctrl+Z)`}
-            data-testid="image-editor-undo-btn"
-            leadingIcon={<ArrowUturnLeftIcon className="size-4" />}
-            disabled={!canLocalUndo || controlsBusy || isSvg}
-            onClick={handleLocalUndo}
-          />
-          <Button
-            size="sm"
-            label={copy.localRedo}
-            title={`${copy.localRedo} (Ctrl+Y)`}
-            data-testid="image-editor-redo-btn"
-            leadingIcon={<ArrowUturnRightIcon className="size-4" />}
-            disabled={!canLocalRedo || controlsBusy || isSvg}
-            onClick={handleLocalRedo}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            active={compareMode}
-            label={copy.compareToggle}
-            data-testid="image-editor-compare-btn"
-            disabled={!workingFile || isSvg}
-            onClick={() => setCompareMode(prev => !prev)}
-          />
-          <Button
-            size="sm"
-            label={copy.resetAll}
-            data-testid="image-editor-reset-btn"
-            disabled={!hasChanges || pixelControlsDisabled}
-            onClick={handleResetAll}
-          />
-          <Button
-            size="sm"
-            tone="danger"
-            label={copy.discardDraft}
-            data-testid="image-editor-discard-btn"
-            leadingIcon={<TrashIcon className="size-3.5" />}
-            disabled={(!hasChanges && !canLocalUndo && !canLocalRedo) || pixelControlsDisabled}
-            onClick={handleDiscardDraft}
-          />
+        {/* MD3 Three-View Segmented Switcher + Lightweight Draft Popover */}
+        <div className="relative">
+          <div
+            role="tablist"
+            aria-label={copy.pageLabel}
+            data-testid="image-editor-view-switcher"
+            className="studio-view-switch"
+          >
+            {(
+              [
+                { id: "pixel", key: "image_editor_view_pixel" },
+                { id: "color2d", key: "image_editor_view_color2d" },
+                { id: "vectorizer", key: "image_editor_view_vectorizer" },
+              ] as const
+            ).map((viewItem) => {
+              const selected = activeView === viewItem.id;
+              return (
+                <button
+                  key={viewItem.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-testid={`image-editor-view-tab-${viewItem.id}`}
+                  onClick={() => handleRequestViewSwitch(viewItem.id)}
+                >
+                  {selected && (
+                    <motion.span
+                      layoutId="image-editor-view-pill"
+                      className="studio-view-switch-pill"
+                      transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                    />
+                  )}
+                  {t(viewItem.key)}
+                </button>
+              );
+            })}
+          </div>
+
+          {pendingViewSwitch && (
+            <div
+              role="dialog"
+              aria-label={t("image_editor_draft_switch_title")}
+              data-testid="image-editor-draft-switch-popover"
+              className="absolute left-0 top-full z-40 mt-2 w-80 rounded-2xl border border-[var(--warning-text)] bg-[var(--studio-panel)] p-3 shadow-xl"
+            >
+              <div className="flex items-start gap-2 text-xs">
+                <ExclamationTriangleIcon className="mt-0.5 size-4 shrink-0 text-[var(--warning-text)]" />
+                <div className="flex flex-col gap-1">
+                  <span className="font-semibold text-[var(--studio-text)]">
+                    {t("image_editor_draft_switch_title")}
+                  </span>
+                  <span className="text-[11px] leading-relaxed text-[var(--studio-muted)]">
+                    {t("image_editor_draft_switch_body")}
+                  </span>
+                </div>
+              </div>
+              <div className="mt-2.5 flex flex-wrap justify-end gap-1.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="draft-switch-cancel-btn"
+                  label={t("cancel")}
+                  onClick={() => setPendingViewSwitch(null)}
+                />
+                <Button
+                  size="sm"
+                  data-testid="draft-switch-continue-btn"
+                  label={t("image_editor_draft_switch_continue")}
+                  onClick={() => {
+                    const target = pendingViewSwitch;
+                    setPendingViewSwitch(null);
+                    setActiveView(target);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-testid="draft-switch-apply-btn"
+                  loading={applying}
+                  label={t("image_editor_draft_switch_apply")}
+                  onClick={() => {
+                    const target = pendingViewSwitch;
+                    setPendingViewSwitch(null);
+                    void (async () => {
+                      await handleApplyToObject();
+                      setActiveView(target);
+                    })();
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
+
+        {activeView === "pixel" && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              label={copy.localUndo}
+              title={`${copy.localUndo} (Ctrl+Z)`}
+              data-testid="image-editor-undo-btn"
+              leadingIcon={<ArrowUturnLeftIcon className="size-4" />}
+              disabled={!canLocalUndo || controlsBusy || isSvg}
+              onClick={handleLocalUndo}
+            />
+            <Button
+              size="sm"
+              label={copy.localRedo}
+              title={`${copy.localRedo} (Ctrl+Y)`}
+              data-testid="image-editor-redo-btn"
+              leadingIcon={<ArrowUturnRightIcon className="size-4" />}
+              disabled={!canLocalRedo || controlsBusy || isSvg}
+              onClick={handleLocalRedo}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              active={compareMode}
+              label={copy.compareToggle}
+              data-testid="image-editor-compare-btn"
+              disabled={!workingFile || isSvg}
+              onClick={() => setCompareMode(prev => !prev)}
+            />
+            <Button
+              size="sm"
+              label={copy.resetAll}
+              data-testid="image-editor-reset-btn"
+              disabled={!hasChanges || pixelControlsDisabled}
+              onClick={handleResetAll}
+            />
+            <Button
+              size="sm"
+              tone="danger"
+              label={copy.discardDraft}
+              data-testid="image-editor-discard-btn"
+              leadingIcon={<TrashIcon className="size-3.5" />}
+              disabled={(!hasChanges && !canLocalUndo && !canLocalRedo) || pixelControlsDisabled}
+              onClick={handleDiscardDraft}
+            />
+          </div>
+        )}
 
         <div className="ml-auto flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="primary"
-            label={copy.applyToObject}
-            data-testid="image-editor-apply-btn"
-            loading={applying}
-            leadingIcon={<CheckIcon className="size-4" />}
-            disabled={!hasChanges || pixelControlsDisabled}
-            onClick={() => void handleApplyToObject()}
-          />
+          {activeView === "pixel" && (
+            <Button
+              size="sm"
+              variant="primary"
+              label={copy.applyToObject}
+              data-testid="image-editor-apply-btn"
+              loading={applying}
+              leadingIcon={<CheckIcon className="size-4" />}
+              disabled={!hasChanges || pixelControlsDisabled}
+              onClick={() => void handleApplyToObject()}
+            />
+          )}
           <Button
             size="sm"
             label={copy.backToWorkbench}
@@ -1079,8 +1250,32 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
         </div>
       </header>
 
-      {/* Main 3-Zone Workspace */}
-      <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)_310px] grid-rows-[minmax(0,1fr)] overflow-hidden">
+      {/* Main Workspace Area: Three Views */}
+      {activeView === "color2d" ? (
+        <ImageEditorColor2DView
+          hasActiveObject={Boolean(activeObject || workingFile)}
+          workingFile={workingFile}
+          onImportClick={triggerImportDialog}
+        />
+      ) : activeView === "vectorizer" ? (
+        <ImageEditorVectorizerView
+          projectId={projectId}
+          objectId={activeObject?.id ?? null}
+          objectName={activeObject?.name ?? workingFile?.name ?? ""}
+          workingAssetId={activeObject?.workingImage.assetId ?? null}
+          workingFile={workingFile}
+          isSvg={isSvg}
+          hasLocalEdits={Boolean(
+            activeObject?.editorCheckpointAssetId ||
+              (activeObject?.colorEdits.length ?? 0) > 0,
+          )}
+          hasUnappliedPixelDraft={hasChanges && !isSvg}
+          onApplyPixelDraftFirst={handleApplyToObject}
+          onImportClick={triggerImportDialog}
+        />
+      ) : (
+        /* View 1: Pixel & Geometry Editor */
+        <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)_310px] grid-rows-[minmax(0,1fr)] overflow-hidden">
         {/* Left Tool Category Rail */}
         <aside
           aria-label={copy.toolsHeading}
@@ -1690,6 +1885,7 @@ export default function ImageEditorWorkspacePage({ onBack }: ImageEditorWorkspac
           </div>
         </aside>
       </div>
+      )}
 
       {/* Pre-Apply Confirmation Dialog for Unmappable Local Color / Recipe Edits */}
       {pendingConfirmApply && (

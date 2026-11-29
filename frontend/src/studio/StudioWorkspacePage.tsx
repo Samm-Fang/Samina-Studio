@@ -5,7 +5,6 @@ import { useStore } from "zustand";
 import { listGradientCardMaterials } from "../api/extractor";
 import type { SavedMaterialLibraryItem } from "../api/types";
 import BasicSettings from "../components/sections/BasicSettings";
-import Color2DOverlay from "../components/widget/Color2DOverlay";
 import Button from "../components/ui/Button";
 import { ConverterDropIntentBanner, useConverterDropRouting } from "../hooks/useConverterDropRouting";
 import { useConverterDataInit } from "../hooks/useConverterDataInit";
@@ -15,7 +14,6 @@ import { getProjectWorkspace, inspectPlateMaterialUpgrades } from "../project/wo
 import { usePlatePreviewStore } from "../project/platePreview";
 import { resolveWorkbenchExportPlan } from "../project/plateExport";
 import { useConverterStore } from "../stores/converter";
-import { useWidgetStore } from "../stores/widgetStore";
 import { useCreativeDraftStore } from "./creativeDraftStore";
 import ProjectToolbar from "./ProjectToolbar";
 import ProjectObjectList from "./ProjectObjectList";
@@ -63,11 +61,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const currentName = objects.find(object => object.id === selectedObjectId)?.name;
   const bedLabel = useConverterStore(state => state.bed_label);
   const imageFile = useConverterStore(state => state.imageFile);
-  const previewImageUrl = useConverterStore(state => state.previewImageUrl);
-  const previewBaseImageUrl = useConverterStore(state => state.previewBaseImageUrl);
-  const sessionId = useConverterStore(state => state.sessionId);
-  const noActiveObjectInProject = objectCount > 0 && selectedObjectId === null && imageFile === null;
-  const hasPreview = Boolean((previewBaseImageUrl ?? previewImageUrl) && sessionId && !noActiveObjectInProject);
   const exportPlan = resolveWorkbenchExportPlan({
     inWorkbench: true,
     projectId,
@@ -95,7 +88,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
     batchReady: false,
     largeFormatModelSurfaceConflict: largeFormatEnabled && modelSurfaceEnabled,
   });
-  const color2DOverlayOpen = useWidgetStore(state => state.color2DOverlayOpen);
   const [inputContainer, setInputContainer] = useState<HTMLDivElement | null>(null);
   const [sourceContainer, setSourceContainer] = useState<HTMLDivElement | null>(null);
   const [objectContainer, setObjectContainer] = useState<HTMLDivElement | null>(null);
@@ -209,16 +201,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
               ))}
             </div>
             <span>{currentName ?? imageFile?.name ?? t("project_untitled")}</span>
-            {hasPreview && (
-              <button
-                className="ghost-control studio-viewport-action"
-                type="button"
-                data-testid="studio-viewport-open-color-2d-btn"
-                onClick={() => useWidgetStore.getState().openColor2DOverlay()}
-              >
-                {t("studio_open_color_2d_editor_short")}
-              </button>
-            )}
           </div>
           <div className="studio-canvas-boundary" data-testid="studio-canvas-boundary">
             <div className="studio-view-panel" hidden={view !== "layout"}><ProjectLayoutCanvas /></div>
@@ -289,7 +271,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
       </footer>
       <BasicSettings studioSlots={{ input: inputContainer, source: sourceContainer, object: objectContainer }} />
       <ConverterDropIntentBanner intent={dropImportIntent} />
-      {color2DOverlayOpen && <Color2DOverlay />}
       {upgradeModalOpen && upgradeCandidates.length > 0 && (
         <div
           data-testid="material-upgrade-impact-modal-overlay"

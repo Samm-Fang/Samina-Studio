@@ -5,7 +5,7 @@ import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
-import { useWidgetStore } from "../stores/widgetStore";
+import { openImageEditorView } from "./imageEditorViewStore";
 import ActionBar, { type ActionBarExternalViewerRequest } from "../components/sections/ActionBar";
 import AdvancedSettings from "../components/sections/AdvancedSettings";
 import CloisonneSettings from "../components/sections/CloisonneSettings";
@@ -60,8 +60,6 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   const enableRelief = useConverterStore(state => state.enable_relief);
   const enableCloisonne = useConverterStore(state => state.enable_cloisonne);
   const previewDisplayUrl = previewBaseImageUrl ?? previewImageUrl;
-  const noActiveObjectInProject = objectCount > 0 && selectedObjectId === null && imageFile === null;
-  const hasPreview = Boolean(previewDisplayUrl && sessionId && !noActiveObjectInProject);
   const activeObjectOwnedPreviewUrl =
     (selectedObjectId !== null || imageFile !== null) && sessionId
       ? previewDisplayUrl
@@ -201,9 +199,9 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
               size="sm"
               data-testid="inspector-open-color-2d-btn"
               label={t("studio_open_color_2d_editor")}
-              title={!hasPreview ? t("studio_open_color_2d_editor_hint") : undefined}
-              disabled={!hasPreview}
-              onClick={() => useWidgetStore.getState().openColor2DOverlay()}
+              title={!hasActiveObject ? t("studio_open_color_2d_editor_hint") : undefined}
+              disabled={!hasActiveObject}
+              onClick={() => openImageEditorView("color2d")}
               className="w-full"
             />
           </div>

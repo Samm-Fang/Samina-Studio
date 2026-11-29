@@ -64,15 +64,16 @@ describe("Widget Workspace Layout", () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
     expect(screen.getByTestId("tab-converter")).toBeInTheDocument();
+    expect(screen.getByTestId("tab-image-editor")).toBeInTheDocument();
     expect(screen.getByTestId("tab-model-texture")).toBeInTheDocument();
     expect(screen.getByTestId("tab-lut-management")).toBeInTheDocument();
     expect(screen.getByTestId("tab-material-management")).toBeInTheDocument();
-    expect(screen.getByTestId("tab-vectorizer")).toBeInTheDocument();
+    expect(screen.queryByTestId("tab-vectorizer")).not.toBeInTheDocument();
     expect(screen.getByTestId("tab-workshop")).toBeInTheDocument();
     expect(screen.getByTestId("tab-settings")).toBeInTheDocument();
   });
 
-  it("places Creative Workshop between Vectorizer and Settings", async () => {
+  it("places Creative Workshop between Material Management and Settings (vectorizer unified under Image Editor)", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
 
@@ -87,7 +88,6 @@ describe("Widget Workspace Layout", () => {
       "tab-model-texture",
       "tab-lut-management",
       "tab-material-management",
-      "tab-vectorizer",
       "tab-workshop",
       "tab-settings",
     ]);

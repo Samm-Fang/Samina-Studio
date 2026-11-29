@@ -64,7 +64,6 @@ import LutComparePanel from "./components/LutComparePanel";
 import LutManagerPanel from "./components/LutManagerPanel";
 import FiveColorQueryPanel from "./components/FiveColorQueryPanel";
 import SettingsPanel from "./components/SettingsPanel";
-import VectorizerPanel from "./components/VectorizerPanel";
 import WorkshopPanel from "./workshop/WorkshopPanel";
 import { useSingleStageStore } from "./stores/singleStageStore";
 import { useExtractorStore } from "./stores/extractorStore";
@@ -576,9 +575,12 @@ function AppContent({ connected }: { connected: boolean | null }) {
           </div>
         )}
 
-        {activeTab === 'image-editor' && (
+        {(activeTab === 'image-editor' || activeTab === 'vectorizer') && (
           <div className="h-full min-h-0">
-            <ImageEditorWorkspacePage onBack={() => handleTabChange('converter')} />
+            <ImageEditorWorkspacePage
+              initialView={activeTab === 'vectorizer' ? 'vectorizer' : undefined}
+              onBack={() => handleTabChange('converter')}
+            />
           </div>
         )}
 
@@ -618,7 +620,6 @@ function AppContent({ connected }: { connected: boolean | null }) {
             <FiveColorQueryPanel />
           </div>
         )}
-        {activeTab === 'vectorizer' && <VectorizerPanel />}
         {activeTab === 'workshop' && <WorkshopPanel />}
         {activeTab === 'settings' && <SettingsPanel />}
         </div>
