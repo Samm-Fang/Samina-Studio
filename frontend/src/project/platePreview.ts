@@ -18,6 +18,7 @@ import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import { joinConverterSettings } from "./converterSettings";
 import type { ProjectAssets } from "./importFiles";
+import { readEditorCheckpointTargetWidthMm } from "./plateExport";
 import type { ObjectDocument, ObjectTransform, PlatePlan, ProjectDocument } from "./types";
 
 export interface PlateObjectWorldPose {
@@ -634,6 +635,9 @@ export function restoreCachedPreviewToConverter(
   }
   const object = document.objects.find((item) => item.id === objectId);
   if (!object) return false;
+  // The standard editor restore hydrates the committed revisions and selection.
+  // The plate cache only holds display artifacts.
+  if (object.editorCheckpointAssetId) return false;
   const entry = store.entries[objectId];
   if (!entry || entry.status !== "ready" || !entry.sessionId || !entry.previewImageUrl) {
     return false;
@@ -780,8 +784,10 @@ async function previewIsolatedPlateObject(params: {
   const previewReplacements: ColorReplacementItem[] = editorFile
     ? []
     : [...objectState.replacement_regions, ...remapRegions];
+  const checkpointWidthMm = await readEditorCheckpointTargetWidthMm(editorFile);
+  const previewWidthMm = checkpointWidthMm ?? object.transform.widthMm;
   const previewParams = buildPreviewParams(
-    objectState,
+    { ...objectState, target_width_mm: previewWidthMm },
     requestSettings,
     sourceParams,
     previewReplacements,
@@ -796,7 +802,7 @@ async function previewIsolatedPlateObject(params: {
 
   let previewImageUrl = normalizeResourceUrl(response.preview_url) ?? response.preview_url;
   const sourcePreviewUrl = previewImageUrl;
-  const previewBaseImageUrl =
+  let previewBaseImageUrl =
     normalizeResourceUrl(response.dimensions?.preview_raw_url) ?? sourcePreviewUrl;
   let previewGlbUrl = response.preview_glb_url
     ? normalizeResourceUrl(response.preview_glb_url)
@@ -810,24 +816,17 @@ async function previewIsolatedPlateObject(params: {
         editorFile,
         `plate-preview-${crypto.randomUUID()}`,
       );
-      if (signal.aborted) {
-        void closeSession(sessionId).catch(() => {});
-        throw new DOMException("Aborted", "AbortError");
+      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      if (restoredCommit.status !== "committed" || !restoredCommit.result?.preview_url) {
+        throw new Error(`Failed to restore confirmed edits for object "${object.name}"`);
       }
-      if (restoredCommit.status === "committed" && restoredCommit.result?.preview_url) {
-        previewImageUrl =
-          normalizeResourceUrl(restoredCommit.result.preview_url) ??
-          restoredCommit.result.preview_url;
-        if (restoredCommit.result.preview_glb_url) {
-          previewGlbUrl = normalizeResourceUrl(restoredCommit.result.preview_glb_url);
-        }
-      }
+      previewImageUrl =
+        normalizeResourceUrl(restoredCommit.result.preview_url) ?? restoredCommit.result.preview_url;
+      previewBaseImageUrl = previewImageUrl;
+      previewGlbUrl = normalizeResourceUrl(restoredCommit.result.preview_glb_url) ?? null;
     } catch (err) {
-      if (signal.aborted) {
-        void closeSession(sessionId).catch(() => {});
-        throw err;
-      }
-      // Keep base preview usable even if optional editor checkpoint restore fails.
+      void closeSession(sessionId).catch(() => {});
+      throw err;
     }
   }
 
@@ -845,8 +844,10 @@ async function previewIsolatedPlateObject(params: {
     previewGlbUrl,
     palette,
     colorContours: response.contours ?? {},
-    previewWidthMm: object.transform.widthMm,
-    previewHeightMm: object.transform.heightMm,
+    previewWidthMm,
+    previewHeightMm: checkpointWidthMm !== null && response.dimensions?.width > 0
+      ? previewWidthMm * response.dimensions.height / response.dimensions.width
+      : object.transform.heightMm,
     previewPixelWidth: response.dimensions?.width ?? null,
     previewPixelHeight: response.dimensions?.height ?? null,
     spacerThick: objectState.spacer_thick,

@@ -192,7 +192,7 @@ function createPlateOperationId(): string {
     : `plate-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function readEditorCheckpointTargetWidthMm(editorFile: File | null): Promise<number | null> {
+export async function readEditorCheckpointTargetWidthMm(editorFile: File | null): Promise<number | null> {
   if (!editorFile) return null;
   try {
     const buffer = await editorFile.arrayBuffer();

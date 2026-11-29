@@ -211,7 +211,7 @@ describe("multi-object plate 3D preview", () => {
     expect(live.previewAutoRefreshPending).toBe(false);
   });
 
-  it("previews both active and peer placed objects in isolated sessions without mutating active selection", async () => {
+  it.each(["no checkpoint", "restored checkpoint", "failed checkpoint"])("previews active and peer objects in isolated sessions (%s)", async (checkpointCase) => {
     const plate = makePlate();
     const assets = new ProjectAssets();
     const fileA = makePngFile("a.png", [137, 80, 78, 71, 1]);
@@ -219,6 +219,13 @@ describe("multi-object plate 3D preview", () => {
     const hashA = await assets.add(fileA);
     const hashB = await assets.add(fileB);
 
+    const checkpoint = checkpointCase === "no checkpoint"
+      ? null
+      : await assets.add(new File(
+          [JSON.stringify({ binding: { target_width_mm: 38 } })],
+          "checkpoint.json",
+          { type: "application/json" },
+        ));
     const baseProject = createProject("proj-multi", "Multi", plate);
     const objA = makeObject("obj-a", "a.png", hashA, {
       sourceId: "src-a",
@@ -226,6 +233,7 @@ describe("multi-object plate 3D preview", () => {
     });
     const objB = makeObject("obj-b", "b.png", hashB, {
       sourceId: "src-b",
+      editorCheckpointAssetId: checkpoint,
       transform: { xMm: 160, yMm: 100, widthMm: 50, heightMm: 50, rotationDeg: 30, lockAspectRatio: true },
     });
     const doc = applyProjectCommand(baseProject, {
@@ -238,6 +246,10 @@ describe("multi-object plate 3D preview", () => {
     });
     const projectStore = createProjectStore(doc);
     projectStore.getState().select("obj-a");
+    mockRestoreEditorProject.mockResolvedValue({
+      status: checkpointCase === "restored checkpoint" ? "committed" : "failed",
+      result: { preview_url: "/api/files/edited-b.png", preview_glb_url: null },
+    });
 
     const submitPreviewSpy = vi.fn(async () => {
       useConverterStore.setState({
@@ -284,9 +296,23 @@ describe("multi-object plate 3D preview", () => {
     expect(entries["obj-a"]?.status).toBe("ready");
     expect(entries["obj-a"]?.sessionId).toBe("sess-active-a");
     expect(entries["obj-a"]?.previewImageUrl).toBe("/api/files/a-preview.png");
+    if (checkpointCase === "failed checkpoint") {
+      expect(entries["obj-b"]?.status).toBe("error");
+      expect(entries["obj-b"]?.previewImageUrl).toBeNull();
+      expect(mockCloseSession).toHaveBeenCalledWith("sess-peer-b");
+      return;
+    }
     expect(entries["obj-b"]?.status).toBe("ready");
     expect(entries["obj-b"]?.sessionId).toBe("sess-peer-b");
-    expect(entries["obj-b"]?.previewImageUrl).toBe("/api/files/b-preview.png");
+    if (checkpoint) {
+      expect(mockConvertPreview.mock.calls[0]?.[1]?.target_width_mm).toBe(38);
+      expect(entries["obj-b"]?.previewImageUrl).toBe("/api/files/edited-b.png");
+      expect(entries["obj-b"]?.previewBaseImageUrl).toBe("/api/files/edited-b.png");
+      expect(entries["obj-b"]?.previewHeightMm).toBe(38);
+      expect(restoreCachedPreviewToConverter(doc, 0, "obj-b")).toBe(false);
+    } else {
+      expect(entries["obj-b"]?.previewImageUrl).toBe("/api/files/b-preview.png");
+    }
 
     // Re-running preview after moving obj-b in 2D layout reuses peer cache without calling backend again
     projectStore.getState().execute({
