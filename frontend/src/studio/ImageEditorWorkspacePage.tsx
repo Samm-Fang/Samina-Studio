@@ -3,7 +3,6 @@ import type { ChangeEvent, PointerEvent as ReactPointerEvent } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import {
-  AdjustmentsHorizontalIcon,
   ArrowPathIcon,
   ArrowUturnLeftIcon,
   ArrowUturnRightIcon,
@@ -12,17 +11,20 @@ import {
   CheckIcon,
   CursorArrowRaysIcon,
   ExclamationTriangleIcon,
+  EyeIcon,
+  LockClosedIcon,
+  LockOpenIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   PaintBrushIcon,
   PhotoIcon,
   PlusIcon,
-  ScissorsIcon,
   SparklesIcon,
-  SwatchIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
 import ImageEditorColor2DView from "./ImageEditorColor2DView";
+import ImageEditorCropOverlay, { type CropGridMode } from "./ImageEditorCropOverlay";
+import ImageEditorObjectSidebar from "./ImageEditorObjectSidebar";
 import ImageEditorVectorizerView from "./ImageEditorVectorizerView";
 import {
   useImageEditorViewStore,
@@ -62,6 +64,8 @@ export interface ImageEditorWorkspacePageProps {
 }
 
 type ToolCategory = "geometry" | "tone" | "color";
+type CropAspectPreset = "free" | "original" | "1:1" | "4:3" | "3:2" | "16:9" | "9:16";
+type CropUnitMode = "percent" | "px";
 
 const DEFAULT_ADJUSTMENTS_SNAPSHOT = createDefaultImageEditAdjustments();
 
@@ -488,6 +492,12 @@ export default function ImageEditorWorkspacePage({
   const hasChanges = hasImageEditAdjustments(adjustments);
 
   const [activeTool, setActiveTool] = useState<ToolCategory>("tone");
+  const [cropAspectPreset, setCropAspectPreset] = useState<CropAspectPreset>("free");
+  const [cropAspectLocked, setCropAspectLocked] = useState(false);
+  const [cropAspectSwapped, setCropAspectSwapped] = useState(false);
+  const [cropGridMode, setCropGridMode] = useState<CropGridMode>("thirds");
+  const [cropUnit, setCropUnit] = useState<CropUnitMode>("percent");
+  const [previewCroppedInGeometry, setPreviewCroppedInGeometry] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [zoomMode, setZoomMode] = useState<"fit" | "custom">("fit");
   const [zoomScale, setZoomScale] = useState(1);
@@ -555,15 +565,27 @@ export default function ImageEditorWorkspacePage({
   const decodeError =
     workingFile && !isSvg && decodedState?.file === workingFile ? decodedState.error : null;
 
+  const isInteractiveCropActive = Boolean(
+    activeView === "pixel" &&
+      activeTool === "geometry" &&
+      !compareMode &&
+      !isSvg &&
+      !previewCroppedInGeometry &&
+      decodedBitmap,
+  );
+
   const previewResult = useMemo(() => {
     if (!decodedBitmap) return null;
+    const renderAdjustments = isInteractiveCropActive
+      ? { ...adjustments, crop: null }
+      : adjustments;
     return applyImageAdjustmentsToRgba(
       decodedBitmap.data,
       decodedBitmap.width,
       decodedBitmap.height,
-      adjustments,
+      renderAdjustments,
     );
-  }, [decodedBitmap, adjustments]);
+  }, [decodedBitmap, adjustments, isInteractiveCropActive]);
 
   useEffect(() => {
     paintRgbaOnCanvas(previewCanvasRef.current, previewResult);
@@ -901,25 +923,101 @@ export default function ImageEditorWorkspacePage({
     }));
   };
 
-  const handleCropField = (field: keyof ImageEditCropRect, percentValue: number) => {
-    const safePct = Math.min(100, Math.max(0, Number.isFinite(percentValue) ? percentValue : 0));
+  const sourceDims = useMemo(() => {
+    if (decodedBitmap) return { width: decodedBitmap.width, height: decodedBitmap.height };
+    if (currentSource) return { width: currentSource.width, height: currentSource.height };
+    return null;
+  }, [decodedBitmap, currentSource]);
+
+  const geomDims = useMemo(() => {
+    if (!sourceDims) return null;
+    const swapped = adjustments.rotationDeg === 90 || adjustments.rotationDeg === 270;
+    return {
+      width: swapped ? sourceDims.height : sourceDims.width,
+      height: swapped ? sourceDims.width : sourceDims.height,
+    };
+  }, [sourceDims, adjustments.rotationDeg]);
+
+  const handleCropPreview = useCallback(
+    (nextCrop: ImageEditCropRect | null) => {
+      if (!draftKey || isSvg) return;
+      if (!gestureBaselineRef.current || gestureBaselineRef.current.key !== draftKey) {
+        const baseline =
+          imageEditorDraftStore.getState().drafts[draftKey]?.current ??
+          createDefaultImageEditAdjustments();
+        gestureBaselineRef.current = {
+          key: draftKey,
+          baseline: cloneImageEditAdjustments(baseline),
+        };
+      }
+      const current =
+        imageEditorDraftStore.getState().drafts[draftKey]?.current ??
+        createDefaultImageEditAdjustments();
+      imageEditorDraftStore.getState().previewAdjustment(
+        draftKey,
+        { ...current, crop: nextCrop },
+        baseAssetId,
+      );
+      setErrorMessage(null);
+      setStatusMessage(null);
+    },
+    [baseAssetId, draftKey, isSvg],
+  );
+
+  const resolvePresetRatio = useCallback(
+    (preset: CropAspectPreset, swapped: boolean): number | null => {
+      let baseRatio: number | null = null;
+      if (preset === "free") return null;
+      if (preset === "original") {
+        const w = geomDims?.width ?? 1;
+        const h = geomDims?.height ?? 1;
+        baseRatio = w / Math.max(1, h);
+      } else if (preset === "1:1") baseRatio = 1;
+      else if (preset === "4:3") baseRatio = 4 / 3;
+      else if (preset === "3:2") baseRatio = 3 / 2;
+      else if (preset === "16:9") baseRatio = 16 / 9;
+      else if (preset === "9:16") baseRatio = 9 / 16;
+      if (baseRatio === null) return null;
+      return swapped && baseRatio !== 1 ? 1 / baseRatio : baseRatio;
+    },
+    [geomDims],
+  );
+
+  const lockedAspectRatio = useMemo(() => {
+    if (!cropAspectLocked) return null;
+    const presetRatio = resolvePresetRatio(cropAspectPreset, cropAspectSwapped);
+    if (presetRatio !== null) return presetRatio;
+    const rect = adjustments.crop ?? { x: 0, y: 0, width: 1, height: 1 };
+    const gw = geomDims?.width ?? 1;
+    const gh = geomDims?.height ?? 1;
+    return (rect.width * gw) / Math.max(1, rect.height * gh);
+  }, [adjustments.crop, cropAspectLocked, cropAspectPreset, cropAspectSwapped, geomDims, resolvePresetRatio]);
+
+  const handleCropField = (field: keyof ImageEditCropRect, rawValue: number) => {
+    if (!Number.isFinite(rawValue)) return;
+    const gw = geomDims?.width ?? 100;
+    const gh = geomDims?.height ?? 100;
+    const normValue =
+      cropUnit === "px"
+        ? field === "x" || field === "width"
+          ? Math.min(1, Math.max(0, rawValue / Math.max(1, gw)))
+          : Math.min(1, Math.max(0, rawValue / Math.max(1, gh)))
+        : Math.min(1, Math.max(0, rawValue / 100));
+
     commitDiscreteChange(prev => {
       const base = prev.crop ?? { x: 0, y: 0, width: 1, height: 1 };
-      const updated: ImageEditCropRect = { ...base, [field]: safePct / 100 };
+      const updated: ImageEditCropRect = { ...base, [field]: normValue };
       return { ...prev, crop: normalizeCropRect(updated) };
     });
   };
 
-  const applyAspectCrop = (ratio: number | null) => {
+  const applyRatioToCrop = (ratio: number | null) => {
     if (ratio === null) {
       commitDiscreteChange(prev => ({ ...prev, crop: null }));
       return;
     }
-    const baseW = decodedBitmap?.width ?? currentSource?.width ?? 1;
-    const baseH = decodedBitmap?.height ?? currentSource?.height ?? 1;
-    const swapped = adjustments.rotationDeg === 90 || adjustments.rotationDeg === 270;
-    const imgW = swapped ? baseH : baseW;
-    const imgH = swapped ? baseW : baseH;
+    const imgW = geomDims?.width ?? 1;
+    const imgH = geomDims?.height ?? 1;
     const imgRatio = imgW / Math.max(1, imgH);
     let normW = 1;
     let normH = 1;
@@ -937,11 +1035,46 @@ export default function ImageEditorWorkspacePage({
     commitDiscreteChange(prev => ({ ...prev, crop }));
   };
 
-  const sourceDims = useMemo(() => {
-    if (decodedBitmap) return { width: decodedBitmap.width, height: decodedBitmap.height };
-    if (currentSource) return { width: currentSource.width, height: currentSource.height };
-    return null;
-  }, [decodedBitmap, currentSource]);
+  const handleSelectCropPreset = (preset: CropAspectPreset) => {
+    setCropAspectPreset(preset);
+    setCropAspectSwapped(false);
+    if (preset === "free") {
+      setCropAspectLocked(false);
+      return;
+    }
+    setCropAspectLocked(true);
+    applyRatioToCrop(resolvePresetRatio(preset, false));
+  };
+
+  const handleSwapCropAspect = () => {
+    const nextSwapped = !cropAspectSwapped;
+    setCropAspectSwapped(nextSwapped);
+    const ratio = resolvePresetRatio(cropAspectPreset, nextSwapped);
+    if (ratio !== null) {
+      setCropAspectLocked(true);
+      applyRatioToCrop(ratio);
+      return;
+    }
+    const rect = adjustments.crop ?? { x: 0, y: 0, width: 1, height: 1 };
+    const gw = geomDims?.width ?? 1;
+    const gh = geomDims?.height ?? 1;
+    const currentRatio = (rect.width * gw) / Math.max(1, rect.height * gh);
+    applyRatioToCrop(1 / Math.max(0.05, currentRatio));
+  };
+
+  const handleCenterCrop = () => {
+    commitDiscreteChange(prev => {
+      if (!prev.crop) return prev;
+      return {
+        ...prev,
+        crop: normalizeCropRect({
+          ...prev.crop,
+          x: (1 - prev.crop.width) / 2,
+          y: (1 - prev.crop.height) / 2,
+        }),
+      };
+    });
+  };
 
   const outputDims = useMemo(() => {
     if (!sourceDims) return null;
@@ -1250,124 +1383,46 @@ export default function ImageEditorWorkspacePage({
         </div>
       </header>
 
-      {/* Main Workspace Area: Three Views */}
-      {activeView === "color2d" ? (
-        <ImageEditorColor2DView
-          hasActiveObject={Boolean(activeObject || workingFile)}
-          workingFile={workingFile}
-          onImportClick={triggerImportDialog}
-        />
-      ) : activeView === "vectorizer" ? (
-        <ImageEditorVectorizerView
+      {/* Main Workspace Area: Persistent Left Project Image Preview Sidebar + Active View */}
+      <div className="grid min-h-0 flex-1 grid-cols-[clamp(208px,18vw,256px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+        <ImageEditorObjectSidebar
           projectId={projectId}
-          objectId={activeObject?.id ?? null}
-          objectName={activeObject?.name ?? workingFile?.name ?? ""}
-          workingAssetId={activeObject?.workingImage.assetId ?? null}
-          workingFile={workingFile}
-          isSvg={isSvg}
-          hasLocalEdits={Boolean(
-            activeObject?.editorCheckpointAssetId ||
-              (activeObject?.colorEdits.length ?? 0) > 0,
-          )}
-          hasUnappliedPixelDraft={hasChanges && !isSvg}
-          onApplyPixelDraftFirst={handleApplyToObject}
+          objects={objects}
+          sources={sources}
+          activeObjectId={activeObject?.id ?? null}
+          busy={controlsBusy}
+          onSelectObject={(id) => void handleObjectSwitch(id)}
           onImportClick={triggerImportDialog}
         />
-      ) : (
-        /* View 1: Pixel & Geometry Editor */
-        <div className="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)_310px] grid-rows-[minmax(0,1fr)] overflow-hidden">
-        {/* Left Tool Category Rail */}
-        <aside
-          aria-label={copy.toolsHeading}
-          className="flex min-h-0 flex-col gap-1 overflow-y-auto border-r border-[var(--studio-line)] bg-[var(--studio-panel)] p-2.5"
-        >
-          <h2 className="px-2 pb-1 text-xs font-semibold text-[var(--studio-muted)]">
-            {copy.toolsHeading}
-          </h2>
 
-          <button
-            type="button"
-            aria-pressed={activeTool === "geometry"}
-            onClick={() => setActiveTool("geometry")}
-            className={cx(
-              "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
-              activeTool === "geometry"
-                ? "border-[var(--studio-line)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
-                : "border-transparent text-[var(--studio-text)] hover:bg-[var(--studio-surface)]",
-            )}
-          >
-            <ScissorsIcon className="size-4 shrink-0" />
-            <span className="truncate">{copy.toolGeometry}</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={activeTool === "tone"}
-            onClick={() => setActiveTool("tone")}
-            className={cx(
-              "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
-              activeTool === "tone"
-                ? "border-[var(--studio-line)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
-                : "border-transparent text-[var(--studio-text)] hover:bg-[var(--studio-surface)]",
-            )}
-          >
-            <AdjustmentsHorizontalIcon className="size-4 shrink-0" />
-            <span className="truncate">{copy.toolTone}</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={activeTool === "color"}
-            onClick={() => setActiveTool("color")}
-            className={cx(
-              "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition-colors",
-              activeTool === "color"
-                ? "border-[var(--studio-line)] bg-[var(--studio-selected)] text-[var(--studio-text)]"
-                : "border-transparent text-[var(--studio-text)] hover:bg-[var(--studio-surface)]",
-            )}
-          >
-            <SwatchIcon className="size-4 shrink-0" />
-            <span className="truncate">{copy.toolColor}</span>
-          </button>
-
-          <div className="my-2 border-t border-[var(--studio-line)]" />
-
-          {/* Batch 2 tools: explicitly disabled per §8.2, never fake clickable buttons */}
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            data-testid="tool-levels-curves-disabled"
-            className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-transparent px-2.5 py-2 text-left opacity-50"
-          >
-            <span className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text)]">
-              <SparklesIcon className="size-4 shrink-0" />
-              <span className="truncate">{copy.toolLevelsCurves}</span>
-            </span>
-            <span className="pl-6 text-[10px] text-[var(--studio-muted)]">
-              {copy.nextPhaseBadge}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            data-testid="tool-selection-brush-disabled"
-            className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-transparent px-2.5 py-2 text-left opacity-50"
-          >
-            <span className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text)]">
-              <PaintBrushIcon className="size-4 shrink-0" />
-              <span className="truncate">{copy.toolSelectionBrush}</span>
-            </span>
-            <span className="pl-6 text-[10px] text-[var(--studio-muted)]">
-              {copy.nextPhaseBadge}
-            </span>
-          </button>
-        </aside>
-
-        {/* Center Checkerboard Canvas */}
-        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--studio-canvas)]">
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {activeView === "color2d" ? (
+            <ImageEditorColor2DView
+              hasActiveObject={Boolean(activeObject || workingFile)}
+              workingFile={workingFile}
+              onImportClick={triggerImportDialog}
+            />
+          ) : activeView === "vectorizer" ? (
+            <ImageEditorVectorizerView
+              projectId={projectId}
+              objectId={activeObject?.id ?? null}
+              objectName={activeObject?.name ?? workingFile?.name ?? ""}
+              workingAssetId={activeObject?.workingImage.assetId ?? null}
+              workingFile={workingFile}
+              isSvg={isSvg}
+              hasLocalEdits={Boolean(
+                activeObject?.editorCheckpointAssetId ||
+                  (activeObject?.colorEdits.length ?? 0) > 0,
+              )}
+              hasUnappliedPixelDraft={hasChanges && !isSvg}
+              onApplyPixelDraftFirst={handleApplyToObject}
+              onImportClick={triggerImportDialog}
+            />
+          ) : (
+            /* View 1: Pixel & Geometry Editor */
+            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(290px,26vw,354px)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+              {/* Center Checkerboard Canvas */}
+              <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--studio-canvas)]">
           {/* Canvas Sub-Toolbar */}
           <div className="flex flex-none items-center justify-between gap-2 border-b border-[var(--studio-line)] px-3 py-1.5 text-xs">
             <div className="flex items-center gap-1.5">
@@ -1560,11 +1615,28 @@ export default function ImageEditorWorkspacePage({
                 style={canvasTransformStyle}
               >
                 {previewResult ? (
-                  <canvas
-                    ref={previewCanvasRef}
-                    data-testid="image-editor-preview-canvas"
-                    className="max-h-full max-w-full object-contain"
-                  />
+                  <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+                    <canvas
+                      ref={previewCanvasRef}
+                      data-testid="image-editor-preview-canvas"
+                      className="block max-h-[calc(100dvh-230px)] max-w-full object-contain"
+                    />
+                    {isInteractiveCropActive && geomDims && (
+                      <ImageEditorCropOverlay
+                        crop={adjustments.crop}
+                        imageWidth={geomDims.width}
+                        imageHeight={geomDims.height}
+                        aspectRatio={lockedAspectRatio}
+                        gridMode={cropGridMode}
+                        disabled={pixelControlsDisabled}
+                        onPreview={handleCropPreview}
+                        onCommit={flushPendingGesture}
+                        onDirectCommit={(nextCrop) =>
+                          commitDiscreteChange(prev => ({ ...prev, crop: nextCrop }))
+                        }
+                      />
+                    )}
+                  </div>
                 ) : currentBlobUrl ? (
                   <img
                     src={currentBlobUrl}
@@ -1582,12 +1654,280 @@ export default function ImageEditorWorkspacePage({
           </div>
         </section>
 
-        {/* Right Parameter Panel */}
-        <aside className="flex min-h-0 flex-col overflow-hidden border-l border-[var(--studio-line)] bg-[var(--studio-panel)]">
-          <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-3.5">
+        {/* Right Parameter Panel with Horizontal Tool Tabs (matching Studio Workbench) */}
+        <aside className="studio-inspector" aria-label={copy.toolsHeading}>
+          <div className="studio-inspector-tabs mt-2" role="group" aria-label={copy.toolsHeading}>
+            {(
+              [
+                { id: "geometry", label: copy.toolGeometry },
+                { id: "tone", label: copy.toolTone },
+                { id: "color", label: copy.toolColor },
+              ] as const
+            ).map(item => {
+              const selected = activeTool === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={selected}
+                  data-testid={`editor-tool-tab-${item.id}`}
+                  onClick={() => setActiveTool(item.id)}
+                >
+                  {selected && (
+                    <motion.span
+                      layoutId="image-editor-tool-pill"
+                      className="studio-inspector-tab-pill"
+                      transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                    />
+                  )}
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain border-t border-[var(--studio-line)] p-3.5">
             {activeTool === "geometry" && (
               <div className="space-y-4">
-                <section className="space-y-2">
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                      {lang === "en" ? "Interactive Crop" : "可视化裁剪"}
+                    </h3>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={pixelControlsDisabled}
+                        aria-pressed={previewCroppedInGeometry}
+                        data-testid="crop-preview-result-toggle"
+                        title={lang === "en" ? "Preview cropped result" : "预览裁剪后效果"}
+                        onClick={() => setPreviewCroppedInGeometry(prev => !prev)}
+                        className={cx(
+                          "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-45",
+                          previewCroppedInGeometry
+                            ? "border-[var(--md-pink-accent)] bg-[var(--studio-selected)] text-[var(--studio-selected-text)]"
+                            : "border-[var(--studio-line)] bg-[var(--studio-surface)] text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+                        )}
+                      >
+                        <EyeIcon className="size-3.5" />
+                        <span>{lang === "en" ? "Preview" : "预览"}</span>
+                      </button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        label={copy.cropReset}
+                        data-testid="crop-reset-btn"
+                        disabled={pixelControlsDisabled || adjustments.crop === null}
+                        onClick={() => {
+                          setCropAspectPreset("free");
+                          setCropAspectLocked(false);
+                          setCropAspectSwapped(false);
+                          commitDiscreteChange(prev => ({ ...prev, crop: null }));
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Aspect Ratio Presets */}
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: "free", label: lang === "en" ? "Free" : "自由" },
+                        { id: "original", label: lang === "en" ? "Orig" : "原图" },
+                        { id: "1:1", label: "1:1" },
+                        { id: "4:3", label: "4:3" },
+                        { id: "3:2", label: "3:2" },
+                        { id: "16:9", label: "16:9" },
+                        { id: "9:16", label: "9:16" },
+                      ] as const
+                    ).map(preset => (
+                      <Button
+                        key={preset.id}
+                        size="sm"
+                        variant="ghost"
+                        active={cropAspectPreset === preset.id}
+                        data-testid={`crop-ratio-${preset.id}`}
+                        label={preset.label}
+                        disabled={pixelControlsDisabled}
+                        onClick={() => handleSelectCropPreset(preset.id)}
+                      />
+                    ))}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-testid="crop-swap-ratio-btn"
+                      label={lang === "en" ? "Swap" : "横竖"}
+                      disabled={pixelControlsDisabled}
+                      onClick={handleSwapCropAspect}
+                    />
+                  </div>
+
+                  {/* Lock Ratio + Center + Grid */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      disabled={pixelControlsDisabled}
+                      aria-pressed={cropAspectLocked}
+                      data-testid="crop-lock-aspect-btn"
+                      onClick={() => setCropAspectLocked(prev => !prev)}
+                      className={cx(
+                        "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors disabled:opacity-45",
+                        cropAspectLocked
+                          ? "bg-[var(--studio-selected)] text-[var(--studio-selected-text)]"
+                          : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+                      )}
+                    >
+                      {cropAspectLocked ? (
+                        <LockClosedIcon className="size-3.5" />
+                      ) : (
+                        <LockOpenIcon className="size-3.5" />
+                      )}
+                      <span>{lang === "en" ? "Lock Ratio" : "锁定比例"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={pixelControlsDisabled || adjustments.crop === null}
+                      data-testid="crop-center-btn"
+                      onClick={handleCenterCrop}
+                      className="rounded-md px-2 py-1 font-medium text-[var(--studio-muted)] transition-colors hover:bg-[var(--studio-panel)] hover:text-[var(--studio-text)] disabled:opacity-45"
+                    >
+                      {lang === "en" ? "Center" : "居中"}
+                    </button>
+
+                    <div className="inline-flex rounded-md bg-[var(--md-surface-container)] p-0.5">
+                      {(
+                        [
+                          { id: "thirds", label: lang === "en" ? "3×3" : "三分" },
+                          { id: "center", label: lang === "en" ? "Cross" : "中心" },
+                          { id: "none", label: lang === "en" ? "Off" : "无" },
+                        ] as const
+                      ).map(grid => (
+                        <button
+                          key={grid.id}
+                          type="button"
+                          onClick={() => setCropGridMode(grid.id)}
+                          className={cx(
+                            "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                            cropGridMode === grid.id
+                              ? "bg-[var(--md-pink)] text-[var(--md-on-pink)]"
+                              : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+                          )}
+                        >
+                          {grid.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Numeric Coordinates (% | px) */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11px] font-medium text-[var(--studio-muted)]">
+                      {lang === "en" ? "Exact Coordinates" : "精确数值"}
+                    </span>
+                    <div className="inline-flex rounded-full bg-[var(--md-surface-container)] p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        data-testid="crop-unit-percent"
+                        onClick={() => setCropUnit("percent")}
+                        className={cx(
+                          "rounded-full px-2 py-0.5 font-semibold transition-colors",
+                          cropUnit === "percent"
+                            ? "bg-[var(--md-pink)] text-[var(--md-on-pink)]"
+                            : "text-[var(--studio-muted)]",
+                        )}
+                      >
+                        %
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="crop-unit-px"
+                        onClick={() => setCropUnit("px")}
+                        className={cx(
+                          "rounded-full px-2 py-0.5 font-semibold transition-colors",
+                          cropUnit === "px"
+                            ? "bg-[var(--md-pink)] text-[var(--md-on-pink)]"
+                            : "text-[var(--studio-muted)]",
+                        )}
+                      >
+                        px
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropX}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={cropUnit === "px" ? Math.max(0, (geomDims?.width ?? 100) - 1) : 99}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={
+                          cropUnit === "px"
+                            ? Math.round(cropRect.x * (geomDims?.width ?? 100))
+                            : Math.round(cropRect.x * 100)
+                        }
+                        onChange={event => handleCropField("x", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropY}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={cropUnit === "px" ? Math.max(0, (geomDims?.height ?? 100) - 1) : 99}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={
+                          cropUnit === "px"
+                            ? Math.round(cropRect.y * (geomDims?.height ?? 100))
+                            : Math.round(cropRect.y * 100)
+                        }
+                        onChange={event => handleCropField("y", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropW}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={cropUnit === "px" ? Math.max(1, geomDims?.width ?? 100) : 100}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={
+                          cropUnit === "px"
+                            ? Math.max(1, Math.round(cropRect.width * (geomDims?.width ?? 100)))
+                            : Math.round(cropRect.width * 100)
+                        }
+                        onChange={event => handleCropField("width", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                      <span>{copy.cropH}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={cropUnit === "px" ? Math.max(1, geomDims?.height ?? 100) : 100}
+                        step={1}
+                        disabled={pixelControlsDisabled}
+                        value={
+                          cropUnit === "px"
+                            ? Math.max(1, Math.round(cropRect.height * (geomDims?.height ?? 100)))
+                            : Math.round(cropRect.height * 100)
+                        }
+                        onChange={event => handleCropField("height", Number(event.target.value))}
+                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
+                      />
+                    </label>
+                  </div>
+                </section>
+
+                <section className="space-y-2 border-t border-[var(--studio-line)] pt-3">
                   <h3 className="text-xs font-semibold text-[var(--studio-text)]">
                     {copy.geometrySection}
                   </h3>
@@ -1644,106 +1984,6 @@ export default function ImageEditorWorkspacePage({
                         }))
                       }
                     />
-                  </div>
-                </section>
-
-                <section className="space-y-2.5 border-t border-[var(--studio-line)] pt-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-[var(--studio-text)]">
-                      {copy.cropSection}
-                    </h3>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label={copy.cropReset}
-                      disabled={pixelControlsDisabled || adjustments.crop === null}
-                      onClick={() => commitDiscreteChange(prev => ({ ...prev, crop: null }))}
-                    />
-                  </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      active={adjustments.crop === null}
-                      label={copy.cropFree}
-                      disabled={pixelControlsDisabled}
-                      onClick={() => applyAspectCrop(null)}
-                    />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label="1:1"
-                      disabled={pixelControlsDisabled}
-                      onClick={() => applyAspectCrop(1)}
-                    />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label="4:3"
-                      disabled={pixelControlsDisabled}
-                      onClick={() => applyAspectCrop(4 / 3)}
-                    />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label="16:9"
-                      disabled={pixelControlsDisabled}
-                      onClick={() => applyAspectCrop(16 / 9)}
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
-                      <span>{copy.cropX}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={99}
-                        step={1}
-                        disabled={pixelControlsDisabled}
-                        value={Math.round(cropRect.x * 100)}
-                        onChange={event => handleCropField("x", Number(event.target.value))}
-                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
-                      <span>{copy.cropY}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={99}
-                        step={1}
-                        disabled={pixelControlsDisabled}
-                        value={Math.round(cropRect.y * 100)}
-                        onChange={event => handleCropField("y", Number(event.target.value))}
-                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
-                      <span>{copy.cropW}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={100}
-                        step={1}
-                        disabled={pixelControlsDisabled}
-                        value={Math.round(cropRect.width * 100)}
-                        onChange={event => handleCropField("width", Number(event.target.value))}
-                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
-                      <span>{copy.cropH}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={100}
-                        step={1}
-                        disabled={pixelControlsDisabled}
-                        value={Math.round(cropRect.height * 100)}
-                        onChange={event => handleCropField("height", Number(event.target.value))}
-                        className="rounded-md border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-xs tabular-nums text-[var(--studio-text)] disabled:opacity-45"
-                      />
-                    </label>
                   </div>
                 </section>
               </div>
@@ -1883,9 +2123,46 @@ export default function ImageEditorWorkspacePage({
               </div>
             )}
           </div>
+
+          {/* Batch 2 tools: explicitly disabled per §8.2, compact bottom strip */}
+          <div className="grid flex-none grid-cols-2 gap-1.5 border-t border-[var(--studio-line)] bg-[var(--studio-panel)] p-2">
+            <button
+              type="button"
+              disabled
+              aria-disabled="true"
+              data-testid="tool-levels-curves-disabled"
+              className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1.5 text-left opacity-55"
+            >
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--studio-text)]">
+                <SparklesIcon className="size-3.5 shrink-0" />
+                <span className="truncate">{copy.toolLevelsCurves}</span>
+              </span>
+              <span className="text-[10px] text-[var(--studio-muted)]">
+                {copy.nextPhaseBadge}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled
+              aria-disabled="true"
+              data-testid="tool-selection-brush-disabled"
+              className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1.5 text-left opacity-55"
+            >
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--studio-text)]">
+                <PaintBrushIcon className="size-3.5 shrink-0" />
+                <span className="truncate">{copy.toolSelectionBrush}</span>
+              </span>
+              <span className="text-[10px] text-[var(--studio-muted)]">
+                {copy.nextPhaseBadge}
+              </span>
+            </button>
+          </div>
         </aside>
       </div>
       )}
+        </div>
+      </div>
 
       {/* Pre-Apply Confirmation Dialog for Unmappable Local Color / Recipe Edits */}
       {pendingConfirmApply && (

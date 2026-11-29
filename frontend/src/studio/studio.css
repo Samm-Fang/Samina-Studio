@@ -136,7 +136,8 @@
 .studio-inspector-tabs > button { position: relative; z-index: 1; min-width: fit-content; flex: 1 0 auto; padding: 5px 7px; border-radius: 999px; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--studio-muted); transition: color 130ms ease, transform 90ms ease; }
 .studio-inspector-tabs > button:hover { color: var(--studio-text); }
 .studio-inspector-tabs > button:active { transform: scale(0.96); }
-.studio-inspector-tabs > button[aria-selected="true"] { color: var(--md-on-pink); font-weight: 600; }
+.studio-inspector-tabs > button[aria-selected="true"],
+.studio-inspector-tabs > button[aria-pressed="true"] { color: var(--md-on-pink); font-weight: 600; }
 .studio-inspector-tab-pill { position: absolute; inset: 0; z-index: -1; border-radius: 999px; background: var(--md-pink); }
 .studio-inspector-content { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; padding: 10px 12px; border-top: 1px solid var(--studio-line); }
 .studio-inspector-empty { margin-bottom: 10px; padding: 9px 11px; border: 1px dashed var(--studio-line); border-radius: 12px; background: var(--studio-surface); color: var(--studio-muted); font-size: 12px; line-height: 1.45; }

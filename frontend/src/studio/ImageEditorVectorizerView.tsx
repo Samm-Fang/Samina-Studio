@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import {
   ArrowDownTrayIcon,
   ArrowPathIcon,
@@ -76,7 +77,7 @@ export default function ImageEditorVectorizerView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [confirmPopoverOpen, setConfirmPopoverOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<"basic" | "advanced">("basic");
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
   const zoom = usePanZoom();
@@ -261,78 +262,10 @@ export default function ImageEditorVectorizerView({
   return (
     <div
       data-testid="image-editor-vectorizer-view"
-      className="grid min-h-0 flex-1 grid-cols-[204px_minmax(0,1fr)_316px] grid-rows-[minmax(0,1fr)] overflow-hidden"
+      className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(290px,26vw,354px)] grid-rows-[minmax(0,1fr)] overflow-hidden"
     >
-      {/* Left Rail: Style Presets & Source Summary */}
-      <aside className="flex min-h-0 flex-col gap-2.5 overflow-y-auto border-r border-[var(--studio-line)] bg-[var(--studio-panel)] p-2.5">
-        <div className="text-xs font-semibold text-[var(--studio-muted)]">
-          {t("image_editor_vec_presets_heading")}
-        </div>
-        <div className="flex flex-col gap-1.5">
-          {(
-            [
-              { id: "flat", labelKey: "image_editor_vec_preset_flat" },
-              { id: "detail", labelKey: "image_editor_vec_preset_detail" },
-              { id: "lineart", labelKey: "image_editor_vec_preset_lineart" },
-            ] as const satisfies readonly { id: VectorizerStylePresetId; labelKey: string }[]
-          ).map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              data-testid={`vectorizer-preset-${preset.id}`}
-              onClick={() => applyStylePreset(draftKey, preset.id)}
-              className="flex items-center justify-between rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2.5 py-2 text-left text-xs font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)]"
-            >
-              <span>{t(preset.labelKey)}</span>
-            </button>
-          ))}
-          <button
-            type="button"
-            data-testid="vectorizer-reset-params-btn"
-            onClick={() => resetParams(draftKey)}
-            className="rounded-lg px-2 py-1 text-left text-[11px] text-[var(--studio-muted)] hover:text-[var(--studio-text)]"
-          >
-            {t("image_editor_vec_reset_params")}
-          </button>
-        </div>
-
-        {/* Source summary */}
-        <div className="mt-1 flex flex-col gap-1 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5 text-[11px]">
-          <span className="font-semibold text-[var(--studio-text)]">
-            {t("image_editor_vec_source_summary")}
-          </span>
-          <span className="truncate font-mono text-[var(--studio-muted)]" title={objectName}>
-            {objectName}
-          </span>
-          {draft.result && (
-            <div className="mt-1 flex flex-col gap-0.5 border-t border-[var(--studio-line)] pt-1.5 font-mono text-[10px] text-[var(--studio-muted)]">
-              <span>{`${t("vec.num_colors")}: ${draft.result.num_colors}`}</span>
-              <span>{`${draft.result.width}×${draft.result.height} · ${draft.result.num_shapes} shapes`}</span>
-            </div>
-          )}
-        </div>
-
-        {hasUnappliedPixelDraft && (
-          <div
-            data-testid="vectorizer-pixel-draft-notice"
-            className="flex flex-col gap-1.5 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5 text-[11px]"
-          >
-            <div className="flex items-start gap-1.5 font-medium text-[var(--warning-text)]">
-              <ExclamationTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
-              <span>{t("image_editor_vec_unapplied_pixel_draft")}</span>
-            </div>
-            <Button
-              size="sm"
-              variant="tonal"
-              label={t("image_editor_draft_switch_apply")}
-              onClick={() => void onApplyPixelDraftFirst()}
-            />
-          </div>
-        )}
-      </aside>
-
       {/* Center Canvas: Synchronized Original / SVG / Split Comparison */}
-      <section className="flex min-h-0 flex-col bg-[var(--studio-canvas)]">
+      <section className="flex min-h-0 min-w-0 flex-col bg-[var(--studio-canvas)]">
         {/* Canvas toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-line)] bg-[var(--studio-panel)] px-3 py-1.5">
           <div
@@ -467,103 +400,193 @@ export default function ImageEditorVectorizerView({
         </div>
       </section>
 
-      {/* Right Rail: Parameters + Fixed Bottom Actions */}
-      <aside className="flex min-h-0 flex-col border-l border-[var(--studio-line)] bg-[var(--studio-panel)]">
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs">
-          {/* Basic Params */}
-          <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
-            <div className="font-semibold text-[var(--studio-text)]">
-              {t("vec.basic_params")}
-            </div>
+      {/* Right Rail: Horizontal Tabs (Presets & Basic | Advanced) + Fixed Bottom Actions */}
+      <aside className="studio-inspector">
+        <div
+          className="studio-inspector-tabs mt-2"
+          role="group"
+          aria-label={t("image_editor_view_vectorizer")}
+        >
+          {(
+            [
+              { id: "basic", key: "image_editor_vec_tab_basic" },
+              { id: "advanced", key: "image_editor_vec_tab_advanced" },
+            ] as const
+          ).map((item) => {
+            const active = rightTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                data-testid={`vectorizer-tab-${item.id}`}
+                onClick={() => setRightTab(item.id)}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="vectorizer-inspector-pill"
+                    className="studio-inspector-tab-pill"
+                    transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                  />
+                )}
+                {t(item.key)}
+              </button>
+            );
+          })}
+        </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[var(--studio-muted)]">
-                {t("vec.num_colors")}
-              </span>
-              <Switch
-                checked={draft.params.num_colors === 0}
-                onChange={(v) => setParam(draftKey, "num_colors", v ? 0 : 16)}
-                checkedLabel={t("vec.num_colors_auto")}
-                uncheckedLabel={t("vec.num_colors_manual")}
-              />
-            </div>
-            {draft.params.num_colors > 0 && (
-              <Slider
-                label={t("vec.num_colors")}
-                value={draft.params.num_colors}
-                min={2}
-                max={256}
-                step={1}
-                onChange={(v) => setParam(draftKey, "num_colors", v)}
-              />
-            )}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain border-t border-[var(--studio-line)] p-3 text-xs">
+          {rightTab === "basic" ? (
+            <>
+              {hasUnappliedPixelDraft && (
+                <div
+                  data-testid="vectorizer-pixel-draft-notice"
+                  className="flex flex-col gap-1.5 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5 text-[11px]"
+                >
+                  <div className="flex items-start gap-1.5 font-medium text-[var(--warning-text)]">
+                    <ExclamationTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
+                    <span>{t("image_editor_vec_unapplied_pixel_draft")}</span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="tonal"
+                    label={t("image_editor_draft_switch_apply")}
+                    onClick={() => void onApplyPixelDraftFirst()}
+                  />
+                </div>
+              )}
 
-            <Slider
-              label={t("vec.smoothness")}
-              value={draft.params.smoothness}
-              min={0}
-              max={1}
-              step={0.01}
-              onChange={(v) => setParam(draftKey, "smoothness", v)}
-            />
+              {/* Style Presets */}
+              <div className="flex flex-col gap-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--studio-text)]">
+                    {t("image_editor_vec_presets_heading")}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="vectorizer-reset-params-btn"
+                    onClick={() => resetParams(draftKey)}
+                    className="text-[11px] text-[var(--studio-muted)] hover:text-[var(--studio-text)]"
+                  >
+                    {t("image_editor_vec_reset_params")}
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: "flat", labelKey: "image_editor_vec_preset_flat" },
+                      { id: "detail", labelKey: "image_editor_vec_preset_detail" },
+                      { id: "lineart", labelKey: "image_editor_vec_preset_lineart" },
+                    ] as const satisfies readonly { id: VectorizerStylePresetId; labelKey: string }[]
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={`vectorizer-preset-${preset.id}`}
+                      onClick={() => applyStylePreset(draftKey, preset.id)}
+                      className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1.5 text-center text-[11px] font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)]"
+                    >
+                      {t(preset.labelKey)}
+                    </button>
+                  ))}
+                </div>
+                {draft.result && (
+                  <div className="flex flex-wrap items-center justify-between gap-1 border-t border-[var(--studio-line)] pt-1.5 font-mono text-[10px] text-[var(--studio-muted)]">
+                    <span>{`${t("vec.num_colors")}: ${draft.result.num_colors}`}</span>
+                    <span>{`${draft.result.width}×${draft.result.height} · ${draft.result.num_shapes} shapes`}</span>
+                  </div>
+                )}
+              </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[var(--studio-muted)]">
-                {t("vec.detail_level")}
-              </span>
-              <Switch
-                checked={isDetailEnabled}
-                onChange={(v) => setParam(draftKey, "detail_level", v ? 0.5 : -1)}
-                checkedLabel={t("vec.detail_level_on")}
-                uncheckedLabel={t("vec.detail_level_off")}
-              />
-            </div>
-            {isDetailEnabled && (
-              <Slider
-                label={t("vec.detail_level")}
-                value={draft.params.detail_level}
-                min={0}
-                max={1}
-                step={0.01}
-                onChange={(v) => setParam(draftKey, "detail_level", v)}
-              />
-            )}
-          </div>
+              {/* Basic Params */}
+              <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+                <div className="font-semibold text-[var(--studio-text)]">
+                  {t("vec.basic_params")}
+                </div>
 
-          {/* Stroke & Coverage */}
-          <div className="flex flex-col gap-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
-            <Checkbox
-              label={t("vec.svg_enable_stroke")}
-              checked={draft.params.svg_enable_stroke}
-              onChange={(v) => setParam(draftKey, "svg_enable_stroke", v)}
-            />
-            {draft.params.svg_enable_stroke && (
-              <Slider
-                label={t("vec.svg_stroke_width")}
-                value={draft.params.svg_stroke_width}
-                min={0.1}
-                max={2.0}
-                step={0.05}
-                onChange={(v) => setParam(draftKey, "svg_stroke_width", v)}
-              />
-            )}
-            <Checkbox
-              label={t("vec.enable_coverage_fix")}
-              checked={draft.params.enable_coverage_fix}
-              onChange={(v) => setParam(draftKey, "enable_coverage_fix", v)}
-            />
-          </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[var(--studio-muted)]">
+                    {t("vec.num_colors")}
+                  </span>
+                  <Switch
+                    checked={draft.params.num_colors === 0}
+                    onChange={(v) => setParam(draftKey, "num_colors", v ? 0 : 16)}
+                    checkedLabel={t("vec.num_colors_auto")}
+                    uncheckedLabel={t("vec.num_colors_manual")}
+                  />
+                </div>
+                {draft.params.num_colors > 0 && (
+                  <Slider
+                    label={t("vec.num_colors")}
+                    value={draft.params.num_colors}
+                    min={2}
+                    max={256}
+                    step={1}
+                    onChange={(v) => setParam(draftKey, "num_colors", v)}
+                  />
+                )}
 
-          {/* Advanced collapsible */}
-          <details
-            open={advancedOpen}
-            onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
-            className="rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5"
-          >
-            <summary className="cursor-pointer select-none text-[11px] font-semibold text-[var(--studio-text)]">
-              {t("vec.advanced_params")}
-            </summary>
-            <div className="mt-2.5 flex flex-col gap-2">
+                <Slider
+                  label={t("vec.smoothness")}
+                  value={draft.params.smoothness}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  onChange={(v) => setParam(draftKey, "smoothness", v)}
+                />
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[var(--studio-muted)]">
+                    {t("vec.detail_level")}
+                  </span>
+                  <Switch
+                    checked={isDetailEnabled}
+                    onChange={(v) => setParam(draftKey, "detail_level", v ? 0.5 : -1)}
+                    checkedLabel={t("vec.detail_level_on")}
+                    uncheckedLabel={t("vec.detail_level_off")}
+                  />
+                </div>
+                {isDetailEnabled && (
+                  <Slider
+                    label={t("vec.detail_level")}
+                    value={draft.params.detail_level}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(v) => setParam(draftKey, "detail_level", v)}
+                  />
+                )}
+              </div>
+
+              {/* Stroke & Coverage */}
+              <div className="flex flex-col gap-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+                <Checkbox
+                  label={t("vec.svg_enable_stroke")}
+                  checked={draft.params.svg_enable_stroke}
+                  onChange={(v) => setParam(draftKey, "svg_enable_stroke", v)}
+                />
+                {draft.params.svg_enable_stroke && (
+                  <Slider
+                    label={t("vec.svg_stroke_width")}
+                    value={draft.params.svg_stroke_width}
+                    min={0.1}
+                    max={2.0}
+                    step={0.05}
+                    onChange={(v) => setParam(draftKey, "svg_stroke_width", v)}
+                  />
+                )}
+                <Checkbox
+                  label={t("vec.enable_coverage_fix")}
+                  checked={draft.params.enable_coverage_fix}
+                  onChange={(v) => setParam(draftKey, "enable_coverage_fix", v)}
+                />
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+              <div className="font-semibold text-[var(--studio-text)]">
+                {t("vec.advanced_params")}
+              </div>
               <Slider
                 label={t("vec.curve_fit_error")}
                 value={draft.params.curve_fit_error}
@@ -610,7 +633,7 @@ export default function ImageEditorVectorizerView({
                 onChange={(v) => setParam(draftKey, "enable_antialias_detect", v)}
               />
             </div>
-          </details>
+          )}
         </div>
 
         {/* Fixed Bottom Action Footer */}

@@ -644,12 +644,14 @@ def apply_local_recolor(
         }""",
         timeout=25_000,
     )
-    page.wait_for_timeout(1200)
+    page.wait_for_timeout(1500)
+    wait_for_workspace_idle(page)
     if clear_existing_selection:
         clear_sel_btn = page.get_by_role("button", name="全不选", exact=False)
         if clear_sel_btn.count() > 0 and clear_sel_btn.first.is_visible():
             clear_sel_btn.first.click()
-            page.wait_for_timeout(600)
+            page.wait_for_timeout(800)
+            wait_for_workspace_idle(page)
     cbox = container.bounding_box()
     assert cbox is not None
 

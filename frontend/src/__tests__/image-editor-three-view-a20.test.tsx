@@ -58,12 +58,24 @@ describe("P14 / A20 Three-View Image Editor & Top Nav Convergence", () => {
     );
 
     expect(screen.getByTestId("image-editor-import-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("image-editor-object-sidebar")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-tool-tab-geometry")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-tool-tab-tone")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-tool-tab-color")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-view-tab-pixel")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-view-tab-color2d")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-view-tab-vectorizer")).toBeInTheDocument();
 
-    // Switch to View 2 (2D Color & Wand) -> does NOT auto-trigger preview, shows manual button
+    // Switch to Crop & Geometry tab in right sidebar -> full crop controls appear
+    fireEvent.click(screen.getByTestId("editor-tool-tab-geometry"));
+    expect(screen.getByTestId("crop-ratio-1:1")).toBeInTheDocument();
+    expect(screen.getByTestId("crop-lock-aspect-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("crop-unit-px")).toBeInTheDocument();
+    expect(screen.getByTestId("crop-preview-result-toggle")).toBeInTheDocument();
+
+    // Switch to View 2 (2D Color & Wand) -> left object sidebar stays mounted, manual Match button shown
     fireEvent.click(screen.getByTestId("image-editor-view-tab-color2d"));
+    expect(screen.getByTestId("image-editor-object-sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-color2d-view")).toBeInTheDocument();
     expect(submitPreviewSpy).not.toHaveBeenCalled();
     const matchBtn = screen.getByTestId("image-editor-color2d-match-btn");
@@ -71,11 +83,17 @@ describe("P14 / A20 Three-View Image Editor & Top Nav Convergence", () => {
     fireEvent.click(matchBtn);
     expect(submitPreviewSpy).toHaveBeenCalledTimes(1);
 
-    // Switch to View 3 (Image to Vector) -> renders high-density MD3 vectorizer view
+    // Switch to View 3 (Image to Vector) -> left object sidebar stays mounted, right horizontal tabs work
     fireEvent.click(screen.getByTestId("image-editor-view-tab-vectorizer"));
+    expect(screen.getByTestId("image-editor-object-sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-vectorizer-view")).toBeInTheDocument();
+    expect(screen.getByTestId("vectorizer-tab-basic")).toBeInTheDocument();
+    expect(screen.getByTestId("vectorizer-tab-advanced")).toBeInTheDocument();
     expect(screen.getByTestId("vectorizer-preset-flat")).toBeInTheDocument();
     expect(screen.getByTestId("vectorizer-convert-btn")).toBeInTheDocument();
     expect(screen.getByTestId("vectorizer-replace-svg-btn")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("vectorizer-tab-advanced"));
+    expect(screen.queryByTestId("vectorizer-preset-flat")).not.toBeInTheDocument();
   });
 });

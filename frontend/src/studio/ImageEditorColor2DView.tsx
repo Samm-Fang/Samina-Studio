@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import { SparklesIcon } from "@heroicons/react/24/outline";
 import { useI18n } from "../i18n/context";
 import { useConverterStore } from "../stores/converter";
@@ -14,6 +15,8 @@ export interface ImageEditorColor2DViewProps {
   onImportClick: () => void;
 }
 
+type Color2DInspectorTab = "palette" | "lut";
+
 export default function ImageEditorColor2DView({
   hasActiveObject,
   workingFile,
@@ -23,6 +26,7 @@ export default function ImageEditorColor2DView({
   const [showHoverMagnifier, setShowHoverMagnifier] = useState(true);
   const [showHoverLayerDetails, setShowHoverLayerDetails] = useState(true);
   const [workingPreviewUrl, setWorkingPreviewUrl] = useState<string | null>(null);
+  const [rightTab, setRightTab] = useState<Color2DInspectorTab>("palette");
 
   const sessionId = useConverterStore((s) => s.sessionId);
   const previewImageUrl = useConverterStore((s) => s.previewImageUrl);
@@ -111,35 +115,68 @@ export default function ImageEditorColor2DView({
   return (
     <div
       data-testid="image-editor-color2d-view"
-      className="color-adjustment-workspace grid min-h-0 flex-1 grid-cols-[minmax(18rem,0.82fr)_minmax(17rem,0.46fr)_minmax(20rem,0.72fr)] bg-[var(--studio-canvas)]"
+      className="color-adjustment-workspace grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(310px,28vw,390px)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--studio-canvas)]"
     >
-      {/* Left: 2D preview image (click to select color/region) */}
-      <div className="min-h-0">
+      {/* Center: 2D preview image (click to select color/region) */}
+      <div className="min-h-0 min-w-0">
         <ColorPreview2D
           showMagnifier={showHoverMagnifier}
           showLayerDetails={showHoverLayerDetails}
         />
       </div>
 
-      {/* Middle: palette panel */}
-      <div className="panel-divider min-h-0 border-l">
-        <div className="h-full overflow-y-auto overscroll-y-contain">
-          <PalettePanel
-            showHoverMagnifier={showHoverMagnifier}
-            showHoverLayerDetails={showHoverLayerDetails}
-            onToggleHoverMagnifier={setShowHoverMagnifier}
-            onToggleHoverLayerDetails={setShowHoverLayerDetails}
-          />
+      {/* Right Inspector: Quick Recolor + Horizontal Tabs (Palette | LUT Grid) */}
+      <aside className="studio-inspector">
+        <div className="flex-none border-b border-[var(--studio-line)]">
+          <ColorQuickReplacePanel />
         </div>
-      </div>
 
-      {/* Right: quick recolor card + LUT color grid */}
-      <div className="panel-divider flex min-h-0 flex-col border-l bg-[var(--studio-panel)]">
-        <ColorQuickReplacePanel />
-        <div className="panel-divider min-h-0 flex-1 overflow-y-auto overscroll-y-contain border-t">
-          <LutColorGrid />
+        <div
+          className="studio-inspector-tabs mt-2"
+          role="group"
+          aria-label={t("image_editor_view_color2d")}
+        >
+          {(
+            [
+              { id: "palette", key: "image_editor_color2d_tab_palette" },
+              { id: "lut", key: "image_editor_color2d_tab_lut" },
+            ] as const
+          ).map((item) => {
+            const active = rightTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                data-testid={`color2d-tab-${item.id}`}
+                onClick={() => setRightTab(item.id)}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="color2d-inspector-pill"
+                    className="studio-inspector-tab-pill"
+                    transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                  />
+                )}
+                {t(item.key)}
+              </button>
+            );
+          })}
         </div>
-      </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain border-t border-[var(--studio-line)]">
+          {rightTab === "palette" ? (
+            <PalettePanel
+              showHoverMagnifier={showHoverMagnifier}
+              showHoverLayerDetails={showHoverLayerDetails}
+              onToggleHoverMagnifier={setShowHoverMagnifier}
+              onToggleHoverLayerDetails={setShowHoverLayerDetails}
+            />
+          ) : (
+            <LutColorGrid />
+          )}
+        </div>
+      </aside>
     </div>
   );
 }

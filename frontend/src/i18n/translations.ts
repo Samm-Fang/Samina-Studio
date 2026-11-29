@@ -12474,4 +12474,36 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "打印设备",
     en: "Printer",
   },
+  image_editor_sidebar_heading: {
+    zh: "项目图片",
+    en: "Project Images",
+  },
+  image_editor_sidebar_empty: {
+    zh: "当前项目暂无图片，点击上方或下方按钮导入。",
+    en: "No images in this project yet. Click to import.",
+  },
+  image_editor_sidebar_has_draft: {
+    zh: "有未应用编辑草稿",
+    en: "Has unapplied pixel draft",
+  },
+  image_editor_sidebar_has_vector: {
+    zh: "已有矢量化预览结果",
+    en: "Has vectorized preview",
+  },
+  image_editor_color2d_tab_palette: {
+    zh: "调色板",
+    en: "Palette",
+  },
+  image_editor_color2d_tab_lut: {
+    zh: "LUT 色卡",
+    en: "LUT Grid",
+  },
+  image_editor_vec_tab_basic: {
+    zh: "预设与基础",
+    en: "Presets & Basic",
+  },
+  image_editor_vec_tab_advanced: {
+    zh: "高级参数",
+    en: "Advanced",
+  },
 };
