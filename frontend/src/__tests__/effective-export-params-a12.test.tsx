@@ -219,7 +219,16 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     expect(screen.getByTestId("process-preset-overwrite-btn")).toBeDisabled();
     expect(screen.getByTestId("process-preset-delete-btn")).toBeDisabled();
 
-    // Only Lumina tunable keys are exposed in ExportPresetsPanel; fixed geometry fields are omitted
+    // Default merged mode exposes merged 3-in-1 speed & 6-in-1 line width; switching to individual reveals all tunable keys
+    expect(screen.getByTestId("process-override-input-merged-inner-infill-speed")).toBeInTheDocument();
+    expect(screen.getByTestId("process-override-input-merged-unified-line-width")).toBeInTheDocument();
+    expect(screen.getByTestId("process-override-input-outer_wall_line_width")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("speed-config-mode-select"), {
+      target: { value: "individual" },
+    });
+    fireEvent.change(screen.getByTestId("line-width-config-mode-select"), {
+      target: { value: "individual" },
+    });
     for (const key of LUMINA_TUNABLE_PROCESS_KEYS) {
       expect(screen.getByTestId(`process-override-input-${key}`)).toBeInTheDocument();
     }
@@ -477,14 +486,20 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     fireEvent.click(screen.getByTestId("inspector-tab-color"));
     expect(screen.getByTestId("inspector-open-color-2d-btn")).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("tab", { name: "预览" }));
+    // P15: Presets, Effective Params, Checklist, and bottom Stack live inside the Config tab (inspector-tab-stack)
+    const configTab = screen.getByTestId("inspector-tab-stack");
+    expect(configTab).toHaveTextContent("配置");
+    fireEvent.click(configTab);
 
-    expect(screen.getByTestId("inspector-presets-details")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-presets-details")).toHaveAttribute("open");
     expect(
       screen.getByTestId("inspector-effective-params-details"),
-    ).toBeInTheDocument();
+    ).not.toHaveAttribute("open");
     expect(
       screen.getByTestId("inspector-pre-export-checklist-details"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("inspector-stack-bottom-section"),
     ).toBeInTheDocument();
 
     // Save Device preset
@@ -526,5 +541,69 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     expect(
       checklist.getByTestId("pre-export-check-placed-objects"),
     ).toBeInTheDocument();
+  });
+
+  it("P15/A21: supports merged/individual speed & line-width switching with Mixed preservation and nozzle*1.125 defaults", () => {
+    render(
+      <I18nProvider>
+        <ExportPresetsPanel />
+        <EffectiveParamsTable />
+      </I18nProvider>,
+    );
+
+    // Default Balanced Recommended preset values & 0.4mm -> 0.45mm line width
+    const mergedSpeedInput = screen.getByTestId("process-override-input-merged-inner-infill-speed") as HTMLInputElement;
+    expect(mergedSpeedInput.value).toBe("150");
+    expect(screen.getByTestId("effective-param-value-top_surface_speed")).toHaveTextContent("120 mm/s");
+    expect(screen.getByTestId("effective-param-value-outer_wall_speed")).toHaveTextContent("100 mm/s");
+    expect(screen.getByTestId("effective-param-value-travel_speed")).toHaveTextContent("500 mm/s");
+    expect(screen.getByTestId("effective-param-value-initial_layer_flow_ratio")).toHaveTextContent("1.1");
+
+    const mergedLwInput = screen.getByTestId("process-override-input-merged-unified-line-width") as HTMLInputElement;
+    const outerLwInput = screen.getByTestId("process-override-input-outer_wall_line_width") as HTMLInputElement;
+    expect(mergedLwInput.value).toBe("0.45");
+    expect(outerLwInput.value).toBe("0.45");
+
+    // Switching to individual speed mode and setting divergent values -> switching back shows Mixed without overwriting
+    fireEvent.change(screen.getByTestId("speed-config-mode-select"), {
+      target: { value: "individual" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-inner_wall_speed"), {
+      target: { value: "130" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-sparse_infill_speed"), {
+      target: { value: "170" },
+    });
+    fireEvent.change(screen.getByTestId("speed-config-mode-select"), {
+      target: { value: "merged" },
+    });
+
+    const mixedSpeedInput = screen.getByTestId("process-override-input-merged-inner-infill-speed") as HTMLInputElement;
+    expect(mixedSpeedInput.value).toBe("");
+    expect(mixedSpeedInput.placeholder).toBe("混合值");
+    expect(usePresetStore.getState().activeProcessOverrides.inner_wall_speed).toBe("130");
+    expect(usePresetStore.getState().activeProcessOverrides.sparse_infill_speed).toBe("170");
+
+    // Typing a new merged value unifies all 3 keys
+    fireEvent.change(mixedSpeedInput, { target: { value: "160" } });
+    expect(usePresetStore.getState().activeProcessOverrides.inner_wall_speed).toBe("160");
+    expect(usePresetStore.getState().activeProcessOverrides.sparse_infill_speed).toBe("160");
+    expect(usePresetStore.getState().activeProcessOverrides.internal_solid_infill_speed).toBe("160");
+
+    // Unified 6-in-1 line width edit leaves outer_wall_line_width independent
+    fireEvent.change(screen.getByTestId("process-override-input-merged-unified-line-width"), {
+      target: { value: "0.48" },
+    });
+    expect(usePresetStore.getState().activeProcessOverrides.line_width).toBe("0.48");
+    expect(usePresetStore.getState().activeProcessOverrides.initial_layer_line_width).toBe("0.48");
+    expect(usePresetStore.getState().activeProcessOverrides.inner_wall_line_width).toBe("0.48");
+    expect(usePresetStore.getState().activeProcessOverrides.outer_wall_line_width).toBeUndefined();
+    expect(screen.getByTestId("effective-param-value-outer_wall_line_width")).toHaveTextContent("0.45 mm");
+
+    // Non-0.4mm nozzles adapt by nozzle * 1.125
+    const res02 = resolveEffectiveExportParams({ nozzleSize: "0.2" });
+    const res06 = resolveEffectiveExportParams({ nozzleSize: "0.6" });
+    expect(res02.effective_process_settings.line_width).toBe("0.23");
+    expect(res06.effective_process_settings.line_width).toBe("0.68");
   });
 });

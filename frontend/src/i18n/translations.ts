@@ -65,6 +65,7 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   "studio.tab.advanced": { zh: "高级设置", en: "Advanced" },
   "studio.tab.color": { zh: "颜色", en: "Color" },
   "studio.tab.stack": { zh: "堆叠", en: "Stack" },
+  "studio.tab.config": { zh: "配置", en: "Config" },
   studio_feature_enabled: { zh: "已开启", en: "ON" },
   studio_feature_disabled: { zh: "未开启", en: "OFF" },
   studio_open_color_2d_editor: { zh: "打开 2D 选色 / 魔棒编辑", en: "Open 2D Color / Magic Wand Editor" },
@@ -11977,6 +11978,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "稀疏填充速度",
     en: "Sparse Infill Speed",
   },
+  export_param_top_surface_speed: {
+    zh: "顶面速度",
+    en: "Top Surface Speed",
+  },
   export_param_initial_layer_flow_ratio: {
     zh: "首层流量比例",
     en: "Initial Layer Flow Ratio",
@@ -11998,8 +12003,84 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Initial Layer Height",
   },
   export_param_line_width: {
-    zh: "线宽",
-    en: "Line Width",
+    zh: "默认线宽",
+    en: "Default Line Width",
+  },
+  export_param_initial_layer_line_width: {
+    zh: "首层线宽",
+    en: "Initial Layer Line Width",
+  },
+  export_param_inner_wall_line_width: {
+    zh: "内墙线宽",
+    en: "Inner Wall Line Width",
+  },
+  export_param_outer_wall_line_width: {
+    zh: "外墙线宽",
+    en: "Outer Wall Line Width",
+  },
+  export_param_top_surface_line_width: {
+    zh: "顶面线宽",
+    en: "Top Surface Line Width",
+  },
+  export_param_sparse_infill_line_width: {
+    zh: "稀疏填充线宽",
+    en: "Sparse Infill Line Width",
+  },
+  export_param_internal_solid_infill_line_width: {
+    zh: "内部实心填充线宽",
+    en: "Internal Solid Infill Line Width",
+  },
+  export_param_top_surface_pattern: {
+    zh: "顶面图案",
+    en: "Top Surface Pattern",
+  },
+  export_param_internal_solid_infill_pattern: {
+    zh: "内部实心填充图案",
+    en: "Internal Solid Infill Pattern",
+  },
+  export_param_detect_narrow_internal_solid_infill: {
+    zh: "识别狭窄内部实心填充",
+    en: "Detect Narrow Solid Infill",
+  },
+  export_param_resolution: {
+    zh: "分辨率",
+    en: "Resolution",
+  },
+  export_param_slice_closing_radius: {
+    zh: "切片间隙闭合半径",
+    en: "Slice Closing Radius",
+  },
+  preset_config_mode_merged: {
+    zh: "合并配置",
+    en: "Merged",
+  },
+  preset_config_mode_individual: {
+    zh: "独立配置",
+    en: "Individual",
+  },
+  preset_mixed_value_placeholder: {
+    zh: "混合值",
+    en: "Mixed",
+  },
+  preset_speed_group_title: {
+    zh: "打印速度",
+    en: "Print Speeds",
+  },
+  preset_line_width_group_title: {
+    zh: "挤出线宽",
+    en: "Line Widths",
+  },
+  preset_flow_arachne_group_title: {
+    zh: "流量与 Arachne",
+    en: "Flow & Arachne",
+  },
+  preset_merged_inner_infill_speed: {
+    zh: "内墙与填充速度（三合一）",
+    en: "Inner Wall & Infill Speed (3-in-1)",
+  },
+  preset_merged_unified_line_width: {
+    zh: "统一线宽（六合一）",
+    en: "Unified Line Width (6-in-1)",
   },
   export_param_wall_loops: {
     zh: "外墙圈数",

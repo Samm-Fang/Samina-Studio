@@ -3,6 +3,8 @@ import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
 import {
   BUILTIN_PROCESS_PRESETS,
+  INNER_AND_INFILL_SPEED_KEYS,
+  UNIFIED_LINE_WIDTH_KEYS,
   resolveEffectiveExportParams,
   type ProcessPresetDefinition,
 } from "../project/effectiveExportParams";
@@ -28,14 +30,40 @@ interface OverrideFieldConfig {
   options?: Array<{ value: string; labelKey: string }>;
 }
 
-const PROCESS_OVERRIDE_FIELDS: readonly OverrideFieldConfig[] = [
+type GroupConfigMode = "merged" | "individual";
+
+const SPEED_ALWAYS_FIELDS: readonly OverrideFieldConfig[] = [
   { key: "initial_layer_speed", labelKey: "export_param_initial_layer_speed", unit: "mm/s", kind: "number", step: "5" },
   { key: "initial_layer_infill_speed", labelKey: "export_param_initial_layer_infill_speed", unit: "mm/s", kind: "number", step: "5" },
   { key: "outer_wall_speed", labelKey: "export_param_outer_wall_speed", unit: "mm/s", kind: "number", step: "10" },
-  { key: "inner_wall_speed", labelKey: "export_param_inner_wall_speed", unit: "mm/s", kind: "number", step: "10" },
-  { key: "internal_solid_infill_speed", labelKey: "export_param_internal_solid_infill_speed", unit: "mm/s", kind: "number", step: "10" },
-  { key: "sparse_infill_speed", labelKey: "export_param_sparse_infill_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "top_surface_speed", labelKey: "export_param_top_surface_speed", unit: "mm/s", kind: "number", step: "10" },
   { key: "travel_speed", labelKey: "export_param_travel_speed", unit: "mm/s", kind: "number", step: "10" },
+];
+
+const SPEED_INDIVIDUAL_FIELDS: readonly OverrideFieldConfig[] = [
+  { key: "inner_wall_speed", labelKey: "export_param_inner_wall_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "sparse_infill_speed", labelKey: "export_param_sparse_infill_speed", unit: "mm/s", kind: "number", step: "10" },
+  { key: "internal_solid_infill_speed", labelKey: "export_param_internal_solid_infill_speed", unit: "mm/s", kind: "number", step: "10" },
+];
+
+const LINE_WIDTH_OUTER_FIELD: OverrideFieldConfig = {
+  key: "outer_wall_line_width",
+  labelKey: "export_param_outer_wall_line_width",
+  unit: "mm",
+  kind: "number",
+  step: "0.01",
+};
+
+const LINE_WIDTH_INDIVIDUAL_FIELDS: readonly OverrideFieldConfig[] = [
+  { key: "line_width", labelKey: "export_param_line_width", unit: "mm", kind: "number", step: "0.01" },
+  { key: "initial_layer_line_width", labelKey: "export_param_initial_layer_line_width", unit: "mm", kind: "number", step: "0.01" },
+  { key: "inner_wall_line_width", labelKey: "export_param_inner_wall_line_width", unit: "mm", kind: "number", step: "0.01" },
+  { key: "top_surface_line_width", labelKey: "export_param_top_surface_line_width", unit: "mm", kind: "number", step: "0.01" },
+  { key: "sparse_infill_line_width", labelKey: "export_param_sparse_infill_line_width", unit: "mm", kind: "number", step: "0.01" },
+  { key: "internal_solid_infill_line_width", labelKey: "export_param_internal_solid_infill_line_width", unit: "mm", kind: "number", step: "0.01" },
+];
+
+const FLOW_ARACHNE_FIELDS: readonly OverrideFieldConfig[] = [
   { key: "initial_layer_flow_ratio", labelKey: "export_param_initial_layer_flow_ratio", kind: "number", step: "0.01" },
   {
     key: "wall_generator",
@@ -235,6 +263,10 @@ export default function ExportPresetsPanel() {
   const [pendingSwitch, setPendingSwitch] =
     useState<PendingSwitchAction | null>(null);
   const [unsavedSaveName, setUnsavedSaveName] = useState("");
+  const [speedConfigMode, setSpeedConfigMode] =
+    useState<GroupConfigMode>("merged");
+  const [lineWidthConfigMode, setLineWidthConfigMode] =
+    useState<GroupConfigMode>("merged");
 
   const translateStoreError = (code: string): string => {
     if (code === "duplicate_name") return t("preset_error_duplicate_name");
@@ -614,20 +646,27 @@ export default function ExportPresetsPanel() {
         )}
 
         {/* Key 3MF Override Editors */}
-        <div className="text-[11px] font-medium text-[var(--md-on-surface-variant)]">
-          {t("preset_overrides_heading")}
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {PROCESS_OVERRIDE_FIELDS.map((field) => {
-            const val =
-              activeProcessOverrides[field.key] ??
-              resolved.effective_process_settings[field.key] ??
-              activeProcessPreset.settings[field.key] ??
-              "";
-            const overridden = Object.prototype.hasOwnProperty.call(
-              activeProcessOverrides,
-              field.key,
-            );
+        {(() => {
+          const resolveFieldVal = (key: string): string =>
+            activeProcessOverrides[key] ??
+            resolved.effective_process_settings[key] ??
+            activeProcessPreset.settings[key] ??
+            "";
+
+          const isFieldOverridden = (key: string): boolean =>
+            Object.prototype.hasOwnProperty.call(activeProcessOverrides, key);
+
+          const resolveMergedGroup = (keys: readonly string[]) => {
+            const vals = keys.map((k) => resolveFieldVal(k));
+            const first = vals[0] ?? "";
+            const mixed = vals.some((v) => v !== first);
+            const overridden = keys.some((k) => isFieldOverridden(k));
+            return { mixed, value: mixed ? "" : first, overridden };
+          };
+
+          const renderOverrideField = (field: OverrideFieldConfig) => {
+            const val = resolveFieldVal(field.key);
+            const overridden = isFieldOverridden(field.key);
             return (
               <label
                 key={field.key}
@@ -681,8 +720,147 @@ export default function ExportPresetsPanel() {
                 )}
               </label>
             );
-          })}
-        </div>
+          };
+
+          const mergedSpeed = resolveMergedGroup(INNER_AND_INFILL_SPEED_KEYS);
+          const mergedLineWidth = resolveMergedGroup(UNIFIED_LINE_WIDTH_KEYS);
+
+          return (
+            <div className="flex flex-col gap-2">
+              <div className="text-[11px] font-medium text-[var(--md-on-surface-variant)]">
+                {t("preset_overrides_heading")}
+              </div>
+
+              {/* Speed Group */}
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/60 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[var(--md-on-surface)]">
+                    {t("preset_speed_group_title")}
+                  </span>
+                  <select
+                    aria-label={t("preset_speed_group_title")}
+                    data-testid="speed-config-mode-select"
+                    value={speedConfigMode}
+                    onChange={(event) =>
+                      setSpeedConfigMode(event.target.value as GroupConfigMode)
+                    }
+                    className="rounded-md border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-1.5 py-0.5 text-[10px] text-[var(--md-on-surface)] outline-none focus:border-[var(--md-primary)]"
+                  >
+                    <option value="merged">{t("preset_config_mode_merged")}</option>
+                    <option value="individual">{t("preset_config_mode_individual")}</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {SPEED_ALWAYS_FIELDS.map(renderOverrideField)}
+                  {speedConfigMode === "merged" ? (
+                    <label className="flex min-w-0 flex-col gap-0.5 text-[11px]">
+                      <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
+                        <span className="truncate">
+                          {t("preset_merged_inner_infill_speed")}
+                        </span>
+                        {mergedSpeed.overridden && (
+                          <span className="shrink-0 rounded-full border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-primary-container)]">
+                            {t("preset_override_active_tag")}
+                          </span>
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        step="10"
+                        data-testid="process-override-input-merged-inner-infill-speed"
+                        value={mergedSpeed.value}
+                        placeholder={
+                          mergedSpeed.mixed
+                            ? t("preset_mixed_value_placeholder")
+                            : undefined
+                        }
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          if (!next.trim()) return;
+                          for (const key of INNER_AND_INFILL_SPEED_KEYS) {
+                            setProcessOverride(key, next);
+                          }
+                        }}
+                        className={overrideInputCls}
+                      />
+                    </label>
+                  ) : (
+                    SPEED_INDIVIDUAL_FIELDS.map(renderOverrideField)
+                  )}
+                </div>
+              </div>
+
+              {/* Line Width Group */}
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/60 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[var(--md-on-surface)]">
+                    {t("preset_line_width_group_title")}
+                  </span>
+                  <select
+                    aria-label={t("preset_line_width_group_title")}
+                    data-testid="line-width-config-mode-select"
+                    value={lineWidthConfigMode}
+                    onChange={(event) =>
+                      setLineWidthConfigMode(event.target.value as GroupConfigMode)
+                    }
+                    className="rounded-md border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-1.5 py-0.5 text-[10px] text-[var(--md-on-surface)] outline-none focus:border-[var(--md-primary)]"
+                  >
+                    <option value="merged">{t("preset_config_mode_merged")}</option>
+                    <option value="individual">{t("preset_config_mode_individual")}</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {lineWidthConfigMode === "merged" ? (
+                    <label className="flex min-w-0 flex-col gap-0.5 text-[11px]">
+                      <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
+                        <span className="truncate">
+                          {t("preset_merged_unified_line_width")}
+                        </span>
+                        {mergedLineWidth.overridden && (
+                          <span className="shrink-0 rounded-full border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-primary-container)]">
+                            {t("preset_override_active_tag")}
+                          </span>
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        data-testid="process-override-input-merged-unified-line-width"
+                        value={mergedLineWidth.value}
+                        placeholder={
+                          mergedLineWidth.mixed
+                            ? t("preset_mixed_value_placeholder")
+                            : undefined
+                        }
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          if (!next.trim()) return;
+                          for (const key of UNIFIED_LINE_WIDTH_KEYS) {
+                            setProcessOverride(key, next);
+                          }
+                        }}
+                        className={overrideInputCls}
+                      />
+                    </label>
+                  ) : (
+                    LINE_WIDTH_INDIVIDUAL_FIELDS.map(renderOverrideField)
+                  )}
+                  {renderOverrideField(LINE_WIDTH_OUTER_FIELD)}
+                </div>
+              </div>
+
+              {/* Flow & Arachne Group */}
+              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/60 p-2">
+                <span className="text-[11px] font-semibold text-[var(--md-on-surface)]">
+                  {t("preset_flow_arachne_group_title")}
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {FLOW_ARACHNE_FIELDS.map(renderOverrideField)}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Save As / Overwrite / Reset / Delete actions */}
         <div className="flex items-center gap-1.5">

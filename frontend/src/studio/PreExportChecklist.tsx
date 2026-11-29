@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
 import {
@@ -52,7 +52,13 @@ function ChecklistStatusIcon({
   );
 }
 
-export default function PreExportChecklist() {
+export interface PreExportChecklistProps {
+  onAlertStateChange?: (hasAlert: boolean) => void;
+}
+
+export default function PreExportChecklist({
+  onAlertStateChange,
+}: PreExportChecklistProps = {}) {
   const { t, lang } = useI18n();
   const workspace = getProjectWorkspace();
 
@@ -225,6 +231,15 @@ export default function PreExportChecklist() {
       sourceReady,
     ],
   );
+
+  const hasAlert = useMemo(
+    () => items.some((item) => item.status === "error" || item.status === "warning"),
+    [items],
+  );
+
+  useEffect(() => {
+    onAlertStateChange?.(hasAlert);
+  }, [hasAlert, onAlertStateChange]);
 
   const statusBadgeKey = (status: "pass" | "warning" | "error") => {
     if (status === "error") return "pre_export_status_error";

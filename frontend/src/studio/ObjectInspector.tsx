@@ -26,7 +26,7 @@ const INSPECTOR_TABS = [
   { id: "object", key: "tab.converterCore", testId: "inspector-tab-object" },
   { id: "outline", key: "studio.tab.advanced", testId: "inspector-tab-advanced" },
   { id: "advanced", key: "studio.tab.color", testId: "inspector-tab-color" },
-  { id: "stack", key: "studio.tab.stack", testId: "inspector-tab-stack" },
+  { id: "stack", key: "studio.tab.config", testId: "inspector-tab-stack" },
   { id: "preview", key: "action_preview", testId: "inspector-tab-preview" },
 ] as const;
 type InspectorTab = typeof INSPECTOR_TABS[number]["id"];
@@ -74,6 +74,7 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null);
   const [outputContainer, setOutputContainer] = useState<HTMLDivElement | null>(null);
   const [externalViewerRequest, setExternalViewerRequest] = useState<ActionBarExternalViewerRequest | null>(null);
+  const [checklistAutoOpen, setChecklistAutoOpen] = useState(false);
   const viewerRequestNonceRef = useRef(0);
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const id = useId();
@@ -209,7 +210,46 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
           <AdvancedSettings />
         </div>
         <div role="tabpanel" id={`${id}-stack-panel`} aria-labelledby={`${id}-stack-tab`} hidden={tab !== "stack"} tabIndex={0} className="studio-tab-panel">
-          <ObjectStackTab key={`${projectId}:${projectEpoch}:${selectedObjectId ?? "none"}`} />
+          <div className="flex flex-col gap-2">
+            <details
+              open
+              data-testid="inspector-presets-details"
+              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+            >
+              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
+                {t("export_presets_section_title")}
+              </summary>
+              <div className="mt-2">
+                <ExportPresetsPanel />
+              </div>
+            </details>
+            <details
+              data-testid="inspector-effective-params-details"
+              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+            >
+              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
+                {t("effective_params_section_title")}
+              </summary>
+              <div className="mt-2">
+                <EffectiveParamsTable />
+              </div>
+            </details>
+            <details
+              open={checklistAutoOpen || undefined}
+              data-testid="inspector-pre-export-checklist-details"
+              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+            >
+              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
+                {t("pre_export_checklist_section_title")}
+              </summary>
+              <div className="mt-2">
+                <PreExportChecklist onAlertStateChange={setChecklistAutoOpen} />
+              </div>
+            </details>
+            <div data-testid="inspector-stack-bottom-section" className="mt-1">
+              <ObjectStackTab key={`${projectId}:${projectEpoch}:${selectedObjectId ?? "none"}`} />
+            </div>
+          </div>
         </div>
         <div role="tabpanel" id={`${id}-preview-panel`} aria-labelledby={`${id}-preview-tab`} hidden={tab !== "preview"} tabIndex={0} className="studio-tab-panel">
           {activeObjectOwnedPreviewUrl && (
@@ -234,44 +274,6 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
             outputContainer={outputContainer}
             externalViewerRequest={externalViewerRequest}
           />
-          <div className="mt-3 flex flex-col gap-2">
-            <details
-              open
-              data-testid="inspector-presets-details"
-              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
-            >
-              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                {t("export_presets_section_title")}
-              </summary>
-              <div className="mt-2">
-                <ExportPresetsPanel />
-              </div>
-            </details>
-            <details
-              open
-              data-testid="inspector-effective-params-details"
-              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
-            >
-              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                {t("effective_params_section_title")}
-              </summary>
-              <div className="mt-2">
-                <EffectiveParamsTable />
-              </div>
-            </details>
-            <details
-              open
-              data-testid="inspector-pre-export-checklist-details"
-              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
-            >
-              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                {t("pre_export_checklist_section_title")}
-              </summary>
-              <div className="mt-2">
-                <PreExportChecklist />
-              </div>
-            </details>
-          </div>
         </div>
       </div>
       <div className="studio-inspector-footer">
