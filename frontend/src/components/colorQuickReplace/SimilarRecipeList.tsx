@@ -47,7 +47,11 @@ export function InImageBadge() {
   );
 }
 
-/** Layer chips ordered from the viewing face (left) to the bottom (right). */
+/**
+ * Single-row cross-section recipe bar: viewing-face wall symbol (`///|`) on the
+ * left, proportional layer stripes from viewing face (left) to bottom (right),
+ * rounded on the right end. Never wraps or stretches card height.
+ */
 export function RecipeLayerChips({
   recipe,
   channels,
@@ -56,25 +60,46 @@ export function RecipeLayerChips({
   channels: RecipeChannel[];
 }) {
   const { t } = useI18n();
+  const fullLabel = `${t("quick_replace_recipe_layers_hint")}: ${describeRecipeLayers(recipe, channels)}`;
   return (
     <div
-      className="flex flex-wrap items-center gap-0.5"
-      aria-label={`${t("quick_replace_recipe_layers_hint")}: ${describeRecipeLayers(recipe, channels)}`}
+      className="flex h-3.5 w-full min-w-0 items-center"
+      aria-label={fullLabel}
+      title={fullLabel}
+      data-testid="recipe-cross-section-bar"
     >
-      {recipe.map((index, layer) => {
-        const channel = channels[index];
-        const label = channel?.name ?? `#${index}`;
-        return (
-          <span
-            key={`${layer}-${index}`}
-            title={`${layer + 1}. ${label}`}
-            className="inline-flex h-4 min-w-4 items-center justify-center rounded-md border border-slate-300/80 px-0.5 text-[9px] font-semibold leading-none text-slate-600 dark:border-slate-600/80 dark:text-slate-300"
-            style={channel?.hex ? { backgroundColor: channel.hex } : undefined}
-          >
-            {channel?.hex ? "" : label.slice(0, 1).toUpperCase()}
-          </span>
-        );
-      })}
+      {/* Left wall symbol (viewing face / 观赏面) */}
+      <svg
+        width="7"
+        height="14"
+        viewBox="0 0 7 14"
+        fill="none"
+        aria-hidden="true"
+        className="h-3.5 w-[7px] shrink-0 text-slate-400 dark:text-slate-500"
+      >
+        <path
+          d="M5.5 0.5V13.5M5.5 2L1.5 4.8M5.5 5.3L1.5 8.1M5.5 8.6L1.5 11.4M5.5 11.8L2.8 13.6"
+          stroke="currentColor"
+          strokeWidth="1.15"
+          strokeLinecap="round"
+        />
+      </svg>
+
+      {/* Continuous horizontal cross-section stripes (rounded right cap) */}
+      <div className="flex h-3 min-w-0 flex-1 overflow-hidden rounded-r-full border border-l-0 border-slate-400/70 bg-slate-200/40 dark:border-slate-500/70 dark:bg-slate-800/50">
+        {recipe.map((index, layer) => {
+          const channel = channels[index];
+          const label = channel?.name ?? `#${index}`;
+          return (
+            <span
+              key={`${layer}-${index}`}
+              title={`${layer + 1}. ${label}`}
+              className="h-full min-w-[2px] flex-1 border-r border-black/15 last:border-r-0 dark:border-black/30"
+              style={channel?.hex ? { backgroundColor: channel.hex } : undefined}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }

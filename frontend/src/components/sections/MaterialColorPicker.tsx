@@ -16,7 +16,14 @@ import GradientGroupsPanel from "./GradientGroupsPanel";
  * the returned ``top_k`` achievable-color candidates as clickable swatches
  * that drive the same ``setPendingReplacement`` flow used by LutColorGrid.
  */
-export default function MaterialColorPicker() {
+export interface MaterialColorPickerProps {
+  /** When true, Target Color B is driven by ColorQuickReplacePanel instead of a duplicate input here. */
+  hideTargetInput?: boolean;
+}
+
+export default function MaterialColorPicker({
+  hideTargetInput = false,
+}: MaterialColorPickerProps = {}) {
   const { t } = useI18n();
 
   const selectedColor = useConverterStore((s) => s.selectedColor);
@@ -238,12 +245,14 @@ export default function MaterialColorPicker() {
           </p>
         ) : (
           <>
-            {/* Target color input row */}
-            <TargetColorInputRow
-              initialTarget={initialTarget}
-              loading={loading}
-              onSubmit={handleSubmitTarget}
-            />
+            {/* Target color input row (hidden when unified with ColorQuickReplacePanel's Target Color B) */}
+            {!hideTargetInput && (
+              <TargetColorInputRow
+                initialTarget={initialTarget}
+                loading={loading}
+                onSubmit={handleSubmitTarget}
+              />
+            )}
 
             {/* Status line — source + count, after a successful response */}
             {suggestions && (

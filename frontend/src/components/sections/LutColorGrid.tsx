@@ -144,10 +144,16 @@ const ColorSwatch = memo(function ColorSwatch({
  * 调度组件：材料档案模式转到 MaterialColorPicker，否则渲染 LUT 内部实现。
  * 拆分用以避免在条件分支前后调用 hook。
  */
-export default function LutColorGrid() {
+export interface LutColorGridProps {
+  hideMaterialTargetInput?: boolean;
+}
+
+export default function LutColorGrid({
+  hideMaterialTargetInput = false,
+}: LutColorGridProps = {}) {
   const sourceVersion = useConverterStore((s) => s.source_version);
   if (sourceVersion === "material") {
-    return <MaterialColorPicker />;
+    return <MaterialColorPicker hideTargetInput={hideMaterialTargetInput} />;
   }
   return <LutColorGridInner />;
 }

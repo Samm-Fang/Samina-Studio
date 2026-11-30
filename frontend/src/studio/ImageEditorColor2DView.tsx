@@ -179,7 +179,7 @@ export default function ImageEditorColor2DView({
                 onToggleHoverLayerDetails={setShowHoverLayerDetails}
               />
             ) : (
-              <LutColorGrid />
+              <LutColorGrid hideMaterialTargetInput />
             )}
           </div>
         </div>

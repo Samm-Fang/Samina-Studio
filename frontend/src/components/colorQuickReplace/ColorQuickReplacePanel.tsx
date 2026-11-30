@@ -56,7 +56,6 @@ export default function ColorQuickReplacePanel() {
   const {
     sessionId,
     palette,
-    lutColors,
     selectedLutInfo,
     sourceVersion,
     colorLayers,
@@ -64,12 +63,12 @@ export default function ColorQuickReplacePanel() {
     busy,
     materialSuggestions,
     materialSuggestionsLoading,
+    materialSuggestionsTargetHex,
     fetchMaterialSuggestions,
   } = useConverterStore(
     useShallow((s) => ({
       sessionId: s.sessionId,
       palette: s.palette,
-      lutColors: s.lutColors,
       selectedLutInfo: s.selectedLutInfo,
       sourceVersion: s.source_version,
       colorLayers: s.color_layers,
@@ -77,6 +76,7 @@ export default function ColorQuickReplacePanel() {
       busy: s.replacePreviewLoading,
       materialSuggestions: s.materialSuggestions,
       materialSuggestionsLoading: s.materialSuggestionsLoading,
+      materialSuggestionsTargetHex: s.materialSuggestionsTargetHex,
       fetchMaterialSuggestions: s.fetchMaterialSuggestions,
     })),
   );
@@ -114,7 +114,8 @@ export default function ColorQuickReplacePanel() {
   );
   const listRecipes = recipeReference === targetHex ? targetRecipes : referenceRecipes;
 
-  // Also query material-archive achievable cache suggestions when in material mode
+  // Solve Target Color B against the full material solver cache in material mode;
+  // results flow into BOTH SimilarRecipeList here and MaterialColorPicker's swatch grid!
   useEffect(() => {
     if (!expanded || sourceVersion !== "material" || !targetHex) return;
     const timer = window.setTimeout(() => {
@@ -122,6 +123,68 @@ export default function ColorQuickReplacePanel() {
     }, 200);
     return () => window.clearTimeout(timer);
   }, [expanded, fetchMaterialSuggestions, sourceVersion, targetHex]);
+
+  const imageColorSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const entry of palette) {
+      set.add(`#${entry.matched_hex.replace(/^#/, "").toLowerCase()}`);
+    }
+    return set;
+  }, [palette]);
+
+  // In material-archive mode with Target Color B active, surface solved cache suggestions
+  // directly in the Similar Recipes list (and merge with /similar-recipes without duplicates).
+  const effectiveRecipeStatus =
+    sourceVersion === "material" &&
+    recipeReference === targetHex &&
+    materialSuggestionsLoading &&
+    listRecipes.items.length === 0
+      ? "loading"
+      : listRecipes.status;
+
+  const effectiveRecipeItems = useMemo<SimilarRecipeItem[]>(() => {
+    if (
+      sourceVersion !== "material" ||
+      !targetHex ||
+      recipeReference !== targetHex ||
+      !materialSuggestions?.suggestions?.length ||
+      materialSuggestionsTargetHex?.toLowerCase() !== targetHex.toLowerCase()
+    ) {
+      return listRecipes.items;
+    }
+    const seen = new Set<string>();
+    const merged: SimilarRecipeItem[] = [];
+    for (const sug of materialSuggestions.suggestions) {
+      const hex = `#${sug.hex.replace(/^#/, "").toLowerCase()}`;
+      const key = `${hex}|${sug.recipe.join(",")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({
+        hex,
+        rgb: sug.rgb,
+        delta_e00: sug.delta_e,
+        recipe: sug.recipe,
+        source: "lut",
+        in_image: imageColorSet.has(hex),
+      });
+    }
+    for (const item of listRecipes.items) {
+      const hex = `#${item.hex.replace(/^#/, "").toLowerCase()}`;
+      const key = `${hex}|${item.recipe.join(",")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+    return merged;
+  }, [
+    imageColorSet,
+    listRecipes.items,
+    materialSuggestions,
+    materialSuggestionsTargetHex,
+    recipeReference,
+    sourceVersion,
+    targetHex,
+  ]);
 
   const channels: RecipeChannel[] = useMemo(
     () =>
@@ -170,10 +233,6 @@ export default function ColorQuickReplacePanel() {
             eyedropperActive={eyedropperActive}
             onToggleEyedropper={toggleEyedropper}
             palette={palette}
-            lutColors={lutColors}
-            targetSuggestions={targetRecipes.items}
-            materialSuggestions={materialSuggestions}
-            materialSuggestionsLoading={materialSuggestionsLoading}
             snapToPrintable={snapTargetToPrintable}
             nearest={targetRecipes.items[0] ?? null}
             nearestLoading={targetRecipes.status === "loading"}
@@ -215,8 +274,8 @@ export default function ColorQuickReplacePanel() {
             )}
             <RecipeSuggestionBody
               reference={recipeReference}
-              status={listRecipes.status}
-              items={listRecipes.items}
+              status={effectiveRecipeStatus}
+              items={effectiveRecipeItems}
               channels={channels}
               canApply={hasSelection}
               busy={busy}
