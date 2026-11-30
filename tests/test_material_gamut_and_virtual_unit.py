@@ -113,6 +113,28 @@ def test_gamut_counts_duplicate_srgb_only_once(material_client):
     assert result["coverage_stats"]["entry_count"] == 1
 
 
+def test_ten_layer_gamut_accepts_four_materials(material_client):
+    client, _ = material_client
+    created = client.post("/api/extractor/virtual-materials", json={
+        "materials": [
+            {"hex_color": "#DD311A", "td_mm": 0.42},
+            {"hex_color": "#2B56DB", "td_mm": 0.83},
+            {"hex_color": "#FFDD33", "td_mm": 1.08},
+            {"hex_color": "#FEFEFE", "td_mm": 0.61},
+        ],
+    })
+    assert created.status_code == 201, created.text
+    response = client.post("/api/extractor/material-gamut", json={
+        "directory_names": [item["directory_name"] for item in created.json()["materials"]],
+        "layer_count": 10,
+    })
+    assert response.status_code == 200, response.text
+    gamut = response.json()
+    assert gamut["recipe_count"] == 4 ** 10
+    assert gamut["coverage_stats"]["entry_count"] > gamut["coverage_stats"]["plotted_point_count"]
+    assert len(gamut["lab_points_3d"]) == 4_000
+
+
 def test_invalid_virtual_batch_writes_no_partial_archive(material_client):
     client, root = material_client
     response = client.post("/api/extractor/virtual-materials", json={
@@ -125,7 +147,7 @@ def test_invalid_virtual_batch_writes_no_partial_archive(material_client):
     assert not list(root.rglob("material.json"))
 
 
-@pytest.mark.parametrize("names,layers", [(["same", "same"], 1), (list("abcde"), 10)])
+@pytest.mark.parametrize("names,layers", [(["same", "same"], 1), (list("abcdef"), 10)])
 def test_gamut_rejects_invalid_palette_before_loading(material_client, names, layers):
     client, _ = material_client
     response = client.post("/api/extractor/material-gamut", json={

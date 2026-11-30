@@ -2991,8 +2991,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Charts show a sample of {count} colors.",
   },
   material_gamut_limit: {
-    zh: "单次最多选 64 种耗材，计算 100 万种配方。请减少耗材或叠层数。",
-    en: "A query supports up to 64 filaments and one million recipes. Reduce the filament or layer count.",
+    zh: "单次查询最多支持 64 种耗材和 {limit} 条配方。请减少耗材或叠层数。",
+    en: "A query supports up to 64 filaments and {limit} recipes. Reduce the filament or layer count.",
   },
   material_gamut_loading: {
     zh: "正在计算所选耗材的可达色…",

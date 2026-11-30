@@ -6,13 +6,10 @@ import { LutColorDistributionCharts } from "./LutDetailsPanel";
 import Button from "./ui/Button";
 import Dropdown from "./ui/Dropdown";
 import MaterialPickerDialog from "./ui/MaterialPickerDialog";
+import Slider from "./ui/Slider";
 import { StatusBanner } from "./ui/panelPrimitives";
 
-const MAX_RECIPES = 1_000_000;
-const layerCounts = Array.from({ length: 10 }, (_, index) => ({
-  value: String(index + 1),
-  label: String(index + 1),
-}));
+const MAX_RECIPES = 10_000_000;
 const layerHeights = [0.04, 0.08, 0.1].map((height) => ({
   label: `${height.toFixed(2)} mm`,
   value: String(height),
@@ -25,7 +22,7 @@ export default function MaterialGamutPanel() {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [libraryError, setLibraryError] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [layers, setLayers] = useState("5");
+  const [layers, setLayers] = useState(5);
   const [height, setHeight] = useState("0.08");
   const [substrate, setSubstrate] = useState<"white" | "black">("white");
   const [result, setResult] = useState<MaterialGamutResponse | null>(null);
@@ -62,7 +59,7 @@ export default function MaterialGamutPanel() {
     setResult(null);
   }
 
-  const recipeCount = selected.length ** Number(layers);
+  const recipeCount = selected.length ** layers;
   const overLimit = recipeCount > MAX_RECIPES || selected.length > 64;
   async function query() {
     if (selected.length === 0 || overLimit || querying) return;
@@ -74,7 +71,7 @@ export default function MaterialGamutPanel() {
     try {
       const response = await queryMaterialGamut({
         directory_names: selected,
-        layer_count: Number(layers),
+        layer_count: layers,
         layer_height_mm: Number(height),
         substrate,
       }, controller.signal);
@@ -114,8 +111,19 @@ export default function MaterialGamutPanel() {
           {selectedMaterials.some((item) => item.virtual_material) && (
             <StatusBanner tone="warning">{t("material_virtual_use_warning")}</StatusBanner>
           )}
-          <Dropdown label={t("material_gamut_layer_count")} value={layers} options={layerCounts}
-            onChange={(value) => { invalidateQuery(); setLayers(value); }} />
+          <Slider
+            label={t("material_gamut_layer_count")}
+            min={1}
+            max={10}
+            step={1}
+            minInputWidthCh={2}
+            value={layers}
+            onChange={(value) => {
+              if (value === layers) return;
+              invalidateQuery();
+              setLayers(value);
+            }}
+          />
           <Dropdown label={t("material_recipe_layer_height_label")} value={height} options={layerHeights}
             onChange={(value) => { invalidateQuery(); setHeight(value); }} />
           <Dropdown label={t("material_gamut_substrate")} value={substrate}
@@ -125,7 +133,9 @@ export default function MaterialGamutPanel() {
             ]}
             onChange={(value) => { invalidateQuery(); setSubstrate(value === "black" ? "black" : "white"); }} />
           {overLimit ? (
-            <StatusBanner tone="warning">{t("material_gamut_limit")}</StatusBanner>
+            <StatusBanner tone="warning">
+              {t("material_gamut_limit").replace("{limit}", number.format(MAX_RECIPES))}
+            </StatusBanner>
           ) : selected.length > 0 && (
             <p className="text-sm text-slate-600 dark:text-slate-300">
               {t("material_gamut_recipe_count").replace("{count}", number.format(recipeCount))}

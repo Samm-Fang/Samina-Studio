@@ -38,9 +38,10 @@ from core.material_color_solver import (
     rgb_to_lab,
 )
 
-MAX_GAMUT_RECIPE_COUNT = 1_000_000
+MAX_GAMUT_RECIPE_COUNT = 10_000_000
 MAX_GAMUT_PLOT_POINTS = 4_000
 _GAMUT_BATCH_SIZE = 65_536
+_SRGB_COLOR_COUNT = 1 << 24
 
 
 @dataclass(frozen=True)
@@ -218,7 +219,9 @@ def enumerate_material_gamut(
         [material_count ** exponent for exponent in range(layer_count - 1, -1, -1)],
         dtype=np.int64,
     )
-    packed_colors = np.empty(recipe_count, dtype=np.uint32)
+    # Mark each RGB code as soon as it is reached. The table is bounded by
+    # 8-bit sRGB regardless of how many recipes produce the same color.
+    reached_colors = np.zeros(_SRGB_COLOR_COUNT, dtype=np.bool_)
     for start in range(0, recipe_count, _GAMUT_BATCH_SIZE):
         end = min(start + _GAMUT_BATCH_SIZE, recipe_count)
         recipe_numbers = np.arange(start, end, dtype=np.int64)[:, None]
@@ -226,9 +229,10 @@ def enumerate_material_gamut(
         rgb = linear_to_srgb_uint8(
             forward_batch_model(recipes, materials, layer_height_mm, substrate_linear)
         ).astype(np.uint32)
-        packed_colors[start:end] = (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2]
+        packed_colors = (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2]
+        reached_colors[packed_colors] = True
 
-    colors = np.unique(packed_colors)
+    colors = np.flatnonzero(reached_colors)
     unique_rgb = np.stack([colors >> 16, (colors >> 8) & 255, colors & 255], axis=1).astype(np.uint8)
     return recipe_count, build_material_cache_details(
         _MaterialDetailsArrayView(
