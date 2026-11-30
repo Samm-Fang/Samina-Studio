@@ -209,10 +209,15 @@ export default function MaterialPickerDialog({
 
   useEffect(() => {
     if (!showMixedConfirmation) return undefined;
+    const trigger = document.activeElement;
+    const picker = dialogRef.current;
     const focusTimer = window.setTimeout(() => {
       confirmBackRef.current?.focus();
     }, 0);
-    return () => window.clearTimeout(focusTimer);
+    return () => {
+      window.clearTimeout(focusTimer);
+      if (trigger instanceof HTMLElement && picker?.isConnected && picker.contains(trigger)) trigger.focus();
+    };
   }, [showMixedConfirmation]);
 
   useEffect(() => {
@@ -290,6 +295,7 @@ export default function MaterialPickerDialog({
     () => summarizeSelectedMaterialTypes(materials, staged),
     [materials, staged],
   );
+  const hasVirtualSelection = staged.some((name) => materialByDirectory.get(name)?.virtual_material);
   const typeSummaryText = useMemo(
     () =>
       selectedTypeSummary.counts
@@ -372,7 +378,7 @@ export default function MaterialPickerDialog({
   };
   const handleDone = (onConfirmed?: () => void) => {
     afterConfirmRef.current = onConfirmed;
-    if (selectedTypeSummary.requiresConfirmation) {
+    if (selectedTypeSummary.requiresConfirmation || hasVirtualSelection) {
       setShowMixedConfirmation(true);
       return;
     }
@@ -479,6 +485,7 @@ export default function MaterialPickerDialog({
                   {[
                     profile.brand?.trim(),
                     materialType,
+                    profile.virtual_material ? t("material_virtual_label") : null,
                     formatLayerHeightMm(profile.layer_height_mm),
                   ]
                     .filter(Boolean)
@@ -1002,6 +1009,11 @@ export default function MaterialPickerDialog({
             className="border-t border-slate-200/80 px-4 py-3 dark:border-slate-700/80 sm:px-6"
             data-tutorial="material-picker-footer"
           >
+            {hasVirtualSelection && (
+              <StatusBanner role="status" tone="warning" className="mb-3 py-2">
+                {t("material_virtual_use_warning")}
+              </StatusBanner>
+            )}
             {selectedTypeSummary.requiresConfirmation && (
               <StatusBanner
                 role="status"
@@ -1067,19 +1079,19 @@ export default function MaterialPickerDialog({
                 id={confirmTitleId}
                 className="text-lg font-semibold text-slate-900 dark:text-slate-50"
               >
-                {t("basic_material_picker_mixed_confirm_title")}
+                {t(hasVirtualSelection ? "material_virtual_confirm_title" : "basic_material_picker_mixed_confirm_title")}
               </h3>
               <CloseButton label={t("common_close")} onClick={cancelMixedConfirmation} />
             </div>
-            <p
+            <div
               id={confirmDescriptionId}
-              className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300"
+              className="mt-3 space-y-2 text-sm leading-6 text-slate-600 dark:text-slate-300"
             >
-              {formatMessage(
-                t("basic_material_picker_mixed_confirm_body"),
-                { types: typeSummaryText },
+              {hasVirtualSelection && <p>{t("material_virtual_use_warning")}</p>}
+              {selectedTypeSummary.requiresConfirmation && (
+                <p>{formatMessage(t("basic_material_picker_mixed_confirm_body"), { types: typeSummaryText })}</p>
               )}
-            </p>
+            </div>
             <div className="mt-6 flex justify-end gap-2">
               <button
                 ref={confirmBackRef}

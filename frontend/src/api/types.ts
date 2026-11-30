@@ -1397,6 +1397,7 @@ export interface SavedMaterialLibraryItem {
   estimated_rgb: number[];
   layer_height_mm?: number | null;
   mean_delta_e?: number | null;
+  virtual_material?: { hex_color: string; td_mm: number; model: string } | null;
   verification_count?: number;
   verification_history?: SavedMaterialVerificationHistoryItem[];
   // Material usage statistics surfaced from the backend sidecar file.
@@ -1422,6 +1423,21 @@ export interface MaterialRecipePreviewRequest {
   layer_height_mm: number;
   substrate: "white" | "black";
 }
+
+export interface VirtualMaterialInput {
+  hex_color: string;
+  td_mm: number;
+  material_name?: string;
+}
+
+export interface MaterialGamutRequest extends MaterialRecipePreviewRequest {
+  layer_count: number;
+}
+
+export type MaterialGamutResponse = Pick<
+  LutDetailsResponse,
+  "coverage_stats" | "lab_points" | "lab_points_3d" | "lab_hull" | "rgb_points"
+> & { recipe_count: number };
 
 export interface MaterialRecipeLayer {
   layer_index: number;

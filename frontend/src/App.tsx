@@ -54,10 +54,9 @@ import CalibrationPanel from "./components/CalibrationPanel";
 import ExtractorPanel from "./components/ExtractorPanel";
 import ColorcheckerConfirmDialogExtractor from "./components/ColorcheckerConfirmDialog";
 import GradientCardGeneratePanel from "./components/GradientCardGeneratePanel";
-import GradientCardExtractPanel from "./components/GradientCardExtractPanel";
 import MaterialCloudSyncPanel from "./components/MaterialCloudSyncPanel";
 import MaterialLibraryPanel from "./components/MaterialLibraryPanel";
-import MaterialRecipeQueryPanel from "./components/MaterialRecipeQueryPanel";
+import { MaterialEntryViews, MaterialRecipeViews } from "./components/MaterialToolsViews";
 import LutCloudSyncPanel from "./components/LutCloudSyncPanel";
 import LutLibraryPanel from "./components/LutLibraryPanel";
 import LutComparePanel from "./components/LutComparePanel";
@@ -596,10 +595,10 @@ function AppContent({ connected }: { connected: boolean | null }) {
 
         {activeTab === 'calibration' && <CalibrationPanel />}
         {activeTab === 'gradient-card-generate' && <GradientCardGeneratePanel />}
-        {activeTab === 'gradient-card-extract' && <GradientCardExtractPanel />}
+        {activeTab === 'gradient-card-extract' && <MaterialEntryViews />}
         {activeTab === 'material-library' && <MaterialLibraryPanel />}
         {activeTab === 'material-cloud-sync' && <MaterialCloudSyncPanel />}
-        {activeTab === 'material-recipe' && <MaterialRecipeQueryPanel />}
+        {activeTab === 'material-recipe' && <MaterialRecipeViews />}
 
         {activeTab === 'extractor' && (
           <div className="flex h-full min-h-0 flex-col xl:flex-row">

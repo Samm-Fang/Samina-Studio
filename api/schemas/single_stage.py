@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -181,6 +181,35 @@ class MaterialRecipePreviewRequest(BaseModel):
         if cleaned not in ("white", "black"):
             raise ValueError("substrate must be 'white' or 'black'")
         return cleaned
+
+
+class MaterialGamutRequest(BaseModel):
+    """An exact query at the specified layer count, height, and substrate."""
+
+    directory_names: list[str] = Field(min_length=1, max_length=64)
+    layer_count: int = Field(default=5, ge=1, le=10)
+    layer_height_mm: float = Field(default=0.08, gt=0, le=1)
+    substrate: Literal["white", "black"] = "white"
+
+    @field_validator("directory_names")
+    @classmethod
+    def validate_palette(cls, values: list[str]) -> list[str]:
+        cleaned = [value.strip() for value in values]
+        if not all(cleaned) or len(set(cleaned)) != len(cleaned):
+            raise ValueError("Select distinct non-empty material directories")
+        return cleaned
+
+
+class VirtualMaterialInput(BaseModel):
+    """User-provided optical inputs for one estimated filament profile."""
+
+    hex_color: str = Field(pattern=r"^#?[0-9a-fA-F]{6}$")
+    td_mm: float = Field(gt=0, allow_inf_nan=False, strict=True)
+    material_name: str | None = Field(default=None, max_length=120)
+
+
+class VirtualMaterialBatchRequest(BaseModel):
+    materials: list[VirtualMaterialInput] = Field(min_length=1, max_length=50)
 
 
 class MaterialRecipeSwatchItemRequest(BaseModel):

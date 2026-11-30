@@ -651,10 +651,18 @@ export default function MaterialLibraryPanel() {
             </span>
           )}
         </LibraryIdentity>
+        {item.virtual_material && (
+          <StatusBanner tone="warning" title={t("material_virtual_label")}>
+            <p>{t("material_virtual_use_warning")}</p>
+            <p>{t("material_virtual_origin")
+              .replace("{hex}", item.virtual_material.hex_color)
+              .replace("{td}", String(item.virtual_material.td_mm))}</p>
+          </StatusBanner>
+        )}
         <LibraryFields rows={[
           { label: t("mat_gradient_library_fit_error_label"), value: formatNumericValue(item.mean_delta_e, 2) },
           { label: t("mat_gradient_library_layer_height_label"), value: typeof item.layer_height_mm === "number" ? `${item.layer_height_mm.toFixed(2)} mm` : "—" },
-          { label: t("mat_gradient_library_verification_count_label"), value: Math.max(1, Number(item.verification_count ?? 1)) },
+          { label: t("mat_gradient_library_verification_count_label"), value: Number(item.verification_count ?? 1) },
         ]} />
         <div data-testid="material-library-item-usage" className="grid gap-3">
           <LibraryFields rows={[{ label: t("mat_gradient_library_usage_count_label"), value: Number(item.usage_total ?? 0) }]} />
@@ -1148,7 +1156,9 @@ export default function MaterialLibraryPanel() {
                       <span aria-hidden="true" className="h-14 w-14 shrink-0 rounded-xl border border-black/10 bg-slate-100 dark:border-white/15 dark:bg-slate-800" style={rgb ? { backgroundColor: toRgbCss(rgb) } : undefined} />
                       <span className="min-w-0 flex-1">
                         <span className="material-library-card-name block break-words text-sm font-semibold">{item.material_name}</span>
-                        <span className="material-library-card-meta mt-2 block text-xs">{item.material_type?.trim() || t("mat_gradient_library_type_missing")}</span>
+                        <span className="material-library-card-meta mt-2 block text-xs">
+                          {item.virtual_material ? t("material_virtual_label") : item.material_type?.trim() || t("mat_gradient_library_type_missing")}
+                        </span>
                         <span data-testid="material-library-card-fit-error" className="material-library-card-meta mt-1 block text-xs tabular-nums">{t("mat_gradient_library_fit_error_label")} {formatNumericValue(item.mean_delta_e, 2)}</span>
                         {(materialDuplicateCounts.get(getMaterialIdentityKey(item)) ?? 0) > 1 && <span data-testid="material-library-duplicate-badge" className="material-library-card-meta mt-1 block text-[11px] tabular-nums">{formatCreatedAt(item.updated_at || item.created_at)}</span>}
                       </span>

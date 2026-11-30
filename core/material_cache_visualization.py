@@ -31,6 +31,16 @@ from core.lut_details.service import (
 )
 from core.material_cache import MaterialSolverCache
 from core.material_candidate_cache import MaterialCandidateRuntime
+from core.material_color_solver import (
+    MaterialParams,
+    forward_batch_model,
+    linear_to_srgb_uint8,
+    rgb_to_lab,
+)
+
+MAX_GAMUT_RECIPE_COUNT = 1_000_000
+MAX_GAMUT_PLOT_POINTS = 4_000
+_GAMUT_BATCH_SIZE = 65_536
 
 
 @dataclass(frozen=True)
@@ -187,11 +197,53 @@ def _downsample_points(
     count = rgb.shape[0]
     if max_points <= 0 or count <= max_points:
         return rgb, lab
-    stride = max(1, count // max_points)
-    indices = np.arange(0, count, stride)
-    if indices.shape[0] > max_points:
-        indices = indices[:max_points]
+    indices = np.linspace(0, count - 1, num=max_points, dtype=np.int64)
     return rgb[indices], lab[indices]
+
+
+def enumerate_material_gamut(
+    materials: list[MaterialParams],
+    layer_count: int,
+    layer_height_mm: float,
+    substrate: str,
+) -> tuple[int, MaterialSolverCacheDetails]:
+    """Enumerate every ordered recipe and deduplicate its display sRGB."""
+    material_count = len(materials)
+    recipe_count = material_count ** layer_count
+    if not material_count or recipe_count > MAX_GAMUT_RECIPE_COUNT:
+        raise ValueError(f"Gamut query supports up to {MAX_GAMUT_RECIPE_COUNT:,} recipes")
+
+    substrate_linear = np.full(3, 0.0 if substrate == "black" else 1.0)
+    place_values = np.array(
+        [material_count ** exponent for exponent in range(layer_count - 1, -1, -1)],
+        dtype=np.int64,
+    )
+    packed_colors = np.empty(recipe_count, dtype=np.uint32)
+    for start in range(0, recipe_count, _GAMUT_BATCH_SIZE):
+        end = min(start + _GAMUT_BATCH_SIZE, recipe_count)
+        recipe_numbers = np.arange(start, end, dtype=np.int64)[:, None]
+        recipes = recipe_numbers // place_values % material_count
+        rgb = linear_to_srgb_uint8(
+            forward_batch_model(recipes, materials, layer_height_mm, substrate_linear)
+        ).astype(np.uint32)
+        packed_colors[start:end] = (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2]
+
+    colors = np.unique(packed_colors)
+    unique_rgb = np.stack([colors >> 16, (colors >> 8) & 255, colors & 255], axis=1).astype(np.uint8)
+    return recipe_count, build_material_cache_details(
+        _MaterialDetailsArrayView(
+            achieved_srgb=unique_rgb,
+            achieved_lab=rgb_to_lab(unique_rgb),
+            metadata={
+                "layer_count": layer_count,
+                "layer_height_mm": layer_height_mm,
+                "substrate": substrate,
+            },
+        ),
+        palette_hash="",
+        grid_resolution=0,
+        max_points=MAX_GAMUT_PLOT_POINTS,
+    )
 
 
 def build_material_cache_details(

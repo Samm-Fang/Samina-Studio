@@ -154,6 +154,8 @@ def _load_existing_verification_runs(
     stored_runs = archive_payload.get("verification_runs")
     if isinstance(stored_runs, list) and stored_runs:
         return [material_files._json_clone(run) for run in stored_runs if isinstance(run, dict)]
+    if archive_payload.get("virtual_material"):
+        return []
 
     stage_a_filename = str(archive_payload.get("stage_a_params_file") or "stage_A_parameters.json")
     stage_a_path = material_dir / stage_a_filename

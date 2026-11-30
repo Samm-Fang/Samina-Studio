@@ -11,6 +11,7 @@ import threading
 import tempfile
 import uuid
 import zipfile
+from dataclasses import asdict
 from typing import Any, Callable
 from urllib.parse import urlparse
 
@@ -27,6 +28,7 @@ from api.file_registry import FileRegistry
 from api.local_origin_guard import require_local_app_origin
 from api.schemas.single_stage import (
     GradientCardMaterialUpdateRequest,
+    MaterialGamutRequest,
     MaterialLibraryBulkExportRequest,
     MaterialProfileVersionResponse,
     MaterialRecipePreviewRequest,
@@ -36,6 +38,7 @@ from api.schemas.single_stage import (
     MaterialSecondaryCalibrationResponse,
     MaterialVersionActivateResponse,
     MaterialVersionListResponse,
+    VirtualMaterialBatchRequest,
 )
 from api.schemas.responses import (
     GradientCardMaterialBulkExportResponse,
@@ -47,6 +50,7 @@ from api.schemas.responses import (
     GradientCardStageAExtractResponse,
     MaterialColorSuggestionItem,
     MaterialColorSuggestionsResponse,
+    MaterialGamutResponse,
     MaterialRecipeLayerResponse,
     MaterialRecipePreviewResponse,
     MaterialSolverCacheBuildResponse,
@@ -87,8 +91,10 @@ from core.material_cache import (
     save_material_solver_cache,
 )
 from core.material_cache_visualization import (
+    MAX_GAMUT_RECIPE_COUNT,
     build_material_cache_details,
     build_material_runtime_details,
+    enumerate_material_gamut,
 )
 from core.material_candidate_cache import (
     DEFAULT_PERSISTED_CANDIDATE_BUDGET,
@@ -126,6 +132,7 @@ from core.single_stage import (
     update_saved_stage_a_material_archive_metadata,
 )
 from core.single_stage.material_td_adapter import SecondaryCalibrationInput
+from core.single_stage.material_library import save_virtual_materials
 from core.single_stage.material_versions import (
     activate_material_version,
     create_secondary_calibration_version,
@@ -2163,6 +2170,67 @@ def _rollback_swatch_registration(
         except Exception:
             pass
     _remove_generated_path(generated_path)
+
+
+@router.post("/virtual-materials", status_code=201)
+async def create_virtual_material_profiles(
+    request: Request,
+    payload: VirtualMaterialBatchRequest,
+) -> GradientCardMaterialLibraryResponse:
+    """Save a batch of virtual profiles in the local material library."""
+    _enforce_material_library_request(request)
+    try:
+        entries = [
+            (
+                item.material_name,
+                SecondaryCalibrationInput(calibrated_hex=item.hex_color, td_mm=item.td_mm),
+            )
+            for item in payload.materials
+        ]
+        created = await anyio.to_thread.run_sync(save_virtual_materials, entries)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        _raise_internal_route_error(
+            exc,
+            event="extractor_virtual_material_save_failed",
+            context="Virtual material archive creation",
+        )
+    return GradientCardMaterialLibraryResponse(
+        status="ok",
+        message=f"Created {len(created)} virtual materials",
+        materials=[public_material_response_item(item) for item in created],
+    )
+
+
+@router.post("/material-gamut")
+async def material_gamut(
+    request: Request,
+    payload: MaterialGamutRequest,
+) -> MaterialGamutResponse:
+    """Enumerate all ordered recipes and visualize their unique model colors."""
+    _enforce_material_library_request(request)
+    if len(payload.directory_names) ** payload.layer_count > MAX_GAMUT_RECIPE_COUNT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Select fewer materials or layers to stay within {MAX_GAMUT_RECIPE_COUNT:,} recipes.",
+        )
+    materials = await anyio.to_thread.run_sync(_load_palette_or_raise, payload.directory_names)
+    recipe_count, details = await anyio.to_thread.run_sync(
+        enumerate_material_gamut,
+        materials,
+        payload.layer_count,
+        payload.layer_height_mm,
+        payload.substrate,
+    )
+    return MaterialGamutResponse(
+        recipe_count=recipe_count,
+        coverage_stats=LutCoverageStatsResponse(**asdict(details.coverage_stats)),
+        lab_points=[LutPlotPoint(**asdict(point)) for point in details.lab_points],
+        lab_points_3d=[LutPlotPoint3D(**asdict(point)) for point in details.lab_points_3d],
+        lab_hull=[LutHullPoint(x=x, y=y) for x, y in details.lab_hull],
+        rgb_points=[LutPlotPoint(**asdict(point)) for point in details.rgb_points],
+    )
 
 
 @router.post("/material-recipe-preview")

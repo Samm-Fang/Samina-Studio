@@ -16,12 +16,15 @@ import type {
   LutPreviewResolvedCell,
   ManualFixResponse,
   ManualOrientationLabel,
+  MaterialGamutRequest,
+  MaterialGamutResponse,
   MaterialRecipePreviewRequest,
   MaterialRecipePreviewResponse,
   MaterialRecipeSwatchRequest,
   MaterialRecipeSwatchResponse,
   SingleStageExtractResponse,
   StageAFitResponse,
+  VirtualMaterialInput,
 } from "./types";
 
 const COLORCHECKER_SOURCE_PREVIEW_TIMEOUT_MS = 3_600_000;
@@ -601,6 +604,28 @@ export async function previewMaterialRecipe(
     payload,
   );
   return response.data;
+}
+
+export async function queryMaterialGamut(
+  payload: MaterialGamutRequest,
+  signal: AbortSignal,
+): Promise<MaterialGamutResponse> {
+  const { data } = await apiClient.post<MaterialGamutResponse>(
+    "/extractor/material-gamut",
+    payload,
+    { signal, timeout: 120_000 },
+  );
+  return data;
+}
+
+export async function saveVirtualMaterials(
+  materials: VirtualMaterialInput[],
+): Promise<GradientCardMaterialLibraryResponse> {
+  const { data } = await apiClient.post<GradientCardMaterialLibraryResponse>(
+    "/extractor/virtual-materials",
+    { materials },
+  );
+  return data;
 }
 
 export async function listGradientCardMaterials(options?: {

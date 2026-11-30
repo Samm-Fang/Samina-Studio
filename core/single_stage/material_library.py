@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import tempfile
 import uuid
@@ -11,6 +12,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
+
+import numpy as np
+
+from core.material_color_solver import srgb_to_linear
 
 from . import (
     material_files,
@@ -162,11 +167,12 @@ def _material_summary_from_saved_archive(
         "directory_name": relative_directory_name,
         "brand": brand_value,
         "notes": material_files._clean_optional_archive_text(payload.get("notes")),
+        "virtual_material": payload.get("virtual_material"),
         **picker_metadata,
         **version_summary,
         "archive_path": str(archive_path),
         "stage_a_params_path": str(stage_a_params_path),
-        "verification_count": verification_count,
+        "verification_count": 0 if payload.get("virtual_material") else verification_count,
         "created_at": payload.get("created_at"),
         "updated_at": payload.get("updated_at") or payload.get("created_at"),
         # Aggregation diagnostics surfaced to the frontend so the user
@@ -241,6 +247,7 @@ def _saved_material_library_item_from_archive(
         "directory_name": relative_directory_name,
         "brand": brand_value,
         "notes": material_files._clean_optional_archive_text(archive_payload.get("notes")),
+        "virtual_material": archive_payload.get("virtual_material"),
         **picker_metadata,
         **version_summary,
         "created_at": archive_payload.get("created_at"),
@@ -254,7 +261,7 @@ def _saved_material_library_item_from_archive(
         "display_rgb": list(display_rgb_values),
         "layer_height_mm": material_summary.get("layer_height_mm"),
         "mean_delta_e": overall_validation.get("mean_delta_e"),
-        "verification_count": verification_count,
+        "verification_count": 0 if archive_payload.get("virtual_material") else verification_count,
         "verification_history": verification_history,
         # Usage statistics (sidecar file, never gates main flow):
         # 使用次数（边车文件，缺失/损坏时回退为 0，不阻塞主流程）
@@ -263,6 +270,88 @@ def _saved_material_library_item_from_archive(
         "usage_last_used_at": usage_payload.get("last_used_at"),
         "usage_last_used_color_mode": usage_payload.get("last_used_color_mode"),
     }
+
+
+def save_virtual_materials(
+    entries: Sequence[tuple[str | None, SecondaryCalibrationInput]],
+    *,
+    materials_dir: str | None = None,
+) -> list[dict[str, Any]]:
+    """Create normal optical archives with explicit estimated provenance and no fit history."""
+    from core.material_lut_synthesis import validate_stage_a_solver_parameters
+
+    drafts = []
+    for name, color in entries:
+        label = (name or "").strip() or f"Virtual {color.calibrated_hex}"
+        rgb = list(color.calibrated_srgb)
+        # Use the TD adapter's 10% reference as a neutral attenuation assumption.
+        # A single TD cannot identify separate attenuation coefficients per channel.
+        attenuation = round(
+            material_td_adapter.ConstrainedTdSrgbAdapterV1.TAU_REFERENCE / color.td_mm, 6
+        )
+        if not math.isfinite(attenuation) or attenuation <= 0:
+            raise ValueError("TD is outside the representable optical range")
+        provenance = {
+            "hex_color": color.calibrated_hex,
+            "td_mm": color.td_mm,
+            "model": "neutral_attenuation_v1",
+        }
+        stage_a = {
+            "meta": {"source": "virtual_material", "layer_height_mm": 0.08},
+            "parameters": {
+                "channels": [{
+                    "channel_index": 0,
+                    "color_name": label,
+                    "E": srgb_to_linear(np.asarray(rgb, dtype=np.uint8)).tolist(),
+                    "k": [attenuation] * 3,
+                }],
+                "substrates": [
+                    {"substrate_id": "white", "C0": [1.0] * 3},
+                    {"substrate_id": "black", "C0": [0.0] * 3},
+                ],
+            },
+        }
+        validate_stage_a_solver_parameters(stage_a, material_label=label)
+        drafts.append((label, rgb, provenance, stage_a))
+
+    target_root = Path(materials_dir or material_files.MATERIALS_DIR)
+    target_root.mkdir(parents=True, exist_ok=True)
+    created_dirs: list[Path] = []
+    results: list[dict[str, Any]] = []
+    try:
+        for label, rgb, provenance, stage_a in drafts:
+            profile_key = uuid.uuid4().hex
+            material_dir = target_root / f"virtual_{profile_key}"
+            material_dir.mkdir()
+            created_dirs.append(material_dir)
+            timestamp = material_files._now_iso()
+            archive = {
+                "schema_version": "1.1",
+                "kind": "lumina_stage_a_material",
+                "material_profile_id": f"profile_{profile_key}",
+                "material_name": label,
+                "display_rgb": rgb,
+                "created_at": timestamp,
+                "updated_at": timestamp,
+                "stage_a_params_file": "stage_A_parameters.json",
+                "material_summary": {"estimated_rgb": rgb},
+                "virtual_material": provenance,
+                "verification_count": 0,
+                "verification_runs": [],
+            }
+            stage_path = material_dir / archive["stage_a_params_file"]
+            stage_path.write_text(json.dumps(stage_a, ensure_ascii=False, indent=2), encoding="utf-8")
+            archive_tmp = material_dir / "material.json.tmp"
+            archive_tmp.write_text(json.dumps(archive, ensure_ascii=False, indent=2), encoding="utf-8")
+            archive_tmp.replace(material_dir / "material.json")
+            results.append(_saved_material_library_item_from_archive(target_root, material_dir, archive))
+    except Exception:
+        for material_dir in reversed(created_dirs):
+            shutil.rmtree(material_dir, ignore_errors=True)
+        raise
+    finally:
+        material_files._invalidate_material_library_cache(target_root)
+    return results
 
 
 def save_stage_a_material_archive(

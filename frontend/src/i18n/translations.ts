@@ -2875,8 +2875,136 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Gradient Generator",
   },
   "tab.gradientCardExtract": {
+    zh: "耗材录入",
+    en: "Filament Entry",
+  },
+  material_recipe_view_layers: {
+    zh: "叠层配方",
+    en: "Layer recipe",
+  },
+  material_recipe_view_gamut: {
+    zh: "可达色域",
+    en: "Reachable gamut",
+  },
+  material_entry_view_gradient: {
     zh: "梯度卡提取",
-    en: "Gradient Extractor",
+    en: "Gradient card extraction",
+  },
+  material_virtual_label: {
+    zh: "虚拟耗材",
+    en: "Virtual filament",
+  },
+  material_virtual_name: {
+    zh: "名称（选填）",
+    en: "Name (optional)",
+  },
+  material_virtual_hex: {
+    zh: "色值（HEX）",
+    en: "Color (HEX)",
+  },
+  material_virtual_hex_placeholder: {
+    zh: "#FF6600",
+    en: "#FF6600",
+  },
+  material_virtual_origin: {
+    zh: "录入色值 {hex} · TD {td} mm",
+    en: "Entered color {hex} · TD {td} mm",
+  },
+  material_virtual_td: {
+    zh: "TD 透光距离（mm）",
+    en: "TD (mm)",
+  },
+  material_virtual_add_row: {
+    zh: "添加一行",
+    en: "Add row",
+  },
+  material_virtual_remove: {
+    zh: "移除",
+    en: "Remove",
+  },
+  material_virtual_remove_row: {
+    zh: "移除第 {index} 行",
+    en: "Remove row {index}",
+  },
+  material_virtual_save: {
+    zh: "录入耗材",
+    en: "Save filaments",
+  },
+  material_virtual_saved: {
+    zh: "已录入 {count} 种虚拟耗材。",
+    en: "Added {count} virtual filaments.",
+  },
+  material_virtual_hex_error: {
+    zh: "输入 6 位 HEX 色值，例如 #FF6600。",
+    en: "Enter a six-digit HEX color, such as #FF6600.",
+  },
+  material_virtual_td_error: {
+    zh: "输入大于 0 的 TD 数值。",
+    en: "Enter a TD greater than zero.",
+  },
+  material_virtual_save_error: {
+    zh: "耗材录入失败。请检查输入和本地耗材库后重试。",
+    en: "Could not save the filaments. Check the inputs and local library, then try again.",
+  },
+  material_virtual_confirm_title: {
+    zh: "确认使用虚拟耗材",
+    en: "Confirm virtual filament selection",
+  },
+  material_virtual_use_warning: {
+    zh: "虚拟耗材的光学参数由色值与 TD 估算，实际印色可能偏离预览。",
+    en: "Virtual filaments use optical estimates from color and TD. Printed colors may differ from the preview.",
+  },
+  material_gamut_choose: {
+    zh: "选择耗材",
+    en: "Select filaments",
+  },
+  material_gamut_layer_count: {
+    zh: "叠层数",
+    en: "Layer count",
+  },
+  material_gamut_substrate: {
+    zh: "基底",
+    en: "Substrate",
+  },
+  material_gamut_substrate_white: {
+    zh: "白色基底",
+    en: "White substrate",
+  },
+  material_gamut_substrate_black: {
+    zh: "黑色基底",
+    en: "Black substrate",
+  },
+  material_gamut_query: {
+    zh: "查询可达色",
+    en: "Calculate reachable colors",
+  },
+  material_gamut_recipe_count: {
+    zh: "将计算 {count} 种叠层配方",
+    en: "{count} layer recipes to evaluate",
+  },
+  material_gamut_color_count: {
+    zh: "{count} 个独立可达色（模型预测）",
+    en: "{count} distinct reachable colors (predicted)",
+  },
+  material_gamut_preview_count: {
+    zh: "图表显示其中 {count} 个采样点。",
+    en: "Charts show a sample of {count} colors.",
+  },
+  material_gamut_limit: {
+    zh: "单次最多选 64 种耗材，计算 100 万种配方。请减少耗材或叠层数。",
+    en: "A query supports up to 64 filaments and one million recipes. Reduce the filament or layer count.",
+  },
+  material_gamut_loading: {
+    zh: "正在计算所选耗材的可达色…",
+    en: "Calculating reachable colors for the selected filaments…",
+  },
+  material_gamut_error: {
+    zh: "查询失败。请确认耗材档案仍在本地库中，然后重试。",
+    en: "Query failed. Check that the profiles are still in the local library, then try again.",
+  },
+  material_gamut_empty: {
+    zh: "选择耗材并查询，查看这一叠层条件下的色域。",
+    en: "Select filaments and run a query to preview the gamut for this stack.",
   },
   "tab.materialLibrary": {
     zh: "耗材库",
@@ -10313,8 +10441,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Failed to load material library",
   },
   mat_gradient_library_empty: {
-    zh: "还没有已保存的耗材档案。先在「梯度卡提取」里保存一个耗材。",
-    en: "No saved material archives yet. Save one from Gradient Card Extract first.",
+    zh: "还没有已保存的耗材档案。先在「耗材录入」里保存一个耗材。",
+    en: "No saved material archives yet. Save one in Filament Entry first.",
   },
   mat_gradient_library_updated_at_label: {
     zh: "最近更新",
@@ -10742,8 +10870,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Material library",
   },
   material_recipe_palette_empty: {
-    zh: "耗材库为空，请先在「耗材库」或「梯度卡提取」页面建立耗材。",
-    en: "Material library is empty. Use the Material Library or Gradient Extractor first to create materials.",
+    zh: "耗材库为空。请先导入耗材档案，或在「耗材录入」里创建耗材。",
+    en: "The material library is empty. Import a profile or create one in Filament Entry.",
   },
   material_recipe_palette_loading: {
     zh: "加载耗材库...",
@@ -11087,8 +11215,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Can't find your filament?",
   },
   tutorial_step_materials_missing_body: {
-    zh: "到「耗材管理 → 云端耗材库」下载。如果云端耗材库不可用（例如从 GitHub 源码自行部署、没有配置云端地址），就用「梯度卡生成」打印梯度卡，再在「梯度卡提取」里为自己的耗材建档。",
-    en: "Download it from Material Management → Cloud Material Library. If the cloud library isn't available (for example a self-hosted build from the GitHub source with no registry configured), print a gradient card with Gradient Generator and create a profile for your filament in Gradient Extractor.",
+    zh: "到「耗材管理 → 云端耗材库」下载。如果云端耗材库不可用（例如从 GitHub 源码自行部署、没有配置云端地址），就用「梯度卡生成」打印梯度卡，再到「耗材录入 → 梯度卡提取」为自己的耗材建档。",
+    en: "Download it from Material Management → Cloud Material Library. If the cloud library isn't available (for example a self-hosted build from the GitHub source with no registry configured), print a gradient card with Gradient Generator and create a profile in Filament Entry → Gradient card extraction.",
   },
   tutorial_step_layer_height_title: {
     zh: "层高保持 0.08 mm",

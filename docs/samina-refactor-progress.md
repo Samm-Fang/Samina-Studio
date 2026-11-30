@@ -707,3 +707,11 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 - **已知未完成边界**：P08 耗材二校的真实实测梯度样本光学精度校验、Phase 2 图像编辑器高级工具（套索/画笔/曲线）、物理 3D 打印机实体硬件打印验收仍不在本轮交付范围内。
 - **AI 协助披露**：本轮由 Antigravity 协调器（实际运行模型族：Antigravity Gemini，精确变体未在运行时暴露）主导规划、前后端实现、E2E 修复与验收；全部测试与实切结论均来自上述实际命令与报告产物。
+
+## 2026-12-01：耗材色域查询与虚拟耗材录入
+
+- 本轮以 Antigravity 已提交的 `489316a6` 为基线。该提交涉及图像编辑、换色候选检索及矢量化。本轮在 `Samm-Fang/feat/material-gamut-and-virtual-filaments` 独立实现，原 Antigravity 工作区与旧 Codex 工作区的在建修改继续保留。
+- `POST /api/extractor/material-gamut` 使用正向模型批量穷举，按 8 位 sRGB 去重，再生成既有图表需要的点、范围与 2D 凸包。`POST /api/extractor/virtual-materials` 批量写入标准耗材档案，保留 `virtual_material` 来源字段。产品契约见计划 §12.1。
+- 后端 9 文件 **300 passed**。新增用例对照两种基底的逐条配方预测，覆盖同色去重、计算上限、无效批次零写入及编辑后 ZIP 往返。前端定向 6 文件共 **126 passed**，TypeScript 与 Vite 构建通过。全仓库界面静态扫描与基线同为 32 条历史发现。
+- Edge 使用隔离耗材库，通过两条虚拟档案录入、失败后重试、库标记、旧叠层视图警告、选择确认与 Esc 焦点恢复、2D／3D 图表、480 px 窄窗口。两种耗材五层得到 32 条配方和 32 个独立预测色。端口 8055／8056 已释放。日志、截图和报告位于独立检出的 `.scratch/material-gamut-checks/`。
+- `scripts/benchmark_material_matching.py` 在基线与本轮检出的目标、候选和逐目标固定／动态 ΔE00 一致。两次计时受并行负载影响，只作为观察记录。本轮未做实体 3D 打印或实测 TD 标定。

@@ -95,6 +95,7 @@ interface PaletteEntry {
   brand: string;
   hex: string;
   rgbCss: string;
+  virtual: boolean;
 }
 
 interface CollectedRecipe {
@@ -126,6 +127,7 @@ const buildPaletteEntries = (items: SavedMaterialLibraryItem[]): PaletteEntry[] 
       brand: item.brand?.trim() ?? "",
       hex,
       rgbCss,
+      virtual: Boolean(item.virtual_material),
     });
   }
   return entries;
@@ -786,7 +788,7 @@ export default function MaterialRecipeQueryPanel() {
                                   data-testid="material-recipe-brand-tag"
                                   className="max-w-full truncate rounded-full border border-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:border-slate-700/80 dark:text-slate-300"
                                 >
-                                  {brandLabel}
+                                  {entry.virtual ? t("material_virtual_label") : brandLabel}
                                 </span>
                                 <span className="w-full truncate text-center text-[11px] leading-tight text-slate-500 dark:text-slate-400">
                                   {entry.materialName}
@@ -826,6 +828,9 @@ export default function MaterialRecipeQueryPanel() {
         <div className="relative flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 sm:p-6 lg:p-8">
           <div className="mx-auto grid w-full max-w-6xl gap-5 lg:grid-cols-[minmax(320px,430px)_minmax(0,1fr)]">
             <section className={`${resolveSectionCardClass(workspace.mode)} flex min-h-[420px] flex-col gap-4`}>
+              {layers.some((layer) => layer.virtual) && (
+                <StatusBanner tone="warning" role="status">{t("material_virtual_use_warning")}</StatusBanner>
+              )}
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
                   {t("material_recipe_layers_heading")}

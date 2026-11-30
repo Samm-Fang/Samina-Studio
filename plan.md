@@ -97,6 +97,8 @@
 | Codex / Topaz | Round 3–4 合并抽查与协作交接 | `AGENTS.md`、`plan.md`、`docs/samina-refactor-progress.md`、`frontend/src/project/{plateExport,platePreview}.ts`、`frontend/src/__tests__/plate-preview-3d.test.tsx` | 本次合并抽查结束，文件占用释放。Antigravity 接手开发、验收和暂存区协调，剩余验证见实施记录末节 |
 | Antigravity Gemini | Round 5A（Phase 5.0 桌面回归对齐 + P15/R21/A21 工艺预设收敛、3MF 导出基线与右栏「配置」页签重排）与 Round 5B（P14/R20/A20 原子可撤销 `replaceObjectAssetWithSvg`、图像编辑三视图统一、`Color2D` 迁入、MD3 矢量化视图与顶栏 7 项收敛） | 分支 `Samm-Fang/feat/round5a-e2e-and-process-presets`（`a3b11c8c`、`b0ec4426`、`b584547c`）与 `Samm-Fang/feat/round5b-image-editor-three-view`（`8cfcf03f`、`dd689d64`、`eda37ba7`）；收尾文档：`plan.md`、`docs/samina-refactor-progress.md` | `completed (released)` — Round 5A（后端定向 118 + smoke 176 + 日志 fast PASS + 37 字段 3MF 1:1 读回 + 前端构建/Lint/Vitest + A15 8/8 + 5 样例桌面 E2E 含 Bambu Studio 02.09.01.70 实切 5/5）与 Round 5B（`tsc`/`vite build`/`eslint` 0 错 + A20/项目替换/布局/App Vitest 全绿 + A15 8/8 + 6 样例桌面 E2E 含新增 `sample6` A20 与 Bambu Studio 实切 6/6）全绿；文件占用已全部释放（未推送远程、未合并 `main`） |
 
+| Codex / Topaz | 耗材管理配方查询双视图与色域穷举、耗材录入双视图与批量虚拟档案 | 独立分支 `Samm-Fang/feat/material-gamut-and-virtual-filaments`（基线 `489316a6`）。`api/{routers/single_stage,schemas/single_stage,schemas/responses}.py`、`core/material_cache_visualization.py`、`core/single_stage/{material_library,material_runs}.py`、`frontend/src/{App.tsx,api/{extractor,types}.ts,i18n/translations.ts,components/{MaterialToolsViews,MaterialGamutPanel,VirtualMaterialEntryPanel,MaterialRecipeQueryPanel,MaterialLibraryPanel,ui/MaterialPickerDialog}.tsx}`、对应测试与本文档、实施记录 | 独立分支交付，文件占用已释放。共享工作区及其未提交改动独立保留。 |
+
 本轮仅更新协作文档，`git diff --check` 无错误；三份在建源码的更新前后 SHA-256 一致，未纳入文档提交。根 `AGENTS.md` 写入后恢复原只读属性。未重新运行业务测试，也未把此前测试记录当作本轮新增验证。根目录两份入口文档不在子仓库 Git 范围内；本轮仓库提交范围为 `AGENTS.md` 与 `plan.md`，包含保留并审查的既有阶段进度补充。
 
 2026-11-17 接入时的候选工作（历史记录）：
@@ -649,6 +651,13 @@
 - 原版本可恢复，项目重开绑定不变。
 - 无需 TD 的旧档案继续工作；不能要求所有旧用户重建档案。
 - 色卡档案、项目文件、兼容导出对新字段都有明确处理。
+
+### 12.1 耗材录入与可达色域
+
+- 「配方查询」提供「叠层配方」和「可达色域」。色域查询的输入是耗材集合、叠层数、层高与白／黑基底。显式查询时穷举从基底到表面的全部有序配方，按 8 位 sRGB 去重，使用同一结果集生成 CIELAB 2D／3D、RGB 投影、色相与亮度／饱和度图。
+- 查询默认五层、0.08 mm、白基底。每次支持最多 64 种耗材与 100 万条配方。色数、坐标范围与 2D 凸包使用全量结果，图表超过 4,000 个散点时均匀抽样并标注预览点数。
+- 「耗材录入」包括梯度卡提取和批量虚拟耗材。虚拟档案需要 HEX 和正数 TD（mm），名称可选。档案记录原始输入、估算模型和零次实测，沿用耗材库、版本、ZIP 和配方求解流程。在选择虚拟耗材时提示预测可能与实际印色有偏差。
+- 虚拟档案使用中性吸收估算 `neutral_attenuation_v1`。线性 sRGB 初始化 `E`，三通道用相同的 `ln(10)/TD`，表示在输入距离处保留 10% 的基底差值。该约定专用于虚拟档案，梯度卡拟合和实测档案的二校路径沿用既有契约。
 
 ## 13. 预览体系
 

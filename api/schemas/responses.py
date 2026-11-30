@@ -338,6 +338,12 @@ class SavedMaterialVerificationHistoryItemResponse(BaseModel):
     black_detected_orientation: str | None = None
 
 
+class VirtualMaterialProvenance(BaseModel):
+    hex_color: str
+    td_mm: float
+    model: str
+
+
 class SavedMaterialLibraryItemResponse(BaseModel):
     """Public library row for a saved Stage A material archive.
     已保存 Stage A 耗材档案的公开列表行。
@@ -358,6 +364,7 @@ class SavedMaterialLibraryItemResponse(BaseModel):
     estimated_rgb: list[int] = Field(default_factory=list)
     layer_height_mm: float | None = None
     mean_delta_e: float | None = None
+    virtual_material: VirtualMaterialProvenance | None = None
     verification_count: int = 1
     verification_history: list[SavedMaterialVerificationHistoryItemResponse] = Field(default_factory=list)
     # Material usage statistics (sidecar-backed, best-effort).
@@ -817,6 +824,17 @@ class MaterialSolverCacheDetailsResponse(BaseModel):
     lab_points_3d: list[LutPlotPoint3D] = Field(default_factory=list)
     lab_hull: list[LutHullPoint] = Field(default_factory=list)
     rgb_points: list[LutPlotPoint] = Field(default_factory=list)
+
+
+class MaterialGamutResponse(BaseModel):
+    """Full enumeration statistics and a bounded preview of distinct colors."""
+
+    recipe_count: int
+    coverage_stats: LutCoverageStatsResponse
+    lab_points: list[LutPlotPoint]
+    lab_points_3d: list[LutPlotPoint3D]
+    lab_hull: list[LutHullPoint]
+    rgb_points: list[LutPlotPoint]
 
 
 class RecipePredictResponse(BaseModel):
