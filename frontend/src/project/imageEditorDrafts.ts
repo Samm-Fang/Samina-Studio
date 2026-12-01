@@ -31,8 +31,17 @@ function isRecord(value: JsonValue | undefined): value is Record<string, JsonVal
 }
 
 function writeAdjustment(adjustment: ImageEditAdjustments): JsonValue {
-  const { crop, levels, ...scalar } = adjustment;
-  return { ...scalar, crop: crop && { ...crop }, ...(levels && { levels: { ...levels } }) };
+  const { crop, levels, curves, ...scalar } = adjustment;
+  const curveValues: Record<string, JsonValue> = {};
+  for (const [channel, points] of Object.entries(curves ?? {})) {
+    curveValues[channel] = points.map(({ x, y }) => ({ x, y }));
+  }
+  return {
+    ...scalar,
+    crop: crop && { ...crop },
+    ...(levels && { levels: { ...levels } }),
+    ...(curves && { curves: curveValues }),
+  };
 }
 
 function readDraft(object: ObjectDocument): ImageEditorDraftEntry | undefined {

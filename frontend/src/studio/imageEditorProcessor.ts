@@ -27,6 +27,16 @@ export const DEFAULT_IMAGE_EDIT_LEVELS: Readonly<ImageEditLevels> = Object.freez
   outputWhite: 255,
 });
 
+export interface ImageEditCurvePoint {
+  x: number;
+  y: number;
+}
+
+const CURVE_CHANNELS = ["rgb", "red", "green", "blue"] as const;
+export type ImageEditCurveChannel = typeof CURVE_CHANNELS[number];
+export type ImageEditCurves = Partial<Record<ImageEditCurveChannel, ImageEditCurvePoint[]>>;
+export const IMAGE_EDIT_CURVE_MAX_POINTS = 16;
+
 /** Serializable pixel and geometric adjustment parameters for the Image Editor. */
 export interface ImageEditAdjustments {
   rotationDeg: ImageEditRotationDeg;
@@ -35,6 +45,8 @@ export interface ImageEditAdjustments {
   crop: ImageEditCropRect | null;
   /** Applied to sRGB channels before white balance/gamma; identity is omitted. */
   levels?: ImageEditLevels;
+  /** Piecewise linear sRGB curves after Levels and before white balance/Gamma. */
+  curves?: ImageEditCurves;
   /** Midtone gamma curve (0.2..3.0, default 1.0). Values > 1 brighten midtones via pow(c, 1 / gamma). */
   gamma: number;
   /** Brightness offset (-100..100, default 0). */
@@ -118,6 +130,58 @@ function isIdentityLevels(levels: ImageEditLevels): boolean {
     levels.outputBlack === 0 && levels.outputWhite === 255;
 }
 
+/** Return ordered byte coordinates. The last value for a duplicate input wins. */
+export function normalizeImageEditCurve(points?: readonly ImageEditCurvePoint[] | null): ImageEditCurvePoint[] {
+  const outputs = new Map<number, number>([[0, 0], [255, 255]]);
+  if (Array.isArray(points)) {
+    for (const point of points) {
+      if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+      outputs.set(Math.round(clampNumber(point.x, 0, 255)), Math.round(clampNumber(point.y, 0, 255)));
+    }
+  }
+  const interior = [...outputs]
+    .filter(([x]) => x > 0 && x < 255)
+    .sort(([a], [b]) => a - b)
+    .slice(0, IMAGE_EDIT_CURVE_MAX_POINTS - 2);
+  return [{ x: 0, y: outputs.get(0)! }, ...interior.map(([x, y]) => ({ x, y })), { x: 255, y: outputs.get(255)! }];
+}
+
+export function normalizeImageEditCurves(curves?: ImageEditCurves | null): ImageEditCurves | undefined {
+  if (!curves) return undefined;
+  const normalized: ImageEditCurves = {};
+  for (const channel of CURVE_CHANNELS) {
+    if (!curves[channel]) continue;
+    const points = normalizeImageEditCurve(curves[channel]);
+    if (points.length > 2 || points[0].y !== 0 || points[1].y !== 255) normalized[channel] = points;
+  }
+  return Object.keys(normalized).length ? normalized : undefined;
+}
+
+function evaluateCurve(points: ImageEditCurvePoint[] | undefined, value: number): number {
+  if (!points) return value;
+  for (let index = 1; index < points.length; index += 1) {
+    const right = points[index];
+    if (value <= right.x) {
+      const left = points[index - 1];
+      return left.y + (right.y - left.y) * (value - left.x) / (right.x - left.x);
+    }
+  }
+  return points[points.length - 1].y;
+}
+
+/** Combined front-of-pipeline transfer at every source byte, without intermediate rounding. */
+function buildCurveTables(curves: ImageEditCurves, levels?: ImageEditLevels): Float64Array[] {
+  return (["red", "green", "blue"] as const).map(channel =>
+    Float64Array.from({ length: 256 }, (_, byte) => {
+      const level = levels
+        ? levels.outputBlack + clamp01((byte - levels.inputBlack) / (levels.inputWhite - levels.inputBlack))
+          * (levels.outputWhite - levels.outputBlack)
+        : byte;
+      return evaluateCurve(curves[channel], evaluateCurve(curves.rgb, level)) / 255;
+    }),
+  );
+}
+
 function normalizeRotationDeg(value: unknown): ImageEditRotationDeg {
   if (value === 90 || value === 180 || value === 270) return value;
   return 0;
@@ -153,10 +217,12 @@ export function createDefaultImageEditAdjustments(): ImageEditAdjustments {
 }
 
 export function cloneImageEditAdjustments(adjustments: ImageEditAdjustments): ImageEditAdjustments {
+  const curves = normalizeImageEditCurves(adjustments.curves);
   return {
     ...adjustments,
     crop: adjustments.crop ? { ...adjustments.crop } : null,
     ...(adjustments.levels ? { levels: { ...adjustments.levels } } : {}),
+    ...(adjustments.curves ? { curves } : {}),
   };
 }
 
@@ -165,12 +231,14 @@ export function normalizeImageEditAdjustments(
 ): ImageEditAdjustments {
   const src = input ?? {};
   const levels = normalizeImageEditLevels(src.levels);
+  const curves = normalizeImageEditCurves(src.curves);
   return {
     rotationDeg: normalizeRotationDeg(src.rotationDeg),
     flipHorizontal: Boolean(src.flipHorizontal),
     flipVertical: Boolean(src.flipVertical),
     crop: normalizeCropRect(src.crop),
     ...(!isIdentityLevels(levels) ? { levels } : {}),
+    ...(curves ? { curves } : {}),
     gamma: Number(clampNumber(src.gamma ?? 1.0, 0.2, 3.0).toFixed(4)),
     brightness: clampNumber(src.brightness ?? 0, -100, 100),
     contrast: clampNumber(src.contrast ?? 0, -100, 100),
@@ -193,6 +261,8 @@ export function areImageEditAdjustmentsEqual(
     aLevels.inputWhite === bLevels.inputWhite &&
     aLevels.outputBlack === bLevels.outputBlack &&
     aLevels.outputWhite === bLevels.outputWhite;
+  const curvesEqual = a.curves === b.curves ||
+    JSON.stringify(normalizeImageEditCurves(a.curves)) === JSON.stringify(normalizeImageEditCurves(b.curves));
   const cropEqual =
     (a.crop === null && b.crop === null) ||
     (a.crop !== null &&
@@ -202,7 +272,7 @@ export function areImageEditAdjustmentsEqual(
       a.crop.width === b.crop.width &&
       a.crop.height === b.crop.height);
   return (
-    cropEqual && levelsEqual &&
+    cropEqual && levelsEqual && curvesEqual &&
     a.rotationDeg === b.rotationDeg &&
     a.flipHorizontal === b.flipHorizontal &&
     a.flipVertical === b.flipVertical &&
@@ -229,6 +299,7 @@ export function hasToneOrColorAdjustments(
     ImageEditAdjustments,
     | "gamma"
     | "levels"
+    | "curves"
     | "brightness"
     | "contrast"
     | "highlights"
@@ -239,8 +310,10 @@ export function hasToneOrColorAdjustments(
     | "tint"
   >,
 ): boolean {
+  const curves = normalizeImageEditCurves(adjustments.curves);
   return (
     !isIdentityLevels(normalizeImageEditLevels(adjustments.levels)) ||
+    (curves !== undefined && Object.values(curves).some(points => points.some(point => point.x !== point.y))) ||
     adjustments.gamma !== 1.0 ||
     adjustments.brightness !== 0 ||
     adjustments.contrast !== 0 ||
@@ -425,6 +498,7 @@ export function applyImageAdjustmentsToRgba(
   const dst = new Uint8ClampedArray(outWidth * outHeight * 4);
   const hasToneOrColor = hasToneOrColorAdjustments(adj);
   const levels = adj.levels;
+  const curveTables = adj.curves ? buildCurveTables(adj.curves, levels) : undefined;
   const levelsInputBlack = (levels?.inputBlack ?? 0) / 255;
   const levelsInputRange = ((levels?.inputWhite ?? 255) - (levels?.inputBlack ?? 0)) / 255;
   const levelsOutputBlack = (levels?.outputBlack ?? 0) / 255;
@@ -489,8 +563,12 @@ export function applyImageAdjustmentsToRgba(
       let g = srcG / 255;
       let b = srcB / 255;
 
-      // Global RGB levels in sRGB encoded space, before the existing color pipeline.
-      if (levels) {
+      // The encoded RGB transfer runs before the existing color pipeline.
+      if (curveTables) {
+        r = curveTables[0][srcR];
+        g = curveTables[1][srcG];
+        b = curveTables[2][srcB];
+      } else if (levels) {
         r = levelsOutputBlack + clamp01((r - levelsInputBlack) / levelsInputRange) * levelsOutputRange;
         g = levelsOutputBlack + clamp01((g - levelsInputBlack) / levelsInputRange) * levelsOutputRange;
         b = levelsOutputBlack + clamp01((b - levelsInputBlack) / levelsInputRange) * levelsOutputRange;

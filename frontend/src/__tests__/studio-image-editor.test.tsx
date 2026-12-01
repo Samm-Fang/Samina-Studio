@@ -16,9 +16,15 @@ import {
 } from "../studio/imageEditorProcessor";
 import ImageEditorWorkspacePage from "../studio/ImageEditorWorkspacePage";
 
-vi.mock("../i18n/context", () => ({
-  useI18n: () => ({ t: (key: string) => key, lang: "zh" as const }),
-}));
+vi.mock("../i18n/context", async () => {
+  const { translations } = await import("../i18n/translations");
+  return {
+    useI18n: () => ({
+      t: (key: string) => key.startsWith("image_editor_curve_") ? translations[key]?.zh ?? key : key,
+      lang: "zh" as const,
+    }),
+  };
+});
 
 function makePixelBuffer(pixels: Array<[number, number, number, number]>): Uint8ClampedArray {
   const buf = new Uint8ClampedArray(pixels.length * 4);
@@ -338,8 +344,7 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     const view = render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "RGB 色阶" }));
-    expect(screen.getByTestId("tool-curves-disabled")).toBeDisabled();
-    expect(screen.getByTestId("tool-curves-disabled")).toHaveTextContent("曲线");
+    expect(screen.getByTestId("editor-tool-tab-curves")).toBeEnabled();
     const black = screen.getByTestId("slider-levels-inputBlack");
     fireEvent.change(black, { target: { value: "20" } });
     fireEvent.change(black, { target: { value: "40" } });
@@ -401,6 +406,76 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     expect(imageEditorDraftStore.getState().drafts[key].current.levels).toBeUndefined();
   });
 
+  it("edits curves by pointer and precise input with coalesced local history and channel isolation", async () => {
+    expect(await workspace.importFiles([makeRasterFile()])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const key = makeImageEditorDraftKey(workspace.project.getState().document.id, object.id);
+    const historyBefore = workspace.project.getState().past.length;
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("editor-tool-tab-curves"));
+    const graph = screen.getByTestId("curve-graph");
+    vi.spyOn(graph, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 255, height: 255 } as DOMRect);
+    fireEvent.pointerDown(graph, { clientX: 100, clientY: 100, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(graph, { pointerId: 1 });
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb).toEqual([
+      { x: 0, y: 0 }, { x: 100, y: 155 }, { x: 255, y: 255 },
+    ]);
+    expect(imageEditorDraftStore.getState().drafts[key].past).toHaveLength(1);
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+    const curveCanvas = screen.getByTestId("image-editor-preview-canvas") as HTMLCanvasElement;
+    const curvedPixels = curveCanvas.getContext("2d")!.getImageData(0, 0, curveCanvas.width, curveCanvas.height).data;
+    expect(curvedPixels[3]).toBe(0);
+    expect(curvedPixels[7]).toBe(255);
+    expect(curvedPixels[4]).toBeGreaterThan(120);
+    fireEvent.pointerDown(screen.getByTestId("curve-point-1"), { pointerId: 2, button: 0 });
+    fireEvent.pointerMove(graph, { clientX: 120, clientY: 80, pointerId: 2 });
+    fireEvent.pointerMove(graph, { clientX: 130, clientY: 60, pointerId: 2 });
+    fireEvent.pointerUp(graph, { pointerId: 2 });
+    expect(imageEditorDraftStore.getState().drafts[key].past).toHaveLength(2);
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb?.[1]).toEqual({ x: 130, y: 195 });
+    fireEvent.change(screen.getByLabelText("输出值"), { target: { value: "210" } });
+    fireEvent.blur(screen.getByLabelText("输出值"));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb?.[1].y).toBe(210);
+    fireEvent.click(screen.getByRole("button", { name: "红色" }));
+    expect(screen.getByLabelText("输入值")).toHaveValue(0);
+    fireEvent.change(screen.getByLabelText("输出值"), { target: { value: "25" } });
+    fireEvent.blur(screen.getByLabelText("输出值"));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.red?.[0].y).toBe(25);
+    fireEvent.click(screen.getByRole("button", { name: "重置当前通道" }));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.red).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "RGB" }));
+    fireEvent.click(screen.getByTestId("curve-point-1"));
+    fireEvent.click(screen.getByRole("button", { name: "删除控制点" }));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves).toBeUndefined();
+    fireEvent.click(screen.getByTestId("image-editor-undo-btn"));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb).toHaveLength(3);
+    expect(workspace.project.getState().past).toHaveLength(historyBefore);
+  });
+
+  it("bounds precise curve coordinates and supports keyboard insertion up to sixteen points", async () => {
+    expect(await workspace.importFiles([makeRasterFile()])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const key = makeImageEditorDraftKey(workspace.project.getState().document.id, object.id);
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("editor-tool-tab-curves"));
+    expect(screen.getByLabelText("输入值")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "删除控制点" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "添加控制点" }));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText("输入值"), { target: { value: "-100" } });
+    fireEvent.blur(screen.getByLabelText("输入值"));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb?.[1].x).toBe(1);
+    fireEvent.keyDown(screen.getByTestId("curve-point-1"), { key: "ArrowUp" });
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb?.[1].y).toBe(129);
+    for (let i = 0; i < 13; i++) fireEvent.click(screen.getByRole("button", { name: "添加控制点" }));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb).toHaveLength(16);
+    expect(screen.getByRole("button", { name: "添加控制点" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByTestId("curve-point-1"), { key: "Delete" });
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves?.rgb).toHaveLength(15);
+    fireEvent.click(screen.getByRole("button", { name: "重置当前通道" }));
+    expect(imageEditorDraftStore.getState().drafts[key].current.curves).toBeUndefined();
+  });
+
   it("keeps RGB levels disabled for SVG originals", async () => {
     expect(await workspace.importFiles([makeSvgFile()])).toBe(true);
     render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
@@ -409,6 +484,9 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
       expect(screen.getByTestId(`slider-levels-${field}`)).toBeDisabled();
     }
     expect(screen.getByTestId("slider-gamma")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("editor-tool-tab-curves"));
+    expect(screen.getByLabelText("输出值")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重置当前通道" })).toBeDisabled();
   });
 
   it("manages isolated local undo/redo with slider coalescing and preserves drafts across unmount/back", async () => {
@@ -426,8 +504,7 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
 
     // Remaining enhanced tools must be explicitly disabled with "下一阶段开放"
-    expect(screen.getByTestId("tool-curves-disabled")).toBeDisabled();
-    expect(screen.getByTestId("tool-curves-disabled")).toHaveTextContent("下一阶段开放");
+    expect(screen.getByTestId("editor-tool-tab-curves")).toBeEnabled();
     expect(screen.getByTestId("tool-selection-brush-disabled")).toBeDisabled();
     expect(screen.getByTestId("tool-selection-brush-disabled")).toHaveTextContent("下一阶段开放");
 

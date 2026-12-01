@@ -303,8 +303,12 @@ describe("Step 3 image edit & local color/recipe mask transactions", () => {
     drafts.commitAdjustment(firstKey, { ...defaults, brightness: 30 });
     drafts.undo(firstKey);
     const levels = { inputBlack: 25, inputWhite: 230, outputBlack: 10, outputWhite: 240 };
-    drafts.commitAdjustment(secondKey, { ...defaults, contrast: 25, levels }, defaults, second.workingImage.assetId);
-    drafts.previewAdjustment(secondKey, { ...defaults, contrast: 70, levels });
+    const channels = { rgb: [{ x: 0, y: 0 }, { x: 128, y: 170 }, { x: 255, y: 255 }] };
+    const otherCurve = { red: [{ x: 0, y: 10 }, { x: 255, y: 255 }] };
+    drafts.commitAdjustment(secondKey, { ...defaults, contrast: 25, levels, curves: channels }, defaults, second.workingImage.assetId);
+    drafts.commitAdjustment(secondKey, { ...defaults, contrast: 25, levels, curves: otherCurve });
+    drafts.undo(secondKey);
+    drafts.previewAdjustment(secondKey, { ...defaults, contrast: 70, levels, curves: otherCurve });
     const save = vi.fn(async (_request: { bytes: Uint8Array }) => ({ status: "saved" }));
     vi.stubGlobal("electronAPI", { saveGeneratedFile: save });
     expect(await workspace.save()).toBe(true);
@@ -322,7 +326,9 @@ describe("Step 3 image edit & local color/recipe mask transactions", () => {
       });
       expect(restored.redo(firstKey)).toBe(true);
       expect(imageEditorDraftStore.getState().drafts[firstKey].current.brightness).toBe(30);
-      expect(restored.drafts[secondKey].current).toMatchObject({ brightness: 0, contrast: 25, levels });
+      expect(restored.drafts[secondKey].current).toMatchObject({ brightness: 0, contrast: 25, levels, curves: channels });
+      expect(restored.redo(secondKey)).toBe(true);
+      expect(imageEditorDraftStore.getState().drafts[secondKey].current.curves).toEqual(otherCurve);
       expect(reopened.project.getState().document.objects.map(object => object.workingImage))
         .toEqual(document.objects.map(object => object.workingImage));
 

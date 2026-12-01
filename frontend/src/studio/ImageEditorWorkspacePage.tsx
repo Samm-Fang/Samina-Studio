@@ -19,10 +19,10 @@ import {
   PaintBrushIcon,
   PhotoIcon,
   PlusIcon,
-  SparklesIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
 import ImageEditorColor2DView from "./ImageEditorColor2DView";
+import ImageEditorCurvePanel from "./ImageEditorCurvePanel";
 import ImageEditorCropOverlay, { type CropGridMode } from "./ImageEditorCropOverlay";
 import ImageEditorObjectSidebar from "./ImageEditorObjectSidebar";
 import ImageEditorVectorizerView from "./ImageEditorVectorizerView";
@@ -52,11 +52,13 @@ import {
   normalizeCropRect,
   DEFAULT_IMAGE_EDIT_LEVELS,
   normalizeImageEditLevels,
+  normalizeImageEditCurves,
   rasterizeSvgToPngFile,
   resolveOutputDimensions,
   type DecodedRgbaBitmap,
   type ImageEditAdjustments,
   type ImageEditLevels,
+  type ImageEditCurves,
   type ImageEditCropRect,
   type ImageEditRotationDeg,
 } from "./imageEditorProcessor";
@@ -67,7 +69,7 @@ export interface ImageEditorWorkspacePageProps {
   initialView?: ImageEditorViewMode;
 }
 
-type ToolCategory = "geometry" | "tone" | "color" | "levels";
+type ToolCategory = "geometry" | "tone" | "color" | "levels" | "curves";
 type CropAspectPreset = "free" | "original" | "1:1" | "4:3" | "3:2" | "16:9" | "9:16";
 type CropUnitMode = "percent" | "px";
 
@@ -89,7 +91,6 @@ interface EditorCopy {
   toolTone: string;
   toolColor: string;
   toolLevels: string;
-  toolCurves: string;
   levelsHint: string;
   inputBlack: string;
   inputWhite: string;
@@ -164,7 +165,6 @@ const ZH_COPY: EditorCopy = {
   toolTone: "明暗调整",
   toolColor: "色彩调整",
   toolLevels: "RGB 色阶",
-  toolCurves: "曲线",
   levelsHint: "统一调整 RGB 输入与输出范围。用伽马调节中间调。",
   inputBlack: "输入黑场",
   inputWhite: "输入白场",
@@ -239,7 +239,6 @@ const EN_COPY: EditorCopy = {
   toolTone: "Light & Tone",
   toolColor: "Color",
   toolLevels: "RGB Levels",
-  toolCurves: "Curves",
   levelsHint: "Adjust the combined RGB input and output range. Use Gamma for midtones.",
   inputBlack: "Input black",
   inputWhite: "Input white",
@@ -646,7 +645,7 @@ export default function ImageEditorWorkspacePage({
   );
 
   const handleSliderPreview = useCallback(
-    (field: keyof ImageEditAdjustments, value: number | ImageEditLevels | undefined) => {
+    (field: keyof ImageEditAdjustments, value: number | ImageEditLevels | ImageEditCurves | undefined) => {
       if (!draftKey || isSvg) return;
       if (!gestureBaselineRef.current || gestureBaselineRef.current.key !== draftKey) {
         const baseline =
@@ -1694,6 +1693,7 @@ export default function ImageEditorWorkspacePage({
                 { id: "tone", label: copy.toolTone },
                 { id: "color", label: copy.toolColor },
                 { id: "levels", label: copy.toolLevels },
+                { id: "curves", label: t("image_editor_curve_title") },
               ] as const
             ).map(item => {
               const selected = activeTool === item.id;
@@ -2180,6 +2180,13 @@ export default function ImageEditorWorkspacePage({
               </section>
             )}
 
+            {activeTool === "curves" && (
+              <ImageEditorCurvePanel key={draftKey} curves={adjustments.curves} disabled={pixelControlsDisabled}
+                onPreview={curves => handleSliderPreview("curves", normalizeImageEditCurves(curves))}
+                onCommit={flushPendingGesture}
+                onChange={curves => commitDiscreteChange(prev => ({ ...prev, curves: normalizeImageEditCurves(curves) }))} />
+            )}
+
             {/* Quick status summary inside inspector */}
             {!areImageEditAdjustmentsEqual(adjustments, DEFAULT_ADJUSTMENTS_SNAPSHOT) && (
               <div className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5 text-[11px] text-[var(--studio-muted)]">
@@ -2189,24 +2196,8 @@ export default function ImageEditorWorkspacePage({
             )}
           </div>
 
-          {/* Batch 2 tools: explicitly disabled per §8.2, compact bottom strip */}
-          <div className="grid flex-none grid-cols-2 gap-1.5 border-t border-[var(--studio-line)] bg-[var(--studio-panel)] p-2">
-            <button
-              type="button"
-              disabled
-              aria-disabled="true"
-              data-testid="tool-curves-disabled"
-              className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1.5 text-left opacity-55"
-            >
-              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--studio-text)]">
-                <SparklesIcon className="size-3.5 shrink-0" />
-                <span className="truncate">{copy.toolCurves}</span>
-              </span>
-              <span className="text-[10px] text-[var(--studio-muted)]">
-                {copy.nextPhaseBadge}
-              </span>
-            </button>
-
+          {/* Remaining enhanced tools are unavailable until implemented. */}
+          <div className="flex flex-none gap-1.5 border-t border-[var(--studio-line)] bg-[var(--studio-panel)] p-2">
             <button
               type="button"
               disabled
