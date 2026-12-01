@@ -6,6 +6,8 @@ import * as converterApi from "../api/converter";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
 import { encodeProjectArchive } from "../project/archive";
+import { createRecoveryStorage } from "../project/recovery";
+import { hasUnsavedChanges } from "../project/store";
 import { createProjectWorkspace } from "../project/workspace";
 import * as workspaceModule from "../project/workspace";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
@@ -286,6 +288,103 @@ describe("Step 3 image edit & local color/recipe mask transactions", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  it("reopens unapplied drafts and their separate undo branches from a normal project save", async () => {
+    installSizedCanvasShims({});
+    const files = ["first", "second"].map(name => new File([name], `${name}.png`, { type: "image/png" }));
+    expect(await workspace.importFiles(files)).toBe(true);
+    const { document, past } = workspace.project.getState();
+    const [first, second] = document.objects;
+    const firstKey = makeImageEditorDraftKey(document.id, first.id);
+    const secondKey = makeImageEditorDraftKey(document.id, second.id);
+    const drafts = imageEditorDraftStore.getState();
+    const defaults = createDefaultImageEditAdjustments();
+    drafts.commitAdjustment(firstKey, { ...defaults, brightness: 12 }, defaults, first.workingImage.assetId);
+    drafts.commitAdjustment(firstKey, { ...defaults, brightness: 30 });
+    drafts.undo(firstKey);
+    const levels = { inputBlack: 25, inputWhite: 230, outputBlack: 10, outputWhite: 240 };
+    drafts.commitAdjustment(secondKey, { ...defaults, contrast: 25, levels }, defaults, second.workingImage.assetId);
+    drafts.previewAdjustment(secondKey, { ...defaults, contrast: 70, levels });
+    const save = vi.fn(async (_request: { bytes: Uint8Array }) => ({ status: "saved" }));
+    vi.stubGlobal("electronAPI", { saveGeneratedFile: save });
+    expect(await workspace.save()).toBe(true);
+    expect(workspace.project.getState().past).toEqual(past);
+    expect(hasUnsavedChanges(workspace.project.getState())).toBe(false);
+
+    imageEditorDraftStore.getState()._resetAllForTests();
+    const reopened = createProjectWorkspace();
+    try {
+      expect(await reopened.open(new File([new Uint8Array(save.mock.calls[0][0].bytes)], "saved.samina.json"), () => true)).toBe(true);
+      const restored = imageEditorDraftStore.getState();
+      expect(restored.drafts[firstKey]).toMatchObject({
+        baseAssetId: first.workingImage.assetId, current: { brightness: 12 },
+        past: [{ brightness: 0 }], future: [{ brightness: 30 }], dirty: true,
+      });
+      expect(restored.redo(firstKey)).toBe(true);
+      expect(imageEditorDraftStore.getState().drafts[firstKey].current.brightness).toBe(30);
+      expect(restored.drafts[secondKey].current).toMatchObject({ brightness: 0, contrast: 25, levels });
+      expect(reopened.project.getState().document.objects.map(object => object.workingImage))
+        .toEqual(document.objects.map(object => object.workingImage));
+
+      // A confirmed edit may keep the same PNG bytes but still advance its revision.
+      reopened.project.getState().execute({
+        type: "edit-object",
+        objectId: first.id,
+        changes: {
+          workingImage: { ...first.workingImage, revision: first.workingImage.revision + 1 },
+          toolDrafts: {},
+        },
+      });
+      restored.markApplied(firstKey, first.workingImage.assetId);
+      expect(await reopened.undo()).toBe(true);
+      expect(imageEditorDraftStore.getState().drafts[firstKey].current.brightness).toBe(12);
+      expect(imageEditorDraftStore.getState().drafts[firstKey].future[0]?.brightness).toBe(30);
+    } finally {
+      reopened.disposeRuntime();
+    }
+  });
+
+  it("marks confirmed draft edits dirty, recovers them, and leaves drag previews out of the current project snapshot", async () => {
+    installSizedCanvasShims({});
+    expect(await workspace.importFiles([new File(["art"], "art.png", { type: "image/png" })])).toBe(true);
+    await workspace.bridge.flush();
+    const { document, past } = workspace.project.getState();
+    const object = document.objects[0];
+    workspace.project.getState().markSaved(document);
+    const stop = workspace.startRecovery();
+    try {
+      await vi.waitFor(() => expect(workspace.ui.getState().recoveryReady).toBe(true));
+      const key = makeImageEditorDraftKey(document.id, object.id);
+      const defaults = createDefaultImageEditAdjustments();
+      const drafts = imageEditorDraftStore.getState();
+      drafts.ensureDraft(key, object.workingImage.assetId);
+      drafts.previewAdjustment(key, { ...defaults, gamma: 1.45 });
+      expect(workspace.project.getState().document).toBe(document);
+      drafts.commitAdjustment(key, { ...defaults, gamma: 1.45 }, defaults);
+      expect(hasUnsavedChanges(workspace.project.getState())).toBe(true);
+      expect(workspace.project.getState().past).toEqual(past);
+
+      const storage = createRecoveryStorage();
+      await vi.waitFor(async () => expect((await storage.read())[0]?.projectId).toBe(document.id), { timeout: 4500 });
+      expect(workspace.project.getState().past).toEqual(past);
+      stop();
+      drafts._resetAllForTests();
+      const reopened = createProjectWorkspace();
+      const finish = reopened.startRecovery();
+      try {
+        await vi.waitFor(() => expect(reopened.ui.getState().recovery?.projectId).toBe(document.id));
+        await reopened.restoreRecovery(() => true);
+        expect(reopened.ui.getState().error).toBeNull();
+        expect(reopened.project.getState().document.id).toBe(document.id);
+        expect(imageEditorDraftStore.getState().drafts[key]?.current.gamma).toBe(1.45);
+      } finally {
+        finish();
+        reopened.disposeRuntime();
+      }
+    } finally {
+      stop();
+    }
+  }, 12000);
 
   it("Repro 1: 90° CW rotation swaps W×H, migrates editor checkpoint, preserves immutable source, and round-trips Undo/Redo", async () => {
     installSizedCanvasShims({
@@ -895,6 +994,34 @@ describe("Step 3 image edit & local color/recipe mask transactions", () => {
       prunedColorEdits: 0,
       hasSurvivingEdits: true,
     });
+  });
+
+  it("retains a standalone image draft when saving it as a project object", async () => {
+    installSizedCanvasShims({});
+    const first = new File(["first"], "first.png", { type: "image/png" });
+    const current = new File(["current"], "current.png", { type: "image/png" });
+    useConverterStore.setState({ imageFile: first });
+    render(<ImageEditorWorkspacePage onBack={() => {}} />);
+    const setBrightness = (value: string) => {
+      const slider = screen.getByTestId("slider-brightness");
+      fireEvent.change(slider, { target: { value } });
+      fireEvent.pointerUp(slider);
+    };
+    setBrightness("45");
+    act(() => useConverterStore.setState({ imageFile: current }));
+    expect(screen.getByTestId("slider-brightness")).toHaveValue("0");
+    setBrightness("25");
+
+    const save = vi.fn(async () => ({ status: "saved" }));
+    vi.stubGlobal("electronAPI", { saveGeneratedFile: save });
+    await act(async () => { expect(await workspace.save()).toBe(true); });
+    const { document } = workspace.project.getState();
+    const object = document.objects[0];
+    expect(object.name).toBe("current.png");
+    expect(object.toolDrafts.imageEditorV1).toMatchObject({
+      baseAssetId: object.workingImage.assetId, current: { brightness: 25 }, past: [{ brightness: 0 }],
+    });
+    expect(screen.getByTestId("slider-brightness")).toHaveValue("25");
   });
 
   it("protects pre-adopt standalone converter images with confirmation modal, Escape close, Ctrl+Z isolation, and adopt+apply (#45 P1 #1 & #43 P2 #4)", async () => {

@@ -32,6 +32,8 @@ import {
 import {
   classifyImageEditMaskImpact,
   computeTransformedObjectDimensions,
+  imageEditorDraftStore,
+  makeStandaloneImageEditorDraftKey,
   normalizeImageEditAdjustments,
   renderEditedImageWithMetadata,
   transformMaskAssetFile,
@@ -61,6 +63,7 @@ import {
   resolveEffectiveObjectParamsForObject,
 } from "./effectiveObjectParams";
 import { arrangeCommand, transformCommand } from "./layout";
+import { adoptStandaloneImageEditorDraft, hydrateImageEditorDrafts, imageEditorDraftCommands } from "./imageEditorDrafts";
 import { applyProjectCommand, createProject, validatePlate } from "./document";
 import { createProjectStore, freezeTree, hasUnsavedChanges } from "./store";
 import { importProjectFiles, ProjectAssets, readImageDimensions } from "./importFiles";
@@ -1025,8 +1028,17 @@ export function createProjectWorkspace() {
     }
   }
 
+  function flushImageEditorDraftsIntoDocument(previous?: ReturnType<typeof imageEditorDraftStore.getState>["drafts"]): boolean {
+    const state = project.getState();
+    const commands = imageEditorDraftCommands(state.document, imageEditorDraftStore.getState().drafts, previous);
+    if (!commands.length) return false;
+    state.syncDocumentInPlace({ type: "transaction", commands });
+    return true;
+  }
+
   async function persistRecovery() {
     if (!recoveryEnabled || !recoveryReady || ui.getState().recovery) return;
+    flushImageEditorDraftsIntoDocument();
     await flushCreativeDraftsIntoDocument();
     const { document, past, future } = project.getState();
     if (document.objects.length === 0 && past.length === 0) return;
@@ -1078,6 +1090,11 @@ export function createProjectWorkspace() {
     });
     bridge.bindCurrentObject(ids[0]);
     await bridge.flush();
+    const { document } = project.getState();
+    const object = document.objects.find(item => item.id === ids[0]);
+    if (object && adoptStandaloneImageEditorDraft(document.id, object, current.imageFile)) {
+      flushImageEditorDraftsIntoDocument();
+    }
   }
 
   async function loadDocument(
@@ -1164,6 +1181,11 @@ export function createProjectWorkspace() {
       internalPortLoadDepth -= 1;
     }
     commit();
+    const committed = project.getState();
+    hydrateImageEditorDrafts(
+      committed.document,
+      committed.projectEpoch === owner.projectEpoch ? owner.document : undefined,
+    );
     hydrateCreativeDraftsFromDocument(document, nextAssets);
     bridge.clearBinding();
     if (target) bridge.bindCurrentObject(target.id);
@@ -1264,7 +1286,34 @@ export function createProjectWorkspace() {
           }
         }, 1200);
       });
-      return () => { disposed = true; recoveryEnabled = false; if (timer) clearTimeout(timer); unsubscribe(); unsubscribeModel(); };
+      const unsubscribeDrafts = imageEditorDraftStore.subscribe((next, previous) => {
+        if (next.drafts === previous.drafts || ui.getState().busy) return;
+        const { document } = project.getState();
+        const standaloneKey = makeStandaloneImageEditorDraftKey(document.id);
+        const standalone = next.drafts[standaloneKey];
+        const standaloneChanged = Boolean(standalone?.standaloneFile &&
+          standalone.standaloneFile === useConverterStore.getState().imageFile &&
+          (standalone.past.length || standalone.future.length) &&
+          (standalone.past !== previous.drafts[standaloneKey]?.past ||
+            standalone.future !== previous.drafts[standaloneKey]?.future));
+        const documentChanged = flushImageEditorDraftsIntoDocument(previous.drafts);
+        if ((!documentChanged && !standaloneChanged) || !recoveryReady || ui.getState().recovery) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!disposed && !ui.getState().busy &&
+              useConverterStore.getState().contentCommitStatus !== "unknown") {
+            void perform(async () => { await adoptCurrentEditor(); await bridge.flush(); });
+          }
+        }, 1200);
+      });
+      return () => {
+        disposed = true;
+        recoveryEnabled = false;
+        if (timer) clearTimeout(timer);
+        unsubscribe();
+        unsubscribeModel();
+        unsubscribeDrafts();
+      };
     },
     async restoreRecovery(confirmReplace: () => boolean) {
       const checkpoint = ui.getState().recovery;
@@ -2145,6 +2194,7 @@ export function createProjectWorkspace() {
       return perform(async () => {
         await adoptCurrentEditor();
         await bridge.flush();
+        flushImageEditorDraftsIntoDocument();
         await flushCreativeDraftsIntoDocument();
         const { document, past, future } = project.getState();
         const blob = await encodeProjectArchive(document, assets, { past, future });
@@ -2284,6 +2334,7 @@ export function createProjectWorkspace() {
         const candidate = await decodeProjectArchive(file);
         await adoptCurrentEditor();
         await bridge.flush();
+        flushImageEditorDraftsIntoDocument();
         if ((project.getState().document.objects.length > 0 || project.getState().document.modelTexture) &&
           hasUnsavedChanges(project.getState()) && !confirmReplace()) return false;
         lastSavedFileMeta = null;
@@ -2304,6 +2355,7 @@ export function createProjectWorkspace() {
         });
         await adoptCurrentEditor();
         await bridge.flush();
+        flushImageEditorDraftsIntoDocument();
         if (
           (project.getState().document.objects.length > 0 || project.getState().document.modelTexture) &&
           hasUnsavedChanges(project.getState()) &&

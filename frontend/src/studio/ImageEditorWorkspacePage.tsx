@@ -48,11 +48,15 @@ import {
   hasToneOrColorAdjustments,
   imageEditorDraftStore,
   makeImageEditorDraftKey,
+  makeStandaloneImageEditorDraftKey,
   normalizeCropRect,
+  DEFAULT_IMAGE_EDIT_LEVELS,
+  normalizeImageEditLevels,
   rasterizeSvgToPngFile,
   resolveOutputDimensions,
   type DecodedRgbaBitmap,
   type ImageEditAdjustments,
+  type ImageEditLevels,
   type ImageEditCropRect,
   type ImageEditRotationDeg,
 } from "./imageEditorProcessor";
@@ -63,7 +67,7 @@ export interface ImageEditorWorkspacePageProps {
   initialView?: ImageEditorViewMode;
 }
 
-type ToolCategory = "geometry" | "tone" | "color";
+type ToolCategory = "geometry" | "tone" | "color" | "levels";
 type CropAspectPreset = "free" | "original" | "1:1" | "4:3" | "3:2" | "16:9" | "9:16";
 type CropUnitMode = "percent" | "px";
 
@@ -84,7 +88,13 @@ interface EditorCopy {
   toolGeometry: string;
   toolTone: string;
   toolColor: string;
-  toolLevelsCurves: string;
+  toolLevels: string;
+  toolCurves: string;
+  levelsHint: string;
+  inputBlack: string;
+  inputWhite: string;
+  outputBlack: string;
+  outputWhite: string;
   toolSelectionBrush: string;
   nextPhaseBadge: string;
   zoomOut: string;
@@ -153,7 +163,13 @@ const ZH_COPY: EditorCopy = {
   toolGeometry: "裁剪与几何",
   toolTone: "明暗调整",
   toolColor: "色彩调整",
-  toolLevelsCurves: "色阶曲线",
+  toolLevels: "RGB 色阶",
+  toolCurves: "曲线",
+  levelsHint: "统一调整 RGB 输入与输出范围。用伽马调节中间调。",
+  inputBlack: "输入黑场",
+  inputWhite: "输入白场",
+  outputBlack: "输出黑场",
+  outputWhite: "输出白场",
   toolSelectionBrush: "选区涂抹",
   nextPhaseBadge: "下一阶段开放",
   zoomOut: "缩小",
@@ -222,7 +238,13 @@ const EN_COPY: EditorCopy = {
   toolGeometry: "Crop & Geometry",
   toolTone: "Light & Tone",
   toolColor: "Color",
-  toolLevelsCurves: "Levels & Curves",
+  toolLevels: "RGB Levels",
+  toolCurves: "Curves",
+  levelsHint: "Adjust the combined RGB input and output range. Use Gamma for midtones.",
+  inputBlack: "Input black",
+  inputWhite: "Input white",
+  outputBlack: "Output black",
+  outputWhite: "Output white",
   toolSelectionBrush: "Selection & Brush",
   nextPhaseBadge: "Next Phase",
   zoomOut: "Zoom out",
@@ -469,22 +491,24 @@ export default function ImageEditorWorkspacePage({
 
   const draftKey = useMemo(() => {
     if (activeObject) return makeImageEditorDraftKey(projectId, activeObject.id);
-    if (workingFile) return makeImageEditorDraftKey(projectId, "__converter__");
+    if (workingFile) return makeStandaloneImageEditorDraftKey(projectId);
     return null;
   }, [activeObject, projectId, workingFile]);
 
   const baseAssetId = activeObject?.workingImage.assetId ?? null;
+  const standaloneFile = activeObject ? undefined : workingFile ?? undefined;
 
   useEffect(() => {
     if (draftKey) {
-      imageEditorDraftStore.getState().ensureDraft(draftKey, baseAssetId);
+      imageEditorDraftStore.getState().ensureDraft(draftKey, baseAssetId, standaloneFile);
     }
-  }, [draftKey, baseAssetId]);
+  }, [draftKey, baseAssetId, standaloneFile]);
 
   const draft = useStore(imageEditorDraftStore, state =>
     draftKey ? state.drafts[draftKey] : undefined,
   );
   const adjustments = draft?.current ?? DEFAULT_ADJUSTMENTS_SNAPSHOT;
+  const levels = normalizeImageEditLevels(adjustments.levels);
   const pastCount = draft?.past.length ?? 0;
   const futureCount = draft?.future.length ?? 0;
   const canLocalUndo = pastCount > 0;
@@ -622,7 +646,7 @@ export default function ImageEditorWorkspacePage({
   );
 
   const handleSliderPreview = useCallback(
-    (field: keyof ImageEditAdjustments, value: number) => {
+    (field: keyof ImageEditAdjustments, value: number | ImageEditLevels | undefined) => {
       if (!draftKey || isSvg) return;
       if (!gestureBaselineRef.current || gestureBaselineRef.current.key !== draftKey) {
         const baseline =
@@ -653,6 +677,13 @@ export default function ImageEditorWorkspacePage({
     },
     [commitDiscreteChange],
   );
+
+  const nextLevels = (field: keyof ImageEditLevels, value: number) => {
+    const normalized = normalizeImageEditLevels({ ...levels, [field]: value });
+    return (Object.keys(DEFAULT_IMAGE_EDIT_LEVELS) as Array<keyof ImageEditLevels>).every(
+      key => normalized[key] === DEFAULT_IMAGE_EDIT_LEVELS[key],
+    ) ? undefined : normalized;
+  };
 
   const handleLocalUndo = useCallback(() => {
     if (!draftKey || isSvg) return;
@@ -1662,6 +1693,7 @@ export default function ImageEditorWorkspacePage({
                 { id: "geometry", label: copy.toolGeometry },
                 { id: "tone", label: copy.toolTone },
                 { id: "color", label: copy.toolColor },
+                { id: "levels", label: copy.toolLevels },
               ] as const
             ).map(item => {
               const selected = activeTool === item.id;
@@ -1671,7 +1703,7 @@ export default function ImageEditorWorkspacePage({
                   type="button"
                   aria-pressed={selected}
                   data-testid={`editor-tool-tab-${item.id}`}
-                  onClick={() => setActiveTool(item.id)}
+                  onClick={() => { flushPendingGesture(); setActiveTool(item.id); }}
                 >
                   {selected && (
                     <motion.span
@@ -2115,6 +2147,39 @@ export default function ImageEditorWorkspacePage({
               </section>
             )}
 
+            {activeTool === "levels" && (
+              <section className="space-y-3.5" aria-label={copy.toolLevels}>
+                <div className="space-y-1.5">
+                  <h3 className="text-xs font-semibold text-[var(--studio-text)]">{copy.toolLevels}</h3>
+                  <p className="text-[11px] leading-relaxed text-[var(--studio-muted)]">{copy.levelsHint}</p>
+                </div>
+                {([
+                  { field: "inputBlack", min: 0, max: levels.inputWhite - 1 },
+                  { field: "inputWhite", min: levels.inputBlack + 1, max: 255 },
+                ] as const).map(({ field, min, max }) => (
+                  <EditorSlider key={field} id={`levels-${field}`} label={copy[field]}
+                    value={levels[field]} min={min} max={max} step={1} disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("levels", nextLevels(field, value))}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => commitDiscreteChange(prev => ({ ...prev, levels: nextLevels(field, value) }))} />
+                ))}
+                <EditorSlider id="gamma" label={copy.gamma} value={adjustments.gamma}
+                  min={0.2} max={3} step={0.05} decimals={2} disabled={pixelControlsDisabled}
+                  onPreview={value => handleSliderPreview("gamma", value)} onCommit={flushPendingGesture}
+                  onDirectCommit={value => handleSliderDirectCommit("gamma", value)} />
+                {([
+                  { field: "outputBlack", min: 0, max: levels.outputWhite },
+                  { field: "outputWhite", min: levels.outputBlack, max: 255 },
+                ] as const).map(({ field, min, max }) => (
+                  <EditorSlider key={field} id={`levels-${field}`} label={copy[field]}
+                    value={levels[field]} min={min} max={max} step={1} disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("levels", nextLevels(field, value))}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => commitDiscreteChange(prev => ({ ...prev, levels: nextLevels(field, value) }))} />
+                ))}
+              </section>
+            )}
+
             {/* Quick status summary inside inspector */}
             {!areImageEditAdjustmentsEqual(adjustments, DEFAULT_ADJUSTMENTS_SNAPSHOT) && (
               <div className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5 text-[11px] text-[var(--studio-muted)]">
@@ -2130,12 +2195,12 @@ export default function ImageEditorWorkspacePage({
               type="button"
               disabled
               aria-disabled="true"
-              data-testid="tool-levels-curves-disabled"
+              data-testid="tool-curves-disabled"
               className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1.5 text-left opacity-55"
             >
               <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--studio-text)]">
                 <SparklesIcon className="size-3.5 shrink-0" />
-                <span className="truncate">{copy.toolLevelsCurves}</span>
+                <span className="truncate">{copy.toolCurves}</span>
               </span>
               <span className="text-[10px] text-[var(--studio-muted)]">
                 {copy.nextPhaseBadge}

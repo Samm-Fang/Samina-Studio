@@ -12,12 +12,29 @@ export interface ImageEditCropRect {
   height: number;
 }
 
+/** Global RGB levels endpoints in sRGB encoded byte values. */
+export interface ImageEditLevels {
+  inputBlack: number;
+  inputWhite: number;
+  outputBlack: number;
+  outputWhite: number;
+}
+
+export const DEFAULT_IMAGE_EDIT_LEVELS: Readonly<ImageEditLevels> = Object.freeze({
+  inputBlack: 0,
+  inputWhite: 255,
+  outputBlack: 0,
+  outputWhite: 255,
+});
+
 /** Serializable pixel and geometric adjustment parameters for the Image Editor. */
 export interface ImageEditAdjustments {
   rotationDeg: ImageEditRotationDeg;
   flipHorizontal: boolean;
   flipVertical: boolean;
   crop: ImageEditCropRect | null;
+  /** Applied to sRGB channels before white balance/gamma; identity is omitted. */
+  levels?: ImageEditLevels;
   /** Midtone gamma curve (0.2..3.0, default 1.0). Values > 1 brighten midtones via pow(c, 1 / gamma). */
   gamma: number;
   /** Brightness offset (-100..100, default 0). */
@@ -46,7 +63,10 @@ export interface RgbaBufferResult {
 
 export interface ImageEditorDraftEntry {
   baseAssetId: string | null;
+  standaloneFile?: File;
   current: ImageEditAdjustments;
+  /** Confirmed value while a pointer gesture is previewing a new one. */
+  previewBaseline?: ImageEditAdjustments;
   past: ImageEditAdjustments[];
   future: ImageEditAdjustments[];
   dirty: boolean;
@@ -77,6 +97,25 @@ function clampNumber(value: number, min: number, max: number): number {
 
 function clamp01(value: number): number {
   return value <= 0 ? 0 : value >= 1 ? 1 : value;
+}
+
+/** Clamp/round endpoints, retaining at least one input code value of range. */
+export function normalizeImageEditLevels(input?: Partial<ImageEditLevels> | null): ImageEditLevels {
+  const endpoint = (value: number | undefined, fallback: number): number =>
+    Math.round(clampNumber(Number.isFinite(value) ? value! : fallback, 0, 255));
+  const inputBlack = Math.min(254, endpoint(input?.inputBlack, 0));
+  const outputBlack = endpoint(input?.outputBlack, 0);
+  return {
+    inputBlack,
+    inputWhite: Math.max(inputBlack + 1, endpoint(input?.inputWhite, 255)),
+    outputBlack,
+    outputWhite: Math.max(outputBlack, endpoint(input?.outputWhite, 255)),
+  };
+}
+
+function isIdentityLevels(levels: ImageEditLevels): boolean {
+  return levels.inputBlack === 0 && levels.inputWhite === 255 &&
+    levels.outputBlack === 0 && levels.outputWhite === 255;
 }
 
 function normalizeRotationDeg(value: unknown): ImageEditRotationDeg {
@@ -117,6 +156,7 @@ export function cloneImageEditAdjustments(adjustments: ImageEditAdjustments): Im
   return {
     ...adjustments,
     crop: adjustments.crop ? { ...adjustments.crop } : null,
+    ...(adjustments.levels ? { levels: { ...adjustments.levels } } : {}),
   };
 }
 
@@ -124,11 +164,13 @@ export function normalizeImageEditAdjustments(
   input: Partial<ImageEditAdjustments> | null | undefined,
 ): ImageEditAdjustments {
   const src = input ?? {};
+  const levels = normalizeImageEditLevels(src.levels);
   return {
     rotationDeg: normalizeRotationDeg(src.rotationDeg),
     flipHorizontal: Boolean(src.flipHorizontal),
     flipVertical: Boolean(src.flipVertical),
     crop: normalizeCropRect(src.crop),
+    ...(!isIdentityLevels(levels) ? { levels } : {}),
     gamma: Number(clampNumber(src.gamma ?? 1.0, 0.2, 3.0).toFixed(4)),
     brightness: clampNumber(src.brightness ?? 0, -100, 100),
     contrast: clampNumber(src.contrast ?? 0, -100, 100),
@@ -145,6 +187,12 @@ export function areImageEditAdjustmentsEqual(
   a: ImageEditAdjustments,
   b: ImageEditAdjustments,
 ): boolean {
+  const aLevels = normalizeImageEditLevels(a.levels);
+  const bLevels = normalizeImageEditLevels(b.levels);
+  const levelsEqual = aLevels.inputBlack === bLevels.inputBlack &&
+    aLevels.inputWhite === bLevels.inputWhite &&
+    aLevels.outputBlack === bLevels.outputBlack &&
+    aLevels.outputWhite === bLevels.outputWhite;
   const cropEqual =
     (a.crop === null && b.crop === null) ||
     (a.crop !== null &&
@@ -154,7 +202,7 @@ export function areImageEditAdjustmentsEqual(
       a.crop.width === b.crop.width &&
       a.crop.height === b.crop.height);
   return (
-    cropEqual &&
+    cropEqual && levelsEqual &&
     a.rotationDeg === b.rotationDeg &&
     a.flipHorizontal === b.flipHorizontal &&
     a.flipVertical === b.flipVertical &&
@@ -180,6 +228,7 @@ export function hasToneOrColorAdjustments(
   adjustments: Pick<
     ImageEditAdjustments,
     | "gamma"
+    | "levels"
     | "brightness"
     | "contrast"
     | "highlights"
@@ -191,6 +240,7 @@ export function hasToneOrColorAdjustments(
   >,
 ): boolean {
   return (
+    !isIdentityLevels(normalizeImageEditLevels(adjustments.levels)) ||
     adjustments.gamma !== 1.0 ||
     adjustments.brightness !== 0 ||
     adjustments.contrast !== 0 ||
@@ -373,16 +423,12 @@ export function applyImageAdjustmentsToRgba(
     resolveOutputDimensions(width, height, adj);
 
   const dst = new Uint8ClampedArray(outWidth * outHeight * 4);
-  const hasToneOrColor =
-    adj.gamma !== 1.0 ||
-    adj.brightness !== 0 ||
-    adj.contrast !== 0 ||
-    adj.highlights !== 0 ||
-    adj.shadows !== 0 ||
-    adj.saturation !== 0 ||
-    adj.hueDeg !== 0 ||
-    adj.temperature !== 0 ||
-    adj.tint !== 0;
+  const hasToneOrColor = hasToneOrColorAdjustments(adj);
+  const levels = adj.levels;
+  const levelsInputBlack = (levels?.inputBlack ?? 0) / 255;
+  const levelsInputRange = ((levels?.inputWhite ?? 255) - (levels?.inputBlack ?? 0)) / 255;
+  const levelsOutputBlack = (levels?.outputBlack ?? 0) / 255;
+  const levelsOutputRange = ((levels?.outputWhite ?? 255) - (levels?.outputBlack ?? 0)) / 255;
 
   const hasWhiteBalance = adj.temperature !== 0 || adj.tint !== 0;
   const tempNorm = adj.temperature / 100;
@@ -442,6 +488,13 @@ export function applyImageAdjustmentsToRgba(
       let r = srcR / 255;
       let g = srcG / 255;
       let b = srcB / 255;
+
+      // Global RGB levels in sRGB encoded space, before the existing color pipeline.
+      if (levels) {
+        r = levelsOutputBlack + clamp01((r - levelsInputBlack) / levelsInputRange) * levelsOutputRange;
+        g = levelsOutputBlack + clamp01((g - levelsInputBlack) / levelsInputRange) * levelsOutputRange;
+        b = levelsOutputBlack + clamp01((b - levelsInputBlack) / levelsInputRange) * levelsOutputRange;
+      }
 
       // 1. White balance (temperature & tint) in linear light
       if (hasWhiteBalance) {
@@ -896,9 +949,14 @@ export function makeImageEditorDraftKey(projectId: string, objectId: string): st
   return `${projectId}:${objectId}`;
 }
 
-function createEmptyDraft(baseAssetId: string | null = null): ImageEditorDraftEntry {
+export function makeStandaloneImageEditorDraftKey(projectId: string): string {
+  return makeImageEditorDraftKey(projectId, "__converter__");
+}
+
+function createEmptyDraft(baseAssetId: string | null = null, standaloneFile?: File): ImageEditorDraftEntry {
   return {
     baseAssetId,
+    ...(standaloneFile && { standaloneFile }),
     current: createDefaultImageEditAdjustments(),
     past: [],
     future: [],
@@ -908,8 +966,8 @@ function createEmptyDraft(baseAssetId: string | null = null): ImageEditorDraftEn
 
 export interface ImageEditorDraftStoreState {
   drafts: Record<string, ImageEditorDraftEntry>;
-  /** Ensure a draft entry exists for `${projectId}:${objectId}`; resets only if baseAssetId changed when clean. */
-  ensureDraft: (key: string, baseAssetId: string | null) => void;
+  /** Keep the draft on the same working asset or standalone file. */
+  ensureDraft: (key: string, baseAssetId: string | null, standaloneFile?: File) => void;
   /** Preview an adjustment change live without writing to local undo history (used during slider drag). */
   previewAdjustment: (key: string, next: ImageEditAdjustments, baseAssetId?: string | null) => void;
   /** Commit an adjustment relative to `baseline` into local undo history. No-op if equal to baseline. */
@@ -936,17 +994,11 @@ export interface ImageEditorDraftStoreState {
 export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((set, get) => ({
   drafts: {},
 
-  ensureDraft(key, baseAssetId) {
+  ensureDraft(key, baseAssetId, standaloneFile) {
     const existing = get().drafts[key];
-    if (!existing) {
+    if (!existing || existing.baseAssetId !== baseAssetId || existing.standaloneFile !== standaloneFile) {
       set(state => ({
-        drafts: { ...state.drafts, [key]: createEmptyDraft(baseAssetId) },
-      }));
-      return;
-    }
-    if (existing.baseAssetId !== baseAssetId) {
-      set(state => ({
-        drafts: { ...state.drafts, [key]: createEmptyDraft(baseAssetId) },
+        drafts: { ...state.drafts, [key]: createEmptyDraft(baseAssetId, standaloneFile) },
       }));
     }
   },
@@ -964,6 +1016,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
           [key]: {
             ...existing,
             current: normalized,
+            previewBaseline: existing.previewBaseline ?? existing.current,
             dirty: hasImageEditAdjustments(normalized),
           },
         },
@@ -974,8 +1027,16 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
   commitAdjustment(key, next, baseline, baseAssetId = null) {
     const normalizedNext = normalizeImageEditAdjustments(next);
     const existing = get().drafts[key] ?? createEmptyDraft(baseAssetId);
-    const prevState = baseline ? normalizeImageEditAdjustments(baseline) : existing.current;
+    const prevState = baseline ? normalizeImageEditAdjustments(baseline) : existing.previewBaseline ?? existing.current;
     if (areImageEditAdjustmentsEqual(prevState, normalizedNext)) {
+      if (existing.previewBaseline) {
+        set(state => ({
+          drafts: { ...state.drafts, [key]: {
+            ...existing, current: normalizedNext, previewBaseline: undefined,
+            dirty: hasImageEditAdjustments(normalizedNext),
+          } },
+        }));
+      }
       return false;
     }
     const nextPast = [...existing.past, cloneImageEditAdjustments(prevState)].slice(-LOCAL_HISTORY_MAX_STEPS);
@@ -984,6 +1045,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
         ...state.drafts,
         [key]: {
           baseAssetId: existing.baseAssetId ?? baseAssetId,
+          ...(existing.standaloneFile && { standaloneFile: existing.standaloneFile }),
           current: normalizedNext,
           past: nextPast,
           future: [],
@@ -1006,6 +1068,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
         [key]: {
           ...existing,
           current: cloneImageEditAdjustments(previous),
+            previewBaseline: undefined,
           past: nextPast,
           future: nextFuture,
           dirty: hasImageEditAdjustments(previous),
@@ -1027,6 +1090,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
         [key]: {
           ...existing,
           current: cloneImageEditAdjustments(next),
+            previewBaseline: undefined,
           past: nextPast,
           future: nextFuture,
           dirty: hasImageEditAdjustments(next),
@@ -1049,6 +1113,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
         [key]: {
           ...existing,
           current: defaults,
+            previewBaseline: undefined,
           past: nextPast,
           future: [],
           dirty: false,
@@ -1065,7 +1130,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
       return {
         drafts: {
           ...state.drafts,
-          [key]: createEmptyDraft(nextBase),
+          [key]: createEmptyDraft(nextBase, existing?.standaloneFile),
         },
       };
     });

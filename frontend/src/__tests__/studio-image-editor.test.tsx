@@ -330,6 +330,87 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     vi.unstubAllGlobals();
   });
 
+  it("edits RGB levels with bounded endpoints, shared gamma and one local history step per gesture", async () => {
+    expect(await workspace.importFiles([makeRasterFile(), makeRasterFile("other.png", "other-bytes")])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const key = makeImageEditorDraftKey(workspace.project.getState().document.id, object.id);
+    const projectHistory = workspace.project.getState().past.length;
+    const view = render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "RGB 色阶" }));
+    expect(screen.getByTestId("tool-curves-disabled")).toBeDisabled();
+    expect(screen.getByTestId("tool-curves-disabled")).toHaveTextContent("曲线");
+    const black = screen.getByTestId("slider-levels-inputBlack");
+    fireEvent.change(black, { target: { value: "20" } });
+    fireEvent.change(black, { target: { value: "40" } });
+    expect(imageEditorDraftStore.getState().drafts[key].past).toHaveLength(0);
+    fireEvent.pointerUp(black);
+    expect(imageEditorDraftStore.getState().drafts[key].current.levels?.inputBlack).toBe(40);
+    expect(imageEditorDraftStore.getState().drafts[key].past).toHaveLength(1);
+    expect(screen.getByTestId("slider-levels-inputWhite")).toHaveAttribute("min", "41");
+    const canvas = screen.getByTestId("image-editor-preview-canvas") as HTMLCanvasElement;
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+    expect(pixels[3]).toBe(0);
+    expect(pixels[7]).toBe(255);
+    expect(pixels[4]).toBeLessThan(120);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(imageEditorDraftStore.getState().drafts[key].current.levels).toBeUndefined();
+    fireEvent.click(screen.getByTestId("image-editor-redo-btn"));
+    expect((black as HTMLInputElement).value).toBe("40");
+    fireEvent.change(black, { target: { value: "60" } });
+    fireEvent.change(black, { target: { value: "40" } });
+    fireEvent.pointerUp(black);
+    expect(imageEditorDraftStore.getState().drafts[key].past).toHaveLength(1);
+    const blackText = screen.getByRole("textbox", { name: "输入黑场" });
+    fireEvent.change(blackText, { target: { value: "300" } });
+    fireEvent.blur(blackText);
+    expect(imageEditorDraftStore.getState().drafts[key].current.levels?.inputBlack).toBe(254);
+    fireEvent.click(screen.getByTestId("image-editor-undo-btn"));
+    expect((black as HTMLInputElement).value).toBe("40");
+    const outputWhite = screen.getByTestId("slider-levels-outputWhite");
+    fireEvent.change(outputWhite, { target: { value: "200" } });
+    fireEvent.keyUp(outputWhite, { key: "ArrowLeft" });
+    const outputBlack = screen.getByTestId("slider-levels-outputBlack");
+    expect(outputBlack).toHaveAttribute("max", "200");
+    fireEvent.change(outputBlack, { target: { value: "200" } });
+    fireEvent.pointerUp(outputBlack);
+    expect(imageEditorDraftStore.getState().drafts[key].current.levels)
+      .toMatchObject({ outputBlack: 200, outputWhite: 200 });
+    const gamma = screen.getByTestId("slider-gamma");
+    fireEvent.change(gamma, { target: { value: "1.5" } });
+    fireEvent.pointerUp(gamma);
+    fireEvent.click(screen.getByTestId("editor-tool-tab-tone"));
+    expect((screen.getByTestId("slider-gamma") as HTMLInputElement).value).toBe("1.5");
+    expect(workspace.project.getState().past).toHaveLength(projectHistory);
+    view.unmount();
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("editor-tool-tab-levels"));
+    expect((screen.getByTestId("slider-levels-outputWhite") as HTMLInputElement).value).toBe("200");
+    const other = workspace.project.getState().document.objects[1];
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("image-editor-object-select"), { target: { value: other.id } });
+    });
+    await waitFor(() => expect(workspace.ui.getState().busy).toBe(false));
+    expect((screen.getByTestId("slider-levels-outputWhite") as HTMLInputElement).value).toBe("255");
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("image-editor-object-select"), { target: { value: object.id } });
+    });
+    await waitFor(() => expect(workspace.ui.getState().busy).toBe(false));
+    expect((screen.getByTestId("slider-levels-outputWhite") as HTMLInputElement).value).toBe("200");
+    fireEvent.click(screen.getByTestId("image-editor-reset-btn"));
+    expect(imageEditorDraftStore.getState().drafts[key].current.levels).toBeUndefined();
+  });
+
+  it("keeps RGB levels disabled for SVG originals", async () => {
+    expect(await workspace.importFiles([makeSvgFile()])).toBe(true);
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "RGB 色阶" }));
+    for (const field of ["inputBlack", "inputWhite", "outputBlack", "outputWhite"]) {
+      expect(screen.getByTestId(`slider-levels-${field}`)).toBeDisabled();
+    }
+    expect(screen.getByTestId("slider-gamma")).toBeDisabled();
+  });
+
   it("manages isolated local undo/redo with slider coalescing and preserves drafts across unmount/back", async () => {
     const fileA = makeRasterFile("alpha.png", "alpha-bytes");
     const fileB = makeRasterFile("beta.png", "beta-bytes");
@@ -344,9 +425,9 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
 
     await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
 
-    // Batch 2 tools must be explicitly disabled with "下一阶段开放"
-    expect(screen.getByTestId("tool-levels-curves-disabled")).toBeDisabled();
-    expect(screen.getByTestId("tool-levels-curves-disabled")).toHaveTextContent("下一阶段开放");
+    // Remaining enhanced tools must be explicitly disabled with "下一阶段开放"
+    expect(screen.getByTestId("tool-curves-disabled")).toBeDisabled();
+    expect(screen.getByTestId("tool-curves-disabled")).toHaveTextContent("下一阶段开放");
     expect(screen.getByTestId("tool-selection-brush-disabled")).toBeDisabled();
     expect(screen.getByTestId("tool-selection-brush-disabled")).toHaveTextContent("下一阶段开放");
 
