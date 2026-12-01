@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PaletteEntry, ReplacementHistoryResponse, SelectionDocumentResponse } from '../api/types';
 import ColorPreview2D from '../components/sections/ColorPreview2D';
+import SelectionToolPicker from '../components/sections/SelectionToolPicker';
 import LutColorGrid from '../components/sections/LutColorGrid';
 import MaterialColorPicker from '../components/sections/MaterialColorPicker';
 import { buildLayerImagesSourceKey, DEFAULT_STATE, useConverterStore } from '../stores/converter';
@@ -295,6 +296,100 @@ function paintBrushStroke(container: HTMLElement, pointerId: number, start: [num
 }
 
 describe('ColorPreview2D hover inspector', () => {
+  it('previews a rectangle without changing confirmed pixels and submits inclusive endpoints once on release', () => {
+    const surface = renderSelectionFixture();
+    const submit = vi.fn(async () => true);
+    act(() => useConverterStore.setState({ selectionTool: 'rectangle', selectionCombine: 'add', applySelectionMutation: submit }));
+    fireEvent.pointerDown(surface, { pointerId: 9, button: 0, clientX: 80, clientY: 60 });
+    fireEvent.pointerMove(surface, { pointerId: 9, clientX: 110, clientY: 90 });
+    expect(submit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('selection-shape-guide')).toBeInTheDocument();
+    expect(useConverterStore.getState().selectionDocument?.selected_pixel_count).toBe(0);
+    fireEvent.pointerUp(surface, { pointerId: 9, button: 0, clientX: 110, clientY: 90 });
+    fireEvent.click(surface, { clientX: 110, clientY: 90 });
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ operation: 'rectangle', combine: 'add', shapePoints: [{ x: 10, y: 20 }, { x: 20, y: 30 }] });
+    expect(screen.queryByTestId('selection-shape-guide')).not.toBeInTheDocument();
+  });
+
+  it('submits a closed lasso only after a non-collinear gesture, and drops cancelled or stale gestures', () => {
+    const surface = renderSelectionFixture();
+    const submit = vi.fn(async () => true);
+    act(() => useConverterStore.setState({ selectionTool: 'lasso', selectionCombine: 'subtract', applySelectionMutation: submit }));
+    paintBrushStroke(surface, 1, [80, 60], [110, 90]);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.pointerDown(surface, { pointerId: 2, button: 0, clientX: 80, clientY: 60 });
+    fireEvent.pointerMove(surface, { pointerId: 2, clientX: 110, clientY: 60 });
+    fireEvent.pointerUp(surface, { pointerId: 2, button: 0, clientX: 110, clientY: 90 });
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ operation: 'lasso', combine: 'subtract', shapePoints: [{ x: 10, y: 20 }, { x: 20, y: 20 }, { x: 20, y: 30 }] });
+    submit.mockClear();
+    fireEvent.pointerDown(surface, { pointerId: 3, button: 0, clientX: 80, clientY: 60 });
+    fireEvent.pointerCancel(surface, { pointerId: 3 });
+    fireEvent.pointerUp(surface, { pointerId: 3, button: 0, clientX: 110, clientY: 90 });
+    fireEvent.pointerDown(surface, { pointerId: 4, button: 0, clientX: 80, clientY: 60 });
+    act(() => useConverterStore.setState({ sessionId: 'other-object' }));
+    fireEvent.pointerUp(surface, { pointerId: 4, button: 0, clientX: 110, clientY: 90 });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('preserves revisited lasso pixels and bounds long sampled gestures', () => {
+    const surface = renderSelectionFixture();
+    const submit = vi.fn<typeof ORIGINAL_STORE_ACTIONS.applySelectionMutation>(async () => true);
+    act(() => useConverterStore.setState({ selectionTool: 'lasso', applySelectionMutation: submit }));
+    fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 80, clientY: 60 });
+    for (const [clientX, clientY] of [[110, 60], [110, 90], [80, 60], [80, 90]]) {
+      fireEvent.pointerMove(surface, { pointerId: 1, clientX, clientY });
+    }
+    fireEvent.pointerUp(surface, { pointerId: 1, button: 0, clientX: 80, clientY: 90 });
+    expect(submit.mock.calls[0][0].shapePoints).toEqual([{ x: 10, y: 20 }, { x: 20, y: 20 }, { x: 20, y: 30 }, { x: 10, y: 20 }, { x: 10, y: 30 }]);
+    fireEvent.pointerDown(surface, { pointerId: 2, button: 0, clientX: 80, clientY: 60 });
+    act(() => {
+      for (let i = 0; i < 600; i += 1) {
+        fireEvent.pointerMove(surface, { pointerId: 2, clientX: 50 + (i % 100) * 3, clientY: Math.floor(i / 100) * 3 });
+      }
+    });
+    fireEvent.pointerUp(surface, { pointerId: 2, button: 0, clientX: 110, clientY: 90 });
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1][0].shapePoints!.length).toBeLessThanOrEqual(512);
+    expect(submit.mock.calls[1][0].shapePoints!.at(-1)).toEqual({ x: 20, y: 30 });
+  });
+
+  it('keeps pan and eyedropper gestures out of shape commands and discards a preview change mid-drag', () => {
+    const surface = renderSelectionFixture();
+    const submit = vi.fn(async () => true);
+    act(() => useConverterStore.setState({ selectionTool: 'rectangle', applySelectionMutation: submit }));
+    fireEvent.pointerDown(surface, { pointerId: 1, button: 1, clientX: 80, clientY: 60 });
+    fireEvent.pointerMove(surface, { pointerId: 1, clientX: 90, clientY: 70 });
+    fireEvent.pointerUp(surface, { pointerId: 1, button: 1, clientX: 90, clientY: 70 });
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.pointerDown(surface, { pointerId: 2, button: 0, clientX: 90, clientY: 70 });
+    act(() => useEyedropperStore.setState({ active: true }));
+    fireEvent.pointerUp(surface, { pointerId: 2, button: 0, clientX: 110, clientY: 90 });
+    expect(submit).not.toHaveBeenCalled();
+    act(() => useEyedropperStore.setState({ active: false }));
+    fireEvent.pointerDown(surface, { pointerId: 3, button: 0, clientX: 90, clientY: 70 });
+    act(() => useConverterStore.setState({ previewBaseImageUrl: '/other-preview.png', previewImageUrl: '/other-preview.png' }));
+    fireEvent.pointerUp(surface, { pointerId: 3, button: 0, clientX: 110, clientY: 90 });
+    // The previous image remains visible while the next preview preloads.
+    fireEvent.pointerDown(surface, { pointerId: 4, button: 0, clientX: 90, clientY: 70 });
+    fireEvent.pointerUp(surface, { pointerId: 4, button: 0, clientX: 110, clientY: 90 });
+    expect(submit).not.toHaveBeenCalled();
+    flushPendingImages('/other-preview.png');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('exposes rectangle, lasso, shared combine mode and receipt-backed invert in the picker', () => {
+    const submit = vi.fn(async () => true);
+    useConverterStore.setState({ applySelectionMutation: submit });
+    render(<SelectionToolPicker />);
+    fireEvent.click(screen.getByRole('button', { name: 'selection_rectangle' }));
+    expect(useConverterStore.getState().selectionTool).toBe('rectangle');
+    fireEvent.click(screen.getByRole('button', { name: 'selection_combine_subtract' }));
+    expect(useConverterStore.getState().selectionCombine).toBe('subtract');
+    fireEvent.click(screen.getByRole('button', { name: 'selection_lasso' }));
+    expect(useConverterStore.getState().selectionTool).toBe('lasso');
+    fireEvent.click(screen.getByRole('button', { name: 'selection_invert' }));
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ operation: 'invert' });
+  });
   beforeEach(() => {
     TestImage.instances = [];
     vi.useFakeTimers();

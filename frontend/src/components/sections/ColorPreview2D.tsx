@@ -401,6 +401,7 @@ export default function ColorPreview2D({
   const previewPixelHeight = useConverterStore((s) => s.previewPixelHeight);
   const selectionMode = useConverterStore((s) => s.selectionMode);
   const selectionTool = useConverterStore((s) => s.selectionTool);
+  const selectionCombine = useConverterStore((s) => s.selectionCombine);
   const selectionDocument = useConverterStore((s) => s.selectionDocument);
   const pendingSelectionMutations = useConverterStore((s) => s.pendingSelectionMutations);
   const applySelectionMutation = useConverterStore((s) => s.applySelectionMutation);
@@ -410,6 +411,8 @@ export default function ColorPreview2D({
   const completeEyedropper = useEyedropperStore((s) => s.complete);
   // The eyedropper takes over clicks even while the brush tool is selected.
   const brushStrokesEnabled = selectionTool === 'brush' && !eyedropperActive;
+  const shapeToolSelected = selectionTool === 'rectangle' || selectionTool === 'lasso';
+  const shapeStrokesEnabled = shapeToolSelected && !eyedropperActive;
   const selectedColor = useConverterStore((s) => s.selectedColor);
   const selectedColors = useConverterStore((s) => s.selectedColors);
   const isLoading = useConverterStore((s) => s.isLoading);
@@ -455,6 +458,51 @@ export default function ColorPreview2D({
     () => projectObjects.find((obj) => obj.id === selectedObjectId)?.workingImage.revision ?? null,
     [projectObjects, selectedObjectId],
   );
+
+  // A guide is local pointer feedback. Only a server receipt changes selection.
+  const shapeContext = JSON.stringify([sessionId, projectId, projectEpoch, selectedObjectId,
+    workingImageRevision, selectionDocument?.content_revision, displayUrl, stableImageUrl, previewPixelWidth,
+    previewPixelHeight, selectionTool, selectionCombine, eyedropperActive, replacePreviewLoading, showOriginal]);
+  const shapeContextRef = useRef(shapeContext);
+  shapeContextRef.current = shapeContext;
+  const shapeRef = useRef<{ context: string; points: Array<{ x: number; y: number }> } | null>(null);
+  const [shapePoints, setShapePoints] = useState<Array<{ x: number; y: number }>>([]);
+  const cancelShape = useCallback(() => { shapeRef.current = null; setShapePoints([]); }, []);
+  useEffect(cancelShape, [cancelShape, shapeContext]);
+  const appendShapeSample = useCallback((sample: CanvasPreviewHoverSample, start = false) => {
+    if (!shapeStrokesEnabled || displayUrl !== stableImageUrl || replacePreviewLoading || showOriginal || !sessionId || !previewPixelWidth || !previewPixelHeight) return;
+    const point = {
+      x: Math.min(previewPixelWidth - 1, Math.max(0, Math.floor(sample.pixelX * previewPixelWidth / sample.naturalWidth))),
+      y: Math.min(previewPixelHeight - 1, Math.max(0, Math.floor(sample.pixelY * previewPixelHeight / sample.naturalHeight))),
+    };
+    if (start) shapeRef.current = { context: shapeContext, points: [point] };
+    const draft = shapeRef.current;
+    if (!draft || draft.context !== shapeContextRef.current) return;
+    if (!start) {
+      if (selectionTool === 'rectangle') draft.points = [draft.points[0], point];
+      else if (draft.points.at(-1)?.x !== point.x || draft.points.at(-1)?.y !== point.y) {
+        // Bound transport size while preserving the start and most recent edge.
+        if (draft.points.length >= 512) draft.points = draft.points.filter((_, index) => index % 2 === 0);
+        draft.points.push(point);
+      }
+    }
+    setShapePoints([...draft.points]);
+  }, [previewPixelHeight, previewPixelWidth, selectionTool, shapeContext, shapeStrokesEnabled, sessionId, displayUrl, stableImageUrl, replacePreviewLoading, showOriginal]);
+  const endShape = useCallback((sample: CanvasPreviewHoverSample | null) => {
+    if (sample) appendShapeSample(sample);
+    const draft = shapeRef.current;
+    cancelShape();
+    if (!draft || draft.context !== shapeContextRef.current || !shapeStrokesEnabled) return;
+    const points = draft.points;
+    if (selectionTool === 'rectangle' && points.length === 1) points.push({ ...points[0] });
+    if (selectionTool === 'lasso') {
+      const a = points[0]; const b = points.find((p) => p.x !== a.x || p.y !== a.y);
+      if (!a || !b || !points.some((p) => (b.x - a.x) * (p.y - a.y) !== (b.y - a.y) * (p.x - a.x))) return;
+    }
+    if (selectionTool === 'rectangle' || selectionTool === 'lasso') {
+      void applySelectionMutation({ operation: selectionTool, shapePoints: points, combine: selectionCombine });
+    }
+  }, [appendShapeSample, applySelectionMutation, cancelShape, selectionCombine, selectionTool, shapeStrokesEnabled]);
 
   const detectRegion = useConverterStore((s) => s.detectRegion);
   const detectAndAccumulateRegion = useConverterStore((s) => s.detectAndAccumulateRegion);
@@ -1894,8 +1942,18 @@ export default function ColorPreview2D({
     <>
       {renderMarchingAntsScreenOverlay(viewport)}
       {renderBrushCursorScreenOverlay(viewport)}
+      {shapePoints.length > 0 && previewPixelWidth && previewPixelHeight ? (
+        <svg data-testid="selection-shape-guide" aria-hidden="true" className="absolute inset-0 h-full w-full text-[var(--md-primary)]" style={{ filter: 'drop-shadow(0 0 1px var(--md-surface-container-lowest)) drop-shadow(0 0 1px var(--md-surface-container-lowest))' }}>
+          <g transform={`translate(${viewport.imageScreenRect.x} ${viewport.imageScreenRect.y}) scale(${viewport.imageScreenRect.width / previewPixelWidth} ${viewport.imageScreenRect.height / previewPixelHeight})`}>
+            {selectionTool === 'rectangle' ? (() => {
+              const a = shapePoints[0]; const b = shapePoints.at(-1)!;
+              return <rect x={Math.min(a.x, b.x)} y={Math.min(a.y, b.y)} width={Math.abs(b.x - a.x) + 1} height={Math.abs(b.y - a.y) + 1} fill="none" stroke="currentColor" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />;
+            })() : <polygon points={shapePoints.map((p) => `${p.x + 0.5},${p.y + 0.5}`).join(' ')} fill="none" stroke="currentColor" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
+          </g>
+        </svg>
+      ) : null}
     </>
-  ), [renderBrushCursorScreenOverlay, renderMarchingAntsScreenOverlay]);
+  ), [renderBrushCursorScreenOverlay, renderMarchingAntsScreenOverlay, shapePoints, previewPixelWidth, previewPixelHeight, selectionTool]);
 
   // Always mount the pulse canvas once a preview exists. Previously it only
   // mounted after contours appeared, while the rAF effect had already returned
@@ -2047,11 +2105,13 @@ export default function ColorPreview2D({
         wheelZoomStepMultiplier={ZOOM_STEP}
         allowOutOfImageHover={brushStrokesEnabled}
         onHoverSample={handleCanvasHoverSample}
-        onClickSample={brushStrokesEnabled ? undefined : handleClick}
-        onStrokeStart={brushStrokesEnabled ? (sample) => appendBrushSample(sample, true) : undefined}
-        onStrokeMove={brushStrokesEnabled ? (sample) => appendBrushSample(sample, false) : undefined}
-        onStrokeEnd={brushStrokesEnabled ? endBrushStroke : undefined}
-        onStrokeCancel={brushStrokesEnabled ? () => setBrushDraftVersion((version) => version + 1) : undefined}
+        onClickSample={brushStrokesEnabled || shapeStrokesEnabled ? undefined : handleClick}
+        clampStrokeToImage={shapeStrokesEnabled}
+        strokeContextKey={shapeStrokesEnabled ? shapeContext : undefined}
+        onStrokeStart={shapeStrokesEnabled ? (sample) => appendShapeSample(sample, true) : brushStrokesEnabled ? (sample) => appendBrushSample(sample, true) : undefined}
+        onStrokeMove={shapeStrokesEnabled ? (sample) => appendShapeSample(sample) : brushStrokesEnabled ? (sample) => appendBrushSample(sample, false) : undefined}
+        onStrokeEnd={shapeStrokesEnabled ? endShape : brushStrokesEnabled ? endBrushStroke : undefined}
+        onStrokeCancel={shapeStrokesEnabled ? cancelShape : brushStrokesEnabled ? () => setBrushDraftVersion((version) => version + 1) : undefined}
         onSurfaceReady={handleSurfaceReady}
         onScaleChange={setZoom}
         middleButtonPanEnabled

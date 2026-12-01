@@ -145,7 +145,7 @@ import {
   buildConversionSourceParams,buildNativeModelDefaults,buildNativeModelState,clampValue,filterNativeBrandGroups,getMaterialArchiveReliefMinimumExtraHeight,getNativeBrandGroupByKey,getNativeDbNamesForGroup,getNativeDbOptionNames,getSelectedNativeBrandGroup,getSupportedModeByPair,inferDefaultMaterialBackingDirName,isDynamicMaterialActive,MATERIAL_DYNAMIC_LAYER_COUNT_MAX,MATERIAL_DYNAMIC_LAYER_COUNT_MIN,normalizeDynamicMaterialLayerCount,normalizeLegacyLutNames,normalizeLutColorMode,normalizeLutDrivenReliefState,normalizeLutGroups,normalizeNativeBrandGroups,normalizePublicColorMode,normalizeStringArray,RELIEF_MAX_EXTRA_HEIGHT_MM,resolveConverterSourceSelection,resolveMaterialPrintLayerCount,resolveNativeBrandSelection,resolveNativeSupportedModeForBrand,resolvePreferredSupportedMode,
 } from "./sources";
 import type {
-  ConverterActions,ConverterState,ModelSurfaceModelRotation,ModelSurfacePlacement,PendingReplacement,RegionData,SelectionMode,SelectionTool,SourceVersion,
+  ConverterActions,ConverterState,ModelSurfaceModelRotation,ModelSurfacePlacement,PendingReplacement,RegionData,SelectionCombineMode,SelectionMode,SelectionTool,SourceVersion,
 } from "./types";
 export { CONVERTER_ERROR_KEYS } from "./generationActions";
 export { buildLayerImagesSourceKey } from "./previewArtifacts";
@@ -1598,6 +1598,7 @@ function buildPreviewSessionResetState(
     selectedRegions: [],
     selectionBlinkEnabled: false,
     selectionTool: "point",
+    selectionCombine: "replace",
     selectionDocument: null,
     pendingSelectionMutations: [],
     brushSizePx: 24,
@@ -2134,6 +2135,7 @@ export const DEFAULT_STATE: ConverterState = {
   ...DEFAULT_LAYER_IMAGES_STATE,
   selectionMode: "multi-select" as SelectionMode,
   selectionTool: "point" as SelectionTool,
+  selectionCombine: "replace" as SelectionCombineMode,
   selectionDocument: null,
   pendingSelectionMutations: [],
   brushSizePx: 24,
@@ -4203,6 +4205,8 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       set({ selectionTool: tool, selectionMode: selectionModeForTool(tool) });
     },
 
+    setSelectionCombine: (mode) => set({ selectionCombine: mode }),
+
     setBrushSizePx: (size: number) => {
       set({ brushSizePx: Math.max(1, Math.min(512, Math.round(size))) });
     },
@@ -4236,6 +4240,12 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         return false;
       }
       const requestedSessionId = initial.sessionId;
+      const shapePreview = input.operation === "rectangle" || input.operation === "lasso"
+        ? {
+            url: getPreviewBaseUrl(initial),
+            contentRevision: initial.selectionDocument?.content_revision,
+          }
+        : null;
       // A free-color operation may itself be waiting for an earlier selection.
       // Capture it now so later gestures keep their place after it without
       // making earlier gestures wait for a subsequently queued free-color edit.
@@ -4260,6 +4270,12 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           confirmed?.selectionRevision ?? state.selectionDocument?.selection_revision ?? 0;
         const contentRevision =
           confirmed?.contentRevision ?? state.selectionDocument?.content_revision ?? 0;
+        // Selection revisions can advance in the queue, but shape points
+        // belong to the preview on which the gesture was drawn.
+        if (shapePreview && (
+          shapePreview.url !== getPreviewBaseUrl(state) ||
+          (shapePreview.contentRevision !== undefined && shapePreview.contentRevision !== contentRevision)
+        )) return false;
         try {
           const document = await apiMutateEditorSelection({
             session_id: requestedSessionId,
@@ -4284,6 +4300,8 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
               ? { brush_points: input.brushPoints }
               : {}),
             ...(input.brushStrokes ? { brush_strokes: input.brushStrokes } : {}),
+            ...(input.shapePoints ? { shape_points: input.shapePoints } : {}),
+            ...(input.combine ? { combine: input.combine } : {}),
           });
           const current = _get();
           if (current.sessionId !== requestedSessionId) return false;
@@ -7500,6 +7518,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           regionData: null,
           selectedRegions: [],
           selectionTool: "point",
+          selectionCombine: "replace",
           selectionMode: "multi-select",
           selectionDocument: null,
           pendingSelectionMutations: [],

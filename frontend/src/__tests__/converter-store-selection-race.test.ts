@@ -77,12 +77,15 @@ function document(rev: number, contentRev = 1): SelectionDocumentResponse {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockedGet.mockReset();
+  mockedMutate.mockReset();
   sessionCounter += 1;
   useConverterStore.setState({
     sessionId: `session-a-${sessionCounter}`,
     selectionDocument: null,
     pendingSelectionMutations: [],
     selectionTool: "point",
+    selectionCombine: "replace",
     selectionMode: "multi-select",
     selectedRegions: [],
     selectedColors: new Set<string>(),
@@ -104,6 +107,74 @@ beforeEach(() => {
 });
 
 describe("selection confirmation and ordering", () => {
+  it("sends exact shape points and combines each command against the last confirmed selection", async () => {
+    const rectangle = deferred<SelectionDocumentResponse>();
+    const corners = [{ x: 2, y: 6 }, { x: 13, y: 18 }];
+    const polygon = [{ x: 3, y: 9 }, { x: 5, y: 18 }, { x: 8, y: 14 }];
+    useConverterStore.setState({ selectionDocument: document(0) });
+    mockedMutate.mockReturnValueOnce(rectangle.promise)
+      .mockResolvedValueOnce(document(2))
+      .mockResolvedValueOnce(document(3));
+    const state = useConverterStore.getState();
+    state.setSelectionTool("rectangle");
+    state.setSelectionCombine("add");
+    expect(useConverterStore.getState().selectionDocument?.selection_revision).toBe(0);
+
+    const replacing = state.applySelectionMutation({ operation: "rectangle", shapePoints: corners, combine: "replace" });
+    const subtracting = state.applySelectionMutation({ operation: "lasso", shapePoints: polygon, combine: "subtract" });
+    const inverting = state.applySelectionMutation({ operation: "invert" });
+
+    await vi.waitFor(() => expect(mockedMutate).toHaveBeenCalledOnce());
+    expect(mockedMutate.mock.calls[0][0]).toMatchObject({
+      operation: "rectangle", shape_points: corners, combine: "replace",
+      base_selection_revision: 0, content_revision: 1,
+    });
+    rectangle.resolve(document(1));
+    await expect(Promise.all([replacing, subtracting, inverting])).resolves.toEqual([true, true, true]);
+    expect(mockedMutate.mock.calls[1][0]).toMatchObject({
+      operation: "lasso", shape_points: polygon, combine: "subtract",
+      base_selection_revision: 1, content_revision: 1,
+    });
+    expect(mockedMutate.mock.calls[2][0]).toMatchObject({
+      operation: "invert", base_selection_revision: 2, content_revision: 1,
+    });
+    expect(useConverterStore.getState().selectionDocument?.selection_revision).toBe(3);
+  });
+
+  it("drops a queued shape when its preview pixels have changed", async () => {
+    const pending = deferred<SelectionDocumentResponse>();
+    useConverterStore.setState({
+      selectionDocument: document(0), previewBaseImageUrl: "/api/files/preview.png",
+    });
+    mockedMutate.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(document(2, 2));
+    const state = useConverterStore.getState();
+    const first = state.applySelectionMutation({ operation: "point-toggle", x: 5, y: 5 });
+    const shape = state.applySelectionMutation({
+      operation: "rectangle", shapePoints: [{ x: 1, y: 2 }, { x: 8, y: 4 }],
+    });
+    await vi.waitFor(() => expect(mockedMutate).toHaveBeenCalledOnce());
+    useConverterStore.setState({ previewBaseImageUrl: "/api/files/new-preview.png" });
+    pending.resolve(document(1, 2));
+
+    await expect(first).resolves.toBe(true);
+    await expect(shape).resolves.toBe(false);
+    expect(mockedMutate).toHaveBeenCalledOnce();
+    expect(useConverterStore.getState().selectionDocument?.content_revision).toBe(2);
+    expect(useConverterStore.getState().pendingSelectionMutations).toEqual([]);
+  });
+
+  it("reconciles a lost invert response without replaying the invert", async () => {
+    useConverterStore.setState({ selectionDocument: document(0) });
+    const inverted = { ...document(1), selected_pixel_count: 64 };
+    mockedMutate.mockRejectedValueOnce(new Error("network"));
+    mockedGet.mockResolvedValueOnce(inverted);
+    const result = await useConverterStore.getState().applySelectionMutation({ operation: "invert" });
+    expect(result).toBe(false);
+    expect(mockedMutate).toHaveBeenCalledOnce();
+    expect(mockedGet).toHaveBeenCalledOnce();
+    expect(useConverterStore.getState().selectionDocument).toEqual(inverted);
+  });
+
   it.each(["select-all", "multi-select", "current", "region"] as const)(
     "replaces the shared pixels regardless of the picker's %s mode",
     async (mode) => {

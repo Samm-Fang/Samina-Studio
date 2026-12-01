@@ -2315,6 +2315,13 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "画笔大小",
     en: "Brush size",
   },
+  selection_rectangle: { zh: "矩形选区", en: "Rectangle" },
+  selection_lasso: { zh: "套索选区", en: "Lasso" },
+  selection_invert: { zh: "反选", en: "Invert selection" },
+  selection_combine: { zh: "选区组合", en: "Combine selection" },
+  selection_combine_replace: { zh: "替换", en: "Replace" },
+  selection_combine_add: { zh: "添加", en: "Add" },
+  selection_combine_subtract: { zh: "减去", en: "Subtract" },
   selection_brush_apply: {
     zh: "执行画笔",
     en: "Apply brush",

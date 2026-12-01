@@ -22,6 +22,8 @@ const TOOLS: { tool: SelectionTool; labelKey: string; titleKey?: string }[] = [
   { tool: "color-range", labelKey: "palette_mode_color_range", titleKey: "selection_color_range_hint" },
   { tool: "point", labelKey: "palette_mode_multi_select" },
   { tool: "brush", labelKey: "palette_mode_brush" },
+  { tool: "rectangle", labelKey: "selection_rectangle" },
+  { tool: "lasso", labelKey: "selection_lasso" },
 ];
 
 export default function SelectionToolPicker() {
@@ -33,6 +35,11 @@ export default function SelectionToolPicker() {
     setColorRangeTolerance,
     brushSizePx,
     setBrushSizePx,
+    selectionCombine,
+    setSelectionCombine,
+    applySelectionMutation,
+    sessionId,
+    replacePreviewLoading,
   } = useConverterStore(
     useShallow((s) => ({
       selectionTool: s.selectionTool,
@@ -41,6 +48,11 @@ export default function SelectionToolPicker() {
       setColorRangeTolerance: s.setColorRangeTolerance,
       brushSizePx: s.brushSizePx,
       setBrushSizePx: s.setBrushSizePx,
+      selectionCombine: s.selectionCombine,
+      setSelectionCombine: s.setSelectionCombine,
+      applySelectionMutation: s.applySelectionMutation,
+      sessionId: s.sessionId,
+      replacePreviewLoading: s.replacePreviewLoading,
     })),
   );
 
@@ -58,6 +70,18 @@ export default function SelectionToolPicker() {
           title={titleKey ? t(titleKey) : undefined}
         />
       ))}
+      <Button label={t("selection_invert")} variant="ghost" size="sm"
+        className="selection-tool-control w-full" disabled={!sessionId || replacePreviewLoading}
+        onClick={() => { void applySelectionMutation({ operation: "invert" }); }} />
+      {(selectionTool === "rectangle" || selectionTool === "lasso") && (
+        <div className="col-span-full flex gap-1" role="group" aria-label={t("selection_combine")}>
+          {(["replace", "add", "subtract"] as const).map((mode) => (
+            <Button key={mode} label={t(`selection_combine_${mode}`)} variant="ghost" size="sm"
+              className="selection-tool-control flex-1" active={selectionCombine === mode}
+              onClick={() => setSelectionCombine(mode)} />
+          ))}
+        </div>
+      )}
       {selectionTool === "color-range" && (
         <div className="col-span-full px-1" data-testid="color-range-tolerance-control">
           <Slider

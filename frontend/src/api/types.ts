@@ -2631,6 +2631,8 @@ export interface EditorCommitStatusResponse {
   result?: EditorCommitResult | null;
 }
 
+export type SelectionCombineMode = "replace" | "add" | "subtract";
+
 export interface SelectionMutationRequest {
   session_id: string;
   operation:
@@ -2642,6 +2644,9 @@ export interface SelectionMutationRequest {
     | "gradient-region-set"
     | "color-range-toggle"
     | "brush-add"
+    | "rectangle"
+    | "lasso"
+    | "invert"
     | "clear";
   base_selection_revision: number;
   content_revision: number;
@@ -2656,6 +2661,9 @@ export interface SelectionMutationRequest {
   brush_radius?: number;
   brush_points?: Array<{ x: number; y: number }>;
   brush_strokes?: Array<Array<{ x: number; y: number }>>;
+  /** Integer pixel indices in the original 2D preview. */
+  shape_points?: Array<{ x: number; y: number }>;
+  combine?: SelectionCombineMode;
 }
 
 /** 连通区域检测响应 */

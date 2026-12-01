@@ -61,6 +61,45 @@ function installCanvasContextMock(
 }
 
 describe("CanvasPreviewSurface", () => {
+  it("clamps captured shapes at the image edge and cancels on wheel, context change and blur", () => {
+    installCanvasContextMock(() => ({ clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), translate: vi.fn(), scale: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D));
+    const start = vi.fn(); const move = vi.fn(); const end = vi.fn(); const cancel = vi.fn(); const click = vi.fn();
+    const props = { src: '/preview.png', alt: 'Preview', clampStrokeToImage: true, onStrokeStart: start, onStrokeMove: move, onStrokeEnd: end, onStrokeCancel: cancel, onClickSample: click };
+    const { rerender } = render(<CanvasPreviewSurface {...props} strokeContextKey="a" />);
+    const surface = screen.getByTestId('canvas-preview-surface');
+    vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 200, height: 100 } as DOMRect);
+    act(() => latestImage?.dispatchLoad());
+    fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(surface, { pointerId: 1, clientX: 250, clientY: -20 });
+    expect(move.mock.calls.at(-1)?.[0]).toMatchObject({ pixelX: 99, pixelY: 0 });
+    fireEvent.pointerUp(surface, { pointerId: 1, button: 0, clientX: 250, clientY: -20 });
+    fireEvent.click(surface, { clientX: 30, clientY: 30 });
+    expect(end).toHaveBeenCalledTimes(1); expect(click).not.toHaveBeenCalled();
+    fireEvent.pointerDown(surface, { pointerId: 2, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.wheel(surface, { deltaY: -100, clientX: 20, clientY: 20 });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(surface, { pointerId: 2, button: 0, clientX: 30, clientY: 30 });
+    fireEvent.pointerDown(surface, { pointerId: 3, button: 0, clientX: 20, clientY: 20 });
+    rerender(<CanvasPreviewSurface {...props} strokeContextKey="b" />);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    fireEvent.pointerDown(surface, { pointerId: 4, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.blur(window);
+    expect(cancel).toHaveBeenCalledTimes(3);
+    expect(end).toHaveBeenCalledTimes(1);
+    rerender(<CanvasPreviewSurface {...props} src="/next-preview.png" strokeContextKey="b" />);
+    fireEvent.pointerDown(surface, { pointerId: 5, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerUp(surface, { pointerId: 5, button: 0, clientX: 30, clientY: 30 });
+    expect(start).toHaveBeenCalledTimes(4);
+    expect(end).toHaveBeenCalledTimes(1);
+    // Legacy brush callbacks keep their historical wheel behavior.
+    rerender(<CanvasPreviewSurface {...props} />);
+    act(() => latestImage?.dispatchLoad());
+    fireEvent.pointerDown(surface, { pointerId: 6, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.wheel(surface, { deltaY: -100, clientX: 20, clientY: 20 });
+    fireEvent.pointerUp(surface, { pointerId: 6, button: 0, clientX: 30, clientY: 30 });
+    expect(cancel).toHaveBeenCalledTimes(3);
+    expect(end).toHaveBeenCalledTimes(2);
+  });
   beforeEach(() => {
     latestImage = null
     createdImages = []

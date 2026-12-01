@@ -1429,6 +1429,13 @@ class SelectionPoint(BaseModel):
     y: float = Field(..., ge=0, description="预览像素 Y 坐标")
 
 
+class SelectionShapePoint(BaseModel):
+    """Original-preview pixel index; shape vertices lie at pixel centres."""
+
+    x: int = Field(..., ge=0, strict=True)
+    y: int = Field(..., ge=0, strict=True)
+
+
 class SelectionMutationRequest(BaseModel):
     """Mutate the shared editor selection without changing preview content."""
 
@@ -1442,6 +1449,9 @@ class SelectionMutationRequest(BaseModel):
         "gradient-region-set",
         "color-range-toggle",
         "brush-add",
+        "rectangle",
+        "lasso",
+        "invert",
         "clear",
     ]
     base_selection_revision: int = Field(..., ge=0, description="客户端选区版本")
@@ -1461,6 +1471,8 @@ class SelectionMutationRequest(BaseModel):
     brush_radius: float | None = Field(None, gt=0, le=4096)
     brush_points: list[SelectionPoint] = Field(default_factory=list, max_length=10000)
     brush_strokes: list[list[SelectionPoint]] | None = Field(None, max_length=10000)
+    shape_points: list[SelectionShapePoint] | None = Field(None, max_length=512)
+    combine: Literal["replace", "add", "subtract"] = "replace"
 
 
 class SelectionComponentItem(BaseModel):

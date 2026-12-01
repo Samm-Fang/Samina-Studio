@@ -96,6 +96,9 @@ interface CanvasPreviewSurfaceProps {
   onStrokeMove?: (sample: CanvasPreviewHoverSample, event: PointerEvent<HTMLDivElement>) => void
   onStrokeEnd?: (sample: CanvasPreviewHoverSample | null, event: PointerEvent<HTMLDivElement>) => void
   onStrokeCancel?: () => void
+  /** Clamp captured move/end samples to image edges; starts still require an image hit. */
+  clampStrokeToImage?: boolean
+  strokeContextKey?: string
   onScaleChange?: (scale: number) => void
   onSurfaceReady?: (payload: CanvasPreviewSurfaceReadyPayload | null) => void
   canStartDrag?: (
@@ -142,6 +145,8 @@ export default function CanvasPreviewSurface({
   onStrokeMove,
   onStrokeEnd,
   onStrokeCancel,
+  clampStrokeToImage = false,
+  strokeContextKey,
   onScaleChange,
   onSurfaceReady,
   canStartDrag,
@@ -151,6 +156,9 @@ export default function CanvasPreviewSurface({
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const imageRef = useRef<HTMLImageElement | null>(null)
+  const requestedSrcRef = useRef(src)
+  requestedSrcRef.current = src
+  const loadedSrcRef = useRef<string | null>(null)
   const hoverSampleCallbackRef = useRef(onHoverSample)
   const surfaceReadyCallbackRef = useRef(onSurfaceReady)
   const clickSampleCallbackRef = useRef(onClickSample)
@@ -166,6 +174,9 @@ export default function CanvasPreviewSurface({
   const dragMovedRef = useRef(false)
   const activePointerIdRef = useRef<number | null>(null)
   const activeStrokePointerIdRef = useRef<number | null>(null)
+  const contextualStrokeRef = useRef(false)
+  contextualStrokeRef.current = strokeContextKey !== undefined
+  const activeStrokeContextualRef = useRef(false)
   const clickCandidateRef = useRef<{
     pointerId: number
     startX: number
@@ -192,6 +203,27 @@ export default function CanvasPreviewSurface({
   const activeComparisonImage = showComparison && comparisonImage && comparisonImage.src === comparisonSrc
     ? comparisonImage.image
     : null
+
+  const cancelActiveStroke = useCallback(() => {
+    if (!activeStrokeContextualRef.current) return
+    const pointerId = activeStrokePointerIdRef.current
+    if (pointerId === null) return
+    activeStrokePointerIdRef.current = null
+    dragMovedRef.current = true
+    try { containerRef.current?.releasePointerCapture?.(pointerId) } catch { /* Capture may already be lost. */ }
+    strokeCancelCallbackRef.current?.()
+  }, [])
+
+  useEffect(() => { cancelActiveStroke() }, [cancelActiveStroke, strokeContextKey, src, interactionsDisabled, showComparison, scale, translate, containerSize.width, containerSize.height])
+  useEffect(() => {
+    const cancel = () => cancelActiveStroke()
+    const keydown = (event: KeyboardEvent) => {
+      if (event.code === 'Escape' || event.code === 'Space') cancelActiveStroke()
+    }
+    window.addEventListener('blur', cancel)
+    window.addEventListener('keydown', keydown)
+    return () => { window.removeEventListener('blur', cancel); window.removeEventListener('keydown', keydown); cancelActiveStroke() }
+  }, [cancelActiveStroke])
 
   const finishActiveDrag = useCallback((pointerId?: number, cancelled = false) => {
     const activePointerId = activePointerIdRef.current
@@ -278,7 +310,8 @@ export default function CanvasPreviewSurface({
   }, [])
 
   const mapPointerToHoverSample = useCallback(
-    (clientX: number, clientY: number): CanvasPreviewHoverSample | null => {
+    (clientX: number, clientY: number, allowOutside = false): CanvasPreviewHoverSample | null => {
+      if (contextualStrokeRef.current && loadedSrcRef.current !== requestedSrcRef.current) return null
       const rect = containerRef.current?.getBoundingClientRect()
       const currentNaturalSize = naturalSizeRef.current
       if (!rect) {
@@ -302,7 +335,7 @@ export default function CanvasPreviewSurface({
         naturalHeight: currentNaturalSize.height,
         scale: scaleRef.current,
         translate: translateRef.current,
-        allowOutOfImage: allowOutOfImageHoverRef.current,
+        allowOutOfImage: allowOutside || allowOutOfImageHoverRef.current,
       })
     },
     [],
@@ -311,13 +344,17 @@ export default function CanvasPreviewSurface({
   // 笔划（画笔落笔）采样永远限制在图像内部，不受 allowOutOfImageHover 影响。
   const mapPointerToStrokeSample = useCallback(
     (clientX: number, clientY: number): CanvasPreviewHoverSample | null => {
-      const sample = mapPointerToHoverSample(clientX, clientY)
+      const clamp = clampStrokeToImage && activeStrokePointerIdRef.current !== null
+      const sample = mapPointerToHoverSample(clientX, clientY, clamp)
+      if (sample && clamp) {
+        return { ...sample, pixelX: Math.max(0, Math.min(sample.naturalWidth - 1, sample.pixelX)), pixelY: Math.max(0, Math.min(sample.naturalHeight - 1, sample.pixelY)), isOutOfImage: undefined }
+      }
       if (sample?.isOutOfImage) {
         return null
       }
       return sample
     },
-    [mapPointerToHoverSample],
+    [mapPointerToHoverSample, clampStrokeToImage],
   )
 
   const syncHoverSample = useCallback(() => {
@@ -419,6 +456,7 @@ export default function CanvasPreviewSurface({
       }
 
       imageRef.current = image
+      loadedSrcRef.current = src
       setFailedSrc(null)
       const nextNaturalSize = { width: image.naturalWidth, height: image.naturalHeight }
       const previousNaturalSize = lastLoadedNaturalSizeRef.current
@@ -449,6 +487,7 @@ export default function CanvasPreviewSurface({
       }
 
       imageRef.current = null
+      loadedSrcRef.current = null
       lastLoadedNaturalSizeRef.current = null
       setFailedSrc(src)
       setNaturalSize({ width: 0, height: 0 })
@@ -648,6 +687,7 @@ export default function CanvasPreviewSurface({
     }
     event.preventDefault()
     event.stopPropagation()
+    cancelActiveStroke()
     if (interactionsDisabled) {
       lastPointerClientRef.current = null
       emitHoverSample(null)
@@ -703,6 +743,10 @@ export default function CanvasPreviewSurface({
         && isSpacePanActiveRef.current
         && event.button === 0
       const isMiddleButtonDrag = middleButtonPanEnabled && event.button === 1
+      if (contextualStrokeRef.current && activeStrokePointerIdRef.current !== null) {
+        cancelActiveStroke()
+        return
+      }
 
       // Space+left is an explicit pan intent and must win over brush strokes:
       // otherwise the brush tool (which registers onStrokeStart) would silently
@@ -714,6 +758,8 @@ export default function CanvasPreviewSurface({
         if (sample) {
           event.preventDefault()
           activeStrokePointerIdRef.current = event.pointerId
+          activeStrokeContextualRef.current = contextualStrokeRef.current
+          if (contextualStrokeRef.current) dragMovedRef.current = true
           clickCandidateRef.current = null
           event.currentTarget.setPointerCapture?.(event.pointerId)
           strokeStartCallbackRef.current?.(sample, event)
@@ -754,14 +800,14 @@ export default function CanvasPreviewSurface({
     },
     [
       canStartDrag,
+      cancelActiveStroke,
       emitHoverSample,
       interactionsDisabled,
       isSpacePanActiveRef,
-      mapPointerToHoverSample,
+      mapPointerToStrokeSample,
       middleButtonPanEnabled,
       onStrokeStart,
       spacePanEnabled,
-      translate,
     ],
   )
 
@@ -814,7 +860,7 @@ export default function CanvasPreviewSurface({
       lastPointerClientRef.current = { x: event.clientX, y: event.clientY }
       emitHoverSample(mapPointerToHoverSample(event.clientX, event.clientY))
     },
-    [emitHoverSample, interactionsDisabled, mapPointerToHoverSample],
+    [emitHoverSample, interactionsDisabled, mapPointerToHoverSample, mapPointerToStrokeSample],
   )
 
   const endPointerDrag = useCallback((event: PointerEvent<HTMLDivElement>) => {

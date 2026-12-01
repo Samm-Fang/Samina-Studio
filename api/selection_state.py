@@ -553,6 +553,62 @@ def mutate_brush_strokes_add(
     return next_mask, len(labels)
 
 
+def rasterize_shape_selection(
+    shape: tuple[int, int],
+    operation: str,
+    points: list[tuple[int, int]],
+) -> np.ndarray:
+    """Sample inclusive shape boundaries at original-preview pixel centres.
+
+    Lasso uses even–odd scanline intersections, including self-intersections.
+    Vertices are not clamped: only sampled spans are clipped, preserving the
+    visible portion of a polygon extending beyond the image. Integer division
+    keeps edge membership exact and avoids coordinate overflow. Extra working
+    memory is bounded by the vertex count, rather than pixels times vertices.
+    """
+    height, width = shape
+    mask = np.zeros(shape, dtype=bool)
+    if operation == "rectangle":
+        if len(points) != 2:
+            raise ValueError("Rectangle selection requires exactly two shape_points.")
+        (x1, y1), (x2, y2) = points
+        mask[max(0, min(y1, y2)):min(height, max(y1, y2) + 1),
+             max(0, min(x1, x2)):min(width, max(x1, x2) + 1)] = True
+        return mask
+    if operation != "lasso":
+        raise ValueError("Unsupported selection shape.")
+    distinct = list(dict.fromkeys(points))
+    if len(distinct) < 3:
+        raise ValueError("Lasso selection requires at least three distinct shape_points.")
+    (ax, ay), (bx, by) = distinct[:2]
+    if all((bx - ax) * (y - ay) == (by - ay) * (x - ax) for x, y in distinct[2:]):
+        raise ValueError("Lasso selection requires non-collinear shape_points.")
+
+    # Order each edge bottom-to-top for positive-denominator exact arithmetic.
+    edges = [
+        (start, end) if start[1] <= end[1] else (end, start)
+        for start, end in zip(points, points[1:] + points[:1], strict=True)
+    ]
+    for y in range(max(0, min(p[1] for p in points)), min(height, max(p[1] for p in points) + 1)):
+        crossings: list[int] = []
+        for (x1, y1), (x2, y2) in edges:
+            if not y1 <= y <= y2:
+                continue
+            if y1 == y2:
+                mask[y, max(0, min(x1, x2)):min(width, max(x1, x2) + 1)] = True
+                continue
+            quotient, remainder = divmod(x1 * (y2 - y1) + (y - y1) * (x2 - x1), y2 - y1)
+            if remainder == 0 and 0 <= quotient < width:
+                mask[y, quotient] = True
+            # Half-open Y avoids counting a shared vertex twice in parity.
+            if y < y2:
+                crossings.append(quotient + int(remainder != 0))
+        crossings.sort()
+        for left, right in zip(crossings[::2], crossings[1::2], strict=True):
+            mask[y, max(0, left):min(width, right)] = True
+    return mask
+
+
 def selection_summary(
     session_data: dict[str, Any],
     component_cache: dict[str, Any],

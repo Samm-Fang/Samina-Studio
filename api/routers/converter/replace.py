@@ -149,6 +149,7 @@ from api.selection_state import (
     mutate_same_color_toggle,
     pack_applied_region_mask,
     persist_selection_mask,
+    rasterize_shape_selection,
     resolve_selection_mask,
     resolve_recipe_override_masks,
     selection_lock,
@@ -3342,6 +3343,21 @@ def mutate_editor_selection(
                     color_hex=request.color_hex,
                     tolerance=request.color_tolerance,
                 )
+            elif request.operation in {"rectangle", "lasso"}:
+                shape_mask = rasterize_shape_selection(
+                    shape,
+                    request.operation,
+                    [(point.x, point.y) for point in (request.shape_points or [])],
+                )
+                solid = np.asarray(cache["mask_solid"], dtype=bool)
+                if request.combine == "add":
+                    next_mask = (current | shape_mask) & solid
+                elif request.combine == "subtract":
+                    next_mask = (current & ~shape_mask) & solid
+                else:
+                    next_mask = shape_mask & solid
+            elif request.operation == "invert":
+                next_mask = np.asarray(cache["mask_solid"], dtype=bool) & ~current
             elif request.operation == "brush-add":
                 if request.brush_radius is None:
                     raise ValueError("Brush selection requires brush_radius.")

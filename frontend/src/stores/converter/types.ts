@@ -54,7 +54,8 @@ export type SelectionMode =
   | "multi-select"
   | "region";
 
-export type SelectionTool = "same-color" | "color-range" | "point" | "brush";
+export type SelectionTool = "same-color" | "color-range" | "point" | "brush" | "rectangle" | "lasso";
+export type SelectionCombineMode = NonNullable<SelectionMutationRequest["combine"]>;
 
 export type SelectionDocument = SelectionDocumentResponse;
 
@@ -71,6 +72,8 @@ export interface SelectionMutationInput {
   brushRadius?: number;
   brushPoints?: Array<{ x: number; y: number }>;
   brushStrokes?: Array<Array<{ x: number; y: number }>>;
+  shapePoints?: SelectionMutationRequest["shape_points"];
+  combine?: SelectionCombineMode;
 }
 
 export interface PendingSelectionMutation {
@@ -476,6 +479,7 @@ export interface ConverterState {
   // gradient/custom-recipe consumers can be moved without a flag day.
   selectionMode: SelectionMode;
   selectionTool: SelectionTool;
+  selectionCombine: SelectionCombineMode;
   selectionDocument: SelectionDocument | null;
   /** Unconfirmed gesture intents for immediate visual feedback only. */
   pendingSelectionMutations: PendingSelectionMutation[];
@@ -635,6 +639,7 @@ export interface ConverterActions {
   // 统一选择工具；setSelectionMode 在迁移期仅保留兼容映射。
   setSelectionMode: (mode: SelectionMode) => void;
   setSelectionTool: (tool: SelectionTool) => void;
+  setSelectionCombine: (mode: SelectionCombineMode) => void;
   setBrushSizePx: (size: number) => void;
   setColorRangeTolerance: (tolerance: number) => void;
   hydrateSelectionDocument: () => Promise<void>;

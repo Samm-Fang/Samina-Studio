@@ -399,3 +399,157 @@ def test_color_range_toggle_requires_colour_or_point() -> None:
             color_hex=None,
             tolerance=3.0,
         )
+
+
+@pytest.fixture
+def shape_selection_client():
+    from fastapi.testclient import TestClient
+
+    from api.app import app
+    from api.dependencies import get_session_store
+
+    store = MemoryStore()
+    session = store.get("session")
+    cache = _cache(np.full((5, 5, 3), 120, dtype=np.uint8))
+    cache["mask_solid"][2, 2] = False
+    session["preview_cache"] = cache
+    session["visible_region_cache_generation"] = 3
+    app.dependency_overrides[get_session_store] = lambda: store
+    try:
+        yield TestClient(app), store, session
+    finally:
+        app.dependency_overrides.pop(get_session_store, None)
+
+
+def _shape_request(client, session, operation, points=None, **kwargs):
+    payload = {
+        "session_id": "session", "operation": operation,
+        "base_selection_revision": get_selection_revision(session),
+        "content_revision": 3,
+        **kwargs,
+    }
+    if points is not None:
+        payload["shape_points"] = [{"x": x, "y": y} for x, y in points]
+    return client.post("/api/convert/selection/mutate", json=payload)
+
+
+def test_shape_rectangle_exact_pixels_combine_invert_and_history(shape_selection_client):
+    client, store, session = shape_selection_client
+    response = _shape_request(client, session, "rectangle", [(3, 3), (1, 1)])
+    assert response.status_code == 200, response.text
+    expected = np.zeros((5, 5), dtype=bool)
+    expected[1:4, 1:4] = True
+    expected[2, 2] = False
+    assert np.array_equal(get_selection_mask(session, (5, 5)), expected)
+    assert response.json()["selected_pixel_count"] == 8
+    revision = get_selection_revision(session)
+    assert _shape_request(client, session, "rectangle", [(1, 1), (3, 3)]).status_code == 200
+    assert get_selection_revision(session) == revision
+    assert len(session["replacement_undo_stack"]) == 1
+
+    assert _shape_request(client, session, "rectangle", [(0, 0), (1, 1)], combine="add").status_code == 200
+    expected[:2, :2] = True
+    assert np.array_equal(get_selection_mask(session, (5, 5)), expected)
+    assert _shape_request(client, session, "rectangle", [(0, 0), (0, 4)], combine="subtract").status_code == 200
+    expected[:, 0] = False
+    assert np.array_equal(get_selection_mask(session, (5, 5)), expected)
+    assert _shape_request(client, session, "invert").status_code == 200
+    inverted = session["preview_cache"]["mask_solid"] & ~expected
+    assert np.array_equal(get_selection_mask(session, (5, 5)), inverted)
+    restore_from_history("session", store, session, action="undo")
+    assert np.array_equal(get_selection_mask(session, (5, 5)), expected)
+    restore_from_history("session", store, session, action="redo")
+    assert np.array_equal(get_selection_mask(session, (5, 5)), inverted)
+
+
+@pytest.mark.parametrize("points,rows", [
+    ([(0, 0), (4, 0), (0, 4)], ["11111", "11110", "11000", "11000", "10000"]),
+    ([(0, 0), (4, 4), (0, 4), (4, 0)], ["11111", "01110", "00000", "01110", "11111"]),
+    ([(3, 1), (8, 1), (3, 6)], ["00000", "00011", "00011", "00011", "00011"]),
+    ([(0, 0), (4, 0), (1, 4)], ["11111", "01110", "01000", "01000", "01000"]),
+    ([(0, 0), (4, 0), (4, 1), (1, 1), (1, 4), (0, 4)],
+     ["11111", "11111", "11000", "11000", "11000"]),
+    ([(4, 0), (0, 4), (4, 4), (0, 0), (4, 0)],
+     ["11111", "01110", "00000", "01110", "11111"]),
+])
+def test_shape_lasso_even_odd_edge_pixels_and_clipping(shape_selection_client, points, rows):
+    client, _store, session = shape_selection_client
+    response = _shape_request(client, session, "lasso", points)
+    assert response.status_code == 200, response.text
+    expected = np.array([[c == "1" for c in row] for row in rows])
+    assert np.array_equal(get_selection_mask(session, (5, 5)), expected)
+
+
+@pytest.mark.parametrize("operation,points,status", [
+    ("rectangle", None, 400), ("rectangle", [(0, 0)], 400),
+    ("rectangle", [(0, 0), (1, 1), (2, 2)], 400),
+    ("lasso", [(0, 0), (1, 1)], 400),
+    ("lasso", [(0, 0), (1, 1), (2, 2)], 400),
+    ("lasso", [(0, 0), (0, 0), (1, 1)], 400),
+    ("lasso", [(0, 0)] * 513, 422),
+    ("rectangle", [(-1, 0), (2, 2)], 422),
+    ("rectangle", [(0.5, 0), (2, 2)], 422),
+    ("rectangle", [(True, 0), (2, 2)], 422),
+])
+def test_shape_invalid_input_does_not_mutate(shape_selection_client, operation, points, status):
+    client, _store, session = shape_selection_client
+    response = _shape_request(client, session, operation, points)
+    assert response.status_code == status, response.text
+    assert get_selection_revision(session) == 0
+    assert not session.get("replacement_undo_stack")
+
+
+def test_shape_stale_revisions_empty_clip_and_snapshot_isolation(shape_selection_client):
+    from api.selection_state import pack_applied_region_mask, unpack_applied_region_mask
+
+    client, _store, session = shape_selection_client
+    for kwargs in ({"base_selection_revision": 1}, {"content_revision": 2}):
+        response = _shape_request(client, session, "rectangle", [(0, 0), (1, 1)], **kwargs)
+        assert response.status_code == 409, response.text
+    assert _shape_request(client, session, "rectangle", [(9, 9), (12, 12)]).status_code == 200
+    assert get_selection_revision(session) == 0
+    assert not session.get("replacement_undo_stack")
+    assert _shape_request(client, session, "rectangle", [(0, 0), (1, 1)]).status_code == 200
+    original = get_selection_mask(session, (5, 5))
+    session["recipe_override_applied_masks"] = {"applied": pack_applied_region_mask(original)}
+    assert _shape_request(client, session, "invert").status_code == 200
+    assert np.array_equal(unpack_applied_region_mask(session["recipe_override_applied_masks"]["applied"]), original)
+
+
+def test_shape_native_vector_preview_keeps_coordinates_and_geometry(shape_selection_client):
+    client, _store, session = shape_selection_client
+    # Native geometry spans a different physical domain from its raster preview.
+    # Shared selection still targets preview pixels, without changing that source.
+    vector_metadata = {"geometry_backend": "native", "bbox": (10.0, 20.0, 110.0, 120.0)}
+    session["vector_params"] = vector_metadata
+    session["source_path"] = "source.svg"
+    cache = session["preview_cache"]
+    rgb_before = cache["matched_rgb"].copy()
+    solid_before = cache["mask_solid"].copy()
+    response = _shape_request(client, session, "rectangle", [(3, 3), (99, 99)])
+    assert response.status_code == 200, response.text
+    expected = np.zeros((5, 5), dtype=bool)
+    expected[3:, 3:] = True
+    assert np.array_equal(get_selection_mask(session, (5, 5)), expected)
+    assert session["vector_params"] is vector_metadata
+    assert np.array_equal(cache["matched_rgb"], rgb_before)
+    assert np.array_equal(cache["mask_solid"], solid_before)
+
+
+def test_shape_extreme_integer_coordinates_do_not_overflow(shape_selection_client):
+    client, _store, session = shape_selection_client
+    huge = 10 ** 100
+    response = _shape_request(client, session, "lasso", [(0, 0), (huge, 0), (0, huge)])
+    assert response.status_code == 200, response.text
+    assert np.array_equal(get_selection_mask(session, (5, 5)), session["preview_cache"]["mask_solid"])
+
+
+def test_shape_invalid_combine_and_fully_transparent_invert(shape_selection_client):
+    client, _store, session = shape_selection_client
+    response = _shape_request(client, session, "rectangle", [(0, 0), (1, 1)], combine="toggle")
+    assert response.status_code == 422, response.text
+    session["preview_cache"]["mask_solid"][:] = False
+    response = _shape_request(client, session, "invert")
+    assert response.status_code == 200, response.text
+    assert get_selection_revision(session) == 0
+    assert not session.get("replacement_undo_stack")
