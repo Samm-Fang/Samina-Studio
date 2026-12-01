@@ -611,14 +611,12 @@ export default function ImageEditorWorkspacePage({
   }, [decodedBitmap, adjustments, isInteractiveCropActive]);
 
   useEffect(() => {
+    if (activeView !== "pixel") return;
     paintRgbaOnCanvas(previewCanvasRef.current, previewResult);
-  }, [previewResult, compareMode]);
-
-  useEffect(() => {
     if (compareMode) {
       paintRgbaOnCanvas(originalCanvasRef.current, decodedBitmap);
     }
-  }, [decodedBitmap, compareMode]);
+  }, [activeView, compareMode, decodedBitmap, previewResult]);
 
   const flushPendingGesture = useCallback(() => {
     const pending = gestureBaselineRef.current;
