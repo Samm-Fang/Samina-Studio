@@ -1397,7 +1397,12 @@ export interface SavedMaterialLibraryItem {
   estimated_rgb: number[];
   layer_height_mm?: number | null;
   mean_delta_e?: number | null;
-  virtual_material?: { hex_color: string; td_mm: number; model: string } | null;
+  virtual_material?: {
+    hex_color: string;
+    td_mm: number;
+    model: string;
+    scattering_s?: number | null;
+  } | null;
   verification_count?: number;
   verification_history?: SavedMaterialVerificationHistoryItem[];
   // Material usage statistics surfaced from the backend sidecar file.
@@ -1428,6 +1433,11 @@ export interface VirtualMaterialInput {
   hex_color: string;
   td_mm: number;
   material_name?: string;
+  brand?: string | null;
+  material_type?: string | null;
+  notes?: string | null;
+  layer_height_mm?: number;
+  model?: "kubelka_munk_td_v2" | "neutral_attenuation_v1";
 }
 
 export interface MaterialGamutRequest extends MaterialRecipePreviewRequest {
@@ -1437,7 +1447,102 @@ export interface MaterialGamutRequest extends MaterialRecipePreviewRequest {
 export type MaterialGamutResponse = Pick<
   LutDetailsResponse,
   "coverage_stats" | "lab_points" | "lab_points_3d" | "lab_hull" | "rgb_points"
-> & { recipe_count: number };
+> & {
+  recipe_count: number;
+  hue_coverage_pct?: number;
+  chroma_max?: number;
+  elapsed_ms?: number;
+  cached?: boolean;
+};
+
+export interface MaterialGamutMatchRequest {
+  directory_names: string[];
+  target_hex: string;
+  layer_count: number;
+  layer_height_mm: number;
+  substrate: "white" | "black";
+  top_k?: number;
+}
+
+export interface MaterialGamutMatchItem {
+  hex: string;
+  rgb: [number, number, number];
+  lab: [number, number, number];
+  delta_e00: number;
+  recipe_indices: number[];
+  recipe_directory_names: string[];
+  recipe_material_names: string[];
+}
+
+export interface MaterialGamutMatchResponse {
+  status: string;
+  target_hex: string;
+  target_rgb: [number, number, number];
+  target_lab: [number, number, number];
+  reachable: boolean;
+  best_delta_e00: number;
+  matches: MaterialGamutMatchItem[];
+}
+
+export interface MaterialTdFitLayerComparison {
+  layer: number;
+  thickness_mm: number;
+  real_rgb: [number, number, number];
+  real_hex: string;
+  reference_rgb: [number, number, number];
+  reference_hex: string;
+  delta_e00: number;
+}
+
+export interface MaterialTdFitCompareRequest {
+  hex_color: string;
+  td_mm: number;
+  layer_height_mm?: number | null;
+  max_layers?: number;
+  model?: "kubelka_munk_td_v2" | "neutral_attenuation_v1";
+}
+
+export interface RawMaterialTdFitCompareRequest extends MaterialTdFitCompareRequest {
+  session_id?: string | null;
+  e_values?: [number, number, number] | null;
+  k_values?: [number, number, number] | null;
+  c0_white?: [number, number, number] | null;
+  c0_black?: [number, number, number] | null;
+}
+
+export interface MaterialTdFitCompareResponse {
+  status: string;
+  read_only: boolean;
+  directory_name?: string | null;
+  material_name?: string | null;
+  is_virtual: boolean;
+  model: string;
+  layer_height_mm: number;
+  max_layers: number;
+  real_equilibrium_rgb: [number, number, number];
+  real_equilibrium_hex: string;
+  reference_rgb: [number, number, number];
+  reference_hex: string;
+  equilibrium_delta_e00: number;
+  equilibrium_delta_e76: number;
+  real_k: [number, number, number];
+  reference_k: [number, number, number];
+  real_anisotropy_ratio: number;
+  reference_anisotropy_ratio: number;
+  input_td_mm: number;
+  estimated_td_mm: number;
+  td_ratio: number;
+  estimated_scattering_s: number;
+  reference_scattering_s?: number | null;
+  km_intrinsic_delta_e00: number;
+  mean_delta_e00: number;
+  max_delta_e00: number;
+  white_mean_delta_e00: number;
+  black_mean_delta_e00: number;
+  fit_grade: "excellent" | "good" | "fair" | "divergent" | string;
+  white_layers: MaterialTdFitLayerComparison[];
+  black_layers: MaterialTdFitLayerComparison[];
+}
 
 export interface MaterialRecipeLayer {
   layer_index: number;

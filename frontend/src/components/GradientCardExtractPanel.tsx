@@ -35,6 +35,8 @@ import {
 } from "./ui/panelPrimitives";
 import HelpDot from "./ui/HelpDot";
 import { WIKI_DOCS } from "../utils/wikiDocs";
+import VirtualMaterialEntryPanel from "./VirtualMaterialEntryPanel";
+import MaterialTdFitCompareCard from "./MaterialTdFitCompareCard";
 
 const textInputClass =
   "min-h-10 w-full rounded-2xl border border-slate-200/80 bg-white/90 px-3 py-2 text-sm text-slate-800 outline-none shadow-[var(--shadow-control)] focus:border-[var(--md-primary)] focus:ring-4 focus:ring-[var(--focus-ring)] dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-100";
@@ -626,6 +628,7 @@ export default function GradientCardExtractPanel() {
   const whiteImageInputRef = useRef<HTMLInputElement>(null);
   const blackImageInputRef = useRef<HTMLInputElement>(null);
   const [detailsDialogOpen, setDetailsDialogOpen] = useState(false);
+  const [virtualEntryMode, setVirtualEntryMode] = useState(false);
   // Which save action the user last clicked; save feedback renders next to
   // it so the result is visible without scrolling.
   // 记录最近触发保存的按钮位置，保存反馈显示在该按钮旁，无需滚动即可看到。
@@ -905,6 +908,14 @@ export default function GradientCardExtractPanel() {
     };
   }, []);
 
+  const effectiveVirtualEntryMode = virtualEntryMode && !isVerificationMode;
+  const estimatedHexForCompare = isRgbTriplet(materialSummary?.estimated_rgb)
+    ? `#${materialSummary.estimated_rgb
+        .map((ch) => Math.max(0, Math.min(255, Math.round(ch))).toString(16).padStart(2, "0"))
+        .join("")
+        .toUpperCase()}`
+    : null;
+
   return (
     <motion.aside
       initial={{ opacity: 0, y: 30 }}
@@ -913,6 +924,62 @@ export default function GradientCardExtractPanel() {
       data-testid="gradient-card-extract-panel"
       className={`${resolvePanelSurfaceClass(workspace.mode)} flex flex-col gap-5`}
     >
+      {!isVerificationMode && (
+        <div
+          data-testid="material-entry-mode-bar"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-4 py-3"
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-[var(--md-on-surface)]">
+                {effectiveVirtualEntryMode
+                  ? t("material_virtual_entry_title")
+                  : t("material_entry_view_gradient")}
+              </h2>
+              <span className="rounded-full bg-[var(--md-surface-container-high)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-on-surface-variant)]">
+                {effectiveVirtualEntryMode
+                  ? t("material_virtual_mode_badge")
+                  : t("material_real_mode_badge")}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--md-on-surface-variant)]">
+              {effectiveVirtualEntryMode
+                ? t("material_virtual_toggle_desc")
+                : t("material_real_toggle_desc")}
+            </p>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2.5 select-none rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-3 py-1.5 transition-colors hover:border-[var(--md-primary)]/50">
+            <span className="text-xs font-medium text-[var(--md-on-surface)]">
+              {t("material_virtual_toggle_label")}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={effectiveVirtualEntryMode}
+              aria-label={t("material_virtual_toggle_label")}
+              data-testid="toggle-virtual-material-entry"
+              onClick={() => setVirtualEntryMode((prev) => !prev)}
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--md-primary)]/40 ${
+                effectiveVirtualEntryMode
+                  ? "border-transparent bg-[var(--md-primary)]"
+                  : "border-slate-400/70 bg-slate-300/90 dark:border-slate-600 dark:bg-slate-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                  effectiveVirtualEntryMode ? "translate-x-4.5" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </label>
+        </div>
+      )}
+
+      {effectiveVirtualEntryMode ? (
+        <VirtualMaterialEntryPanel embedded existingBrands={brandOptions} />
+      ) : (
+        <>
       {isVerificationMode ? (
         <StatusBanner
           data-testid="gradient-card-verification-mode-banner"
@@ -1534,6 +1601,17 @@ export default function GradientCardExtractPanel() {
                   />
                 </div>
               ) : null}
+              {sessionId && (
+                <MaterialTdFitCompareCard
+                  sessionId={sessionId}
+                  defaultHex={estimatedHexForCompare}
+                  layerHeightMm={
+                    typeof materialSummary?.layer_height_mm === "number"
+                      ? materialSummary.layer_height_mm
+                      : 0.08
+                  }
+                />
+              )}
               {isVerificationMode ? (
                 <div
                   data-testid="gradient-card-verification-result-actions-card"
@@ -1671,6 +1749,8 @@ export default function GradientCardExtractPanel() {
           ) : null}
         </div>
       </div>
+        </>
+      )}
     </motion.aside>
   );
 }

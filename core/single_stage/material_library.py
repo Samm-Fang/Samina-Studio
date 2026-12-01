@@ -33,6 +33,25 @@ from .material_versions import (
     create_secondary_calibration_version,
     list_material_versions,
 )
+from .virtual_material_optics import (
+    VIRTUAL_OPTICS_MODEL_KM_V2,
+    compare_material_with_td_reference,
+    derive_virtual_material_optics,
+)
+
+
+@dataclass(frozen=True)
+class VirtualMaterialEntrySpec:
+    """Full metadata and optical input specification for creating a virtual material."""
+
+    hex_color: str
+    td_mm: float
+    material_name: str | None = None
+    brand: str | None = None
+    material_type: str | None = None
+    notes: str | None = None
+    layer_height_mm: float = 0.08
+    model: str = VIRTUAL_OPTICS_MODEL_KM_V2
 
 
 @dataclass(frozen=True)
@@ -272,38 +291,62 @@ def _saved_material_library_item_from_archive(
     }
 
 
+def _normalize_virtual_entry(
+    entry: VirtualMaterialEntrySpec | tuple[str | None, SecondaryCalibrationInput],
+) -> VirtualMaterialEntrySpec:
+    if isinstance(entry, VirtualMaterialEntrySpec):
+        return entry
+    name, color = entry
+    return VirtualMaterialEntrySpec(
+        hex_color=color.calibrated_hex,
+        td_mm=color.td_mm,
+        material_name=name,
+    )
+
+
 def save_virtual_materials(
-    entries: Sequence[tuple[str | None, SecondaryCalibrationInput]],
+    entries: Sequence[VirtualMaterialEntrySpec | tuple[str | None, SecondaryCalibrationInput]],
     *,
     materials_dir: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Create normal optical archives with explicit estimated provenance and no fit history."""
+    """Create optical archives with Kubelka-Munk TD provenance and full library parity."""
     from core.material_lut_synthesis import validate_stage_a_solver_parameters
 
     drafts = []
-    for name, color in entries:
-        label = (name or "").strip() or f"Virtual {color.calibrated_hex}"
-        rgb = list(color.calibrated_srgb)
-        # Use the TD adapter's 10% reference as a neutral attenuation assumption.
-        # A single TD cannot identify separate attenuation coefficients per channel.
-        attenuation = round(
-            material_td_adapter.ConstrainedTdSrgbAdapterV1.TAU_REFERENCE / color.td_mm, 6
+    for raw_entry in entries:
+        spec = _normalize_virtual_entry(raw_entry)
+        optics = derive_virtual_material_optics(
+            spec.hex_color,
+            spec.td_mm,
+            layer_height_mm=float(spec.layer_height_mm),
+            model=spec.model,
         )
-        if not math.isfinite(attenuation) or attenuation <= 0:
-            raise ValueError("TD is outside the representable optical range")
-        provenance = {
-            "hex_color": color.calibrated_hex,
-            "td_mm": color.td_mm,
-            "model": "neutral_attenuation_v1",
+        label = (spec.material_name or "").strip() or f"Virtual {optics.hex_color}"
+        cleaned_brand = material_files._clean_optional_archive_text(spec.brand)
+        cleaned_type = material_files._clean_optional_archive_text(spec.material_type)
+        cleaned_notes = material_files._clean_optional_archive_text(spec.notes)
+        rgb = list(optics.srgb)
+        provenance: dict[str, Any] = {
+            "hex_color": optics.hex_color,
+            "td_mm": optics.td_mm,
+            "model": optics.model,
         }
+        if optics.scattering_s is not None:
+            provenance["scattering_s"] = optics.scattering_s
         stage_a = {
-            "meta": {"source": "virtual_material", "layer_height_mm": 0.08},
+            "param_type": "stage_A",
+            "meta": {
+                "schema_version": "1.0",
+                "source": "virtual_material",
+                "virtual_model": optics.model,
+                "layer_height_mm": optics.layer_height_mm,
+            },
             "parameters": {
                 "channels": [{
                     "channel_index": 0,
                     "color_name": label,
-                    "E": srgb_to_linear(np.asarray(rgb, dtype=np.uint8)).tolist(),
-                    "k": [attenuation] * 3,
+                    "E": list(optics.E),
+                    "k": list(optics.k),
                 }],
                 "substrates": [
                     {"substrate_id": "white", "C0": [1.0] * 3},
@@ -312,33 +355,58 @@ def save_virtual_materials(
             },
         }
         validate_stage_a_solver_parameters(stage_a, material_label=label)
-        drafts.append((label, rgb, provenance, stage_a))
+        drafts.append(
+            (label, cleaned_brand, cleaned_type, cleaned_notes, rgb, optics.layer_height_mm, provenance, stage_a)
+        )
 
     target_root = Path(materials_dir or material_files.MATERIALS_DIR)
     target_root.mkdir(parents=True, exist_ok=True)
     created_dirs: list[Path] = []
+    created_set: set[Path] = set()
     results: list[dict[str, Any]] = []
     try:
-        for label, rgb, provenance, stage_a in drafts:
+        for label, cleaned_brand, cleaned_type, cleaned_notes, rgb, layer_height_mm, provenance, stage_a in drafts:
             profile_key = uuid.uuid4().hex
-            material_dir = target_root / f"virtual_{profile_key}"
-            material_dir.mkdir()
+            if cleaned_brand:
+                dir_label = label.replace("#", "").strip() or f"virtual_{profile_key[:8]}"
+                candidate = material_files._unique_material_dir(
+                    target_root,
+                    dir_label,
+                    brand=cleaned_brand,
+                )
+                if candidate.exists() or candidate in created_set:
+                    candidate = candidate.parent / f"{candidate.name}_{profile_key[:8]}"
+                material_dir = candidate
+                material_dir.mkdir(parents=True, exist_ok=False)
+            else:
+                material_dir = target_root / f"virtual_{profile_key}"
+                material_dir.mkdir(parents=True, exist_ok=False)
             created_dirs.append(material_dir)
+            created_set.add(material_dir)
             timestamp = material_files._now_iso()
-            archive = {
+            archive: dict[str, Any] = {
                 "schema_version": "1.1",
                 "kind": "lumina_stage_a_material",
                 "material_profile_id": f"profile_{profile_key}",
                 "material_name": label,
+                "brand": cleaned_brand,
                 "display_rgb": rgb,
                 "created_at": timestamp,
                 "updated_at": timestamp,
                 "stage_a_params_file": "stage_A_parameters.json",
-                "material_summary": {"estimated_rgb": rgb},
+                "material_summary": {
+                    "estimated_rgb": rgb,
+                    "display_rgb": rgb,
+                    "layer_height_mm": layer_height_mm,
+                },
                 "virtual_material": provenance,
                 "verification_count": 0,
                 "verification_runs": [],
             }
+            if cleaned_type is not None:
+                archive["material_type"] = cleaned_type
+            if cleaned_notes is not None:
+                archive["notes"] = cleaned_notes
             stage_path = material_dir / archive["stage_a_params_file"]
             stage_path.write_text(json.dumps(stage_a, ensure_ascii=False, indent=2), encoding="utf-8")
             archive_tmp = material_dir / "material.json.tmp"
@@ -347,7 +415,9 @@ def save_virtual_materials(
             results.append(_saved_material_library_item_from_archive(target_root, material_dir, archive))
     except Exception:
         for material_dir in reversed(created_dirs):
+            parent_dir = material_dir.parent
             shutil.rmtree(material_dir, ignore_errors=True)
+            material_files._prune_empty_parents(parent_dir, target_root)
         raise
     finally:
         material_files._invalidate_material_library_cache(target_root)
@@ -572,6 +642,7 @@ def save_stage_a_material_archive(
 
 _ESTIMATED_RGB_UNSET: Any = object()
 _NOTES_UNSET: Any = object()
+_MATERIAL_TYPE_UNSET: Any = object()
 
 
 def _validate_estimated_rgb_override(value: Sequence[int]) -> list[int]:
@@ -616,6 +687,7 @@ def update_saved_stage_a_material_archive_metadata(
     estimated_rgb: Sequence[int] | Any = _ESTIMATED_RGB_UNSET,
     display_rgb: Sequence[int] | Any = _ESTIMATED_RGB_UNSET,
     notes: str | None | Any = _NOTES_UNSET,
+    material_type: str | None | Any = _MATERIAL_TYPE_UNSET,
     materials_dir: str | None = None,
 ) -> MaterialArchiveUpdateResult:
     """Update editable metadata on a saved Stage A material archive.
@@ -673,6 +745,17 @@ def update_saved_stage_a_material_archive_metadata(
             archive_payload["notes"] = notes.strip() or None
         else:
             raise ValueError("notes must be a string or None")
+    if material_type is not _MATERIAL_TYPE_UNSET:
+        if material_type is None:
+            archive_payload.pop("material_type", None)
+        elif isinstance(material_type, str):
+            cleaned_type = material_type.strip()
+            if cleaned_type:
+                archive_payload["material_type"] = cleaned_type
+            else:
+                archive_payload.pop("material_type", None)
+        else:
+            raise ValueError("material_type must be a string or None")
     if normalized_display_rgb is not None:
         archive_payload["display_rgb"] = list(normalized_display_rgb)
         material_summary = archive_payload.get("material_summary")
@@ -1091,3 +1174,79 @@ def list_saved_stage_a_material_archives(
     material_registry_client._apply_official_registry_metadata(items)
     material_files._store_material_library_cache(target_root, items)
     return items
+
+
+def compare_saved_material_with_td_reference(
+    *,
+    directory_name: str,
+    hex_color: str,
+    td_mm: float,
+    layer_height_mm: float | None = None,
+    max_layers: int = 10,
+    model: str = VIRTUAL_OPTICS_MODEL_KM_V2,
+    materials_dir: str | None = None,
+) -> dict[str, Any]:
+    """Read-only comparison of a saved material's fitted optics against a reference (Hex, TD).
+
+    Never mutates ``material.json``, ``stage_A_parameters.json``, or version records on disk.
+    """
+    target_root = Path(materials_dir or material_files.MATERIALS_DIR)
+    material_dir = material_files._resolve_material_dir(target_root, directory_name)
+    archive_path = material_dir / "material.json"
+    if not archive_path.exists():
+        raise FileNotFoundError(f"Saved material archive not found: {directory_name}")
+    archive_payload = material_files._load_json_object(
+        archive_path,
+        "Existing material archive is not valid UTF-8 JSON",
+    )
+    stage_a_path = material_files._resolve_stage_a_params_path(material_dir, archive_payload)
+    if not stage_a_path.exists():
+        raise FileNotFoundError(
+            f"Saved Stage A parameters not found for material: {directory_name}"
+        )
+    stage_a_payload = material_files._load_json_object(
+        stage_a_path,
+        "Saved Stage A parameters are not valid UTF-8 JSON",
+    )
+
+    params = stage_a_payload.get("parameters") or {}
+    channels = params.get("channels") or []
+    if not isinstance(channels, list) or not channels or not isinstance(channels[0], dict):
+        raise ValueError("Saved Stage A parameters are missing channel optical data")
+    ch0 = channels[0]
+    E_real = ch0.get("E")
+    k_real = ch0.get("k")
+    if not isinstance(E_real, list) or len(E_real) != 3 or not isinstance(k_real, list) or len(k_real) != 3:
+        raise ValueError("Saved Stage A channel parameters must provide 3-element E and k vectors")
+
+    substrates = {
+        str(sub.get("substrate_id") or "").lower(): sub.get("C0")
+        for sub in (params.get("substrates") or [])
+        if isinstance(sub, dict)
+    }
+    c0_white = substrates.get("white")
+    c0_black = substrates.get("black")
+
+    resolved_lh = layer_height_mm
+    if resolved_lh is None:
+        meta_lh = (stage_a_payload.get("meta") or {}).get("layer_height_mm")
+        summary_lh = (archive_payload.get("material_summary") or {}).get("layer_height_mm")
+        candidate_lh = meta_lh if isinstance(meta_lh, (int, float)) else summary_lh
+        resolved_lh = float(candidate_lh) if isinstance(candidate_lh, (int, float)) and candidate_lh > 0 else 0.08
+
+    result = compare_material_with_td_reference(
+        E_real=E_real,
+        k_real=k_real,
+        reference_hex=hex_color,
+        reference_td_mm=td_mm,
+        C0_white=c0_white if isinstance(c0_white, list) and len(c0_white) == 3 else None,
+        C0_black=c0_black if isinstance(c0_black, list) and len(c0_black) == 3 else None,
+        layer_height_mm=float(resolved_lh),
+        max_layers=int(max_layers),
+        model=model,
+    )
+    result["directory_name"] = material_files._relative_directory_name(target_root, material_dir)
+    result["material_name"] = str(archive_payload.get("material_name") or material_dir.name)
+    result["is_virtual"] = bool(archive_payload.get("virtual_material"))
+    result["read_only"] = True
+    return result

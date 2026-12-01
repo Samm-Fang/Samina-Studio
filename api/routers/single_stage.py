@@ -28,6 +28,7 @@ from api.file_registry import FileRegistry
 from api.local_origin_guard import require_local_app_origin
 from api.schemas.single_stage import (
     GradientCardMaterialUpdateRequest,
+    MaterialGamutMatchRequest,
     MaterialGamutRequest,
     MaterialLibraryBulkExportRequest,
     MaterialProfileVersionResponse,
@@ -36,8 +37,10 @@ from api.schemas.single_stage import (
     MaterialRecipeSwatchResponse,
     MaterialSecondaryCalibrationRequest,
     MaterialSecondaryCalibrationResponse,
+    MaterialTdFitCompareRequest,
     MaterialVersionActivateResponse,
     MaterialVersionListResponse,
+    RawMaterialTdFitCompareRequest,
     VirtualMaterialBatchRequest,
 )
 from api.schemas.responses import (
@@ -50,6 +53,8 @@ from api.schemas.responses import (
     GradientCardStageAExtractResponse,
     MaterialColorSuggestionItem,
     MaterialColorSuggestionsResponse,
+    MaterialGamutMatchItem,
+    MaterialGamutMatchResponse,
     MaterialGamutResponse,
     MaterialRecipeLayerResponse,
     MaterialRecipePreviewResponse,
@@ -64,6 +69,8 @@ from api.schemas.responses import (
     MaterialSolverRuntimeDetailsResponse,
     MaterialSolverRuntimeEntryResponse,
     MaterialSolverRuntimeStatusResponse,
+    MaterialTdFitCompareResponse,
+    MaterialTdFitLayerComparison,
     SingleStageExtractResponse,
     StageAFitResponse,
     public_material_response_item,
@@ -95,6 +102,8 @@ from core.material_cache_visualization import (
     build_material_cache_details,
     build_material_runtime_details,
     enumerate_material_gamut,
+    enumerate_material_gamut_with_metrics,
+    match_target_color_in_gamut,
 )
 from core.material_candidate_cache import (
     DEFAULT_PERSISTED_CANDIDATE_BUDGET,
@@ -132,7 +141,12 @@ from core.single_stage import (
     update_saved_stage_a_material_archive_metadata,
 )
 from core.single_stage.material_td_adapter import SecondaryCalibrationInput
-from core.single_stage.material_library import save_virtual_materials
+from core.single_stage.material_library import (
+    VirtualMaterialEntrySpec,
+    compare_saved_material_with_td_reference,
+    save_virtual_materials,
+)
+from core.single_stage.virtual_material_optics import compare_material_with_td_reference
 from core.single_stage.material_versions import (
     activate_material_version,
     create_secondary_calibration_version,
@@ -1553,6 +1567,8 @@ async def extractor_update_gradient_card_material(
         update_kwargs["estimated_rgb"] = payload.estimated_rgb
     if "notes" in payload.model_fields_set:
         update_kwargs["notes"] = payload.notes
+    if "material_type" in payload.model_fields_set:
+        update_kwargs["material_type"] = payload.material_type
     material_backup: MaterialDirectoryBackup | None = None
     material_backup = _create_material_directory_backup_or_raise(
         directory_name,
@@ -2177,13 +2193,19 @@ async def create_virtual_material_profiles(
     request: Request,
     payload: VirtualMaterialBatchRequest,
 ) -> GradientCardMaterialLibraryResponse:
-    """Save a batch of virtual profiles in the local material library."""
+    """Save a batch of virtual profiles in the local material library with full metadata."""
     _enforce_material_library_request(request)
     try:
         entries = [
-            (
-                item.material_name,
-                SecondaryCalibrationInput(calibrated_hex=item.hex_color, td_mm=item.td_mm),
+            VirtualMaterialEntrySpec(
+                hex_color=item.hex_color,
+                td_mm=item.td_mm,
+                material_name=item.material_name,
+                brand=item.brand,
+                material_type=item.material_type,
+                notes=item.notes,
+                layer_height_mm=item.layer_height_mm,
+                model=item.model,
             )
             for item in payload.materials
         ]
@@ -2196,10 +2218,135 @@ async def create_virtual_material_profiles(
             event="extractor_virtual_material_save_failed",
             context="Virtual material archive creation",
         )
+    log.info(
+        "Virtual materials created",
+        extra={
+            "event": "extractor_virtual_material_save_done",
+            "count": len(created),
+        },
+    )
     return GradientCardMaterialLibraryResponse(
         status="ok",
         message=f"Created {len(created)} virtual materials",
         materials=[public_material_response_item(item) for item in created],
+    )
+
+
+@router.post("/gradient-card-materials/{directory_name:path}/compare-td-fit")
+async def compare_saved_material_td_fit(
+    request: Request,
+    directory_name: str,
+    payload: MaterialTdFitCompareRequest,
+) -> MaterialTdFitCompareResponse:
+    """Read-only comparison of a saved material's fitted optics against reference Hex + TD."""
+    _enforce_material_library_request(request)
+    try:
+        result = await anyio.to_thread.run_sync(
+            lambda: compare_saved_material_with_td_reference(
+                directory_name=directory_name,
+                hex_color=payload.hex_color,
+                td_mm=payload.td_mm,
+                layer_height_mm=payload.layer_height_mm,
+                max_layers=payload.max_layers,
+                model=payload.model,
+            )
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        _raise_internal_route_error(
+            exc,
+            event="extractor_material_td_compare_failed",
+            context="Material TD fit comparison",
+        )
+    log.info(
+        "Saved material TD fit compared (read-only)",
+        extra={
+            "event": "extractor_material_td_compare_done",
+            "directory_name": result.get("directory_name"),
+            "mean_delta_e00": result.get("mean_delta_e00"),
+            "fit_grade": result.get("fit_grade"),
+        },
+    )
+    return MaterialTdFitCompareResponse(
+        **{
+            **result,
+            "white_layers": [MaterialTdFitLayerComparison(**row) for row in result["white_layers"]],
+            "black_layers": [MaterialTdFitLayerComparison(**row) for row in result["black_layers"]],
+        }
+    )
+
+
+@router.post("/compare-td-fit")
+async def compare_raw_material_td_fit(
+    request: Request,
+    payload: RawMaterialTdFitCompareRequest,
+    store: SessionStore = Depends(get_session_store),
+) -> MaterialTdFitCompareResponse:
+    """Read-only TD fit comparison for a freshly extracted session or raw Stage A (E, k)."""
+    _enforce_material_library_request(request)
+    e_values = payload.e_values
+    k_values = payload.k_values
+    c0_white = payload.c0_white
+    c0_black = payload.c0_black
+    resolved_lh = payload.layer_height_mm if payload.layer_height_mm is not None else 0.08
+    material_name: str | None = None
+
+    if payload.session_id:
+        bind_session_id(payload.session_id)
+        session_data = store.get(payload.session_id)
+        if session_data is None:
+            raise HTTPException(status_code=404, detail=f"Session {payload.session_id} not found")
+        params_payload = session_data.get("gradient_card_stage_a_params")
+        if not isinstance(params_payload, dict):
+            raise HTTPException(status_code=404, detail="Session has no extracted Stage A parameters")
+        channels = (params_payload.get("parameters") or {}).get("channels") or []
+        if not channels or not isinstance(channels[0], dict):
+            raise HTTPException(status_code=422, detail="Extracted Stage A parameters missing channel data")
+        e_values = channels[0].get("E")
+        k_values = channels[0].get("k")
+        material_name = str(channels[0].get("color_name") or session_data.get("gradient_card_material_name") or "")
+        subs = {
+            str(s.get("substrate_id") or "").lower(): s.get("C0")
+            for s in ((params_payload.get("parameters") or {}).get("substrates") or [])
+            if isinstance(s, dict)
+        }
+        c0_white = subs.get("white")
+        c0_black = subs.get("black")
+        meta_lh = (params_payload.get("meta") or {}).get("layer_height_mm")
+        if payload.layer_height_mm is None and isinstance(meta_lh, (int, float)) and meta_lh > 0:
+            resolved_lh = float(meta_lh)
+
+    if not e_values or not k_values:
+        raise HTTPException(status_code=422, detail="Provide either session_id or both e_values and k_values")
+
+    try:
+        result = await anyio.to_thread.run_sync(
+            lambda: compare_material_with_td_reference(
+                E_real=e_values,
+                k_real=k_values,
+                reference_hex=payload.hex_color,
+                reference_td_mm=payload.td_mm,
+                C0_white=c0_white,
+                C0_black=c0_black,
+                layer_height_mm=float(resolved_lh),
+                max_layers=payload.max_layers,
+                model=payload.model,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    result["material_name"] = material_name or None
+    result["read_only"] = True
+    return MaterialTdFitCompareResponse(
+        **{
+            **result,
+            "white_layers": [MaterialTdFitLayerComparison(**row) for row in result["white_layers"]],
+            "black_layers": [MaterialTdFitLayerComparison(**row) for row in result["black_layers"]],
+        }
     )
 
 
@@ -2216,8 +2363,8 @@ async def material_gamut(
             detail=f"Select fewer materials or layers to stay within {MAX_GAMUT_RECIPE_COUNT:,} recipes.",
         )
     materials = await anyio.to_thread.run_sync(_load_palette_or_raise, payload.directory_names)
-    recipe_count, details = await anyio.to_thread.run_sync(
-        enumerate_material_gamut,
+    recipe_count, details, metrics = await anyio.to_thread.run_sync(
+        enumerate_material_gamut_with_metrics,
         materials,
         payload.layer_count,
         payload.layer_height_mm,
@@ -2230,6 +2377,47 @@ async def material_gamut(
         lab_points_3d=[LutPlotPoint3D(**asdict(point)) for point in details.lab_points_3d],
         lab_hull=[LutHullPoint(x=x, y=y) for x, y in details.lab_hull],
         rgb_points=[LutPlotPoint(**asdict(point)) for point in details.rgb_points],
+        hue_coverage_pct=float(metrics.get("hue_coverage_pct", 0.0)),
+        chroma_max=float(metrics.get("chroma_max", 0.0)),
+        elapsed_ms=float(metrics.get("elapsed_ms", 0.0)),
+        cached=bool(metrics.get("cached", False)),
+    )
+
+
+@router.post("/material-gamut/match")
+async def material_gamut_match(
+    request: Request,
+    payload: MaterialGamutMatchRequest,
+) -> MaterialGamutMatchResponse:
+    """Probe whether a target color is reachable and return top matching recipes."""
+    _enforce_material_library_request(request)
+    if len(payload.directory_names) ** payload.layer_count > MAX_GAMUT_RECIPE_COUNT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Select fewer materials or layers to stay within {MAX_GAMUT_RECIPE_COUNT:,} recipes.",
+        )
+    _, target_rgb_tuple = _parse_target_hex(payload.target_hex)
+    materials = await anyio.to_thread.run_sync(_load_palette_or_raise, payload.directory_names)
+    try:
+        result = await anyio.to_thread.run_sync(
+            lambda: match_target_color_in_gamut(
+                materials,
+                target_rgb=target_rgb_tuple,
+                layer_count=payload.layer_count,
+                layer_height_mm=payload.layer_height_mm,
+                substrate=payload.substrate,
+                top_k=payload.top_k,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return MaterialGamutMatchResponse(
+        target_hex=result["target_hex"],
+        target_rgb=result["target_rgb"],
+        target_lab=result["target_lab"],
+        reachable=result["reachable"],
+        best_delta_e00=result["best_delta_e00"],
+        matches=[MaterialGamutMatchItem(**item) for item in result["matches"]],
     )
 
 

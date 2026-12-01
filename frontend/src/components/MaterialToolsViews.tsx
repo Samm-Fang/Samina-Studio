@@ -3,7 +3,6 @@ import { useI18n } from "../i18n/context";
 import GradientCardExtractPanel from "./GradientCardExtractPanel";
 import MaterialGamutPanel from "./MaterialGamutPanel";
 import MaterialRecipeQueryPanel from "./MaterialRecipeQueryPanel";
-import VirtualMaterialEntryPanel from "./VirtualMaterialEntryPanel";
 import NavTabStrip from "./widget/NavTabStrip";
 import { NAV_TAB_INDICATOR_CLASS, secondaryNavTabClass } from "./widget/navTabStyles";
 
@@ -28,8 +27,8 @@ function MaterialToolViews({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="panel-divider shrink-0 border-b px-4">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--md-surface)]">
+      <div className="panel-divider shrink-0 border-b bg-[var(--md-surface-container-low)] px-4">
         <NavTabStrip>
           <div className="flex gap-1" role="tablist" aria-label={label}>
             {views.map((item, index) => (
@@ -65,7 +64,7 @@ function MaterialToolViews({
           role="tabpanel"
           aria-labelledby={`${id}-tab-${index}`}
           hidden={view !== index}
-          className="min-h-0 flex-1"
+          className="min-h-0 flex-1 overflow-hidden"
         >
           {visited[index] && item.content}
         </div>
@@ -87,15 +86,10 @@ export function MaterialRecipeViews() {
   );
 }
 
+/**
+ * Unified material entry view: real gradient-card extraction and virtual filament entry
+ * live inside ``GradientCardExtractPanel`` behind the inline "录入虚拟耗材" switch.
+ */
 export function MaterialEntryViews() {
-  const { t } = useI18n();
-  return (
-    <MaterialToolViews
-      label={t("tab.gradientCardExtract")}
-      views={[
-        { label: t("material_entry_view_gradient"), content: <GradientCardExtractPanel /> },
-        { label: t("material_virtual_label"), content: <VirtualMaterialEntryPanel /> },
-      ]}
-    />
-  );
+  return <GradientCardExtractPanel />;
 }

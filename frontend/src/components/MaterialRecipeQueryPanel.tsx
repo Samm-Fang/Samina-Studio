@@ -828,13 +828,20 @@ export default function MaterialRecipeQueryPanel() {
         <div className="relative flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 sm:p-6 lg:p-8">
           <div className="mx-auto grid w-full max-w-6xl gap-5 lg:grid-cols-[minmax(320px,430px)_minmax(0,1fr)]">
             <section className={`${resolveSectionCardClass(workspace.mode)} flex min-h-[420px] flex-col gap-4`}>
-              {layers.some((layer) => layer.virtual) && (
-                <StatusBanner tone="warning" role="status">{t("material_virtual_use_warning")}</StatusBanner>
-              )}
               <div className="flex items-center justify-between gap-3">
-                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                  {t("material_recipe_layers_heading")}
-                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
+                    {t("material_recipe_layers_heading")}
+                  </h3>
+                  {layers.some((layer) => layer.virtual) && (
+                    <span
+                      data-testid="material-recipe-virtual-hint"
+                      className="inline-flex items-center rounded-full bg-[var(--md-surface-container-high)] px-2 py-0.5 text-[11px] text-[var(--md-on-surface-variant)]"
+                    >
+                      {t("material_virtual_subtle_hint")}
+                    </span>
+                  )}
+                </div>
                 <span className="rounded-full border border-slate-200/80 px-2.5 py-1 text-xs font-medium text-slate-500 dark:border-slate-700/80 dark:text-slate-400">
                   {layerCountLabel}
                 </span>

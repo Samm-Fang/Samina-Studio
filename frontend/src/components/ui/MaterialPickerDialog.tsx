@@ -378,7 +378,7 @@ export default function MaterialPickerDialog({
   };
   const handleDone = (onConfirmed?: () => void) => {
     afterConfirmRef.current = onConfirmed;
-    if (selectedTypeSummary.requiresConfirmation || hasVirtualSelection) {
+    if (selectedTypeSummary.requiresConfirmation) {
       setShowMixedConfirmation(true);
       return;
     }
@@ -1009,11 +1009,6 @@ export default function MaterialPickerDialog({
             className="border-t border-slate-200/80 px-4 py-3 dark:border-slate-700/80 sm:px-6"
             data-tutorial="material-picker-footer"
           >
-            {hasVirtualSelection && (
-              <StatusBanner role="status" tone="warning" className="mb-3 py-2">
-                {t("material_virtual_use_warning")}
-              </StatusBanner>
-            )}
             {selectedTypeSummary.requiresConfirmation && (
               <StatusBanner
                 role="status"
@@ -1026,9 +1021,19 @@ export default function MaterialPickerDialog({
               </StatusBanner>
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                {t("basic_material_selected_count")}：{staged.length}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  {t("basic_material_selected_count")}：{staged.length}
+                </p>
+                {hasVirtualSelection && (
+                  <span
+                    data-testid="material-picker-virtual-hint"
+                    className="inline-flex items-center rounded-full bg-[var(--md-surface-container-high)] px-2 py-0.5 text-[11px] text-[var(--md-on-surface-variant)]"
+                  >
+                    {t("material_virtual_subtle_hint")}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2">
                 <Button
                   label={t("basic_material_picker_deselect_all")}
@@ -1079,7 +1084,7 @@ export default function MaterialPickerDialog({
                 id={confirmTitleId}
                 className="text-lg font-semibold text-slate-900 dark:text-slate-50"
               >
-                {t(hasVirtualSelection ? "material_virtual_confirm_title" : "basic_material_picker_mixed_confirm_title")}
+                {t("basic_material_picker_mixed_confirm_title")}
               </h3>
               <CloseButton label={t("common_close")} onClick={cancelMixedConfirmation} />
             </div>
@@ -1087,10 +1092,7 @@ export default function MaterialPickerDialog({
               id={confirmDescriptionId}
               className="mt-3 space-y-2 text-sm leading-6 text-slate-600 dark:text-slate-300"
             >
-              {hasVirtualSelection && <p>{t("material_virtual_use_warning")}</p>}
-              {selectedTypeSummary.requiresConfirmation && (
-                <p>{formatMessage(t("basic_material_picker_mixed_confirm_body"), { types: typeSummaryText })}</p>
-              )}
+              <p>{formatMessage(t("basic_material_picker_mixed_confirm_body"), { types: typeSummaryText })}</p>
             </div>
             <div className="mt-6 flex justify-end gap-2">
               <button

@@ -36,6 +36,7 @@ import { useWidgetStore } from "../stores/widgetStore";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import Button from "./ui/Button";
 import CloseButton from "./ui/CloseButton";
+import MaterialTdFitCompareCard from "./MaterialTdFitCompareCard";
 import { LibraryBrandHeader as MaterialBrandHeader, SortableLibraryBrand as SortableMaterialBrand } from "./ui/LibraryBrandGroup";
 import {
   StatusBanner,
@@ -373,6 +374,7 @@ export default function MaterialLibraryPanel() {
     async (values: {
       materialName: string;
       brand: string | null;
+      materialType?: string | null;
       estimatedRgb: [number, number, number];
       notes?: string;
     }) => {
@@ -384,11 +386,22 @@ export default function MaterialLibraryPanel() {
       setError(null);
       setSuccess(null);
       try {
-        const response = await updateGradientCardMaterial(directoryName, {
+        const prevType = editingMaterial.material_type?.trim() || "";
+        const nextType = values.materialType?.trim() || "";
+        const updatePayload: {
+          materialName: string;
+          brand: string | null;
+          materialType?: string | null;
+          estimatedRgb: [number, number, number];
+        } = {
           materialName: values.materialName,
           brand: values.brand,
           estimatedRgb: values.estimatedRgb,
-        });
+        };
+        if (nextType !== prevType) {
+          updatePayload.materialType = nextType || null;
+        }
+        const response = await updateGradientCardMaterial(directoryName, updatePayload);
         let nextItem = normalizeLibraryItem(response.material);
         let message = response.message;
         const nextNotes = values.notes?.trim() ?? "";
@@ -652,12 +665,22 @@ export default function MaterialLibraryPanel() {
           )}
         </LibraryIdentity>
         {item.virtual_material && (
-          <StatusBanner tone="warning" title={t("material_virtual_label")}>
-            <p>{t("material_virtual_use_warning")}</p>
-            <p>{t("material_virtual_origin")
-              .replace("{hex}", item.virtual_material.hex_color)
-              .replace("{td}", String(item.virtual_material.td_mm))}</p>
-          </StatusBanner>
+          <div
+            data-testid="material-library-virtual-hint"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-3 py-2 text-xs text-[var(--md-on-surface-variant)]"
+          >
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-[var(--md-surface-container-high)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-on-surface)]">
+                {t("material_virtual_label")}
+              </span>
+              <span className="font-mono text-[11px]">
+                {t("material_virtual_origin")
+                  .replace("{hex}", item.virtual_material.hex_color)
+                  .replace("{td}", String(item.virtual_material.td_mm))}
+              </span>
+            </div>
+            <span className="text-[11px] opacity-80">{t("material_virtual_subtle_hint")}</span>
+          </div>
         )}
         <LibraryFields rows={[
           { label: t("mat_gradient_library_fit_error_label"), value: formatNumericValue(item.mean_delta_e, 2) },
@@ -688,6 +711,15 @@ export default function MaterialLibraryPanel() {
           <Button label={t("mat_gradient_library_show_history_btn")} variant="secondary" onClick={() => handleOpenHistoryDialog(item)} disabled={busy} />
           <Button label={t("mat_gradient_library_delete_btn")} variant="secondary" tone="danger" onClick={() => void handleDeleteMaterial(item)} disabled={busy} loading={pendingDeleteDirectoryName === item.directory_name} className="col-span-2" />
         </div>
+
+        {!item.virtual_material && (
+          <MaterialTdFitCompareCard
+            directoryName={item.directory_name}
+            defaultHex={rgb ? toHex(rgb) : undefined}
+            layerHeightMm={item.layer_height_mm}
+            compact
+          />
+        )}
 
         <section
           data-testid="material-versions-section"
@@ -1197,6 +1229,7 @@ interface MaterialLibraryEditDialogProps {
   onSave: (values: {
     materialName: string;
     brand: string | null;
+    materialType?: string | null;
     estimatedRgb: [number, number, number];
     notes?: string;
   }) => void;
@@ -1223,6 +1256,7 @@ function MaterialLibraryEditDialog({
 
   const [materialName, setMaterialName] = useState(item.material_name);
   const [brand, setBrand] = useState(item.brand?.trim() || "");
+  const [materialType, setMaterialType] = useState(item.material_type?.trim() || "");
   const [color, setColor] = useState<[number, number, number]>(initialColor);
   const [colorHex, setColorHex] = useState<string>(toHex(initialColor));
   const [colorHexError, setColorHexError] = useState<string | null>(null);
@@ -1263,6 +1297,7 @@ function MaterialLibraryEditDialog({
     const basePayload = {
       materialName: trimmedName,
       brand: brand.trim() || null,
+      materialType: materialType.trim() || null,
       estimatedRgb: [clampChannel(color[0]), clampChannel(color[1]), clampChannel(color[2])] as [number, number, number],
     };
     const trimmedNotes = notes.trim();
@@ -1272,7 +1307,7 @@ function MaterialLibraryEditDialog({
         ? { ...basePayload, notes: trimmedNotes }
         : basePayload,
     );
-  }, [brand, color, colorHexError, item.notes, materialName, notes, onSave]);
+  }, [brand, color, colorHexError, item.notes, materialName, materialType, notes, onSave]);
 
   return (
     <div
@@ -1328,6 +1363,28 @@ function MaterialLibraryEditDialog({
             placeholder={t("mat_gradient_brand_placeholder")}
             className={textInputClass}
           />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+            {t("material_virtual_type_label")}
+          </span>
+          <input
+            data-testid="material-library-edit-type-input"
+            list="material-library-edit-type-options"
+            value={materialType}
+            onChange={(event) => setMaterialType(event.target.value)}
+            placeholder="PLA / PLA Basic / PETG / ABS"
+            className={textInputClass}
+          />
+          <datalist id="material-library-edit-type-options">
+            <option value="PLA" />
+            <option value="PLA Basic" />
+            <option value="PLA Matte" />
+            <option value="PETG" />
+            <option value="ABS" />
+            <option value="TPU" />
+          </datalist>
         </label>
 
         <div className="flex flex-col gap-1.5">

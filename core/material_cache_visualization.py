@@ -18,11 +18,16 @@ verbatim.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
+import hashlib
+import threading
+import time
 from typing import Any
 
 import numpy as np
 
+from core.colorchecker.color_metrics import delta_e_2000
 from core.lut_details.service import (
     AxisRange,
     LutCoverageStats,
@@ -36,12 +41,16 @@ from core.material_color_solver import (
     forward_batch_model,
     linear_to_srgb_uint8,
     rgb_to_lab,
+    suggest_colors_for_target,
 )
 
 MAX_GAMUT_RECIPE_COUNT = 10_000_000
 MAX_GAMUT_PLOT_POINTS = 4_000
 _GAMUT_BATCH_SIZE = 65_536
 _SRGB_COLOR_COUNT = 1 << 24
+_GAMUT_CACHE_MAX_ENTRIES = 32
+_GAMUT_CACHE_LOCK = threading.RLock()
+_GAMUT_CACHE: OrderedDict[str, tuple[int, MaterialSolverCacheDetails, dict[str, float]]] = OrderedDict()
 
 
 @dataclass(frozen=True)
@@ -202,6 +211,151 @@ def _downsample_points(
     return rgb[indices], lab[indices]
 
 
+def _gamut_cache_key(
+    materials: list[MaterialParams],
+    layer_count: int,
+    layer_height_mm: float,
+    substrate: str,
+) -> str:
+    hasher = hashlib.sha256()
+    hasher.update(f"{len(materials)}|{int(layer_count)}|{float(layer_height_mm):.8f}|{substrate}|".encode("utf-8"))
+    for mat in materials:
+        hasher.update(np.asarray(mat.E, dtype=np.float64).reshape(3).tobytes())
+        hasher.update(np.asarray(mat.k, dtype=np.float64).reshape(3).tobytes())
+    return hasher.hexdigest()
+
+
+def _compute_gamut_quality_metrics(lab: np.ndarray) -> dict[str, float]:
+    """Compute perceptual hue coverage (36 x 10-deg bins, C*>=10) and peak chroma."""
+    if lab.size == 0:
+        return {"hue_coverage_pct": 0.0, "chroma_max": 0.0}
+    a = lab[:, 1].astype(np.float64)
+    b = lab[:, 2].astype(np.float64)
+    chroma = np.hypot(a, b)
+    chroma_max = float(np.max(chroma)) if chroma.size else 0.0
+    chromatic = chroma >= 10.0
+    if not np.any(chromatic):
+        hue_coverage_pct = 0.0
+    else:
+        angles = np.degrees(np.arctan2(b[chromatic], a[chromatic])) % 360.0
+        bins = np.floor(angles / 10.0).astype(np.int32)
+        hue_coverage_pct = float(np.unique(np.clip(bins, 0, 35)).size) / 36.0 * 100.0
+    return {
+        "hue_coverage_pct": round(hue_coverage_pct, 1),
+        "chroma_max": round(chroma_max, 2),
+    }
+
+
+def _expand_linear_layers(
+    states: np.ndarray,
+    E_arr: np.ndarray,
+    decay_arr: np.ndarray,
+    steps: int,
+) -> np.ndarray:
+    """Expand linear RGB states across ``steps`` stacked layers via vectorized broadcast."""
+    current = states
+    for _ in range(steps):
+        # Exact canonical Beer-Lambert step: E + (C - E) * exp(-k * h)
+        current = E_arr[None, :, :] + (current[:, None, :] - E_arr[None, :, :]) * decay_arr[None, :, :]
+        current = current.reshape(-1, 3)
+    return current
+
+
+def enumerate_material_gamut_with_metrics(
+    materials: list[MaterialParams],
+    layer_count: int,
+    layer_height_mm: float,
+    substrate: str,
+) -> tuple[int, MaterialSolverCacheDetails, dict[str, Any]]:
+    """Enumerate every ordered recipe using prefix-tree expansion + bounded LRU caching."""
+    material_count = len(materials)
+    recipe_count = material_count ** layer_count
+    if not material_count or recipe_count > MAX_GAMUT_RECIPE_COUNT:
+        raise ValueError(f"Gamut query supports up to {MAX_GAMUT_RECIPE_COUNT:,} recipes")
+
+    cache_key = _gamut_cache_key(materials, layer_count, layer_height_mm, substrate)
+    t0 = time.perf_counter()
+    with _GAMUT_CACHE_LOCK:
+        cached_entry = _GAMUT_CACHE.get(cache_key)
+        if cached_entry is not None:
+            _GAMUT_CACHE.move_to_end(cache_key)
+            cached_recipes, cached_details, cached_quality = cached_entry
+            return (
+                cached_recipes,
+                cached_details,
+                {
+                    **cached_quality,
+                    "cached": True,
+                    "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                },
+            )
+
+    substrate_linear = np.full((1, 3), 0.0 if substrate == "black" else 1.0, dtype=np.float64)
+    E_arr = np.asarray([np.asarray(m.E, dtype=np.float64).reshape(3) for m in materials], dtype=np.float64)
+    k_arr = np.asarray([np.asarray(m.k, dtype=np.float64).reshape(3) for m in materials], dtype=np.float64)
+    decay_arr = np.exp(-k_arr * float(layer_height_mm))
+
+    reached_colors = np.zeros(_SRGB_COLOR_COUNT, dtype=np.bool_)
+
+    if material_count == 1 or recipe_count <= _GAMUT_BATCH_SIZE:
+        leaf_linear = _expand_linear_layers(substrate_linear, E_arr, decay_arr, layer_count)
+        rgb = linear_to_srgb_uint8(leaf_linear).astype(np.uint32)
+        packed = (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2]
+        reached_colors[packed] = True
+    else:
+        # Choose largest suffix depth whose expansion per prefix fits inside _GAMUT_BATCH_SIZE.
+        suffix_layers = 1
+        while suffix_layers < layer_count and (material_count ** (suffix_layers + 1)) <= _GAMUT_BATCH_SIZE:
+            suffix_layers += 1
+        prefix_layers = layer_count - suffix_layers
+        suffix_fanout = material_count ** suffix_layers
+        prefix_batch = max(1, _GAMUT_BATCH_SIZE // suffix_fanout)
+
+        prefix_states = _expand_linear_layers(substrate_linear, E_arr, decay_arr, prefix_layers)
+        total_prefixes = prefix_states.shape[0]
+        for start in range(0, total_prefixes, prefix_batch):
+            end = min(start + prefix_batch, total_prefixes)
+            leaf_linear = _expand_linear_layers(prefix_states[start:end], E_arr, decay_arr, suffix_layers)
+            rgb = linear_to_srgb_uint8(leaf_linear).astype(np.uint32)
+            packed = (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2]
+            reached_colors[packed] = True
+
+    colors = np.flatnonzero(reached_colors)
+    unique_rgb = np.stack([colors >> 16, (colors >> 8) & 255, colors & 255], axis=1).astype(np.uint8)
+    unique_lab = rgb_to_lab(unique_rgb)
+    quality = _compute_gamut_quality_metrics(unique_lab)
+    details = build_material_cache_details(
+        _MaterialDetailsArrayView(
+            achieved_srgb=unique_rgb,
+            achieved_lab=unique_lab,
+            metadata={
+                "layer_count": layer_count,
+                "layer_height_mm": layer_height_mm,
+                "substrate": substrate,
+            },
+        ),
+        palette_hash=cache_key[:16],
+        grid_resolution=0,
+        max_points=MAX_GAMUT_PLOT_POINTS,
+    )
+
+    with _GAMUT_CACHE_LOCK:
+        _GAMUT_CACHE[cache_key] = (recipe_count, details, quality)
+        _GAMUT_CACHE.move_to_end(cache_key)
+        while len(_GAMUT_CACHE) > _GAMUT_CACHE_MAX_ENTRIES:
+            _GAMUT_CACHE.popitem(last=False)
+
+    return (
+        recipe_count,
+        details,
+        {
+            **quality,
+            "cached": False,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        },
+    )
+
+
 def enumerate_material_gamut(
     materials: list[MaterialParams],
     layer_count: int,
@@ -209,45 +363,115 @@ def enumerate_material_gamut(
     substrate: str,
 ) -> tuple[int, MaterialSolverCacheDetails]:
     """Enumerate every ordered recipe and deduplicate its display sRGB."""
+    recipe_count, details, _ = enumerate_material_gamut_with_metrics(
+        materials,
+        layer_count,
+        layer_height_mm,
+        substrate,
+    )
+    return recipe_count, details
+
+
+def match_target_color_in_gamut(
+    materials: list[MaterialParams],
+    *,
+    target_rgb: tuple[int, int, int],
+    layer_count: int,
+    layer_height_mm: float,
+    substrate: str,
+    top_k: int = 5,
+) -> dict[str, Any]:
+    """Find the closest achievable colors & exact layer recipes for a target color."""
     material_count = len(materials)
+    if material_count == 0:
+        raise ValueError("At least one material is required")
+    if layer_count < 1 or layer_count > 10:
+        raise ValueError("layer_count must be between 1 and 10")
+    top_k_clamped = max(1, min(int(top_k), 12))
+
+    target_rgb_arr = np.asarray(target_rgb, dtype=np.uint8).reshape(1, 3)
+    target_lab = rgb_to_lab(target_rgb_arr)[0]
+    target_hex = "#{:02X}{:02X}{:02X}".format(*target_rgb)
+
     recipe_count = material_count ** layer_count
-    if not material_count or recipe_count > MAX_GAMUT_RECIPE_COUNT:
-        raise ValueError(f"Gamut query supports up to {MAX_GAMUT_RECIPE_COUNT:,} recipes")
+    substrate_linear = np.full((1, 3), 0.0 if substrate == "black" else 1.0, dtype=np.float64)
+    E_arr = np.asarray([np.asarray(m.E, dtype=np.float64).reshape(3) for m in materials], dtype=np.float64)
+    k_arr = np.asarray([np.asarray(m.k, dtype=np.float64).reshape(3) for m in materials], dtype=np.float64)
+    decay_arr = np.exp(-k_arr * float(layer_height_mm))
 
-    substrate_linear = np.full(3, 0.0 if substrate == "black" else 1.0)
-    place_values = np.array(
-        [material_count ** exponent for exponent in range(layer_count - 1, -1, -1)],
-        dtype=np.int64,
-    )
-    # Mark each RGB code as soon as it is reached. The table is bounded by
-    # 8-bit sRGB regardless of how many recipes produce the same color.
-    reached_colors = np.zeros(_SRGB_COLOR_COUNT, dtype=np.bool_)
-    for start in range(0, recipe_count, _GAMUT_BATCH_SIZE):
-        end = min(start + _GAMUT_BATCH_SIZE, recipe_count)
-        recipe_numbers = np.arange(start, end, dtype=np.int64)[:, None]
-        recipes = recipe_numbers // place_values % material_count
-        rgb = linear_to_srgb_uint8(
-            forward_batch_model(recipes, materials, layer_height_mm, substrate_linear)
-        ).astype(np.uint32)
-        packed_colors = (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2]
-        reached_colors[packed_colors] = True
+    matches: list[dict[str, Any]] = []
+    if recipe_count <= 262_144:
+        # Exact direct scan across all recipes using prefix-tree expansion.
+        leaf_linear = _expand_linear_layers(substrate_linear, E_arr, decay_arr, layer_count)
+        leaf_srgb = linear_to_srgb_uint8(leaf_linear)
+        # Deduplicate by packed sRGB, keeping the first (lexicographically earliest) recipe index.
+        packed = (
+            (leaf_srgb[:, 0].astype(np.uint32) << 16)
+            | (leaf_srgb[:, 1].astype(np.uint32) << 8)
+            | leaf_srgb[:, 2].astype(np.uint32)
+        )
+        _, first_indices = np.unique(packed, return_index=True)
+        unique_rgb = leaf_srgb[first_indices]
+        unique_lab = rgb_to_lab(unique_rgb)
+        target_lab_tile = np.broadcast_to(target_lab[None, :], unique_lab.shape)
+        de00_all = np.asarray(delta_e_2000(target_lab_tile, unique_lab), dtype=np.float64)
 
-    colors = np.flatnonzero(reached_colors)
-    unique_rgb = np.stack([colors >> 16, (colors >> 8) & 255, colors & 255], axis=1).astype(np.uint8)
-    return recipe_count, build_material_cache_details(
-        _MaterialDetailsArrayView(
-            achieved_srgb=unique_rgb,
-            achieved_lab=rgb_to_lab(unique_rgb),
-            metadata={
-                "layer_count": layer_count,
-                "layer_height_mm": layer_height_mm,
-                "substrate": substrate,
-            },
-        ),
-        palette_hash="",
-        grid_resolution=0,
-        max_points=MAX_GAMUT_PLOT_POINTS,
-    )
+        order = np.argsort(de00_all)[:top_k_clamped]
+        place_values = [material_count ** exp for exp in range(layer_count - 1, -1, -1)]
+        for idx in order.tolist():
+            rec_num = int(first_indices[idx])
+            recipe_indices = [(rec_num // pv) % material_count for pv in place_values]
+            rgb_list = [int(v) for v in unique_rgb[idx].tolist()]
+            lab_list = [round(float(v), 2) for v in unique_lab[idx].tolist()]
+            matches.append(
+                {
+                    "hex": "#{:02X}{:02X}{:02X}".format(*rgb_list),
+                    "rgb": rgb_list,
+                    "lab": lab_list,
+                    "delta_e00": round(float(de00_all[idx]), 2),
+                    "recipe_indices": recipe_indices,
+                    "recipe_directory_names": [materials[i].directory_name for i in recipe_indices],
+                    "recipe_material_names": [materials[i].name for i in recipe_indices],
+                }
+            )
+    else:
+        # Large combinatorial space (>262k): use canonical MITM solver (exact/bounded) for fast response.
+        suggestions = suggest_colors_for_target(
+            target_rgb_arr[0],
+            materials,
+            layer_count=layer_count,
+            layer_height_mm=float(layer_height_mm),
+            substrate=substrate,
+            top_k=top_k_clamped,
+            min_spacing=0.0,
+        )
+        for suggestion in suggestions:
+            rgb_list = [int(v) for v in np.asarray(suggestion.matched_rgb).reshape(3).tolist()]
+            lab_vec = rgb_to_lab(np.asarray([rgb_list], dtype=np.uint8))[0]
+            de00_val = float(delta_e_2000(target_lab[None, :], lab_vec[None, :])[0])
+            recipe_indices = [int(i) for i in np.asarray(suggestion.recipe).tolist()]
+            matches.append(
+                {
+                    "hex": "#{:02X}{:02X}{:02X}".format(*rgb_list),
+                    "rgb": rgb_list,
+                    "lab": [round(float(v), 2) for v in lab_vec.tolist()],
+                    "delta_e00": round(de00_val, 2),
+                    "recipe_indices": recipe_indices,
+                    "recipe_directory_names": [materials[i].directory_name for i in recipe_indices],
+                    "recipe_material_names": [materials[i].name for i in recipe_indices],
+                }
+            )
+        matches.sort(key=lambda item: item["delta_e00"])
+
+    best_de = matches[0]["delta_e00"] if matches else 999.0
+    return {
+        "target_hex": target_hex,
+        "target_rgb": [int(v) for v in target_rgb],
+        "target_lab": [round(float(v), 2) for v in target_lab.tolist()],
+        "reachable": bool(best_de <= 2.3),
+        "best_delta_e00": round(float(best_de), 2),
+        "matches": matches,
+    }
 
 
 def build_material_cache_details(

@@ -495,15 +495,30 @@ export function buildHueChromaPoints(points: LutDetailsResponse["lab_points"]): 
   });
 }
 
-const LAB_REFERENCE_BOUNDS = { minX: -120, maxX: 120, minY: -120, maxY: 120 };
-const RGB_REFERENCE_BOUNDS = { minX: -0.9, maxX: 0.9, minY: -1, maxY: 1 };
-const HUE_LIGHTNESS_REFERENCE_BOUNDS = { minX: 0, maxX: 360, minY: 0, maxY: 100 };
-const HUE_CHROMA_REFERENCE_BOUNDS = {
+export const LAB_REFERENCE_BOUNDS = { minX: -120, maxX: 120, minY: -120, maxY: 120 };
+export const RGB_REFERENCE_BOUNDS = { minX: -0.9, maxX: 0.9, minY: -1, maxY: 1 };
+export const HUE_LIGHTNESS_REFERENCE_BOUNDS = { minX: 0, maxX: 360, minY: 0, maxY: 100 };
+export const HUE_CHROMA_REFERENCE_BOUNDS = {
   minX: 0,
   maxX: 360,
   minY: 0,
   maxY: 100,
 };
+
+export function projectRgbToHueLightnessChroma(rgb: readonly [number, number, number]): {
+  hue: number;
+  relativeLightness: number;
+  relativeSaturation: number;
+  chroma: number;
+} {
+  const lch = rgbToOklch(rgb[0], rgb[1], rgb[2]);
+  return {
+    hue: lch.h,
+    relativeLightness: getRelativeHueLightness(lch.h, lch.l * 100, getHueLightnessBoundsProfile()),
+    relativeSaturation: getRelativeHueChroma(lch.h, lch.c, getHueChromaProfile()),
+    chroma: lch.c,
+  };
+}
 const HUE_GRID_COLUMNS = 120;
 const HUE_GRID_ROWS = 120;
 const HUE_GRID_BLEED = 0.35;
@@ -601,7 +616,7 @@ function buildReferenceAsset(key: ReferenceAssetKey): string {
   }
 }
 
-function getReferenceAsset(key: ReferenceAssetKey): string {
+export function getReferenceAsset(key: ReferenceAssetKey): string {
   const cached = cachedReferenceAssets[key];
   if (cached) {
     return cached;

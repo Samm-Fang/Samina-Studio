@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import HelpDot from "../ui/HelpDot";
 
 export interface LutScatterPoint {
@@ -6,6 +6,15 @@ export interface LutScatterPoint {
   y: number;
   hex_color: string | null;
   label?: string | null;
+}
+
+export interface LutScatterTargetMarker {
+  x: number;
+  y: number;
+  hex_color: string;
+  matchedX?: number;
+  matchedY?: number;
+  matchedHex?: string;
 }
 
 export interface LutScatterChartProps {
@@ -20,6 +29,7 @@ export interface LutScatterChartProps {
   yLabel: string;
   emptyMessage: string;
   hull?: Array<{ x: number; y: number }>;
+  targetMarker?: LutScatterTargetMarker | null;
   footer?: ReactNode;
   className?: string;
   showLabels?: boolean;
@@ -178,7 +188,7 @@ export function formatNumberRange(min: number, max: number, precision = 1): stri
   return `${min.toFixed(precision)} – ${max.toFixed(precision)}`;
 }
 
-export function LutScatterChart({
+export const LutScatterChart = memo(function LutScatterChart({
   title,
   description,
   descriptionAsTooltip = false,
@@ -190,6 +200,7 @@ export function LutScatterChart({
   yLabel,
   emptyMessage,
   hull,
+  targetMarker = null,
   footer,
   className,
   showLabels = false,
@@ -197,19 +208,92 @@ export function LutScatterChart({
   headerAction,
   squareViewportClassName,
 }: LutScatterChartProps) {
-  const layout = resolveChartLayout(plotShape, squareViewportClassName);
-  const bounds = fixedBounds ?? deriveBounds([
-    ...points,
-    ...(hull ?? []),
-  ]);
-  const scaleX = buildScale(bounds.minX, bounds.maxX, layout.plotLeft, layout.plotLeft + layout.plotWidth);
-  const scaleY = buildScale(bounds.minY, bounds.maxY, layout.plotTop + layout.plotHeight, layout.plotTop);
-  const ticksX = buildTicks(bounds.minX, bounds.maxX);
-  const ticksY = buildTicks(bounds.minY, bounds.maxY);
-  const hullPath = hull && hull.length > 1 ? buildPath(hull, scaleX, scaleY) : "";
+  const layout = useMemo(
+    () => resolveChartLayout(plotShape, squareViewportClassName),
+    [plotShape, squareViewportClassName],
+  );
+  const bounds = useMemo(
+    () => fixedBounds ?? deriveBounds([...points, ...(hull ?? [])]),
+    [fixedBounds, hull, points],
+  );
+  const scaleX = useMemo(
+    () => buildScale(bounds.minX, bounds.maxX, layout.plotLeft, layout.plotLeft + layout.plotWidth),
+    [bounds.maxX, bounds.minX, layout.plotLeft, layout.plotWidth],
+  );
+  const scaleY = useMemo(
+    () => buildScale(bounds.minY, bounds.maxY, layout.plotTop + layout.plotHeight, layout.plotTop),
+    [bounds.maxY, bounds.minY, layout.plotHeight, layout.plotTop],
+  );
+  const ticksX = useMemo(() => buildTicks(bounds.minX, bounds.maxX), [bounds.maxX, bounds.minX]);
+  const ticksY = useMemo(() => buildTicks(bounds.minY, bounds.maxY), [bounds.maxY, bounds.minY]);
+  const hullPath = useMemo(
+    () => (hull && hull.length > 1 ? buildPath(hull, scaleX, scaleY) : ""),
+    [hull, scaleX, scaleY],
+  );
   const pointRadius = getPointRadius(points.length);
   const pointStrokeWidth = getPointStrokeWidth(points.length);
   const showPointLabels = showLabels && points.length <= LABEL_MAX_POINTS;
+  const denseScatter = points.length > 500;
+
+  const renderedPoints = useMemo(() => {
+    const fillOpacity = points.length >= 250 ? 0.84 : 0.94;
+    if (denseScatter && !showPointLabels) {
+      return points.map((point, index) => (
+        <circle
+          key={index}
+          cx={clamp(scaleX(point.x), layout.plotLeft, layout.plotLeft + layout.plotWidth)}
+          cy={clamp(scaleY(point.y), layout.plotTop, layout.plotTop + layout.plotHeight)}
+          r={pointRadius}
+          fill={pointColor(point)}
+          fillOpacity={fillOpacity}
+          stroke="rgba(2, 6, 23, 0.55)"
+          strokeWidth={pointStrokeWidth}
+          vectorEffect="non-scaling-stroke"
+        />
+      ));
+    }
+    return points.map((point, index) => {
+      const cx = clamp(scaleX(point.x), layout.plotLeft, layout.plotLeft + layout.plotWidth);
+      const cy = clamp(scaleY(point.y), layout.plotTop, layout.plotTop + layout.plotHeight);
+      const color = pointColor(point);
+      return (
+        <g key={`${point.x}-${point.y}-${index}`}>
+          <circle
+            cx={cx}
+            cy={cy}
+            r={pointRadius}
+            fill={color}
+            fillOpacity={fillOpacity}
+            stroke="rgba(2, 6, 23, 0.78)"
+            strokeWidth={pointStrokeWidth}
+            vectorEffect="non-scaling-stroke"
+          />
+          <title>{point.label ?? `${point.x}, ${point.y}`}</title>
+          {showPointLabels && point.label && (
+            <text
+              x={cx + pointRadius + 4}
+              y={cy - pointRadius - 4}
+              className="fill-slate-600 text-[11px] font-semibold dark:fill-slate-300"
+            >
+              {point.label}
+            </text>
+          )}
+        </g>
+      );
+    });
+  }, [
+    denseScatter,
+    layout.plotHeight,
+    layout.plotLeft,
+    layout.plotTop,
+    layout.plotWidth,
+    pointRadius,
+    pointStrokeWidth,
+    points,
+    scaleX,
+    scaleY,
+    showPointLabels,
+  ]);
 
   return (
     <section className={className ?? "panel-section rounded-[28px] px-4 py-4 sm:px-5 sm:py-5"}>
@@ -324,41 +408,69 @@ export function LutScatterChart({
           {hullPath && (
             <path
               d={`${hullPath} Z`}
-              fill="rgba(59, 130, 246, 0.08)"
-              stroke="rgba(59, 130, 246, 0.72)"
+              fill="rgba(201, 111, 120, 0.08)"
+              stroke="rgba(199, 51, 32, 0.65)"
               strokeWidth="1.4"
             />
           )}
 
-          {points.map((point, index) => {
-            const cx = clamp(scaleX(point.x), layout.plotLeft, layout.plotLeft + layout.plotWidth);
-            const cy = clamp(scaleY(point.y), layout.plotTop, layout.plotTop + layout.plotHeight);
-            const color = pointColor(point);
+          {renderedPoints}
+
+          {targetMarker && (() => {
+            const tx = clamp(scaleX(targetMarker.x), layout.plotLeft, layout.plotLeft + layout.plotWidth);
+            const ty = clamp(scaleY(targetMarker.y), layout.plotTop, layout.plotTop + layout.plotHeight);
+            const hasMatch =
+              typeof targetMarker.matchedX === "number" && typeof targetMarker.matchedY === "number";
+            const mx = hasMatch
+              ? clamp(scaleX(targetMarker.matchedX!), layout.plotLeft, layout.plotLeft + layout.plotWidth)
+              : tx;
+            const my = hasMatch
+              ? clamp(scaleY(targetMarker.matchedY!), layout.plotTop, layout.plotTop + layout.plotHeight)
+              : ty;
             return (
-              <g key={`${point.x}-${point.y}-${index}`}>
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={pointRadius}
-                  fill={color}
-                  fillOpacity={points.length >= 250 ? 0.82 : 0.94}
-                  stroke="rgba(2, 6, 23, 0.78)"
-                  strokeWidth={pointStrokeWidth}
-                  vectorEffect="non-scaling-stroke"
-                />
-                <title>{point.label ?? `${point.x}, ${point.y}`}</title>
-                {showPointLabels && point.label && (
-                  <text
-                    x={cx + pointRadius + 4}
-                    y={cy - pointRadius - 4}
-                    className="fill-slate-600 text-[11px] font-semibold dark:fill-slate-300"
-                  >
-                    {point.label}
-                  </text>
+              <g data-testid={`${dataTestId}-target-marker`}>
+                {hasMatch && (
+                  <>
+                    <line
+                      x1={tx}
+                      y1={ty}
+                      x2={mx}
+                      y2={my}
+                      stroke="#c73320"
+                      strokeWidth="1.8"
+                      strokeDasharray="4 3"
+                    />
+                    <circle
+                      cx={mx}
+                      cy={my}
+                      r={6.5}
+                      fill={targetMarker.matchedHex || "#ffffff"}
+                      stroke="#0f172a"
+                      strokeWidth="2"
+                    />
+                  </>
                 )}
+                <line x1={tx - 11} y1={ty} x2={tx + 11} y2={ty} stroke="#c73320" strokeWidth="1.8" />
+                <line x1={tx} y1={ty - 11} x2={tx} y2={ty + 11} stroke="#c73320" strokeWidth="1.8" />
+                <circle
+                  cx={tx}
+                  cy={ty}
+                  r={6.5}
+                  fill={targetMarker.hex_color}
+                  stroke="#ffffff"
+                  strokeWidth="2.2"
+                />
+                <circle
+                  cx={tx}
+                  cy={ty}
+                  r={8.2}
+                  fill="none"
+                  stroke="#c73320"
+                  strokeWidth="1.6"
+                />
               </g>
             );
-          })}
+          })()}
 
           <text
             x={layout.plotLeft + (layout.plotWidth / 2)}
@@ -397,4 +509,4 @@ export function LutScatterChart({
       {footer && <div className="mt-3 text-sm text-slate-500 dark:text-slate-400">{footer}</div>}
     </section>
   );
-}
+});

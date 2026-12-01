@@ -90,6 +90,11 @@ class GradientCardMaterialUpdateRequest(BaseModel):
         None,
         description="Optional mutable user notes for this material archive.",
     )
+    material_type: str | None = Field(
+        None,
+        max_length=64,
+        description="Optional filament polymer/type label (e.g. PLA, PETG, ABS).",
+    )
 
     @field_validator("material_name")
     @classmethod
@@ -99,7 +104,7 @@ class GradientCardMaterialUpdateRequest(BaseModel):
             raise ValueError("material_name is required")
         return cleaned
 
-    @field_validator("brand")
+    @field_validator("brand", "material_type")
     @classmethod
     def normalize_brand(cls, value: str | None) -> str | None:
         if value is None:
@@ -201,15 +206,74 @@ class MaterialGamutRequest(BaseModel):
 
 
 class VirtualMaterialInput(BaseModel):
-    """User-provided optical inputs for one estimated filament profile."""
+    """User-provided optical inputs and full library metadata for one virtual filament."""
 
     hex_color: str = Field(pattern=r"^#?[0-9a-fA-F]{6}$")
-    td_mm: float = Field(gt=0, allow_inf_nan=False, strict=True)
+    td_mm: float = Field(gt=0, le=100.0, allow_inf_nan=False, strict=True)
     material_name: str | None = Field(default=None, max_length=120)
+    brand: str | None = Field(default=None, max_length=80)
+    material_type: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=500)
+    layer_height_mm: float = Field(default=0.08, gt=0.0, le=1.0)
+    model: Literal["kubelka_munk_td_v2", "neutral_attenuation_v1"] = "kubelka_munk_td_v2"
+
+    @field_validator("brand", "material_type", "notes")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class VirtualMaterialBatchRequest(BaseModel):
     materials: list[VirtualMaterialInput] = Field(min_length=1, max_length=50)
+
+
+class MaterialGamutMatchRequest(BaseModel):
+    """Find the closest achievable colors & recipes for a target color within a palette."""
+
+    directory_names: list[str] = Field(min_length=1, max_length=64)
+    target_hex: str = Field(pattern=r"^#?[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$")
+    layer_count: int = Field(default=5, ge=1, le=10)
+    layer_height_mm: float = Field(default=0.08, gt=0, le=1)
+    substrate: Literal["white", "black"] = "white"
+    top_k: int = Field(default=5, ge=1, le=12)
+
+    @field_validator("directory_names")
+    @classmethod
+    def validate_palette(cls, values: list[str]) -> list[str]:
+        cleaned = [value.strip() for value in values]
+        if not all(cleaned) or len(set(cleaned)) != len(cleaned):
+            raise ValueError("Select distinct non-empty material directories")
+        return cleaned
+
+
+class MaterialTdFitCompareRequest(BaseModel):
+    """Read-only comparison of a saved material's fitted optics against reference Hex + TD."""
+
+    hex_color: str = Field(pattern=r"^#?[0-9a-fA-F]{6}$")
+    td_mm: float = Field(gt=0, le=100.0, allow_inf_nan=False)
+    layer_height_mm: float | None = Field(default=None, gt=0.0, le=1.0)
+    max_layers: int = Field(default=10, ge=1, le=20)
+    model: Literal["kubelka_munk_td_v2", "neutral_attenuation_v1"] = "kubelka_munk_td_v2"
+
+    @field_validator("td_mm", mode="before")
+    @classmethod
+    def reject_bool_td(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("td_mm must be a finite positive number")
+        return value
+
+
+class RawMaterialTdFitCompareRequest(MaterialTdFitCompareRequest):
+    """Read-only comparison for an unsaved extraction session or raw Stage A (E, k)."""
+
+    session_id: str | None = Field(default=None)
+    e_values: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    k_values: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    c0_white: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    c0_black: list[float] | None = Field(default=None, min_length=3, max_length=3)
 
 
 class MaterialRecipeSwatchItemRequest(BaseModel):

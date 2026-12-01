@@ -2954,6 +2954,366 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "虚拟耗材的光学参数由色值与 TD 估算，实际印色可能偏离预览。",
     en: "Virtual filaments use optical estimates from color and TD. Printed colors may differ from the preview.",
   },
+  material_virtual_subtle_hint: {
+    zh: "含虚拟耗材 · 光学模型推算",
+    en: "Includes virtual filament · optical estimate",
+  },
+  material_virtual_short_tag: {
+    zh: "虚拟",
+    en: "Virtual",
+  },
+  material_virtual_toggle_label: {
+    zh: "录入虚拟耗材",
+    en: "Virtual filament entry",
+  },
+  material_virtual_entry_title: {
+    zh: "虚拟耗材录入",
+    en: "Virtual filament entry",
+  },
+  material_virtual_mode_badge: {
+    zh: "Kubelka-Munk 光学推算",
+    en: "Kubelka-Munk optics",
+  },
+  material_real_mode_badge: {
+    zh: "真实梯度卡拟合",
+    en: "Measured gradient card",
+  },
+  material_virtual_toggle_desc: {
+    zh: "根据色值与透光距离（TD）建立虚拟耗材档案，支持品牌、材质与备注，与真实耗材统一管理。",
+    en: "Create virtual filament profiles from color and TD with full brand, type, and notes parity.",
+  },
+  material_real_toggle_desc: {
+    zh: "通过白/黑基底梯度卡照片提取真实耗材光学参数；如需快速预估未实测耗材，可切换右侧开关。",
+    en: "Extract measured optics from gradient card photos, or toggle the switch to author virtual filaments.",
+  },
+  material_virtual_defaults_title: {
+    zh: "批量默认属性",
+    en: "Batch default metadata",
+  },
+  material_virtual_km_footnote: {
+    zh: "基于 Kubelka-Munk 双通量光学模型推算各通道衰减系数，支持按品牌归类、编辑与打包导出。",
+    en: "Derives per-channel attenuation via Kubelka-Munk two-flux optics with full brand grouping and archive editing.",
+  },
+  material_virtual_brand_label: {
+    zh: "品牌",
+    en: "Brand",
+  },
+  material_virtual_brand_placeholder: {
+    zh: "例如 拓竹 / Bambu Lab",
+    en: "e.g. Bambu Lab",
+  },
+  material_virtual_type_label: {
+    zh: "材质类型",
+    en: "Material type",
+  },
+  material_virtual_layer_height_label: {
+    zh: "参考层高",
+    en: "Reference layer height",
+  },
+  material_virtual_name_label: {
+    zh: "耗材名称",
+    en: "Material name",
+  },
+  material_virtual_name_placeholder: {
+    zh: "例如 Basic 红色（选填）",
+    en: "e.g. Basic Red (optional)",
+  },
+  material_virtual_hex_label: {
+    zh: "颜色（HEX）",
+    en: "Color (HEX)",
+  },
+  material_virtual_td_label: {
+    zh: "TD 透光距离 (mm)",
+    en: "TD (mm)",
+  },
+  material_virtual_notes_label: {
+    zh: "备注",
+    en: "Notes",
+  },
+  material_virtual_notes_placeholder: {
+    zh: "批号、来源或主观透光备注（选填）",
+    en: "Batch code, source, or notes (optional)",
+  },
+  material_virtual_preview_white: {
+    zh: "白底 1–8 层光学预览",
+    en: "White substrate 1–8 layer preview",
+  },
+  material_virtual_preview_black: {
+    zh: "黑底 1–8 层光学预览",
+    en: "Black substrate 1–8 layer preview",
+  },
+  material_virtual_apply_defaults: {
+    zh: "应用默认属性到全部行",
+    en: "Apply defaults to all rows",
+  },
+  material_virtual_batch_paste_toggle: {
+    zh: "批量粘贴导入",
+    en: "Batch paste",
+  },
+  material_virtual_batch_paste_hint: {
+    zh: "每行格式：名称, #HEX, TD(mm), 品牌(可选), 材质(可选)",
+    en: "One per line: Name, #HEX, TD(mm), Brand (opt), Type (opt)",
+  },
+  material_virtual_batch_paste_apply: {
+    zh: "解析并添加",
+    en: "Parse & append",
+  },
+  material_virtual_batch_parse_empty: {
+    zh: "未解析到有效行，请确认每行至少包含 6 位 #HEX 与正数 TD。",
+    en: "No valid rows found. Ensure each line contains a 6-digit #HEX color and positive TD.",
+  },
+  material_virtual_invalid_row: {
+    zh: "请检查每一行的 6 位 HEX 色值与有效 TD（0 < TD ≤ 100 mm）。",
+    en: "Check that every row has a valid 6-digit HEX color and TD within (0, 100] mm.",
+  },
+  material_virtual_save_failed: {
+    zh: "虚拟耗材保存失败，请检查输入后重试。",
+    en: "Failed to save virtual materials. Check your inputs and try again.",
+  },
+  material_virtual_saving: {
+    zh: "正在保存…",
+    en: "Saving…",
+  },
+  material_virtual_saved_count: {
+    zh: "已保存 {count} 种虚拟耗材到本地耗材库。",
+    en: "Saved {count} virtual filaments to the local library.",
+  },
+  material_virtual_row_count: {
+    zh: "共 {count} 条待录入",
+    en: "{count} item(s) ready",
+  },
+  material_td_compare_title: {
+    zh: "色值与 TD 拟合对比",
+    en: "Color & TD fit comparison",
+  },
+  material_td_compare_readonly_badge: {
+    zh: "只读 · 不改档案",
+    en: "Read-only",
+  },
+  material_td_compare_desc: {
+    zh: "输入标称色值与 TD（mm），对比其与当前真实拟合光学曲线在 1–10 层上的吻合程度。",
+    en: "Enter a reference color and TD (mm) to compare against this real material's fitted 1–10 layer curves.",
+  },
+  material_td_compare_hex_label: {
+    zh: "参考色值 (HEX)",
+    en: "Reference HEX",
+  },
+  material_td_compare_td_label: {
+    zh: "参考 TD (mm)",
+    en: "Reference TD (mm)",
+  },
+  material_td_compare_action: {
+    zh: "对比拟合",
+    en: "Compare fit",
+  },
+  material_td_compare_running: {
+    zh: "计算中…",
+    en: "Comparing…",
+  },
+  material_td_compare_presets: {
+    zh: "常用 TD",
+    en: "Quick TD",
+  },
+  material_td_compare_invalid_input: {
+    zh: "请输入有效的 6 位 #HEX 色值与 TD（0 < TD ≤ 100 mm）。",
+    en: "Enter a valid 6-digit #HEX color and TD within (0, 100] mm.",
+  },
+  material_td_compare_failed: {
+    zh: "拟合对比失败，请稍后重试。",
+    en: "Comparison failed. Please try again.",
+  },
+  material_td_compare_grade_excellent: {
+    zh: "拟合极佳",
+    en: "Excellent fit",
+  },
+  material_td_compare_grade_good: {
+    zh: "拟合良好",
+    en: "Good fit",
+  },
+  material_td_compare_grade_fair: {
+    zh: "存在一定偏差",
+    en: "Fair fit",
+  },
+  material_td_compare_grade_divergent: {
+    zh: "偏差较大",
+    en: "Divergent",
+  },
+  material_td_compare_mean_de: {
+    zh: "全层均值 ΔE00",
+    en: "Mean ΔE00",
+  },
+  material_td_compare_max_de: {
+    zh: "最大",
+    en: "Max",
+  },
+  material_td_compare_eq_diff: {
+    zh: "厚层平衡色对比",
+    en: "Equilibrium color",
+  },
+  material_td_compare_estimated_td: {
+    zh: "实测等效 TD",
+    en: "Inferred real TD",
+  },
+  material_td_compare_input_td_short: {
+    zh: "输入参考",
+    en: "Ref",
+  },
+  material_td_compare_substrate_de: {
+    zh: "白底 / 黑底 ΔE00",
+    en: "White / Black ΔE00",
+  },
+  material_td_compare_k_anisotropy: {
+    zh: "通道各向异性 (实/参)",
+    en: "Channel aniso (real/ref)",
+  },
+  material_td_compare_white_strip: {
+    zh: "白色基底 1–10 层（上：真实实测 / 下：参考推算）",
+    en: "White substrate 1–10 layers (top: real / bottom: ref)",
+  },
+  material_td_compare_black_strip: {
+    zh: "黑色基底 1–10 层（上：真实实测 / 下：参考推算）",
+    en: "Black substrate 1–10 layers (top: real / bottom: ref)",
+  },
+  material_td_compare_strip_legend: {
+    zh: "下方数字为逐层 ΔE00",
+    en: "Per-layer ΔE00 below",
+  },
+  material_td_compare_readonly_footnote: {
+    zh: "此对比严格只读，不会写入磁盘或改变当前真实耗材的光学参数与版本记录。",
+    en: "Strictly read-only: no files, optical parameters, or versions on this real material are modified.",
+  },
+  material_gamut_palette_title: {
+    zh: "参与叠层的耗材组合",
+    en: "Selected filament palette",
+  },
+  material_gamut_empty_palette: {
+    zh: "尚未选择耗材，请从耗材库选取 1 种以上耗材。",
+    en: "No filaments selected yet. Choose one or more filaments from the library.",
+  },
+  material_gamut_select_materials: {
+    zh: "选择耗材",
+    en: "Select filaments",
+  },
+  material_gamut_virtual_subtle: {
+    zh: "已含 {count} 种虚拟耗材（Kubelka-Munk 光学推算）",
+    en: "Includes {count} virtual filament(s) (Kubelka-Munk optical estimate)",
+  },
+  material_gamut_params_title: {
+    zh: "叠层与基底参数",
+    en: "Stacking & substrate",
+  },
+  material_gamut_layers: {
+    zh: "叠层层数",
+    en: "Layer count",
+  },
+  material_gamut_layer_height: {
+    zh: "层厚 (mm)",
+    en: "Layer height (mm)",
+  },
+  material_gamut_recipe_budget: {
+    zh: "穷举配方规模",
+    en: "Recipe combinations",
+  },
+  material_gamut_load_library_failed: {
+    zh: "加载本地耗材库失败。",
+    en: "Failed to load local material library.",
+  },
+  material_gamut_failed: {
+    zh: "可达色域计算失败，请稍后重试。",
+    en: "Gamut calculation failed. Please try again.",
+  },
+  material_gamut_probe_title: {
+    zh: "目标色可达性探测",
+    en: "Target color reachability probe",
+  },
+  material_gamut_probe_desc: {
+    zh: "输入任意目标色，检测当前耗材组合能否打印还原并给出最接近的叠层配方。",
+    en: "Test any target color against the selected palette and inspect the closest layer stack recipes.",
+  },
+  material_gamut_probe_action: {
+    zh: "探测",
+    en: "Probe",
+  },
+  material_gamut_probe_running: {
+    zh: "搜索中…",
+    en: "Probing…",
+  },
+  material_gamut_probe_invalid_hex: {
+    zh: "请输入有效的 6 位 #HEX 目标色。",
+    en: "Enter a valid 6-digit #HEX target color.",
+  },
+  material_gamut_probe_failed: {
+    zh: "目标色探测失败。",
+    en: "Target color probe failed.",
+  },
+  material_gamut_probe_reachable: {
+    zh: "色域可达 (ΔE00 ≤ 2.3)",
+    en: "Reachable (ΔE00 ≤ 2.3)",
+  },
+  material_gamut_probe_close: {
+    zh: "近似可达",
+    en: "Close match",
+  },
+  material_gamut_probe_out_of_gamut: {
+    zh: "超出色域",
+    en: "Out of gamut",
+  },
+  material_gamut_empty_stage_title: {
+    zh: "可达色域分析工作台",
+    en: "Achievable Gamut Workbench",
+  },
+  material_gamut_empty_stage_desc: {
+    zh: "在左侧选择真实或虚拟耗材组合，设定叠层数、层厚与基底后点击「查询可达色」，即可实时查看 Lab 色域凸包、色相覆盖率及目标色可达性。",
+    en: "Pick real or virtual filaments on the left, configure stack depth and substrate, then calculate to inspect Lab gamut hull, hue coverage, and target color reachability.",
+  },
+  material_gamut_kpi_unique_colors: {
+    zh: "独立可达色数",
+    en: "Unique reachable colors",
+  },
+  material_gamut_kpi_plotted: {
+    zh: "图表采样 {count} 点",
+    en: "{count} plotted samples",
+  },
+  material_gamut_kpi_recipes: {
+    zh: "已穷举配方数",
+    en: "Evaluated recipes",
+  },
+  material_gamut_kpi_cached: {
+    zh: "缓存命中",
+    en: "Cached",
+  },
+  material_gamut_kpi_hue_coverage: {
+    zh: "色相环覆盖率",
+    en: "Hue ring coverage",
+  },
+  material_gamut_kpi_lightness_span: {
+    zh: "明度跨度 (L*)",
+    en: "Lightness span (L*)",
+  },
+  material_gamut_tab_2d: {
+    zh: "2D 全览",
+    en: "All 2D",
+  },
+  material_gamut_tab_hue: {
+    zh: "色相 × 饱和度/亮度",
+    en: "Hue × Sat / Lightness",
+  },
+  material_gamut_tab_3d: {
+    zh: "3D Lab 点云",
+    en: "3D Lab cloud",
+  },
+  material_gamut_tab_all: {
+    zh: "全部视图",
+    en: "All views",
+  },
+  material_gamut_hide_ref_bg: {
+    zh: "隐藏 sRGB 参考底图",
+    en: "Hide sRGB reference",
+  },
+  material_gamut_show_ref_bg: {
+    zh: "显示 sRGB 参考底图",
+    en: "Show sRGB reference",
+  },
   material_gamut_choose: {
     zh: "选择耗材",
     en: "Select filaments",

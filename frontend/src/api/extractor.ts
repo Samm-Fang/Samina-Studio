@@ -16,12 +16,17 @@ import type {
   LutPreviewResolvedCell,
   ManualFixResponse,
   ManualOrientationLabel,
+  MaterialGamutMatchRequest,
+  MaterialGamutMatchResponse,
   MaterialGamutRequest,
   MaterialGamutResponse,
   MaterialRecipePreviewRequest,
   MaterialRecipePreviewResponse,
   MaterialRecipeSwatchRequest,
   MaterialRecipeSwatchResponse,
+  MaterialTdFitCompareRequest,
+  MaterialTdFitCompareResponse,
+  RawMaterialTdFitCompareRequest,
   SingleStageExtractResponse,
   StageAFitResponse,
   VirtualMaterialInput,
@@ -569,17 +574,27 @@ export async function updateGradientCardMaterial(
   payload: {
     materialName: string;
     brand?: string | null;
+    materialType?: string | null;
+    notes?: string | null;
     estimatedRgb?: [number, number, number] | null;
   },
 ): Promise<GradientCardMaterialUpdateResponse> {
   const body: {
     material_name: string;
     brand: string | null;
+    material_type?: string | null;
+    notes?: string | null;
     estimated_rgb?: [number, number, number];
   } = {
     material_name: payload.materialName.trim(),
     brand: payload.brand?.trim() || null,
   };
+  if (payload.materialType !== undefined) {
+    body.material_type = payload.materialType?.trim() || null;
+  }
+  if (payload.notes !== undefined) {
+    body.notes = payload.notes?.trim() || null;
+  }
   if (Array.isArray(payload.estimatedRgb) && payload.estimatedRgb.length === 3) {
     body.estimated_rgb = [
       Math.max(0, Math.min(255, Math.round(payload.estimatedRgb[0]))),
@@ -614,6 +629,43 @@ export async function queryMaterialGamut(
     "/extractor/material-gamut",
     payload,
     { signal, timeout: 120_000 },
+  );
+  return data;
+}
+
+export async function matchMaterialGamut(
+  payload: MaterialGamutMatchRequest,
+  signal?: AbortSignal,
+): Promise<MaterialGamutMatchResponse> {
+  const { data } = await apiClient.post<MaterialGamutMatchResponse>(
+    "/extractor/material-gamut/match",
+    payload,
+    { signal, timeout: 60_000 },
+  );
+  return data;
+}
+
+export async function compareSavedMaterialTdFit(
+  directoryName: string,
+  payload: MaterialTdFitCompareRequest,
+  signal?: AbortSignal,
+): Promise<MaterialTdFitCompareResponse> {
+  const { data } = await apiClient.post<MaterialTdFitCompareResponse>(
+    `/extractor/gradient-card-materials/${encodeDirectoryNameForPath(directoryName)}/compare-td-fit`,
+    payload,
+    { signal, timeout: 30_000 },
+  );
+  return data;
+}
+
+export async function compareRawMaterialTdFit(
+  payload: RawMaterialTdFitCompareRequest,
+  signal?: AbortSignal,
+): Promise<MaterialTdFitCompareResponse> {
+  const { data } = await apiClient.post<MaterialTdFitCompareResponse>(
+    "/extractor/compare-td-fit",
+    payload,
+    { signal, timeout: 30_000 },
   );
   return data;
 }

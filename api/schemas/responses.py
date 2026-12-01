@@ -342,6 +342,7 @@ class VirtualMaterialProvenance(BaseModel):
     hex_color: str
     td_mm: float
     model: str
+    scattering_s: float | None = None
 
 
 class SavedMaterialLibraryItemResponse(BaseModel):
@@ -352,6 +353,7 @@ class SavedMaterialLibraryItemResponse(BaseModel):
     material_name: str
     directory_name: str
     brand: str | None = None
+    notes: str | None = None
     material_type: str | None = None
     material_type_source: Literal["archive", "legacy_name"] | None = None
     material_product_id: str | None = None
@@ -835,6 +837,82 @@ class MaterialGamutResponse(BaseModel):
     lab_points_3d: list[LutPlotPoint3D]
     lab_hull: list[LutHullPoint]
     rgb_points: list[LutPlotPoint]
+    hue_coverage_pct: float = 0.0
+    chroma_max: float = 0.0
+    elapsed_ms: float = 0.0
+    cached: bool = False
+
+
+class MaterialGamutMatchItem(BaseModel):
+    """One closest achievable color & exact recipe for a target color probe."""
+
+    hex: str
+    rgb: list[int]
+    lab: list[float]
+    delta_e00: float
+    recipe_indices: list[int]
+    recipe_directory_names: list[str]
+    recipe_material_names: list[str]
+
+
+class MaterialGamutMatchResponse(BaseModel):
+    """Target color reachability result against a material palette."""
+
+    status: str = "ok"
+    target_hex: str
+    target_rgb: list[int]
+    target_lab: list[float]
+    reachable: bool
+    best_delta_e00: float
+    matches: list[MaterialGamutMatchItem] = Field(default_factory=list)
+
+
+class MaterialTdFitLayerComparison(BaseModel):
+    """Per-layer predicted color comparison between a real material and a reference (Hex, TD)."""
+
+    layer: int
+    thickness_mm: float
+    real_rgb: list[int]
+    real_hex: str
+    reference_rgb: list[int]
+    reference_hex: str
+    delta_e00: float
+
+
+class MaterialTdFitCompareResponse(BaseModel):
+    """Read-only comparison between real fitted optics and a reference Hex + TD input."""
+
+    status: str = "ok"
+    read_only: bool = True
+    directory_name: str | None = None
+    material_name: str | None = None
+    is_virtual: bool = False
+    model: str
+    layer_height_mm: float
+    max_layers: int
+    real_equilibrium_rgb: list[int]
+    real_equilibrium_hex: str
+    reference_rgb: list[int]
+    reference_hex: str
+    equilibrium_delta_e00: float
+    equilibrium_delta_e76: float
+    real_k: list[float]
+    reference_k: list[float]
+    real_anisotropy_ratio: float
+    reference_anisotropy_ratio: float
+    input_td_mm: float
+    estimated_td_mm: float
+    td_ratio: float
+    estimated_scattering_s: float
+    reference_scattering_s: float | None = None
+    km_intrinsic_delta_e00: float
+    mean_delta_e00: float
+    max_delta_e00: float
+    white_mean_delta_e00: float
+    black_mean_delta_e00: float
+    fit_grade: str
+    white_layers: list[MaterialTdFitLayerComparison] = Field(default_factory=list)
+    black_layers: list[MaterialTdFitLayerComparison] = Field(default_factory=list)
 
 
 class RecipePredictResponse(BaseModel):
