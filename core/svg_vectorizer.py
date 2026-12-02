@@ -573,6 +573,110 @@ def _cleanup_small_regions_zero_pinhole(
     return out
 
 
+def _regularize_labels_and_prune_narrow_bridges(
+    label_map: np.ndarray,
+    opaque: np.ndarray,
+    *,
+    detail_level: float,
+    smoothness: float,
+) -> np.ndarray:
+    """Eliminate 1-2px thin bridges, spikes, and checkerboard diagonal pinches.
+
+    Operates strictly inside ``opaque`` pixels and reassigns every pruned pixel
+    to a valid opaque neighbor label (never ``-1``), preserving 100% opaque
+    coverage while dramatically reducing downstream ``narrow_bridge`` and
+    ``narrow_feature`` printability warnings.
+    """
+    h, w = label_map.shape
+    if h < 4 or w < 4:
+        return label_map
+
+    out = label_map.copy()
+
+    # Pass A: Vectorized 1px spike, hairline bridge, and checkerboard pinch cleanup
+    if smoothness > 0.05 or detail_level < 0.95:
+        passes = 2 if smoothness >= 0.35 else 1
+        for _ in range(passes):
+            padded = np.pad(out, 1, mode="constant", constant_values=-1)
+            c = out
+            up = padded[0:h, 1 : w + 1]
+            dn = padded[2 : h + 2, 1 : w + 1]
+            lt = padded[1 : h + 1, 0:w]
+            rt = padded[1 : h + 1, 2 : w + 2]
+            ul = padded[0:h, 0:w]
+            ur = padded[0:h, 2 : w + 2]
+            dl = padded[2 : h + 2, 0:w]
+            dr = padded[2 : h + 2, 2 : w + 2]
+
+            same4 = (
+                (up == c).astype(np.int8)
+                + (dn == c).astype(np.int8)
+                + (lt == c).astype(np.int8)
+                + (rt == c).astype(np.int8)
+            )
+            same8 = (
+                same4
+                + (ul == c).astype(np.int8)
+                + (ur == c).astype(np.int8)
+                + (dl == c).astype(np.int8)
+                + (dr == c).astype(np.int8)
+            )
+            # Flag 1px tendrils/spikes (same4 <= 1) and 1px bridges / diagonal pinches (same4 == 2 & same8 <= 2)
+            unstable = opaque & (c >= 0) & ((same4 <= 1) | ((same4 == 2) & (same8 <= 2)))
+            if not np.any(unstable):
+                break
+
+            # Replace each unstable pixel with the most frequent opaque 4-neighbor != self
+            ys, xs = np.nonzero(unstable)
+            n_stack = np.stack([up[ys, xs], dn[ys, xs], lt[ys, xs], rt[ys, xs]], axis=1)
+            cur_vals = c[ys, xs]
+            changed = False
+            for idx in range(len(ys)):
+                cur_l = int(cur_vals[idx])
+                best_l = -1
+                best_cnt = 0
+                row = n_stack[idx]
+                for cand in row:
+                    cand_i = int(cand)
+                    if cand_i < 0 or cand_i == cur_l:
+                        continue
+                    cnt = int(np.sum(row == cand_i))
+                    if cnt > best_cnt:
+                        best_cnt = cnt
+                        best_l = cand_i
+                if best_l >= 0:
+                    out[ys[idx], xs[idx]] = best_l
+                    changed = True
+            if not changed:
+                break
+
+    # Pass B: Morphological thin-neck / narrow-bridge pruning on solid bodies
+    # Only runs when detail_level <= 0.88 and smoothness >= 0.15 so ultra-fine pixel art stays crisp.
+    if detail_level <= 0.88 and smoothness >= 0.15:
+        ksize = 5 if (detail_level <= 0.45 and smoothness >= 0.5) else 3
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
+        pruned_mask = np.zeros((h, w), dtype=bool)
+        present_labels = np.unique(out)
+        present_labels = present_labels[present_labels >= 0]
+
+        for lbl in present_labels:
+            mask = (out == lbl).astype(np.uint8)
+            opened = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+            # Only prune thin bridges/wisps attached to a real solid body (never erase standalone small features)
+            if not np.any(opened):
+                continue
+            thin = (mask > 0) & (opened == 0)
+            if np.any(thin):
+                pruned_mask |= thin
+
+        valid_cores = opaque & (out >= 0) & (~pruned_mask)
+        if np.any(pruned_mask) and np.any(valid_cores):
+            _, indices = ndimage.distance_transform_edt(~valid_cores, return_indices=True)
+            out[pruned_mask] = out[indices[0][pruned_mask], indices[1][pruned_mask]]
+
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Stage 5: Planar Boundary Graph Extraction & Shared-Edge Bezier Fitting
 # ---------------------------------------------------------------------------
@@ -1081,6 +1185,13 @@ def vectorize_image_to_svg(
     )
 
     min_area = cfg.resolved_min_region_area(rgba_work.shape[0] * rgba_work.shape[1])
+    label_map = _cleanup_small_regions_zero_pinhole(label_map, palette_lab, min_area)
+    label_map = _regularize_labels_and_prune_narrow_bridges(
+        label_map,
+        opaque,
+        detail_level=float(np.clip(cfg.detail_level, 0.0, 1.0)),
+        smoothness=float(np.clip(cfg.smoothness, 0.0, 1.0)),
+    )
     label_map = _cleanup_small_regions_zero_pinhole(label_map, palette_lab, min_area)
 
     covered_count = int(np.count_nonzero(label_map >= 0))

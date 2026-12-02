@@ -392,3 +392,28 @@ class TestLegacyPayloadAndFastApiEndpoints:
             ET.fromstring(svg_resp.text)
         finally:
             app.dependency_overrides.clear()
+
+
+def test_narrow_bridge_pruning_eliminates_thin_necks_with_zero_pinholes(tmp_path: Path) -> None:
+    """Two solid lobes connected by a 2px thin bridge are severed cleanly with 100% coverage."""
+    arr = np.full((160, 160, 3), 240, dtype=np.uint8)
+    arr[30:90, 20:70] = [200, 30, 30]
+    arr[30:90, 90:140] = [200, 30, 30]
+    arr[59:61, 70:90] = [200, 30, 30]  # 2px narrow bridge
+    img_path = tmp_path / "narrow_bridge.png"
+    Image.fromarray(arr).save(img_path)
+
+    res = vectorize_image_to_svg(
+        img_path,
+        PlanarVectorizeConfig(color_mode="fixed", num_colors=2, detail_level=0.6, smoothness=0.5),
+    )
+    assert res.covered_pixel_count == res.opaque_pixel_count
+    assert res.num_colors == 2
+    root = ET.fromstring(res.svg_content)
+    red_paths = [
+        el.attrib["d"]
+        for el in root
+        if el.attrib.get("fill", "").lower() not in ("#f0f0f0", "#efefef", "#f1f1f1")
+    ]
+    assert len(red_paths) == 1
+    assert red_paths[0].count("M") >= 2
