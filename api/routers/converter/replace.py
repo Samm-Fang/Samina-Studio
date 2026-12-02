@@ -4,21 +4,28 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 import os
+import struct
 import sys
 import time
 from typing import Any, NoReturn
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
+from PIL import Image, ImageOps, UnidentifiedImageError
+from starlette.concurrency import run_in_threadpool
+from api import file_bridge
 from api.editor_project import (
     EDITOR_PROJECT_MAX_BYTES,
     build_editor_project,
     decode_editor_project,
+    decode_editor_project_rematch,
+    get_working_source_sha256,
+    get_working_raster_coordinates,
     transform_editor_project,
 )
 from core.errors import CoreValidationError
@@ -57,6 +64,7 @@ from api.schemas.converter import (
     ResetReplacementsRequest,
     SelectionDocumentResponse,
     SelectionMutationRequest,
+    SelectionMaskSnapshotResponse,
     EditorCommitStatusResponse,
     SourceColorPickRequest,
     SourceColorPickResponse,
@@ -138,6 +146,8 @@ from api.replacement_history import (
     snapshot_selection_state,
 )
 from api.selection_state import (
+    SELECTION_CONTENT_GENERATION_KEY,
+    SELECTION_MASK_KEY,
     get_selection_mask,
     get_selection_revision,
     mutate_brush_strokes_add,
@@ -2979,6 +2989,80 @@ def _selection_after_content_commit(
         )
 
 
+# Match the portable editor byte ceiling and Pillow's normal decompression-bomb
+# threshold. Check dimensions before orientation/copy/RGBA allocation; the raw
+# response is bounded to 4 * EDITOR_RASTER_MAX_PIXELS + 8 bytes.
+EDITOR_RASTER_MAX_UPLOAD_BYTES = EDITOR_PROJECT_MAX_BYTES
+EDITOR_RASTER_MAX_PIXELS = Image.MAX_IMAGE_PIXELS or 89_478_485
+
+
+def _validate_editor_raster_size(width: int, height: int) -> None:
+    if width <= 0 or height <= 0 or width * height > EDITOR_RASTER_MAX_PIXELS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Working raster exceeds the supported {EDITOR_RASTER_MAX_PIXELS}-pixel limit.",
+        )
+
+
+def _decode_editor_raster_rgba(path: str, extension: str) -> bytes:
+    """Decode the first frame to backend working channels, without ICC mapping.
+
+    Pillow's 8-bit conversion matches the raster workflow: high-depth and CMYK
+    inputs are reduced to its working RGB values, rather than promised lossless
+    source samples. Standard RGBA/RGB+tRNS retain RGB even at zero alpha.
+    """
+    try:
+        if extension in file_bridge.RAW_EXTENSIONS:
+            if not file_bridge.HAS_RAW:
+                raise HTTPException(status_code=422, detail=file_bridge._RAW_UNSUPPORTED_DETAIL)
+            # Inspect the sensor dimensions before the existing RAW workflow's
+            # camera-WB/8-bit postprocess would allocate its RGB output.
+            with file_bridge.rawpy.imread(path) as raw:
+                _validate_editor_raster_size(int(raw.sizes.width), int(raw.sizes.height))
+                rgb = raw.postprocess(use_camera_wb=True, output_bps=8)
+            decoded = Image.fromarray(rgb)
+        else:
+            if extension in file_bridge.HEIC_EXTENSIONS and not file_bridge.HAS_HEIF:
+                raise HTTPException(status_code=422, detail=file_bridge._HEIC_UNSUPPORTED_DETAIL)
+            decoded = Image.open(path)
+        with decoded:
+            _validate_editor_raster_size(*decoded.size)
+            oriented = ImageOps.exif_transpose(decoded)
+            with oriented:
+                rgba = oriented.convert("RGBA")
+                with rgba:
+                    return struct.pack(">II", rgba.width, rgba.height) + rgba.tobytes()
+    except Image.DecompressionBombError as exc:
+        raise HTTPException(status_code=413, detail="Working raster dimensions are too large.") from exc
+    except (UnidentifiedImageError, *file_bridge.RAW_DECODE_ERRORS) as exc:
+        raise HTTPException(status_code=422, detail=file_bridge._UPLOAD_IMAGE_UNREADABLE_DETAIL) from exc
+
+
+@router.post("/editor-raster/rgba")
+async def decode_editor_raster_rgba(image: UploadFile = File(...)) -> Response:
+    """Return width/height (uint32 BE) and full-resolution straight RGBA8.
+
+    EXIF orientation is applied once. Embedded ICC profiles are not transformed;
+    these are the same 8-bit working channels used by backend raster matching.
+    """
+    extension = os.path.splitext(image.filename or "")[1].lower()
+    if extension == ".svg":
+        raise HTTPException(status_code=422, detail="SVG has no working raster; use the vector editor.")
+    if extension not in file_bridge.SUPPORTED_UPLOAD_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=422, detail=file_bridge._UNSUPPORTED_IMAGE_UPLOAD_DETAIL)
+    path: str | None = None
+    try:
+        path = await file_bridge.upload_to_tempfile(image, max_bytes=EDITOR_RASTER_MAX_UPLOAD_BYTES)
+        payload = await run_in_threadpool(_decode_editor_raster_rgba, path, extension)
+        return Response(payload, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+    except file_bridge.UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    finally:
+        if path is not None:
+            with suppress(OSError):
+                os.unlink(path)
+
+
 @router.get("/editor-project/{session_id}")
 def export_editor_project(
     session_id: str,
@@ -3011,11 +3095,83 @@ def export_editor_project(
     return Response(payload, media_type="application/gzip", headers={"Cache-Control": "no-store"})
 
 
+def _replay_rematched_project_recipes(session: dict[str, Any], checkpoint: dict[str, Any]) -> None:
+    """Apply ordered committed recipes to private fresh arrays before publication."""
+    fields = checkpoint["session_fields"]
+    overrides = fields.get("recipe_overrides") or []
+    if not overrides:
+        return
+    cache = checkpoint["preview_cache_arrays"]
+    replay_session = {**session, **fields}
+    solid = np.asarray(cache["mask_solid"], dtype=bool)
+    masks = resolve_recipe_override_masks(fields, overrides, solid.shape)
+    metadata = cache.get("lut_metadata")
+    if metadata is None:
+        metadata, _, _ = _resolve_recipe_source_metadata(session, cache)
+        cache["lut_metadata"] = metadata
+    base = _resolve_session_backing_channel_idx(session, cache)
+    matrix = np.asarray(cache["material_matrix"])
+    depth = max(matrix.shape[2], *(_entry_required_layer_depth(entry, matrix.shape[2]) for entry in overrides))
+    dynamic = session.get("material_source") == "material_archive" and session.get("material_dynamic_layer_count_enabled")
+    if dynamic and depth != int(session.get("material_max_layer_count") or matrix.shape[2]):
+        raise ValueError("Committed dynamic recipe depth does not match the fresh preview layer plan")
+    for name in ("matched_rgb", "material_matrix", "quantized_image"):
+        if isinstance(cache.get(name), np.ndarray):
+            cache[f"recipe_override_base_{name}"] = cache[name].copy()
+    if depth > matrix.shape[2]:
+        matrix = _ensure_material_matrix_signed_capacity(matrix, -1, base)
+        padding = np.full((*solid.shape, depth - matrix.shape[2]), -1, dtype=matrix.dtype)
+        padding[solid] = base
+        matrix = np.concatenate((matrix, padding), axis=2)
+    all_masks = np.zeros(solid.shape, dtype=bool)
+    palette_length = len(metadata.palette)
+    for entry in overrides:
+        raw_recipe = entry.get("recipe")
+        if not isinstance(raw_recipe, list) or not raw_recipe or any(type(v) is not int or v < 0 for v in raw_recipe):
+            raise ValueError("Committed recipe is missing or invalid")
+        virtuals = [VirtualMaterial.model_validate(item) for item in entry.get("virtual_materials") or []]
+        _extend_cache_palette_with_virtuals(cache, palette_length, virtuals or None)
+        recipe = _override_entry_top2bottom_recipe(entry, depth, base)
+        if any(type(v) is not int or v < 0 or (palette_length and v >= palette_length + len(virtuals)) for v in recipe):
+            raise ValueError("Committed recipe references unavailable material channels")
+        mask = masks[str(entry["region_id"])]
+        if np.any(mask & ~solid):
+            raise ValueError("Committed recipe mask extends outside the current printable footprint")
+        matrix = _ensure_material_matrix_signed_capacity(matrix, recipe)
+        matrix[mask] = np.asarray(recipe, dtype=matrix.dtype)
+        rgb = _predict_override_replay_rgb(replay_session, cache, entry, recipe)
+        if virtuals and recipe[0] >= palette_length:
+            rgb = np.asarray(_hex_to_rgb_triple(virtuals[recipe[0] - palette_length].hex), dtype=np.uint8)
+        cache["matched_rgb"][mask] = rgb
+        if isinstance(cache.get("quantized_image"), np.ndarray):
+            cache["quantized_image"][mask] = rgb
+        all_masks |= mask
+    cache["material_matrix"] = matrix
+    cache["color_layers"] = depth
+    if depth > cache["recipe_override_base_material_matrix"].shape[2] and session.get("material_source") == "material_archive":
+        _recalc_matched_rgb_for_padded_pixels(
+            updated_rgb=cache["matched_rgb"], material_matrix=matrix,
+            non_override_mask=solid & ~all_masks, session_data=session,
+            layer_height_mm=float(cache.get("layer_height_mm") or session.get("material_layer_height_mm") or 0.08),
+            substrate=str(cache.get("material_substrate") or session.get("material_substrate") or "white"),
+        )
+    if dynamic and isinstance(cache.get("material_dynamic_layer_info"), dict):
+        info = cache["material_dynamic_layer_info"]
+        automatic = solid & ~all_masks
+        info["benefit_curve"] = recompute_dynamic_material_benefit_curve(
+            info.get("colors") or [], cache["quantized_image"], automatic,
+        )
+        info["benefit_curve_scope"] = "automatic_pixels"
+        info["benefit_curve_pixel_count"] = int(np.count_nonzero(automatic))
+
+
 @router.post("/editor-project/{session_id}/restore", response_model=EditorCommitStatusResponse)
 def restore_editor_project(
     session_id: str,
     file: UploadFile = File(...),
     operation_id: str = Form(...),
+    mode: str = Form("restore"),
+    source_sha256: str | None = Form(None),
     store: SessionStore = Depends(get_session_store),
     registry: FileRegistry = Depends(get_file_registry),
 ) -> EditorCommitStatusResponse:
@@ -3032,7 +3188,13 @@ def restore_editor_project(
         if get_editor_content_revision(session) != 0 or get_selection_revision(session) != 0:
             raise HTTPException(status_code=409, detail="Project edits can only initialize a fresh preview session.")
         try:
-            checkpoint = decode_editor_project(payload, session)
+            if mode == "restore":
+                checkpoint = decode_editor_project(payload, session)
+            elif mode == "rematch":
+                checkpoint = decode_editor_project_rematch(payload, session, source_sha256=source_sha256 or "")
+                _replay_rematched_project_recipes(session, checkpoint)
+            else:
+                raise ValueError("Unsupported editor project restore mode")
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         operation_id = begin_editor_commit(
@@ -3197,6 +3359,73 @@ def get_editor_selection(
             session_data,
             component_cache,
             _get_visible_region_source_rgb(cache),
+        )
+
+
+@router.get("/selection/{session_id}/mask", response_model=SelectionMaskSnapshotResponse)
+def get_editor_selection_mask_snapshot(
+    session_id: str,
+    response: Response,
+    selection_revision: int = Query(..., ge=0),
+    content_revision: int = Query(..., ge=0),
+    editor_content_revision: int = Query(..., ge=0),
+    store: SessionStore = Depends(get_session_store),
+) -> SelectionMaskSnapshotResponse:
+    """Read a confirmed solid selection without changing cache or history.
+
+    Missing/invalid query versions return 422. Stale versions, an empty mask,
+    or unavailable source/preview data return 409; missing sessions return 404.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    error_headers = {"Cache-Control": "no-store"}
+    with _replacement_selection_lock(session_id):
+        session = _require_session(store, session_id)
+        generation = get_visible_region_generation(session)
+        if (
+            selection_revision != get_selection_revision(session)
+            or content_revision != generation
+            or editor_content_revision != get_editor_content_revision(session)
+            or session.get(SELECTION_CONTENT_GENERATION_KEY) != generation
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Selection or content changed; confirm the current selection again.",
+                headers=error_headers,
+            )
+        cache = _require_preview_cache_fields(session, fields={"matched_rgb", "mask_solid"})
+        solid = cache.get("mask_solid")
+        matched = cache.get("matched_rgb")
+        selected = session.get(SELECTION_MASK_KEY)
+        if (
+            not isinstance(solid, np.ndarray) or solid.ndim != 2
+            or not isinstance(matched, np.ndarray) or matched.ndim != 3
+            or matched.shape[:2] != solid.shape
+            or not isinstance(selected, np.ndarray) or selected.dtype != np.bool_
+            or selected.shape != solid.shape or min(solid.shape) <= 0
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Selection mask or preview grid is unavailable; run preview again.",
+                headers=error_headers,
+            )
+        effective_mask = selected & np.asarray(solid, dtype=bool)
+        if not np.any(effective_mask):
+            raise HTTPException(status_code=409, detail="No solid pixels are selected.", headers=error_headers)
+        try:
+            source_sha256 = get_working_source_sha256(session)
+            coordinates = get_working_raster_coordinates(session)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc), headers=error_headers) from exc
+        packed = np.packbits(effective_mask.reshape(-1), bitorder="big")
+        return SelectionMaskSnapshotResponse(
+            width=int(solid.shape[1]),
+            height=int(solid.shape[0]),
+            mask_b64=base64.b64encode(packed.tobytes()).decode("ascii"),
+            selection_revision=selection_revision,
+            content_revision=generation,
+            editor_content_revision=editor_content_revision,
+            source_sha256=source_sha256,
+            **coordinates,
         )
 
 

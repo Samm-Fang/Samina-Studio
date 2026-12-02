@@ -44,6 +44,7 @@ import {
   cloneImageEditAdjustments,
   createDefaultImageEditAdjustments,
   decodeImageFileToRgba,
+  decodeScopedImageFileToRgba,
   hasImageEditAdjustments,
   hasToneOrColorAdjustments,
   imageEditorDraftStore,
@@ -61,6 +62,7 @@ import {
   type ImageEditCurves,
   type ImageEditCropRect,
   type ImageEditRotationDeg,
+  type ImageEditSelectionMask,
 } from "./imageEditorProcessor";
 import "./studio.css";
 
@@ -528,6 +530,16 @@ export default function ImageEditorWorkspacePage({
   const [bitmapLongEdge, setBitmapLongEdge] = useState(1024);
   const [applying, setApplying] = useState(false);
   const [creatingCopy, setCreatingCopy] = useState(false);
+  const [freezingSelection, setFreezingSelection] = useState(false);
+  const selection = adjustments.selection;
+  const selectionKey = selection ? JSON.stringify(selection) : null;
+  const selectionUnavailable = tr("image_editor_selection_unavailable");
+  const selectionMatchesSource = !selection || Boolean(activeObject &&
+    selection.sourceAssetId === activeObject.workingImage.assetId &&
+    selection.sourceRevision === activeObject.workingImage.revision);
+  const [selectionState, setSelectionState] = useState<{
+    key: string; mask: ImageEditSelectionMask | null; error: string | null;
+  } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingConfirmApply, setPendingConfirmApply] = useState<{
@@ -538,6 +550,7 @@ export default function ImageEditorWorkspacePage({
   } | null>(null);
   const [decodedState, setDecodedState] = useState<{
     file: File;
+    fullResolution: boolean;
     bitmap: DecodedRgbaBitmap | null;
     error: string | null;
   } | null>(null);
@@ -559,20 +572,23 @@ export default function ImageEditorWorkspacePage({
     };
   }, [workingFile]);
 
-  // Decode raster working file once per file change (max 1280px for smooth 60fps preview)
+  // Scoped preview uses the same working-pixel centers as the applied PNG.
+  const fullResolution = Boolean(selection);
   useEffect(() => {
     if (!workingFile || isSvg) return;
     let cancelled = false;
-    void decodeImageFileToRgba(workingFile, 1280)
+    const pending = fullResolution ? decodeScopedImageFileToRgba(workingFile) : decodeImageFileToRgba(workingFile, 1280);
+    void pending
       .then(bitmap => {
         if (!cancelled) {
-          setDecodedState({ file: workingFile, bitmap, error: null });
+          setDecodedState({ file: workingFile, fullResolution, bitmap, error: null });
         }
       })
       .catch(error => {
         if (!cancelled) {
           setDecodedState({
             file: workingFile,
+            fullResolution,
             bitmap: null,
             error: error instanceof Error ? error.message : copy.decodeFailed,
           });
@@ -581,10 +597,35 @@ export default function ImageEditorWorkspacePage({
     return () => {
       cancelled = true;
     };
-  }, [workingFile, isSvg, copy.decodeFailed]);
+  }, [workingFile, isSvg, copy.decodeFailed, fullResolution]);
+
+  useEffect(() => {
+    if (!selection || !selectionKey || !selectionMatchesSource || isSvg) return;
+    let cancelled = false;
+    void workspace.readImageEditSelectionMask(selection).then(mask => {
+      if (mask.width !== selection.width || mask.height !== selection.height) {
+        throw new Error(selectionUnavailable);
+      }
+      if (!cancelled) setSelectionState({ key: selectionKey, mask, error: null });
+    }).catch(() => {
+      if (!cancelled) setSelectionState({ key: selectionKey, mask: null,
+        error: selectionUnavailable });
+    });
+    return () => { cancelled = true; };
+    // Selection identity is serialized so slider changes do not reload the asset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionKey, selectionMatchesSource, isSvg, workspace, selectionUnavailable]);
+
+  const selectionMask = selectionState?.key === selectionKey ? selectionState?.mask : null;
+  const selectionError = !selectionMatchesSource ? tr("image_editor_selection_stale") :
+    selection && selectionState?.key === selectionKey ? selectionState.error : null;
+  const selectionBlocked = Boolean(selection && (!selectionMask || selectionError));
+  const selectionHasGeometry = Boolean(selection && (adjustments.rotationDeg !== 0 ||
+    adjustments.flipHorizontal || adjustments.flipVertical || adjustments.crop));
 
   const decodedBitmap =
-    workingFile && !isSvg && decodedState?.file === workingFile ? decodedState.bitmap : null;
+    workingFile && !isSvg && decodedState?.file === workingFile &&
+      decodedState.fullResolution === fullResolution ? decodedState.bitmap : null;
   const decodeError =
     workingFile && !isSvg && decodedState?.file === workingFile ? decodedState.error : null;
 
@@ -597,18 +638,22 @@ export default function ImageEditorWorkspacePage({
       decodedBitmap,
   );
 
-  const previewResult = useMemo(() => {
-    if (!decodedBitmap) return null;
+  const preview = useMemo(() => {
+    if (!decodedBitmap || selectionBlocked) return { result: null, error: null };
+    if (selectionHasGeometry) return { result: null, error: tr("image_editor_selection_geometry") };
     const renderAdjustments = isInteractiveCropActive
       ? { ...adjustments, crop: null }
       : adjustments;
-    return applyImageAdjustmentsToRgba(
+    try { return { result: applyImageAdjustmentsToRgba(
       decodedBitmap.data,
       decodedBitmap.width,
       decodedBitmap.height,
       renderAdjustments,
-    );
-  }, [decodedBitmap, adjustments, isInteractiveCropActive]);
+      selection ? selectionMask ?? undefined : undefined,
+    ), error: null }; } catch { return { result: null,
+      error: tr("image_editor_selection_unavailable") }; }
+  }, [decodedBitmap, adjustments, isInteractiveCropActive, selectionBlocked, selectionHasGeometry, selection, selectionMask, tr]);
+  const previewResult = preview.result;
 
   useEffect(() => {
     if (activeView !== "pixel") return;
@@ -641,6 +686,36 @@ export default function ImageEditorWorkspacePage({
     },
     [baseAssetId, draftKey, flushPendingGesture, isSvg],
   );
+
+  const handleFreezeSelection = async () => {
+    if (!activeObject || !draftKey || isSvg) return;
+    flushPendingGesture();
+    const target = activeObject;
+    const key = draftKey;
+    setFreezingSelection(true);
+    setErrorMessage(null);
+    try {
+      const frozen = await workspace.freezeImageEditSelection(target.id);
+      const state = workspace.project.getState();
+      const currentObject = state.document.objects.find(item => item.id === target.id);
+      if (state.selectedObjectId !== target.id || !currentObject ||
+        currentObject.workingImage.assetId !== target.workingImage.assetId ||
+        currentObject.workingImage.revision !== target.workingImage.revision) return;
+      if (!frozen) {
+        setErrorMessage(workspace.ui.getState().error ?? selectionUnavailable);
+        return;
+      }
+      const current = imageEditorDraftStore.getState().drafts[key]?.current;
+      if (!current) return;
+      imageEditorDraftStore.getState().commitAdjustment(key,
+        { ...current, selection: frozen }, current, target.workingImage.assetId);
+      setStatusMessage(null);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : selectionUnavailable);
+    } finally {
+      setFreezingSelection(false);
+    }
+  };
 
   const handleSliderPreview = useCallback(
     (field: keyof ImageEditAdjustments, value: number | ImageEditLevels | ImageEditCurves | undefined) => {
@@ -867,6 +942,17 @@ export default function ImageEditorWorkspacePage({
     const appliedAdjustments = cloneImageEditAdjustments(
       imageEditorDraftStore.getState().drafts[draftKey]?.current ?? adjustments,
     );
+    if (!hasImageEditAdjustments({ ...appliedAdjustments, selection: undefined })) return;
+    if (appliedAdjustments.selection) {
+      if (selectionBlocked || !previewResult) return;
+      if (appliedAdjustments.rotationDeg !== 0 || appliedAdjustments.flipHorizontal ||
+        appliedAdjustments.flipVertical || appliedAdjustments.crop) {
+        setErrorMessage(tr("image_editor_selection_geometry"));
+        return;
+      }
+      await executeApply(targetObjectId, appliedAdjustments, "reject");
+      return;
+    }
     const impact = classifyImageEditMaskImpact(appliedAdjustments, hasLocalEdits);
     if (impact === "confirm-clear") {
       const reasons: string[] = [];
@@ -1109,8 +1195,10 @@ export default function ImageEditorWorkspacePage({
     return resolveOutputDimensions(sourceDims.width, sourceDims.height, adjustments);
   }, [sourceDims, adjustments]);
 
-  const controlsBusy = workspaceBusy || applying || creatingCopy;
+  const controlsBusy = workspaceBusy || applying || creatingCopy || freezingSelection;
   const pixelControlsDisabled = !workingFile || isSvg || controlsBusy;
+  const canApply = hasImageEditAdjustments({ ...adjustments, selection: undefined }) &&
+    !selectionBlocked && !preview.error && (!selection || Boolean(previewResult));
   const currentBlobUrl = fallbackBlobUrl?.file === workingFile ? fallbackBlobUrl.url : null;
   const cropRect = adjustments.crop ?? { x: 0, y: 0, width: 1, height: 1 };
 
@@ -1394,7 +1482,7 @@ export default function ImageEditorWorkspacePage({
               data-testid="image-editor-apply-btn"
               loading={applying}
               leadingIcon={<CheckIcon className="size-4" />}
-              disabled={!hasChanges || pixelControlsDisabled}
+              disabled={!canApply || pixelControlsDisabled}
               onClick={() => void handleApplyToObject()}
             />
           )}
@@ -1609,7 +1697,7 @@ export default function ImageEditorWorkspacePage({
                       data-testid="image-editor-original-canvas"
                       className="max-h-full max-w-full object-contain"
                     />
-                  ) : currentBlobUrl ? (
+                  ) : currentBlobUrl && !selection ? (
                     <img
                       src={currentBlobUrl}
                       alt={copy.originalLabel}
@@ -1628,7 +1716,7 @@ export default function ImageEditorWorkspacePage({
                       data-testid="image-editor-preview-canvas"
                       className="max-h-full max-w-full object-contain"
                     />
-                  ) : currentBlobUrl ? (
+                  ) : currentBlobUrl && !selection ? (
                     <img
                       src={currentBlobUrl}
                       alt={copy.editedLabel}
@@ -1665,7 +1753,7 @@ export default function ImageEditorWorkspacePage({
                       />
                     )}
                   </div>
-                ) : currentBlobUrl ? (
+                ) : currentBlobUrl && !selection ? (
                   <img
                     src={currentBlobUrl}
                     alt={activeObject?.name ?? workingFile.name}
@@ -1674,7 +1762,7 @@ export default function ImageEditorWorkspacePage({
                   />
                 ) : (
                   <span className="text-xs text-[var(--studio-muted)]">
-                    {decodeError ?? copy.loadingPreview}
+                    {selectionError ?? preview.error ?? (selectionBlocked ? tr("image_editor_selection_loading") : decodeError ?? copy.loadingPreview)}
                   </span>
                 )}
               </div>
@@ -1717,6 +1805,25 @@ export default function ImageEditorWorkspacePage({
           </div>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain border-t border-[var(--studio-line)] p-3.5">
+            <section className="space-y-2.5" aria-label={tr("image_editor_selection_scope")}>
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--studio-text)]">
+                <span className="font-semibold">{tr("image_editor_selection_scope")}</span>
+                <span role="status" aria-live="polite">{tr(selection ? "image_editor_selection_frozen" : "image_editor_selection_whole")}</span>
+              </div>
+              <p className="text-xs text-[var(--studio-muted)]">{tr("image_editor_selection_hint")}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" label={tr("image_editor_selection_freeze")}
+                  data-testid="image-editor-freeze-selection" loading={freezingSelection}
+                  disabled={pixelControlsDisabled || !activeObject}
+                  onClick={() => void handleFreezeSelection()} />
+                {selection && <Button size="sm" label={tr("image_editor_selection_clear")}
+                  data-testid="image-editor-clear-selection-target" disabled={pixelControlsDisabled}
+                  onClick={() => commitDiscreteChange(prev => ({ ...prev, selection: undefined }))} />}
+              </div>
+              {(selectionError || preview.error) && <p role="alert" className="text-xs text-[var(--studio-text)]">
+                {selectionError ?? preview.error}
+              </p>}
+            </section>
             {activeTool === "geometry" && (
               <div className="space-y-4">
                 <section className="space-y-2.5">

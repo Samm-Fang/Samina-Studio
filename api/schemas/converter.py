@@ -1484,6 +1484,22 @@ class SelectionComponentItem(BaseModel):
     anchor: list[int]
 
 
+class SelectionMaskSnapshotResponse(BaseModel):
+    """Confirmed mask packed row-major, MSB-first, with zero trailing bits."""
+
+    width: int
+    height: int
+    mask_b64: str
+    selection_revision: int
+    content_revision: int
+    editor_content_revision: int
+    source_sha256: str
+    source_width: int
+    source_height: int
+    source_orientation: int
+    coordinate_space: Literal["raster-full-extent-v1"]
+
+
 class SelectionDocumentResponse(BaseModel):
     """Authoritative shared selection summary and union boundary."""
 

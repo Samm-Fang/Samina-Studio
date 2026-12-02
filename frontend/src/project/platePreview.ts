@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { apiErrorToVisibleMessage } from "../api/client";
 import {
   convertPreview,
+  exportEditorProject,
+  getEditorSelection,
   getGlbStatus,
   restoreEditorProject,
 } from "../api/converter";
@@ -702,16 +704,8 @@ function normalizePreviewPalette(palette: PaletteEntry[] | undefined): PaletteEn
   }));
 }
 
-async function previewIsolatedPlateObject(params: {
-  document: ProjectDocument;
-  projectEpoch: number;
-  object: ObjectDocument;
-  assets: ProjectAssets;
-  signal: AbortSignal;
-}): Promise<PlateObjectPreviewEntry> {
-  const { document, projectEpoch, object, assets, signal } = params;
+async function prepareIsolatedPlatePreview(document: ProjectDocument, object: ObjectDocument, assets: ProjectAssets) {
   const plate = document.plate;
-  const signature = computeObjectPreviewSignature(object, plate);
   const workingFile = assets.get(object.workingImage.assetId);
   const heightmapFile = object.converterSettings?.heightmapAssetId
     ? assets.get(object.converterSettings.heightmapAssetId)
@@ -795,6 +789,54 @@ async function previewIsolatedPlateObject(params: {
     sourceParams,
     previewReplacements,
   );
+  return { editorFile, restored, objectState, checkpointWidthMm, previewWidthMm, previewParams };
+}
+
+/** Build an edited checkpoint without changing the live object or its session. */
+export async function rematchImageEditorCheckpoint(
+  document: ProjectDocument,
+  object: ObjectDocument,
+  assets: ProjectAssets,
+  sourceAssetId: string,
+): Promise<{ checkpointFile: File; selectionRetained: boolean; retainedRecipeOverrides: number }> {
+  const { editorFile, restored, previewParams } = await prepareIsolatedPlatePreview(document, object, assets);
+  if (!editorFile) throw new Error("Missing source editor checkpoint");
+  const fresh = await convertPreview(restored.assetFile, previewParams);
+  try {
+    const receipt = await restoreEditorProject(fresh.session_id, editorFile,
+      `project-rematch-${crypto.randomUUID()}`, { sourceAssetId });
+    if (receipt.status !== "committed" || receipt.selection_revision == null || !receipt.result?.preview_url) {
+      throw new Error("The edited preview did not confirm its selection and constraints");
+    }
+    const selection = await getEditorSelection(fresh.session_id);
+    if (selection.selection_revision !== receipt.selection_revision ||
+        selection.editor_content_revision !== receipt.editor_content_revision) {
+      throw new Error("The edited preview changed before its checkpoint was saved");
+    }
+    const checkpointFile = await exportEditorProject(
+      fresh.session_id, receipt.editor_content_revision, receipt.selection_revision,
+    );
+    return {
+      checkpointFile,
+      selectionRetained: selection.selected_pixel_count > 0,
+      retainedRecipeOverrides: receipt.result.recipe_overrides?.length ?? 0,
+    };
+  } finally {
+    await closeSession(fresh.session_id).catch(() => {});
+  }
+}
+
+async function previewIsolatedPlateObject(params: {
+  document: ProjectDocument;
+  projectEpoch: number;
+  object: ObjectDocument;
+  assets: ProjectAssets;
+  signal: AbortSignal;
+}): Promise<PlateObjectPreviewEntry> {
+  const { document, projectEpoch, object, assets, signal } = params;
+  const signature = computeObjectPreviewSignature(object, document.plate);
+  const { editorFile, restored, objectState, checkpointWidthMm, previewWidthMm, previewParams } =
+    await prepareIsolatedPlatePreview(document, object, assets);
 
   const response = await convertPreview(restored.assetFile, previewParams, signal);
   const sessionId = response.session_id;

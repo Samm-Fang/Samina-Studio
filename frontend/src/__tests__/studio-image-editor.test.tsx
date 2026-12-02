@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { IDBFactory } from "fake-indexeddb";
+import * as converterApi from "../api/converter";
+import * as straightPng from "../studio/straightRgbaPng";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
 import { createProjectWorkspace } from "../project/workspace";
@@ -18,9 +20,10 @@ import ImageEditorWorkspacePage from "../studio/ImageEditorWorkspacePage";
 
 vi.mock("../i18n/context", async () => {
   const { translations } = await import("../i18n/translations");
+  const t = (key: string) => key.startsWith("image_editor_curve_") ? translations[key]?.zh ?? key : key;
   return {
     useI18n: () => ({
-      t: (key: string) => key.startsWith("image_editor_curve_") ? translations[key]?.zh ?? key : key,
+      t,
       lang: "zh" as const,
     }),
   };
@@ -319,11 +322,22 @@ function makeSvgFile(name = "vector-logo.svg"): File {
 
 describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, and SVG boundary", () => {
   let workspace: ReturnType<typeof createProjectWorkspace>;
+  let imagePixelMap: ReturnType<typeof installCanvasAndImageShims>["imagePixelMap"];
 
   beforeEach(() => {
     vi.stubGlobal("crypto", webcrypto);
     vi.stubGlobal("indexedDB", new IDBFactory());
-    installCanvasAndImageShims();
+    ({ imagePixelMap } = installCanvasAndImageShims());
+    vi.spyOn(converterApi, "decodeEditorRasterRgba").mockImplementation(async file => {
+      const { width, height } = imagePixelMap.get(file.name) ?? { width: 4, height: 4 };
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let pixel = 0; pixel < width * height; pixel++) {
+        data.set([120, 80, 60, pixel === 0 ? 0 : 255], pixel * 4);
+      }
+      return { width, height, data };
+    });
+    vi.spyOn(straightPng, "encodeStraightRgbaPng")
+      .mockImplementation(async pixels => new Blob([Uint8Array.from(pixels)], { type: "image/png" }));
     useConverterStore.setState({ ...DEFAULT_STATE });
     useSettingsStore.setState({ ...DEFAULT_SETTINGS });
     imageEditorDraftStore.getState()._resetAllForTests();
@@ -334,6 +348,154 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("freezes selection independently, previews only selected pixels and clears only the draft target", async () => {
+    expect(await workspace.importFiles([makeRasterFile()])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const key = makeImageEditorDraftKey(workspace.project.getState().document.id, object.id);
+    const selection = { assetId: await workspace.assets.add(new File([new Uint8Array([0x40, 0])], "selection.bin")), width: 4, height: 4,
+      sourceAssetId: object.workingImage.assetId, sourceRevision: object.workingImage.revision };
+    vi.spyOn(workspace, "freezeImageEditSelection").mockResolvedValue(selection);
+    const read = vi.spyOn(workspace, "readImageEditSelectionMask");
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} initialView="pixel" />);
+    await act(async () => { fireEvent.click(screen.getByTestId("image-editor-freeze-selection")); });
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+    expect(imageEditorDraftStore.getState().drafts[key].current.selection).toEqual(selection);
+    expect(screen.getByRole("region", { name: "像素调色范围" })).toHaveTextContent("已冻结的二维选区");
+    expect(screen.getByTestId("image-editor-apply-btn")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("slider-brightness"), { target: { value: "40" } });
+    fireEvent.pointerUp(screen.getByTestId("slider-brightness"));
+    const canvas = screen.getByTestId("image-editor-preview-canvas") as HTMLCanvasElement;
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, 4, 4).data;
+    expect(pixels[4]).toBeGreaterThan(120);
+    expect(Array.from(pixels.slice(8, 12))).toEqual([120, 80, 60, 255]);
+    const reads = read.mock.calls.length;
+    act(() => { useConverterStore.setState({ selectionDocument: null }); });
+    expect(imageEditorDraftStore.getState().drafts[key].current.selection).toEqual(selection);
+    expect(read).toHaveBeenCalledTimes(reads);
+    fireEvent.click(screen.getByTestId("image-editor-clear-selection-target"));
+    expect(imageEditorDraftStore.getState().drafts[key].current.selection).toBeUndefined();
+    expect(screen.getByRole("region", { name: "像素调色范围" })).toHaveTextContent("全图");
+    fireEvent.click(screen.getByTestId("image-editor-undo-btn"));
+    expect(imageEditorDraftStore.getState().drafts[key].current.selection).toEqual(selection);
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("editor-tool-tab-geometry"));
+    fireEvent.click(screen.getByRole("button", { name: "顺时针 90°" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("选区调色需与裁剪、旋转和翻转分开应用");
+    expect(screen.queryByTestId("image-editor-preview-canvas")).not.toBeInTheDocument();
+    expect(screen.getByTestId("image-editor-apply-btn")).toBeDisabled();
+  });
+
+  it("fails closed while the frozen mask loads or fails and ignores a late mask after scope changes", async () => {
+    expect(await workspace.importFiles([makeRasterFile()])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const selection = { assetId: "a".repeat(64), width: 4, height: 4,
+      sourceAssetId: object.workingImage.assetId, sourceRevision: object.workingImage.revision };
+    vi.spyOn(workspace, "freezeImageEditSelection").mockResolvedValue(selection);
+    let rejectMask!: (error: Error) => void;
+    vi.spyOn(workspace, "readImageEditSelectionMask").mockReturnValue(new Promise((_resolve, reject) => { rejectMask = reject; }));
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} initialView="pixel" />);
+    fireEvent.change(screen.getByTestId("slider-brightness"), { target: { value: "40" } });
+    fireEvent.pointerUp(screen.getByTestId("slider-brightness"));
+    await act(async () => { fireEvent.click(screen.getByTestId("image-editor-freeze-selection")); });
+    expect(screen.queryByTestId("image-editor-preview-canvas")).not.toBeInTheDocument();
+    expect(screen.getByTestId("image-editor-apply-btn")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("image-editor-clear-selection-target"));
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+    await act(async () => { rejectMask(new Error("late missing mask")); });
+    expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument();
+    expect(screen.queryByText("late missing mask")).not.toBeInTheDocument();
+  });
+
+  it("repaints a frozen tone preview after returning from 2D Color", async () => {
+    expect(await workspace.importFiles([makeRasterFile()])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const assetId = await workspace.assets.add(new File([new Uint8Array([0x40, 0])], "selection.bin"));
+    const selection = { assetId, width: 4, height: 4,
+      sourceAssetId: object.workingImage.assetId, sourceRevision: object.workingImage.revision };
+    vi.spyOn(workspace, "freezeImageEditSelection").mockResolvedValue(selection);
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} initialView="pixel" />);
+    await act(async () => { fireEvent.click(screen.getByTestId("image-editor-freeze-selection")); });
+    await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("slider-brightness"), { target: { value: "40" } });
+    fireEvent.pointerUp(screen.getByTestId("slider-brightness"));
+    const originalCanvas = screen.getByTestId<HTMLCanvasElement>("image-editor-preview-canvas");
+    const expected = originalCanvas.getContext("2d")!.getImageData(0, 0, 4, 4).data;
+    expect(expected[4]).toBeGreaterThan(120);
+    fireEvent.click(screen.getByTestId("image-editor-view-tab-color2d"));
+    fireEvent.click(screen.getByTestId("draft-switch-continue-btn"));
+    expect(screen.queryByTestId("image-editor-preview-canvas")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("image-editor-view-tab-pixel"));
+    const mounted = screen.getByTestId<HTMLCanvasElement>("image-editor-preview-canvas");
+    expect(mounted).not.toBe(originalCanvas);
+    expect([mounted.width, mounted.height]).toEqual([4, 4]);
+    expect(mounted.getContext("2d")!.getImageData(0, 0, 4, 4).data).toEqual(expected);
+  });
+
+  it("keeps a failed or stale frozen target blocked instead of showing full-image adjustments", async () => {
+    expect(await workspace.importFiles([makeRasterFile()])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const selection = { assetId: "a".repeat(64), width: 4, height: 4,
+      sourceAssetId: object.workingImage.assetId, sourceRevision: object.workingImage.revision };
+    vi.spyOn(workspace, "freezeImageEditSelection").mockResolvedValue(selection);
+    vi.spyOn(workspace, "readImageEditSelectionMask").mockRejectedValue(new Error("missing asset"));
+    const apply = vi.spyOn(workspace, "applyImageEdit");
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} initialView="pixel" />);
+    fireEvent.change(screen.getByTestId("slider-brightness"), { target: { value: "40" } });
+    fireEvent.pointerUp(screen.getByTestId("slider-brightness"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "使用当前二维选区" })); });
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("无法使用选区"));
+    expect(screen.queryByTestId("image-editor-preview-canvas")).not.toBeInTheDocument();
+    expect(screen.getByTestId("image-editor-apply-btn")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("image-editor-compare-btn"));
+    expect(screen.queryByTestId("image-editor-preview-canvas")).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "编辑后预览" })).not.toBeInTheDocument();
+    const key = makeImageEditorDraftKey(workspace.project.getState().document.id, object.id);
+    act(() => {
+      imageEditorDraftStore.getState().commitAdjustment(key,
+        { ...imageEditorDraftStore.getState().drafts[key].current,
+          selection: { ...selection, sourceRevision: selection.sourceRevision + 1 } });
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("对象或工作图已变化");
+    fireEvent.click(screen.getByTestId("image-editor-apply-btn"));
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("previews the full working resolution and applies the same selected pixels through the workspace", async () => {
+    const width = 1282;
+    imagePixelMap.set("wide.png", { width, height: 1, data: new Uint8ClampedArray(width * 4) });
+    expect(await workspace.importFiles([makeRasterFile("wide.png")])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const bits = new Uint8Array(Math.ceil(width / 8));
+    bits[160] = 0x40; // Last working pixel, beyond the ordinary preview limit.
+    const selection = { assetId: await workspace.assets.add(new File([bits], "selection.bin")),
+      width, height: 1, sourceAssetId: object.workingImage.assetId,
+      sourceRevision: object.workingImage.revision };
+    vi.spyOn(workspace, "freezeImageEditSelection").mockResolvedValue(selection);
+    const apply = vi.spyOn(workspace, "applyImageEdit");
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} initialView="pixel" />);
+    await act(async () => { fireEvent.click(screen.getByTestId("image-editor-freeze-selection")); });
+    fireEvent.change(screen.getByTestId("slider-brightness"), { target: { value: "40" } });
+    fireEvent.pointerUp(screen.getByTestId("slider-brightness"));
+    await waitFor(() => expect(screen.getByTestId("image-editor-apply-btn")).toBeEnabled());
+    const canvas = screen.getByTestId("image-editor-preview-canvas") as HTMLCanvasElement;
+    expect(canvas.width).toBe(width);
+    expect(canvas.height).toBe(1);
+    const pixels = Array.from(canvas.getContext("2d")!.getImageData(0, 0, width, 1).data);
+    expect(pixels.slice(4, 8)).toEqual([120, 80, 60, 255]);
+    expect(pixels[(width - 1) * 4]).toBeGreaterThan(120);
+    await act(async () => { fireEvent.click(screen.getByTestId("image-editor-apply-btn")); });
+    await waitFor(() => expect(apply).toHaveResolved());
+    expect(apply).toHaveBeenCalledWith(object.id, expect.objectContaining({
+      adjustments: expect.objectContaining({ brightness: 40, selection }), unmappablePolicy: "reject",
+    }));
+    expect(workspace.ui.getState().error).toBeNull();
+    const updated = workspace.project.getState().document.objects[0];
+    expect(updated.workingImage.revision).toBe(object.workingImage.revision + 1);
+    // Capture the exact input to the straight-RGBA encoder.
+    expect(Array.from(new Uint8Array(await workspace.assets.get(updated.workingImage.assetId).arrayBuffer()))).toEqual(pixels);
+    expect(converterApi.decodeEditorRasterRgba).toHaveBeenCalledTimes(1);
   });
 
   it("edits RGB levels with bounded endpoints, shared gamma and one local history step per gesture", async () => {

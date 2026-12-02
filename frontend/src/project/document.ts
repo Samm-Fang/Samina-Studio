@@ -1,5 +1,6 @@
-import type { ObjectDocument, PlatePlan, ProjectCommand, ProjectDocument } from "./types";
+import type { ObjectChanges, ObjectDocument, PlatePlan, ProjectCommand, ProjectDocument } from "./types";
 import { validateModelTextureDocument } from "../modelTexture/document";
+import { validateImageEditorDraftSelectionBindings } from "./imageEditorDrafts";
 
 function positive(value: number, field: string): void {
   if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid ${field}`);
@@ -109,6 +110,7 @@ export function validateDocument(document: ProjectDocument): void {
       throw new Error("Invalid object metadata or tool draft");
     }
     if (!sourceIds.has(object.sourceId)) throw new Error("Missing object source");
+    validateImageEditorDraftSelectionBindings(object);
     positive(object.transform.widthMm, "object width");
     positive(object.transform.heightMm, "object height");
     for (const value of [object.transform.xMm, object.transform.yMm, object.transform.rotationDeg]) {
@@ -177,6 +179,16 @@ export function createProject(id: string, name: string, plate: PlatePlan): Proje
   return document;
 }
 
+function applyObjectChanges(object: ObjectDocument, changes: ObjectChanges): void {
+  const image = changes.workingImage;
+  if (image && (image.assetId !== object.workingImage.assetId || image.revision !== object.workingImage.revision) &&
+      changes.toolDrafts === undefined) {
+    // Local pixel history belongs to the prior image; project undo retains it there.
+    delete object.toolDrafts.imageEditorV1;
+  }
+  Object.assign(object, structuredClone(changes));
+}
+
 /** Pure, atomic command application. Rejected commands never alter the input. */
 export function applyProjectCommand(document: ProjectDocument, command: ProjectCommand): ProjectDocument {
   if (command.type === "transaction") {
@@ -192,7 +204,7 @@ export function applyProjectCommand(document: ProjectDocument, command: ProjectC
     case "edit-object": {
       const object = next.objects.find(item => item.id === command.objectId);
       if (!object) throw new Error("Object no longer exists");
-      Object.assign(object, structuredClone(command.changes));
+      applyObjectChanges(object, command.changes);
       break;
     }
     case "replace-object-source": {
@@ -202,7 +214,7 @@ export function applyProjectCommand(document: ProjectDocument, command: ProjectC
         next.sources.push(structuredClone(command.source));
       }
       object.sourceId = command.source.id;
-      Object.assign(object, structuredClone(command.changes));
+      applyObjectChanges(object, command.changes);
       break;
     }
     case "duplicate": {

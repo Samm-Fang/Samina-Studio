@@ -2631,6 +2631,24 @@ export interface EditorCommitStatusResponse {
   result?: EditorCommitResult | null;
 }
 
+export interface SelectionMaskRevision {
+  selection_revision: number;
+  content_revision: number;
+  editor_content_revision: number;
+}
+
+export interface SelectionMaskSnapshot extends SelectionMaskRevision {
+  width: number;
+  height: number;
+  /** One bit per preview pixel in row-major order, high bit first. */
+  mask_b64: string;
+  source_sha256: string;
+  source_width: number;
+  source_height: number;
+  source_orientation: number;
+  coordinate_space: "raster-full-extent-v1";
+}
+
 export type SelectionCombineMode = "replace" | "add" | "subtract";
 
 export interface SelectionMutationRequest {

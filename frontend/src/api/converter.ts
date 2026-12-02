@@ -37,6 +37,8 @@ import type {
   ResetReplacementsResponse,
   ReplacementHistoryResponse,
   SelectionDocumentResponse,
+  SelectionMaskRevision,
+  SelectionMaskSnapshot,
   SelectionMutationRequest,
   SimilarRecipesRequest,
   SimilarRecipesResponse,
@@ -603,7 +605,43 @@ export async function getEditorSelection(
   return response.data;
 }
 
-/** Apply one point, same-colour, brush, or clear mutation to the shared selection. */
+/** Read the exact mask for one confirmed selection and preview-content revision. */
+export async function getEditorSelectionMask(
+  sessionId: string,
+  revision: SelectionMaskRevision,
+): Promise<SelectionMaskSnapshot> {
+  const response = await apiClient.get<SelectionMaskSnapshot>(
+    `/convert/selection/${encodeURIComponent(sessionId)}/mask`,
+    { params: revision },
+  );
+  return response.data;
+}
+
+/** Decode the working file as straight RGBA without a browser canvas round trip. */
+export async function decodeEditorRasterRgba(image: File): Promise<{
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}> {
+  const form = new FormData();
+  form.append("image", image);
+  const { data: payload } = await apiClient.post<ArrayBuffer>(
+    "/convert/editor-raster/rgba",
+    form,
+    { responseType: "arraybuffer", timeout: 60_000 },
+  );
+  if (payload.byteLength < 8) throw new Error("Incomplete working image data");
+  const header = new DataView(payload);
+  const width = header.getUint32(0);
+  const height = header.getUint32(4);
+  const size = width * height * 4;
+  if (!width || !height || !Number.isSafeInteger(size) || size !== payload.byteLength - 8) {
+    throw new Error("Invalid working image dimensions or pixel data");
+  }
+  return { width, height, data: new Uint8ClampedArray(payload, 8) };
+}
+
+/** Apply a mutation to the shared selection. */
 export async function mutateEditorSelection(
   request: SelectionMutationRequest,
 ): Promise<SelectionDocumentResponse> {
@@ -1004,10 +1042,15 @@ export async function exportEditorProject(
 /** Initialize a fresh source preview with the embedded editable checkpoint. */
 export async function restoreEditorProject(
   sessionId: string, file: File, operationId: string,
+  rematch?: { sourceAssetId: string },
 ): Promise<EditorCommitStatusResponse> {
   const form = new FormData();
   form.append("file", file);
   form.append("operation_id", operationId);
+  if (rematch) {
+    form.append("mode", "rematch");
+    form.append("source_sha256", rematch.sourceAssetId);
+  }
   const response = await apiClient.post<EditorCommitStatusResponse>(
     `/convert/editor-project/${encodeURIComponent(sessionId)}/restore`, form, { timeout: 60_000 },
   );

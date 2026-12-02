@@ -83,7 +83,8 @@ def _cache(session: dict[str, Any]) -> dict[str, Any]:
     return hydrate_preview_cache_for_worker(cache, mmap=False)
 
 
-def _source_sha256(session: dict[str, Any]) -> str:
+def get_working_source_sha256(session: dict[str, Any]) -> str:
+    """Hash the current working upload without exposing its filesystem path."""
     # image_path is the working upload: crops and rotations replace its content.
     # Only the digest travels with the checkpoint, never a filename/session path.
     source_path = session.get("image_path")
@@ -94,6 +95,32 @@ def _source_sha256(session: dict[str, Any]) -> str:
         except OSError as exc:
             raise ValueError("Project edit source image is unavailable; run preview again") from exc
     raise ValueError("Project edit source image is unavailable; run preview again")
+
+
+def get_working_raster_coordinates(session: dict[str, Any]) -> dict[str, Any]:
+    """Describe the untransposed, full raster extent used by preview matching."""
+    path = session.get("image_path")
+    if (
+        not path or str(path).lower().endswith(".svg")
+        or session.get("surface_source_image_path")
+        or session.get("surface_model_file_id")
+    ):
+        raise ValueError("This preview has no full-extent raster coordinate mapping")
+    try:
+        with Image.open(path) as image:
+            width, height = image.size
+            orientation = image.getexif().get(274, 1)
+            if type(orientation) is not int or orientation not in range(1, 9):
+                raise ValueError("Working image EXIF orientation is invalid")
+            if width <= 0 or height <= 0:
+                raise ValueError("Working image dimensions are invalid")
+    except (OSError, TypeError, SyntaxError) as exc:
+        raise ValueError("Working raster coordinates are unavailable; run preview again") from exc
+    return {
+        "source_width": width, "source_height": height,
+        "source_orientation": orientation,
+        "coordinate_space": "raster-full-extent-v1",
+    }
 
 
 def _binding(session: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
@@ -138,7 +165,7 @@ def _binding(session: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
         else session.get("color_budget")
     )
     return {
-        "source_sha256": _source_sha256(session),
+        "source_sha256": get_working_source_sha256(session),
         "width": cache.get("target_w"),
         "height": cache.get("target_h"),
         "target_width_mm": cache.get("target_width_mm"),
@@ -348,6 +375,68 @@ def decode_editor_project(payload: bytes, session: dict[str, Any]) -> dict[str, 
         "label": "project", "kind": "content",
         "session_fields": checkpoint["session_fields"],
         "preview_cache_arrays": {**deepcopy(cache), **checkpoint["preview_cache_arrays"]},
+    }
+
+
+def decode_editor_project_rematch(
+    payload: bytes, session: dict[str, Any], *, source_sha256: str,
+) -> dict[str, Any]:
+    """Move proven spatial constraints onto a fresh match, never old pixels.
+
+    The caller explicitly identifies the old working source. All other binding
+    fields and the printable footprint must still match. Color edits in legacy
+    checkpoints have no committed masks or cross-tool order and cannot replay.
+    """
+    try:
+        document = _read_checkpoint_document(payload)
+        saved_binding = document["binding"]
+        if not isinstance(source_sha256, str) or len(source_sha256) != 64 or source_sha256 != saved_binding.get("source_sha256"):
+            raise ValueError("Rematch requires the original checkpoint source_sha256")
+        cache = _cache(session)
+        current_binding = _binding(session, cache)
+        current_binding["source_sha256"] = source_sha256
+        if not _bindings_compatible(saved_binding, current_binding):
+            raise ValueError("Project edit material binding or coordinates do not match the current preview")
+        if str(current_binding.get("modeling_mode")) == ModelingMode.VECTOR.value:
+            raise ValueError("Rematch migration requires a full-extent raster preview")
+        get_working_raster_coordinates(session)
+        _validate_codec(document["checkpoint"])
+        checkpoint = decode_session_value(document["checkpoint"])
+        shape = np.asarray(cache["mask_solid"]).shape
+        _validate_checkpoint(checkpoint, shape)
+        if not np.array_equal(checkpoint["preview_cache_arrays"]["mask_solid"], cache["mask_solid"]):
+            raise ValueError("Project edit image footprint does not match the current preview")
+        saved_fields = checkpoint["session_fields"]
+        if saved_fields.get("region_replacement_count") or saved_fields.get("replacement_regions"):
+            raise ValueError("Cannot rematch legacy target-color edits: committed target-color masks and cross-tool application order are missing; keep the existing checkpoint unchanged")
+        overrides = saved_fields.get("recipe_overrides") or []
+        ids = [str(item["region_id"]) for item in overrides]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Cannot rematch recipe history with duplicate region identities and ambiguous committed masks")
+        saved_depth = checkpoint["preview_cache_arrays"]["material_matrix"].shape[2]
+        for entry in overrides:
+            for name in ("recipe", "print_recipe_top_to_bottom"):
+                recipe = entry.get(name)
+                if recipe is not None and (
+                    not isinstance(recipe, list) or not recipe or len(recipe) > saved_depth
+                    or any(type(channel) is not int or channel < 0 for channel in recipe)
+                ):
+                    raise ValueError("Committed recipe does not match the saved print stack")
+            layers = entry.get("color_layers")
+            if layers is not None and (type(layers) is not int or not 1 <= layers <= saved_depth):
+                raise ValueError("Committed recipe depth does not match the saved print stack")
+        fields = {key: None for key in REPLACEMENT_SESSION_FIELDS}
+        for key in (
+            "recipe_overrides", "recipe_override_applied_masks", "recipe_override_count",
+            "editor_selection_mask", "editor_selection_revision", "editor_selection_content_generation",
+        ):
+            fields[key] = deepcopy(saved_fields.get(key))
+        fields.update(replacement_regions=[], region_replacement_count=0, free_color_set=set())
+    except (OSError, EOFError, zlib.error, UnicodeError, json.JSONDecodeError, KeyError, TypeError, RecursionError) as exc:
+        raise ValueError("Project edit asset is damaged or unsupported") from exc
+    return {
+        "label": "project", "kind": "content", "session_fields": fields,
+        "preview_cache_arrays": deepcopy(cache),
     }
 
 

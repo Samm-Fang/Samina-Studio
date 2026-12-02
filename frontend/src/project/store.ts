@@ -1,5 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import { applyProjectCommand, validateDocument } from "./document";
+import { collectImageEditorDraftAssetIds } from "./imageEditorDrafts";
 import type { DerivedResult, ProjectCommand, ProjectDocument, ProjectHistory, TaskIdentity } from "./types";
 
 export const HISTORY_MAX_STEPS = 100;
@@ -20,12 +21,13 @@ function documentJsonBytes(doc: ProjectDocument): number {
   return size;
 }
 
-function collectDocumentAssetIds(doc: ProjectDocument): string[] {
+export function collectDocumentAssetIds(doc: ProjectDocument): string[] {
   const ids: string[] = [];
   for (const source of doc.sources) {
     ids.push(source.sha256);
   }
   for (const obj of doc.objects) {
+    ids.push(...collectImageEditorDraftAssetIds(obj.toolDrafts));
     ids.push(obj.workingImage.assetId);
     if (obj.editorCheckpointAssetId) ids.push(obj.editorCheckpointAssetId);
     if (obj.converterSettings?.heightmapAssetId) ids.push(obj.converterSettings.heightmapAssetId);

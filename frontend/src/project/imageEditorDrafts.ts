@@ -5,6 +5,7 @@ import {
   makeImageEditorDraftKey,
   makeStandaloneImageEditorDraftKey,
   normalizeImageEditAdjustments,
+  normalizeImageEditSelectionRef,
   type ImageEditAdjustments,
   type ImageEditorDraftEntry,
 } from "../studio/imageEditorProcessor";
@@ -31,7 +32,7 @@ function isRecord(value: JsonValue | undefined): value is Record<string, JsonVal
 }
 
 function writeAdjustment(adjustment: ImageEditAdjustments): JsonValue {
-  const { crop, levels, curves, ...scalar } = adjustment;
+  const { crop, levels, curves, selection, ...scalar } = adjustment;
   const curveValues: Record<string, JsonValue> = {};
   for (const [channel, points] of Object.entries(curves ?? {})) {
     curveValues[channel] = points.map(({ x, y }) => ({ x, y }));
@@ -41,6 +42,7 @@ function writeAdjustment(adjustment: ImageEditAdjustments): JsonValue {
     crop: crop && { ...crop },
     ...(levels && { levels: { ...levels } }),
     ...(curves && { curves: curveValues }),
+    ...(selection && { selection: { ...normalizeImageEditSelectionRef(selection)! } }),
   };
 }
 
@@ -52,8 +54,14 @@ function readDraft(object: ObjectDocument): ImageEditorDraftEntry | undefined {
       !stored.past.every(isRecord) || !stored.future.every(isRecord)) {
     return undefined;
   }
-  const normalize = (value: Record<string, JsonValue>) =>
-    normalizeImageEditAdjustments(value as Partial<ImageEditAdjustments>);
+  const normalize = (value: Record<string, JsonValue>) => {
+    const result = normalizeImageEditAdjustments(value as Partial<ImageEditAdjustments>);
+    if (result.selection && (result.selection.sourceAssetId !== object.workingImage.assetId ||
+        result.selection.sourceRevision !== object.workingImage.revision)) {
+      throw new Error("Image editor selection belongs to another working revision");
+    }
+    return result;
+  };
   const current = normalize(stored.current);
   return {
     baseAssetId: object.workingImage.assetId,
@@ -62,6 +70,46 @@ function readDraft(object: ObjectDocument): ImageEditorDraftEntry | undefined {
     future: stored.future.map(normalize),
     dirty: hasImageEditAdjustments(current),
   };
+}
+
+/** Check scoped snapshots before an archive or project command can become live. */
+export function validateImageEditorDraftSelectionBindings(object: ObjectDocument): void {
+  const stored = object.toolDrafts[DRAFT_KEY];
+  if (!isRecord(stored)) return;
+  const snapshots = [stored.current, ...(Array.isArray(stored.past) ? stored.past : []),
+    ...(Array.isArray(stored.future) ? stored.future : [])];
+  for (const snapshot of snapshots) {
+    if (!isRecord(snapshot)) continue;
+    const selection = normalizeImageEditSelectionRef(snapshot.selection);
+    if (!selection) continue;
+    if (stored.baseAssetId !== object.workingImage.assetId ||
+        selection.sourceAssetId !== object.workingImage.assetId ||
+        selection.sourceRevision !== object.workingImage.revision) {
+      throw new Error("Image editor selection belongs to another working revision");
+    }
+    // Scoped snapshots must be hydratable; silently dropping them broadens edits.
+    if (!isRecord(stored.current) || !Array.isArray(stored.past) || !Array.isArray(stored.future) ||
+        stored.past.length + stored.future.length > LOCAL_HISTORY_MAX_STEPS ||
+        !stored.past.every(isRecord) || !stored.future.every(isRecord)) {
+      throw new Error("Invalid image editor selection draft history");
+    }
+  }
+}
+
+/** Asset references from every local snapshot, shared by archive and history budgets. */
+export function collectImageEditorDraftAssetIds(toolDrafts: Record<string, unknown>): string[] {
+  const stored = toolDrafts[DRAFT_KEY];
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return [];
+  const draft = stored as Record<string, unknown>;
+  const snapshots = [draft.current, ...(Array.isArray(draft.past) ? draft.past : []),
+    ...(Array.isArray(draft.future) ? draft.future : [])];
+  const ids: string[] = [];
+  for (const snapshot of snapshots) {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) continue;
+    const selection = normalizeImageEditSelectionRef((snapshot as Record<string, unknown>).selection);
+    if (selection) ids.push(selection.assetId, selection.sourceAssetId);
+  }
+  return ids;
 }
 
 export function imageEditorDraftCommands(

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -57,6 +59,281 @@ def _session(image_path: Path | None = None) -> dict:
         "free_color_set": set(),
         "region_replacement_count": 0,
     }
+
+
+@pytest.fixture
+def raster_client(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.app import app
+
+    monkeypatch.setattr("config.TEMP_DIR", str(tmp_path))
+    client = TestClient(app)
+    try:
+        yield client
+    finally:
+        client.close()
+    assert list(tmp_path.iterdir()) == [], "Raster uploads must be removed on every path"
+
+
+def test_editor_raster_preserves_hidden_and_partial_alpha(raster_client) -> None:
+    pixels = bytes([123, 45, 67, 0, 241, 83, 19, 1, 9, 101, 203, 128, 7, 8, 9, 255])
+    image = Image.frombytes("RGBA", (4, 1), pixels)
+    encoded = io.BytesIO()
+    image.save(encoded, "PNG", icc_profile=b"embedded working profile")
+    response = raster_client.post("/api/convert/editor-raster/rgba", files={"image": ("working.png", encoded.getvalue(), "image/png")})
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/octet-stream"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.content == struct.pack(">II", 4, 1) + pixels
+
+
+@pytest.mark.parametrize("mode", ["RGB", "P"])
+def test_editor_raster_expands_transparency_without_erasing_rgb(raster_client, mode: str) -> None:
+    image = Image.new(mode, (2, 1))
+    if mode == "RGB":
+        image.putdata([(123, 45, 67), (7, 8, 9)])
+        transparency = (123, 45, 67)
+        expected = bytes([123, 45, 67, 0, 7, 8, 9, 255])
+    else:
+        image.putpalette([123, 45, 67, 7, 8, 9] + [0] * 762)
+        image.putdata([0, 1])
+        transparency = bytes([0, 1])
+        expected = bytes([123, 45, 67, 0, 7, 8, 9, 1])
+    encoded = io.BytesIO()
+    image.save(encoded, "PNG", transparency=transparency)
+    response = raster_client.post("/api/convert/editor-raster/rgba", files={"image": ("working.png", encoded.getvalue())})
+    assert response.status_code == 200, response.text
+    assert response.content == struct.pack(">II", 2, 1) + expected
+
+
+def test_editor_raster_applies_exif_orientation_once(raster_client) -> None:
+    image = Image.new("RGB", (2, 3))
+    image.putdata([(10, 0, 0), (20, 0, 0), (30, 0, 0), (40, 0, 0), (50, 0, 0), (60, 0, 0)])
+    exif = Image.Exif()
+    exif[274] = 6
+    encoded = io.BytesIO()
+    image.save(encoded, "PNG", exif=exif)
+    response = raster_client.post("/api/convert/editor-raster/rgba", files={"image": ("oriented.png", encoded.getvalue())})
+    assert response.status_code == 200, response.text
+    assert response.content == struct.pack(">II", 3, 2) + bytes([
+        50, 0, 0, 255, 30, 0, 0, 255, 10, 0, 0, 255,
+        60, 0, 0, 255, 40, 0, 0, 255, 20, 0, 0, 255,
+    ])
+
+
+def test_editor_raster_uses_first_animation_frame(raster_client) -> None:
+    encoded = io.BytesIO()
+    Image.new("RGB", (2, 1), (10, 20, 30)).save(encoded, "GIF", save_all=True, append_images=[Image.new("RGB", (2, 1), (90, 80, 70))])
+    response = raster_client.post("/api/convert/editor-raster/rgba", files={"image": ("animated.gif", encoded.getvalue())})
+    assert response.status_code == 200, response.text
+    assert response.content == struct.pack(">II", 2, 1) + bytes([10, 20, 30, 255] * 2)
+
+
+@pytest.mark.parametrize("filename,payload", [("broken.png", b"not an image"), ("empty.png", b""), ("vector.svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>'), ("file.txt", b"text")])
+def test_editor_raster_rejects_invalid_uploads(raster_client, filename: str, payload: bytes) -> None:
+    response = raster_client.post("/api/convert/editor-raster/rgba", files={"image": (filename, payload)})
+    assert response.status_code == 422, response.text
+
+
+def test_editor_raster_rejects_excessive_decoded_pixels(raster_client, monkeypatch) -> None:
+    monkeypatch.setattr("api.routers.converter.replace.EDITOR_RASTER_MAX_PIXELS", 3)
+    encoded = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(encoded, "PNG")
+    response = raster_client.post("/api/convert/editor-raster/rgba", files={"image": ("large.png", encoded.getvalue())})
+    assert response.status_code == 413, response.text
+
+
+def test_editor_raster_rejects_excessive_upload_bytes(raster_client, monkeypatch) -> None:
+    monkeypatch.setattr("api.routers.converter.replace.EDITOR_RASTER_MAX_UPLOAD_BYTES", 3)
+    response = raster_client.post("/api/convert/editor-raster/rgba", files={"image": ("large.png", b"1234")})
+    assert response.status_code == 413, response.text
+
+
+def test_rematch_checkpoint_uses_fresh_arrays_and_committed_recipe_masks(source_image: Path) -> None:
+    from api.editor_project import build_editor_project, decode_editor_project_rematch
+    from api.editor_project import get_working_source_sha256
+
+    old = _session(source_image)
+    applied = old["editor_selection_mask"].copy()
+    old["recipe_overrides"] = [{"region_id": "applied", "recipe": [0, 0, 0]}]
+    old["recipe_override_applied_masks"] = {"applied": pack_applied_region_mask(applied)}
+    old["editor_selection_mask"] = ~applied
+    old["preview_cache"]["matched_rgb"][:] = 255
+    payload = build_editor_project(old)
+    new_path = source_image.with_name("toned.png")
+    Image.new("RGB", (6, 4), (20, 80, 40)).save(new_path)
+    fresh = _session(new_path)
+    fresh["preview_cache"]["matched_rgb"][:] = (20, 80, 40)
+    checkpoint = decode_editor_project_rematch(payload, fresh, source_sha256=get_working_source_sha256(old))
+    np.testing.assert_array_equal(checkpoint["preview_cache_arrays"]["matched_rgb"], fresh["preview_cache"]["matched_rgb"])
+    np.testing.assert_array_equal(checkpoint["session_fields"]["editor_selection_mask"], ~applied)
+    masks = resolve_recipe_override_masks(checkpoint["session_fields"], old["recipe_overrides"], applied.shape)
+    np.testing.assert_array_equal(masks["applied"], applied)
+
+
+@pytest.mark.parametrize("problem", ["source", "grid", "footprint", "legacy_color", "global_color"])
+def test_rematch_checkpoint_rejects_unproven_constraints(source_image: Path, problem: str) -> None:
+    from api.editor_project import build_editor_project, decode_editor_project_rematch
+    from api.editor_project import get_working_source_sha256
+
+    old = _session(source_image)
+    fresh = _session(source_image)
+    digest = get_working_source_sha256(old)
+    if problem == "source":
+        digest = "0" * 64
+    elif problem == "grid":
+        fresh["preview_cache"]["pixel_scale"] = 0.2
+    elif problem == "footprint":
+        fresh["preview_cache"]["mask_solid"][0, 0] = False
+    elif problem == "legacy_color":
+        old["region_replacement_count"] = 1
+    else:
+        old["replacement_regions"] = [{"selected_color": "#ff0000", "replacement_color": "#00ff00"}]
+    with pytest.raises(ValueError):
+        decode_editor_project_rematch(build_editor_project(old), fresh, source_sha256=digest)
+
+
+@pytest.mark.parametrize("material_mode", ["lut", "material_archive", "dynamic", "virtual"])
+def test_rematch_restore_route_replays_recipes_in_order_and_exports_new_base(source_image: Path, monkeypatch, material_mode: str) -> None:
+    from fastapi.testclient import TestClient
+    from api.app import app
+    from api.dependencies import get_file_registry, get_session_store
+    from api.file_registry import FileRegistry
+    from api.editor_project import build_editor_project, decode_editor_project, get_working_source_sha256
+    from api.preview_cache_artifacts import hydrate_preview_cache_for_worker
+
+    old = _session(source_image)
+    first = np.zeros((4, 6), dtype=bool)
+    first[0, :3] = True
+    second = np.zeros((4, 6), dtype=bool)
+    second[0, 2:4] = True
+    old["recipe_overrides"] = [
+        {"region_id": "first", "recipe": [0, 0, 0], "layer_order": "Top2Bottom"},
+        {"region_id": "second", "recipe": [1, 1, 1], "layer_order": "Top2Bottom"},
+    ]
+    old["recipe_override_applied_masks"] = {
+        "first": pack_applied_region_mask(first), "second": pack_applied_region_mask(second),
+    }
+    metadata = LUTMetadata(palette=[PaletteEntry("Red", "PETG"), PaletteEntry("White", "PETG")])
+    old["preview_cache"]["lut_metadata"] = metadata
+    if material_mode == "virtual":
+        old["recipe_overrides"][1].update(recipe=[2, 2, 2], virtual_materials=[{"name": "Clear", "hex": "#f5f5f5"}])
+    material_settings = {
+        "material_source": "material_archive", "selected_materials": ["red", "white"],
+        "material_backing_material_index": 1,
+        "material_dynamic_layer_count_enabled": material_mode == "dynamic",
+        "material_max_layer_count": 3,
+    } if material_mode in {"material_archive", "dynamic"} else {}
+    old.update(material_settings)
+    payload = build_editor_project(old)
+    new_path = source_image.with_name("new-working.png")
+    Image.new("RGB", (6, 4), (20, 80, 40)).save(new_path)
+    fresh = _session(new_path)
+    fresh.update(material_settings)
+    fresh["preview_cache"]["matched_rgb"][:] = (20, 80, 40)
+    fresh["preview_cache"]["lut_metadata"] = metadata
+    if material_mode == "dynamic":
+        fresh["preview_cache"]["material_dynamic_layer_info"] = {"colors": []}
+    fresh["editor_selection_revision"] = 0
+    fresh["editor_selection_mask"] = None
+    store, registry = SessionStore(ttl=1800), FileRegistry()
+    sid = store.create()
+    for key, value in fresh.items():
+        store.put(sid, key, value)
+    previous = dict(app.dependency_overrides)
+    app.dependency_overrides[get_session_store] = lambda: store
+    app.dependency_overrides[get_file_registry] = lambda: registry
+    monkeypatch.setattr("api.routers.converter.replace._schedule_or_run_overridden_glb_build", lambda *a, **kw: None)
+    monkeypatch.setattr("api.routers.converter.replace.predict_recipe_color", lambda metadata, **kw: {"rgb": [220, 30, 40] if kw["recipe"][0] == 0 else [245, 245, 245]})
+    monkeypatch.setattr("api.routers.converter.replace._load_session_materials", lambda *a: [object(), object()])
+    monkeypatch.setattr("api.routers.converter.replace.predict_material_recipe_srgb", lambda recipe, *a, **kw: np.array([220, 30, 40] if recipe[0] == 0 else [245, 245, 245], dtype=np.uint8))
+    client = TestClient(app)
+    try:
+        response = client.post(f"/api/convert/editor-project/{sid}/restore", files={"file": ("editor.gz", payload)}, data={
+            "operation_id": "rematch-ordered", "mode": "rematch", "source_sha256": get_working_source_sha256(old),
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "committed"
+        session = store.get(sid)
+        cache = hydrate_preview_cache_for_worker(session["preview_cache"], mmap=False)
+        np.testing.assert_array_equal(cache["matched_rgb"][0, 0], [220, 30, 40])
+        np.testing.assert_array_equal(cache["matched_rgb"][0, 2], [245, 245, 245])
+        np.testing.assert_array_equal(cache["matched_rgb"][3, 5], [20, 80, 40])
+        np.testing.assert_array_equal(cache["material_matrix"][0, 2], [2, 2, 2] if material_mode == "virtual" else [1, 1, 1])
+        if material_mode == "dynamic":
+            assert cache["material_dynamic_layer_info"]["benefit_curve_scope"] == "automatic_pixels"
+            assert cache["material_dynamic_layer_info"]["benefit_curve_pixel_count"] == 20
+        if material_mode == "virtual":
+            assert cache["slot_names"][2] == "Clear"
+        np.testing.assert_array_equal(cache["recipe_override_base_matched_rgb"], fresh["preview_cache"]["matched_rgb"])
+        np.testing.assert_array_equal(session["editor_selection_mask"], old["editor_selection_mask"])
+        exported = client.get(f"/api/convert/editor-project/{sid}")
+        assert exported.status_code == 200, exported.text
+        rebound = decode_editor_project(exported.content, fresh)
+        np.testing.assert_array_equal(rebound["preview_cache_arrays"]["matched_rgb"], cache["matched_rgb"])
+        if material_mode == "lut":
+            cleared = client.post("/api/convert/clear-recipe-override", json={"session_id": sid, "operation_id": "clear-rematched-recipes"})
+            assert cleared.status_code == 200, cleared.text
+            cleared_cache = hydrate_preview_cache_for_worker(store.get(sid)["preview_cache"], mmap=False)
+            np.testing.assert_array_equal(cleared_cache["matched_rgb"], fresh["preview_cache"]["matched_rgb"])
+            np.testing.assert_array_equal(cleared_cache["material_matrix"], fresh["preview_cache"]["material_matrix"])
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+        store.close(sid)
+        client.close()
+
+
+@pytest.mark.parametrize("problem", ["legacy_color", "global_color", "missing_digest", "wrong_digest", "footprint", "mode", "bad_recipe", "recipe_depth"])
+def test_rematch_restore_rejection_does_not_mutate_fresh_session(source_image: Path, problem: str) -> None:
+    import pickle
+    from fastapi.testclient import TestClient
+    from api.app import app
+    from api.dependencies import get_file_registry, get_session_store
+    from api.file_registry import FileRegistry
+    from api.editor_project import build_editor_project, get_working_source_sha256
+
+    old = _session(source_image)
+    fresh = _session(source_image)
+    fresh.update(editor_selection_revision=0, editor_selection_mask=None)
+    data = {"operation_id": "rejected-rematch", "mode": "rematch", "source_sha256": get_working_source_sha256(old)}
+    if problem == "legacy_color":
+        old["region_replacement_count"] = 1
+    elif problem == "global_color":
+        old["replacement_regions"] = [{"selected_color": "#ff0000", "replacement_color": "#00ff00"}]
+    elif problem == "missing_digest":
+        data.pop("source_sha256")
+    elif problem == "wrong_digest":
+        data["source_sha256"] = "0" * 64
+    elif problem == "footprint":
+        fresh["preview_cache"]["mask_solid"][0, 0] = False
+    elif problem == "mode":
+        data["mode"] = "unknown"
+    else:
+        old["recipe_overrides"] = [{"region_id": "bad", "recipe": [999, 999, 999]}]
+        if problem == "recipe_depth":
+            old["recipe_overrides"][0].update(recipe=[0, 0, 0], color_layers=1000000)
+        old["recipe_override_applied_masks"] = {"bad": pack_applied_region_mask(old["editor_selection_mask"])}
+    store, registry = SessionStore(ttl=1800), FileRegistry()
+    sid = store.create()
+    for key, value in fresh.items():
+        store.put(sid, key, value)
+    before = pickle.dumps(store.get(sid))
+    previous = dict(app.dependency_overrides)
+    app.dependency_overrides[get_session_store] = lambda: store
+    app.dependency_overrides[get_file_registry] = lambda: registry
+    client = TestClient(app)
+    try:
+        response = client.post(f"/api/convert/editor-project/{sid}/restore", files={"file": ("editor.gz", build_editor_project(old))}, data=data)
+        assert response.status_code == 422, response.text
+        if problem in {"legacy_color", "global_color"}:
+            assert "masks and cross-tool application order are missing" in response.json()["detail"]
+        assert pickle.dumps(store.get(sid)) == before
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+        store.close(sid)
+        client.close()
 
 
 def test_portable_editor_restores_disjoint_pixels_selection_and_recipe(source_image: Path) -> None:

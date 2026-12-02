@@ -553,3 +553,115 @@ def test_shape_invalid_combine_and_fully_transparent_invert(shape_selection_clie
     assert response.status_code == 200, response.text
     assert get_selection_revision(session) == 0
     assert not session.get("replacement_undo_stack")
+
+
+@pytest.fixture
+def selection_mask_snapshot_client(shape_selection_client, tmp_path):
+    client, store, session = shape_selection_client
+    source = tmp_path / "working.png"
+    from PIL import Image
+    Image.new("RGBA", (10, 8), (100, 80, 60, 255)).save(source)
+    session["image_path"] = str(source)
+    persist_selection_mask("session", store, session, np.eye(5, dtype=bool), content_generation=3)
+    return client, store, session
+
+
+def _get_mask_snapshot(client, **versions):
+    return client.get("/api/convert/selection/session/mask", params={
+        "selection_revision": 1, "content_revision": 3, "editor_content_revision": 3, **versions,
+    })
+
+
+def test_selection_mask_snapshot_exact_bits_identity_and_read_only(selection_mask_snapshot_client, monkeypatch):
+    import base64
+    import hashlib
+    import pickle
+    from pathlib import Path
+
+    client, store, session = selection_mask_snapshot_client
+    before = pickle.dumps(session)
+    monkeypatch.setattr(store, "put", lambda *args: pytest.fail("Snapshot must not mutate the store"))
+    response = _get_mask_snapshot(client)
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "width": 5, "height": 5,
+        "mask_b64": base64.b64encode(b"\x82\x00\x20\x80").decode("ascii"),
+        "selection_revision": 1, "content_revision": 3, "editor_content_revision": 3,
+        "source_sha256": hashlib.sha256(Path(session["image_path"]).read_bytes()).hexdigest(),
+        "source_width": 10, "source_height": 8, "source_orientation": 1,
+        "coordinate_space": "raster-full-extent-v1",
+    }
+    assert pickle.dumps(session) == before
+    assert str(session["image_path"]) not in response.text
+
+
+@pytest.mark.parametrize("versions", [
+    {"selection_revision": 0}, {"content_revision": 2}, {"editor_content_revision": 2},
+])
+def test_selection_mask_snapshot_rejects_stale_versions(selection_mask_snapshot_client, versions):
+    client, _store, _session = selection_mask_snapshot_client
+    response = _get_mask_snapshot(client, **versions)
+    assert response.status_code == 409, response.text
+
+
+@pytest.mark.parametrize("missing", ["selection_revision", "content_revision", "editor_content_revision"])
+def test_selection_mask_snapshot_requires_all_versions(selection_mask_snapshot_client, missing):
+    client, _store, _session = selection_mask_snapshot_client
+    versions = {"selection_revision": 1, "content_revision": 3, "editor_content_revision": 3}
+    versions.pop(missing)
+    response = client.get("/api/convert/selection/session/mask", params=versions)
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("unavailable", [
+    "empty", "transparent_only", "no_selection", "mask_shape", "solid_shape",
+    "source", "cache", "generation", "missing_generation",
+])
+def test_selection_mask_snapshot_rejects_unavailable_state(selection_mask_snapshot_client, unavailable):
+    client, _store, session = selection_mask_snapshot_client
+    if unavailable == "empty":
+        session["editor_selection_mask"][:] = False
+    elif unavailable == "transparent_only":
+        session["editor_selection_mask"][:] = False
+        session["editor_selection_mask"][2, 2] = True
+    elif unavailable == "no_selection":
+        session.pop("editor_selection_mask")
+    elif unavailable == "mask_shape":
+        session["editor_selection_mask"] = np.ones((4, 5), dtype=bool)
+    elif unavailable == "solid_shape":
+        session["preview_cache"]["mask_solid"] = np.ones((4, 5), dtype=bool)
+    elif unavailable == "source":
+        session["image_path"] = "missing-working-image.png"
+    elif unavailable == "cache":
+        session["preview_cache"] = None
+    elif unavailable == "missing_generation":
+        session.pop("editor_selection_content_generation")
+    else:
+        session["editor_selection_content_generation"] = 2
+    response = _get_mask_snapshot(client)
+    assert response.status_code == 409, response.text
+
+
+def test_selection_mask_snapshot_source_digest_tracks_working_content(selection_mask_snapshot_client):
+    import hashlib
+    from pathlib import Path
+
+    client, _store, session = selection_mask_snapshot_client
+    source_path = Path(session["image_path"])
+    from PIL import Image
+    Image.new("RGB", (10, 8), (20, 40, 60)).save(source_path)
+    response = _get_mask_snapshot(client)
+    assert response.status_code == 200, response.text
+    assert response.json()["source_sha256"] == hashlib.sha256(source_path.read_bytes()).hexdigest()
+
+
+def test_selection_mask_snapshot_checks_authoritative_editor_revision(selection_mask_snapshot_client):
+    from api.editor_commit import EDITOR_CONTENT_REVISION_KEY
+
+    client, _store, session = selection_mask_snapshot_client
+    session[EDITOR_CONTENT_REVISION_KEY] = 7
+    assert _get_mask_snapshot(client).status_code == 409
+    response = _get_mask_snapshot(client, editor_content_revision=7)
+    assert response.status_code == 200, response.text
+    assert response.json()["editor_content_revision"] == 7

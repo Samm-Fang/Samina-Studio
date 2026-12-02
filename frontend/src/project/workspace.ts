@@ -1,6 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import { apiErrorToVisibleMessage } from "../api/client";
-import { transformEditorProject } from "../api/converter";
+import { getEditorSelectionMask, transformEditorProject } from "../api/converter";
 import { useConverterStore, DEFAULT_STATE } from "../stores/converter";
 import { registerPlatePresetBatchListener } from "../stores/converter/generationActions";
 import type { ConverterState } from "../stores/converter/types";
@@ -9,6 +9,7 @@ import { usePresetStore } from "../stores/presetStore";
 import { BUILTIN_PROCESS_PRESETS, BUILTIN_PROCESS_PRESET_STANDARD_ID } from "./effectiveExportParams";
 import { exportConverterRecipe } from "../recipe/exportRecipe";
 import { restoreConverterParameters } from "../recipe/importRecipe";
+import { base64ToFile } from "../recipe/utils";
 import { isSvgImageFile } from "../utils/imageRotation";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
 import { saveGeneratedFile, saveGeneratedFileWithMeta, type SaveGeneratedFileResult } from "../utils/saveGeneratedFile";
@@ -35,10 +36,13 @@ import {
   imageEditorDraftStore,
   makeStandaloneImageEditorDraftKey,
   normalizeImageEditAdjustments,
+  normalizeImageEditSelectionRef,
   renderEditedImageWithMetadata,
   transformMaskAssetFile,
   type ImageEditAdjustments,
   type ImageEditMaskImpact,
+  type ImageEditSelectionMask,
+  type ImageEditSelectionRef,
 } from "../studio/imageEditorProcessor";
 import type {
   InheritableObjectSettings,
@@ -92,6 +96,7 @@ import {
 } from "./plateExport";
 import {
   cancelActivePlatePreviewRun,
+  rematchImageEditorCheckpoint,
   restoreCachedPreviewToConverter,
   runWholePlatePreview,
   syncActiveObjectPreviewFromConverter,
@@ -425,8 +430,50 @@ export interface ApplyImageEditOptions {
   transformCheckpoint?: typeof transformEditorProject;
 }
 
+function validateImageEditSelectionMask(mask: ImageEditSelectionMask): void {
+  const count = mask.width * mask.height;
+  if (!Number.isSafeInteger(mask.width) || mask.width <= 0 ||
+      !Number.isSafeInteger(mask.height) || mask.height <= 0 ||
+      !Number.isSafeInteger(count) || mask.bits.length !== Math.ceil(count / 8)) {
+    throw new Error(tRuntime("image_editor_selection_unavailable"));
+  }
+  const padding = (8 - count % 8) % 8;
+  if ((mask.bits.at(-1)! & ((1 << padding) - 1)) !== 0 || !mask.bits.some(Boolean)) {
+    throw new Error(tRuntime("image_editor_selection_unavailable"));
+  }
+}
+
+/** Pillow preview matching uses the stored raster, while the browser applies EXIF orientation. */
+function orientImageEditSelectionMask(mask: ImageEditSelectionMask, orientation: number): ImageEditSelectionMask {
+  if (orientation === 1) return mask;
+  const { width, height, bits } = mask;
+  const orientedWidth = orientation >= 5 ? height : width;
+  const orientedHeight = orientation >= 5 ? width : height;
+  const orientedBits = new Uint8Array(bits.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const index = y * width + x;
+      if ((bits[Math.floor(index / 8)] & (0x80 >> (index % 8))) === 0) continue;
+      let dx = x;
+      let dy = y;
+      switch (orientation) {
+        case 2: dx = width - 1 - x; break;
+        case 3: dx = width - 1 - x; dy = height - 1 - y; break;
+        case 4: dy = height - 1 - y; break;
+        case 5: dx = y; dy = x; break;
+        case 6: dx = height - 1 - y; dy = x; break;
+        case 7: dx = height - 1 - y; dy = width - 1 - x; break;
+        case 8: dx = y; dy = width - 1 - x; break;
+      }
+      const destination = dy * orientedWidth + dx;
+      orientedBits[Math.floor(destination / 8)] |= 0x80 >> (destination % 8);
+    }
+  }
+  return { width: orientedWidth, height: orientedHeight, bits: orientedBits };
+}
+
 export interface ImageEditMaskMigrationSummary {
-  impact: ImageEditMaskImpact;
+  impact: ImageEditMaskImpact | "rematch";
   hadLocalEdits: boolean;
   clearedLocalEdits: boolean;
   hasSurvivingEdits: boolean;
@@ -1454,6 +1501,87 @@ export function createProjectWorkspace() {
       });
       return success ? adoptedId : null;
     },
+    async freezeImageEditSelection(objectId: string): Promise<ImageEditSelectionRef | null> {
+      let reference: ImageEditSelectionRef | null = null;
+      const success = await perform(async () => {
+        const owner = project.getState();
+        const object = owner.document.objects.find(item => item.id === objectId);
+        const editor = useConverterStore.getState();
+        const sessionId = editor.sessionId;
+        if (!object || bridge.activeObjectId !== objectId || !sessionId || !editor.imageFile ||
+            isSvgImageFile(editor.imageFile) || editor.modelSurfaceEnabled || editor.isLoading ||
+            editor.contentCommitStatus === "unknown" || editor.contentCommitStatus === "pending") {
+          throw new Error(tRuntime("image_editor_selection_unavailable"));
+        }
+        const working = object.workingImage;
+        const matchesOwner = (): boolean => {
+          const state = project.getState();
+          const current = state.document.objects.find(item => item.id === objectId)?.workingImage;
+          const converter = useConverterStore.getState();
+          return state.projectEpoch === owner.projectEpoch && state.document.id === owner.document.id &&
+            state.selectedObjectId === objectId && bridge.activeObjectId === objectId &&
+            current?.assetId === working.assetId && current.revision === working.revision &&
+            converter.sessionId === sessionId && converter.imageFile === editor.imageFile &&
+            converter.previewRequestRevision === editor.previewRequestRevision && !converter.isLoading &&
+            converter.contentCommitStatus !== "pending" && converter.contentCommitStatus !== "unknown";
+        };
+        await editor.hydrateSelectionDocument();
+        const selection = useConverterStore.getState().selectionDocument;
+        if (!matchesOwner()) throw new Error(tRuntime("image_editor_selection_stale"));
+        if (!selection?.selected_pixel_count || selection.editor_content_revision == null) {
+          throw new Error(tRuntime("image_editor_selection_unavailable"));
+        }
+        const versions = {
+          selection_revision: selection.selection_revision,
+          content_revision: selection.content_revision,
+          editor_content_revision: selection.editor_content_revision,
+        };
+        const matchesSelection = () => {
+          const current = useConverterStore.getState().selectionDocument;
+          return matchesOwner() && current?.selection_revision === versions.selection_revision &&
+            current.content_revision === versions.content_revision &&
+            current.editor_content_revision === versions.editor_content_revision;
+        };
+        const snapshot = await getEditorSelectionMask(sessionId, versions);
+        if (!matchesSelection() || snapshot.source_sha256 !== working.assetId ||
+            snapshot.selection_revision !== versions.selection_revision ||
+            snapshot.content_revision !== versions.content_revision ||
+            snapshot.editor_content_revision !== versions.editor_content_revision ||
+            snapshot.width !== editor.previewPixelWidth || snapshot.height !== editor.previewPixelHeight) {
+          throw new Error(tRuntime("image_editor_selection_stale"));
+        }
+        if (snapshot.coordinate_space !== "raster-full-extent-v1" ||
+            !Number.isSafeInteger(snapshot.source_width) || snapshot.source_width <= 0 ||
+            !Number.isSafeInteger(snapshot.source_height) || snapshot.source_height <= 0 ||
+            !Number.isInteger(snapshot.source_orientation) ||
+            snapshot.source_orientation < 1 || snapshot.source_orientation > 8) {
+          throw new Error(tRuntime("image_editor_selection_unavailable"));
+        }
+        const packed = base64ToFile(snapshot.mask_b64, "image-editor-selection.bin", "application/octet-stream");
+        const raw = { width: snapshot.width, height: snapshot.height, bits: new Uint8Array(await packed.arrayBuffer()) };
+        validateImageEditSelectionMask(raw);
+        const mask = orientImageEditSelectionMask(raw, snapshot.source_orientation);
+        const file = mask === raw ? packed : new File([new Uint8Array(mask.bits)], packed.name, { type: packed.type });
+        const assetId = await assets.add(file);
+        if (!matchesSelection()) throw new Error(tRuntime("image_editor_selection_stale"));
+        reference = { assetId, width: mask.width, height: mask.height,
+          sourceAssetId: working.assetId, sourceRevision: working.revision };
+      });
+      return success ? reference : null;
+    },
+    async readImageEditSelectionMask(reference: ImageEditSelectionRef): Promise<ImageEditSelectionMask> {
+      const checked = normalizeImageEditSelectionRef(reference);
+      if (!checked || !assets.has(checked.assetId)) {
+        throw new Error(tRuntime("image_editor_selection_unavailable"));
+      }
+      const mask = {
+        width: checked.width,
+        height: checked.height,
+        bits: new Uint8Array(await assets.get(checked.assetId).arrayBuffer()),
+      };
+      validateImageEditSelectionMask(mask);
+      return mask;
+    },
     async applyImageEdit(
       objectId: string,
       options: ApplyImageEditOptions,
@@ -1490,7 +1618,16 @@ export function createProjectWorkspace() {
         );
 
         const normalizedAdjustments = normalizeImageEditAdjustments(options.adjustments);
-        const impact = classifyImageEditMaskImpact(normalizedAdjustments, hadLocalEdits);
+        const selection = normalizedAdjustments.selection;
+        if (selection && (selection.sourceAssetId !== initialObject.workingImage.assetId ||
+            selection.sourceRevision !== initialObject.workingImage.revision)) {
+          throw new Error(tRuntime("image_editor_selection_stale"));
+        }
+        if (selection && (normalizedAdjustments.crop || normalizedAdjustments.rotationDeg ||
+            normalizedAdjustments.flipHorizontal || normalizedAdjustments.flipVertical)) {
+          throw new Error(tRuntime("image_editor_selection_geometry"));
+        }
+        const impact = selection ? "rematch" : classifyImageEditMaskImpact(normalizedAdjustments, hadLocalEdits);
         if (impact === "confirm-clear" && options.unmappablePolicy !== "clear") {
           throw new Error(tRuntime("image_editor_unmappable_requires_confirm"));
         }
@@ -1549,11 +1686,16 @@ export function createProjectWorkspace() {
           capturedPlateSettings = split.plate;
         }
 
+        if (selection && selection.sourceAssetId !== effectiveWorkingAssetId) {
+          throw new Error(tRuntime("image_editor_selection_stale"));
+        }
+        const mask = selection ? await workspace.readImageEditSelectionMask(selection) : undefined;
         const originalFile = assets.get(source.sha256);
         const rendered = await renderEditedImageWithMetadata(
           effectiveWorkingFile,
           normalizedAdjustments,
           originalFile,
+          mask,
         );
         const dims = computeTransformedObjectDimensions(
           { widthMm: effectiveWidthMm, heightMm: effectiveHeightMm },
@@ -1583,7 +1725,32 @@ export function createProjectWorkspace() {
           prunedColorEdits: 0,
         };
 
-        if (impact === "migrate") {
+        const workingAssetId = await assets.add(rendered.file);
+        if (impact === "rematch") {
+          if (effectiveCheckpointId) {
+            const rematchDocument = capturedPlateSettings ?
+              { ...initialDoc, plate: { ...initialDoc.plate, converterSettings: capturedPlateSettings } } : initialDoc;
+            const rebound = await rematchImageEditorCheckpoint(rematchDocument, {
+              ...initialObject,
+              workingImage: { assetId: workingAssetId, revision: nextRevision },
+              transform: { ...initialObject.transform, widthMm: dims.widthMm, heightMm: dims.heightMm },
+              outline: effectiveOutline,
+              editorCheckpointAssetId: effectiveCheckpointId,
+              ...(nextConverterSettings ? { converterSettings: nextConverterSettings } : {}),
+            }, assets, effectiveWorkingAssetId);
+            nextCheckpointId = await assets.add(rebound.checkpointFile);
+            migration.selectionRetained = rebound.selectionRetained;
+            migration.retainedRecipeOverrides = rebound.retainedRecipeOverrides;
+            migration.hasSurvivingEdits = rebound.selectionRetained || rebound.retainedRecipeOverrides > 0;
+            if (nextConverterSettings) nextConverterSettings.features.color_ops.recipe_overrides = [];
+          } else if (nextConverterSettings?.features.color_ops.recipe_overrides?.length ||
+              liveConverterState?.regionReplacementCount) {
+            throw new Error(tRuntime("image_editor_selection_replay_failed"));
+          }
+          nextColorEdits = nextColorEdits.map(edit => ({ ...edit, sourceRevision: nextRevision }));
+          migration.migratedColorEdits = nextColorEdits.length;
+          migration.hasSurvivingEdits ||= nextColorEdits.length > 0;
+        } else if (impact === "migrate") {
           // Spatial recipe overrides are carried authoritatively inside the migrated
           // checkpoint until the next preview restores them (`importRecipe.ts` clears
           // live `recipe_overrides` on load); clearing the mirror here prevents the next
@@ -1662,7 +1829,6 @@ export function createProjectWorkspace() {
           nextColorEdits = [];
         }
 
-        const workingAssetId = await assets.add(rendered.file);
         const latestState = project.getState();
         if (latestState.projectEpoch !== initialState.projectEpoch) {
           throw new Error("Project changed while applying image edits");
@@ -1670,6 +1836,10 @@ export function createProjectWorkspace() {
         const latestDoc = latestState.document;
         const latestObject = latestDoc.objects.find(item => item.id === objectId);
         if (!latestObject) throw new Error("Object no longer exists");
+        if (selection && (latestObject.workingImage.assetId !== selection.sourceAssetId ||
+            latestObject.workingImage.revision !== selection.sourceRevision)) {
+          throw new Error(tRuntime("image_editor_selection_stale"));
+        }
 
         // Build updated plate settings from the latest live settings/plate so any mid-flight
         // preset/bed updates are never reverted by a stale pre-await plate snapshot.

@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { IDBFactory } from "fake-indexeddb";
 import * as converterApi from "../api/converter";
+import * as straightPng from "../studio/straightRgbaPng";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
 import { encodeProjectArchive } from "../project/archive";
 import { createRecoveryStorage } from "../project/recovery";
 import { hasUnsavedChanges } from "../project/store";
+import * as platePreview from "../project/platePreview";
 import { createProjectWorkspace } from "../project/workspace";
 import * as workspaceModule from "../project/workspace";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
@@ -287,6 +289,131 @@ describe("Step 3 image edit & local color/recipe mask transactions", () => {
     workspace.disposeRuntime();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  async function openRasterSelectionFixture() {
+    installSizedCanvasShims({ "scoped.png": { width: 4, height: 2 } });
+    expect(await workspace.importFiles([new File(["scope-original"], "scoped.png", { type: "image/png" })])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const data = new Uint8ClampedArray(Array.from({ length: 8 }, () => [180, 90, 40, 255]).flat());
+    data.set([120, 80, 60, 0, 73, 111, 182, 1], 4);
+    vi.spyOn(converterApi, "decodeEditorRasterRgba").mockResolvedValue({ width: 4, height: 2, data });
+    vi.spyOn(straightPng, "encodeStraightRgbaPng")
+      .mockImplementation(async pixels => new Blob([Uint8Array.from(pixels)], { type: "image/png" }));
+    const selection = {
+      selection_revision: 17, content_revision: 3, editor_content_revision: 5,
+      selected_pixel_count: 2, selected_component_count: 1,
+      selected_color_hexes: [], region_ids: [], components: [], contours: [],
+      can_undo: true, can_redo: false,
+    };
+    useConverterStore.setState({
+      sessionId: "confirmed-scope-session",
+      previewPixelWidth: 4,
+      previewPixelHeight: 2,
+      selectionDocument: selection,
+    });
+    vi.spyOn(converterApi, "getEditorSelection").mockResolvedValue(selection);
+    const snapshot: Awaited<ReturnType<typeof converterApi.getEditorSelectionMask>> = {
+      selection_revision: 17, content_revision: 3, editor_content_revision: 5,
+      width: 4, height: 2, mask_b64: btoa(String.fromCharCode(0x81)),
+      source_sha256: object.workingImage.assetId,
+      source_width: 4, source_height: 2, source_orientation: 1,
+      coordinate_space: "raster-full-extent-v1",
+    };
+    const request = vi.spyOn(converterApi, "getEditorSelectionMask").mockResolvedValue(snapshot);
+    return { object, selection, snapshot, request };
+  }
+
+  it("freezes the confirmed object selection and keeps its pixels when the temporary selection changes", async () => {
+    const { object, selection, request } = await openRasterSelectionFixture();
+    const ref = await workspace.freezeImageEditSelection(object.id);
+    expect(ref).toMatchObject({
+      sourceAssetId: object.workingImage.assetId,
+      sourceRevision: object.workingImage.revision,
+      width: 4, height: 2,
+    });
+    expect(request).toHaveBeenCalledWith("confirmed-scope-session", {
+      selection_revision: 17, content_revision: 3, editor_content_revision: 5,
+    });
+    useConverterStore.setState({ selectionDocument: { ...selection, selection_revision: 18 } });
+    expect(await workspace.readImageEditSelectionMask(ref!)).toEqual({
+      width: 4, height: 2, bits: new Uint8Array([0x81]),
+    });
+  });
+
+  it("rejects a mismatched or superseded mask response before assigning a draft asset", async () => {
+    const { object, selection, snapshot, request } = await openRasterSelectionFixture();
+    request.mockResolvedValueOnce({
+      ...snapshot,
+      source_sha256: "0".repeat(64),
+    });
+    expect(await workspace.freezeImageEditSelection(object.id)).toBeNull();
+    const before = workspace.project.getState().document;
+    request.mockImplementationOnce(async () => {
+      useConverterStore.setState({ selectionDocument: { ...selection, selection_revision: 18 } });
+      return snapshot;
+    });
+    expect(await workspace.freezeImageEditSelection(object.id)).toBeNull();
+    expect(workspace.project.getState().document).toBe(before);
+  });
+
+  it("aligns a raw EXIF-rotated preview mask with the browser working image", async () => {
+    const { object, snapshot, request } = await openRasterSelectionFixture();
+    request.mockResolvedValueOnce({ ...snapshot, source_orientation: 6 });
+    const ref = await workspace.freezeImageEditSelection(object.id);
+    expect(ref).toMatchObject({ width: 2, height: 4 });
+    expect(await workspace.readImageEditSelectionMask(ref!)).toEqual({
+      width: 2, height: 4, bits: new Uint8Array([0x42]),
+    });
+  });
+
+  it("applies only the frozen pixels and replaces the old checkpoint after re-matching", async () => {
+    const { object } = await openRasterSelectionFixture();
+    const frozen = await workspace.freezeImageEditSelection(object.id);
+    const oldFile = new File(["checkpoint-before"], "before.json.gz");
+    const newFile = new File(["checkpoint-after"], "after.json.gz");
+    vi.spyOn(converterApi, "exportEditorProject").mockResolvedValue(oldFile);
+    const rematch = vi.spyOn(platePreview, "rematchImageEditorCheckpoint").mockResolvedValue({
+      checkpointFile: newFile, selectionRetained: true, retainedRecipeOverrides: 0,
+    });
+
+    const result = await workspace.applyImageEdit(object.id, {
+      adjustments: { ...createDefaultImageEditAdjustments(), selection: frozen!, brightness: 30 },
+    });
+    expect(result?.migration).toMatchObject({ impact: "rematch", selectionRetained: true });
+    const current = workspace.project.getState().document.objects[0];
+    expect(rematch.mock.calls[0]?.[1].workingImage.assetId).toBe(current.workingImage.assetId);
+    expect(rematch.mock.calls[0]?.[3]).toBe(object.workingImage.assetId);
+    expect(await workspace.assets.get(current.editorCheckpointAssetId!).text()).toBe("checkpoint-after");
+    const pixels = new Uint8Array(await workspace.assets.get(current.workingImage.assetId).arrayBuffer());
+    expect([...pixels.slice(4, 28)]).toEqual([
+      120, 80, 60, 0, 73, 111, 182, 1,
+      ...Array.from({ length: 4 }, () => [180, 90, 40, 255]).flat(),
+    ]);
+    expect([...pixels.slice(0, 3)]).not.toEqual([180, 90, 40]);
+    expect([...pixels.slice(28, 31)]).not.toEqual([180, 90, 40]);
+
+    expect(await workspace.undo()).toBe(true);
+    const prior = workspace.project.getState().document.objects[0];
+    expect(prior.workingImage).toEqual(object.workingImage);
+    expect(await workspace.assets.get(prior.editorCheckpointAssetId!).text()).toBe("checkpoint-before");
+  });
+
+  it("keeps the source and project history when re-matching cannot preserve existing constraints", async () => {
+    const { object } = await openRasterSelectionFixture();
+    const frozen = await workspace.freezeImageEditSelection(object.id);
+    vi.spyOn(converterApi, "exportEditorProject").mockResolvedValue(new File(["legacy"], "legacy.json.gz"));
+    const rematch = vi.spyOn(platePreview, "rematchImageEditorCheckpoint")
+      .mockRejectedValue(new Error("Missing authored mask"));
+    const { document, past } = workspace.project.getState();
+    const result = await workspace.applyImageEdit(object.id, {
+      adjustments: { ...createDefaultImageEditAdjustments(), selection: frozen!, brightness: 30 },
+    });
+    expect(result).toBeNull();
+    expect(rematch).toHaveBeenCalledOnce();
+    expect(workspace.project.getState().document).toBe(document);
+    expect(workspace.project.getState().past).toBe(past);
+    expect(useConverterStore.getState().sessionId).toBe("confirmed-scope-session");
   });
 
   it("reopens unapplied drafts and their separate undo branches from a normal project save", async () => {

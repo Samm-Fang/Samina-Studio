@@ -1,6 +1,8 @@
 import { createStore } from "zustand/vanilla";
+import { decodeEditorRasterRgba } from "../api/converter";
 import { isSvgImageFile } from "../utils/imageRotation";
 import { rememberDerivedImageSource, resolveSourceFile } from "../utils/sourceFileOrigins";
+import { encodeStraightRgbaPng } from "./straightRgbaPng";
 
 export type ImageEditRotationDeg = 0 | 90 | 180 | 270;
 
@@ -38,7 +40,17 @@ export type ImageEditCurves = Partial<Record<ImageEditCurveChannel, ImageEditCur
 export const IMAGE_EDIT_CURVE_MAX_POINTS = 16;
 
 /** Serializable pixel and geometric adjustment parameters for the Image Editor. */
+export interface ImageEditSelectionRef {
+  assetId: string;
+  width: number;
+  height: number;
+  sourceAssetId: string;
+  sourceRevision: number;
+}
+
 export interface ImageEditAdjustments {
+  /** Immutable packed mask in the untransformed source coordinate grid. */
+  selection?: ImageEditSelectionRef;
   rotationDeg: ImageEditRotationDeg;
   flipHorizontal: boolean;
   flipVertical: boolean;
@@ -71,6 +83,13 @@ export interface RgbaBufferResult {
   data: Uint8ClampedArray;
   width: number;
   height: number;
+}
+
+/** Frozen preview-grid selection: row-major packed bits, MSB first, no row padding. */
+export interface ImageEditSelectionMask {
+  width: number;
+  height: number;
+  bits: Uint8Array;
 }
 
 export interface ImageEditorDraftEntry {
@@ -223,7 +242,24 @@ export function cloneImageEditAdjustments(adjustments: ImageEditAdjustments): Im
     crop: adjustments.crop ? { ...adjustments.crop } : null,
     ...(adjustments.levels ? { levels: { ...adjustments.levels } } : {}),
     ...(adjustments.curves ? { curves } : {}),
+    ...(adjustments.selection ? { selection: normalizeImageEditSelectionRef(adjustments.selection) } : {}),
   };
+}
+
+/** Invalid scope must fail closed: dropping it would turn a local edit global. */
+export function normalizeImageEditSelectionRef(value: unknown): ImageEditSelectionRef | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid image editor selection reference");
+  const ref = value as ImageEditSelectionRef;
+  if (typeof ref.assetId !== "string" || !/^[a-f0-9]{64}$/.test(ref.assetId) ||
+      typeof ref.sourceAssetId !== "string" || !/^[a-f0-9]{64}$/.test(ref.sourceAssetId) ||
+      !Number.isSafeInteger(ref.width) || ref.width <= 0 ||
+      !Number.isSafeInteger(ref.height) || ref.height <= 0 || !Number.isSafeInteger(ref.width * ref.height) ||
+      !Number.isSafeInteger(ref.sourceRevision) || ref.sourceRevision < 0) {
+    throw new Error("Invalid image editor selection reference");
+  }
+  return { assetId: ref.assetId, width: ref.width, height: ref.height,
+    sourceAssetId: ref.sourceAssetId, sourceRevision: ref.sourceRevision };
 }
 
 export function normalizeImageEditAdjustments(
@@ -232,7 +268,9 @@ export function normalizeImageEditAdjustments(
   const src = input ?? {};
   const levels = normalizeImageEditLevels(src.levels);
   const curves = normalizeImageEditCurves(src.curves);
+  const selection = normalizeImageEditSelectionRef(src.selection);
   return {
+    ...(selection ? { selection } : {}),
     rotationDeg: normalizeRotationDeg(src.rotationDeg),
     flipHorizontal: Boolean(src.flipHorizontal),
     flipVertical: Boolean(src.flipVertical),
@@ -273,6 +311,7 @@ export function areImageEditAdjustmentsEqual(
       a.crop.height === b.crop.height);
   return (
     cropEqual && levelsEqual && curvesEqual &&
+    JSON.stringify(normalizeImageEditSelectionRef(a.selection)) === JSON.stringify(normalizeImageEditSelectionRef(b.selection)) &&
     a.rotationDeg === b.rotationDeg &&
     a.flipHorizontal === b.flipHorizontal &&
     a.flipVertical === b.flipVertical &&
@@ -483,6 +522,7 @@ export function applyImageAdjustmentsToRgba(
   width: number,
   height: number,
   adjustments: ImageEditAdjustments,
+  mask?: ImageEditSelectionMask,
 ): RgbaBufferResult {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
     throw new Error(`Invalid image dimensions: ${width}x${height}`);
@@ -490,8 +530,25 @@ export function applyImageAdjustmentsToRgba(
   if (src.length < width * height * 4) {
     throw new Error(`RGBA buffer too small for ${width}x${height}: got ${src.length} bytes`);
   }
+  if (mask !== undefined) {
+    if (!mask || !Number.isSafeInteger(mask.width) || !Number.isSafeInteger(mask.height) ||
+      mask.width <= 0 || mask.height <= 0 || !Number.isSafeInteger(mask.width * mask.height)) {
+      throw new Error("Invalid selection mask dimensions: expected positive safe integers");
+    }
+    const pixelCount = mask.width * mask.height;
+    if (!(mask.bits instanceof Uint8Array) || mask.bits.length !== Math.ceil(pixelCount / 8)) {
+      throw new Error("Invalid selection mask buffer: expected exactly ceil(width * height / 8) bytes");
+    }
+    const padding = (8 - pixelCount % 8) % 8;
+    if (padding && (mask.bits[mask.bits.length - 1] & ((1 << padding) - 1)) !== 0) {
+      throw new Error("Invalid selection mask buffer: unused trailing bits must be zero");
+    }
+  }
 
   const adj = normalizeImageEditAdjustments(adjustments);
+  if (adj.selection && (!mask || mask.width !== adj.selection.width || mask.height !== adj.selection.height)) {
+    throw new Error("Image editor selection requires its matching frozen mask");
+  }
   const { geomWidth, geomHeight, cropX, cropY, width: outWidth, height: outHeight } =
     resolveOutputDimensions(width, height, adj);
 
@@ -551,7 +608,14 @@ export function applyImageAdjustmentsToRgba(
       const srcB = src[srcIdx + 2];
       const srcA = src[srcIdx + 3];
 
-      if (!hasToneOrColor || srcA === 0) {
+      // The selection belongs to the untransformed source grid. Mapping pixel
+      // centers handles preview and working images with non-integer size ratios.
+      const maskIndex = mask
+        ? Math.floor((sy + 0.5) * mask.height / height) * mask.width +
+          Math.floor((sx + 0.5) * mask.width / width)
+        : 0;
+      const selected = !mask || (mask.bits[Math.floor(maskIndex / 8)] & (0x80 >> (maskIndex % 8))) !== 0;
+      if (!hasToneOrColor || srcA === 0 || !selected) {
         dst[dstIdx] = srcR;
         dst[dstIdx + 1] = srcG;
         dst[dstIdx + 2] = srcB;
@@ -708,6 +772,21 @@ export async function decodeImageFileToRgba(
   };
 }
 
+// Keep only the current working raster decoded. Project history retains Files
+// for older versions, so a cache indexed by all of those Files can grow large.
+let scopedRaster: { file: File; pending: Promise<DecodedRgbaBitmap> } | null = null;
+
+export function decodeScopedImageFileToRgba(file: File): Promise<DecodedRgbaBitmap> {
+  if (scopedRaster?.file !== file) {
+    const pending = decodeEditorRasterRgba(file).catch(error => {
+      if (scopedRaster?.pending === pending) scopedRaster = null;
+      throw error;
+    });
+    scopedRaster = { file, pending };
+  }
+  return scopedRaster.pending;
+}
+
 export function encodeRgbaToPngBlob(
   data: Uint8ClampedArray,
   width: number,
@@ -767,15 +846,17 @@ export async function renderEditedImageWithMetadata(
   sourceFile: File,
   adjustments: ImageEditAdjustments,
   immutableOriginalFile?: File | null,
+  mask?: ImageEditSelectionMask,
 ): Promise<RenderedEditedImageResult> {
   if (isSvgImageFile(sourceFile)) {
     throw new Error("SVG vector files must not be silently overwritten with pixel edits");
   }
   const normalized = normalizeImageEditAdjustments(adjustments);
-  const decoded = await decodeImageFileToRgba(sourceFile);
+  const decoded = mask ? await decodeScopedImageFileToRgba(sourceFile) : await decodeImageFileToRgba(sourceFile);
   const resolved = resolveOutputDimensions(decoded.width, decoded.height, normalized);
-  const processed = applyImageAdjustmentsToRgba(decoded.data, decoded.width, decoded.height, normalized);
-  const blob = await encodeRgbaToPngBlob(processed.data, processed.width, processed.height);
+  const processed = applyImageAdjustmentsToRgba(decoded.data, decoded.width, decoded.height, normalized, mask);
+  const encode = mask ? encodeStraightRgbaPng : encodeRgbaToPngBlob;
+  const blob = await encode(processed.data, processed.width, processed.height);
   const editedFile = new File([blob], buildEditedFilename(sourceFile.name), {
     type: "image/png",
     lastModified: Date.now(),
@@ -1139,7 +1220,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     if (!existing || existing.past.length === 0) return false;
     const previous = existing.past[existing.past.length - 1];
     const nextPast = existing.past.slice(0, -1);
-    const nextFuture = [...existing.future, cloneImageEditAdjustments(existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
+    const nextFuture = [...existing.future, cloneImageEditAdjustments(existing.previewBaseline ?? existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
     set(state => ({
       drafts: {
         ...state.drafts,
@@ -1161,7 +1242,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     if (!existing || existing.future.length === 0) return false;
     const next = existing.future[existing.future.length - 1];
     const nextFuture = existing.future.slice(0, -1);
-    const nextPast = [...existing.past, cloneImageEditAdjustments(existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
+    const nextPast = [...existing.past, cloneImageEditAdjustments(existing.previewBaseline ?? existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
     set(state => ({
       drafts: {
         ...state.drafts,
@@ -1184,7 +1265,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     if (!existing || areImageEditAdjustmentsEqual(existing.current, defaults)) {
       return false;
     }
-    const nextPast = [...existing.past, cloneImageEditAdjustments(existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
+    const nextPast = [...existing.past, cloneImageEditAdjustments(existing.previewBaseline ?? existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
     set(state => ({
       drafts: {
         ...state.drafts,

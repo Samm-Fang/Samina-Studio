@@ -3,7 +3,7 @@ import type { AssetEntry } from "../recipe/types";
 import { validateDocument } from "./document";
 import { ProjectAssets } from "./importFiles";
 import type { ProjectDocument, ProjectHistory } from "./types";
-import { validateProjectHistory } from "./store";
+import { collectDocumentAssetIds, validateProjectHistory } from "./store";
 
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 
@@ -15,38 +15,6 @@ interface ProjectArchive {
   history?: ProjectHistory;
 }
 
-function collectToolDraftAssetIds(toolDrafts: Record<string, unknown> | undefined): string[] {
-  if (!toolDrafts || typeof toolDrafts !== "object") return [];
-  const ids: string[] = [];
-  const creative = toolDrafts.creativeDrafts as Record<string, unknown> | undefined;
-  if (creative && typeof creative === "object") {
-    const relief = creative.relief as Record<string, unknown> | undefined;
-    if (relief && typeof relief === "object") {
-      for (const branch of ["draft", "confirmed"] as const) {
-        const snap = relief[branch] as Record<string, unknown> | undefined;
-        if (snap && typeof snap.heightmapAssetId === "string" && snap.heightmapAssetId) {
-          ids.push(snap.heightmapAssetId);
-        }
-      }
-    }
-  }
-  return ids;
-}
-
-function referencedAssets(document: ProjectDocument): Set<string> {
-  return new Set([
-    ...document.sources.map(source => source.sha256),
-    ...[document.modelTexture?.model, document.modelTexture?.artwork].flatMap(asset => asset ? [asset.assetId] : []),
-    ...document.objects.flatMap(object => [
-      object.workingImage.assetId,
-      ...(object.converterSettings?.heightmapAssetId ? [object.converterSettings.heightmapAssetId] : []),
-      ...object.colorEdits.map(edit => edit.maskAssetId),
-      ...(object.editorCheckpointAssetId ? [object.editorCheckpointAssetId] : []),
-      ...collectToolDraftAssetIds(object.toolDrafts),
-    ]),
-  ]);
-}
-
 /** A portable snapshot of original, working and editor assets, never cache paths. */
 export async function encodeProjectArchive(document: ProjectDocument, assets: ProjectAssets, history: ProjectHistory = { past: [], future: [] }): Promise<Blob> {
   const captured = structuredClone(document);
@@ -55,7 +23,7 @@ export async function encodeProjectArchive(document: ProjectDocument, assets: Pr
   validateProjectHistory(capturedHistory, captured.id);
   const entries: Record<string, AssetEntry> = {};
   let rawBytes = 0;
-  const references = new Set([captured, ...capturedHistory.past, ...capturedHistory.future].flatMap(doc => [...referencedAssets(doc)]));
+  const references = new Set([captured, ...capturedHistory.past, ...capturedHistory.future].flatMap(doc => [...collectDocumentAssetIds(doc)]));
   for (const id of references) {
     const file = assets.get(id);
     rawBytes += file.size;
@@ -82,7 +50,7 @@ export async function decodeProjectArchive(file: Blob): Promise<{ document: Proj
     throw new Error("Missing project assets");
   }
   const documents = [archive.document, ...history.past, ...history.future];
-  const required = new Set(documents.flatMap(doc => [...referencedAssets(doc)]));
+  const required = new Set(documents.flatMap(doc => [...collectDocumentAssetIds(doc)]));
   const assets = new ProjectAssets();
   // Preserve extra retained assets too: later schema-aware compaction may drop them.
   for (const [id, entry] of Object.entries(archive.assets)) {
