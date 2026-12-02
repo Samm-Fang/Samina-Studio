@@ -7857,6 +7857,14 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "重置缩放",
     en: "Reset Zoom",
   },
+  zoom_in: {
+    zh: "放大",
+    en: "Zoom In",
+  },
+  zoom_out: {
+    zh: "缩小",
+    en: "Zoom Out",
+  },
 
   // ==================== Batch Result Summary ====================
   batch_success: {
@@ -12384,6 +12392,42 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   viewer_layers_empty: {
     zh: "当前暂无可用分层图像",
     en: "No layer images available",
+  },
+  plate_layer_preview_title: {
+    zh: "整盘预览",
+    en: "Whole-Plate Preview",
+  },
+  plate_layer_preview_open_btn: {
+    zh: "打开整盘放大预览",
+    en: "Open Whole-Plate Preview",
+  },
+  plate_layer_preview_layers_title: {
+    zh: "整盘分层预览",
+    en: "Whole-Plate Layer Preview",
+  },
+  plate_layer_preview_generate_btn: {
+    zh: "生成整盘所有对象预览",
+    en: "Preview All Plate Objects",
+  },
+  plate_layer_preview_empty: {
+    zh: "当前热床暂无已放置对象，请先导入对象。",
+    en: "No objects placed on the build plate yet. Import an object first.",
+  },
+  plate_layer_preview_unmatched: {
+    zh: "整盘对象尚未生成预览，请点击下方按钮或「预览」。",
+    en: "Plate objects have not been previewed yet. Click Preview to generate.",
+  },
+  plate_layer_preview_loading: {
+    zh: "正在合成整盘预览与分层图像…",
+    en: "Compositing whole-plate preview and layers…",
+  },
+  plate_layer_preview_partial: {
+    zh: "已就绪 {ready}/{total} 个对象，可点击下方按钮补齐整盘预览。",
+    en: "{ready}/{total} objects ready. Generate remaining objects for a complete plate preview.",
+  },
+  plate_layer_preview_ready: {
+    zh: "整盘预览已就绪（{ready}/{total} 个对象）",
+    en: "Whole-plate preview ready ({ready}/{total} objects)",
   },
   viewer_diag_strip_title: {
     zh: "定位诊断区域",

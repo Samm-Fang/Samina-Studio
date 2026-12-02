@@ -77,6 +77,7 @@ interface CanvasPreviewSurfaceProps {
   floatingOverlay?: ReactNode
   interactionsDisabled?: boolean
   resetLabel?: string
+  showZoomControls?: boolean
   minScale?: number
   maxScale?: number
   wheelZoomEnabled?: boolean
@@ -125,6 +126,7 @@ export default function CanvasPreviewSurface({
   floatingOverlay,
   interactionsDisabled = false,
   resetLabel,
+  showZoomControls = false,
   minScale = 0.5,
   maxScale = 5,
   wheelZoomEnabled = true,
@@ -604,6 +606,34 @@ export default function CanvasPreviewSurface({
     emitHoverSample(null)
   }, [emitHoverSample])
 
+  const zoomByFactor = useCallback(
+    (factor: number) => {
+      if (interactionsDisabled) {
+        return
+      }
+      const rect = containerRef.current?.getBoundingClientRect()
+      const anchor = rect && rect.width > 0 && rect.height > 0
+        ? { x: rect.width / 2, y: rect.height / 2 }
+        : { x: containerSize.width / 2, y: containerSize.height / 2 }
+      const currentScale = scaleRef.current
+      const nextScale = clampCanvasPreviewScale(currentScale * factor, minScale, maxScale)
+      if (nextScale === currentScale) {
+        return
+      }
+      const nextTranslate = computeCanvasPreviewZoomTranslate(
+        anchor,
+        translateRef.current,
+        currentScale,
+        nextScale,
+      )
+      lastPointerClientRef.current = null
+      emitHoverSample(null)
+      setScale(nextScale)
+      setTranslate(nextTranslate)
+    },
+    [containerSize.height, containerSize.width, emitHoverSample, interactionsDisabled, maxScale, minScale],
+  )
+
   // Native non-passive wheel listener: React delegates wheel as passive
   // since v17, so preventDefault() inside a synthetic onWheel handler is a
   // no-op and the surrounding ActionBar dock still consumes the wheel while
@@ -1032,7 +1062,53 @@ export default function CanvasPreviewSurface({
           {floatingOverlay}
         </div>
       ) : null}
-      {resetLabel ? (
+      {showZoomControls ? (
+        <div
+          data-testid="canvas-preview-zoom-controls"
+          className="absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-lg border border-[var(--surface-outline)] bg-[var(--surface-panel-strong)]/90 p-1 shadow-sm backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            data-testid="canvas-preview-zoom-out"
+            onClick={() => zoomByFactor(0.8)}
+            disabled={interactionsDisabled || scale <= minScale + 1e-4}
+            aria-label={t("zoom_out")}
+            title={t("zoom_out")}
+            className="action-control inline-flex h-6 w-6 items-center justify-center rounded border text-xs font-semibold disabled:opacity-40"
+          >
+            −
+          </button>
+          <span
+            data-testid="canvas-preview-zoom-percent"
+            className="min-w-[3rem] select-none text-center font-mono text-[11px] font-medium tabular-nums"
+            style={{ color: "var(--surface-text)" }}
+          >
+            {Math.round(scale * 100)}%
+          </span>
+          <button
+            type="button"
+            data-testid="canvas-preview-zoom-in"
+            onClick={() => zoomByFactor(1.25)}
+            disabled={interactionsDisabled || scale >= maxScale - 1e-4}
+            aria-label={t("zoom_in")}
+            title={t("zoom_in")}
+            className="action-control inline-flex h-6 w-6 items-center justify-center rounded border text-xs font-semibold disabled:opacity-40"
+          >
+            +
+          </button>
+          {resetLabel ? (
+            <button
+              type="button"
+              data-testid="canvas-preview-zoom-reset"
+              onClick={resetZoom}
+              disabled={interactionsDisabled}
+              className="action-control rounded border px-2 py-0.5 text-xs transition-opacity"
+            >
+              {resetLabel}
+            </button>
+          ) : null}
+        </div>
+      ) : resetLabel ? (
         <button
           type="button"
           onClick={resetZoom}

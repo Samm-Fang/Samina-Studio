@@ -121,12 +121,16 @@ export interface ActionBarProps {
   previewContainer?: HTMLElement | null
   outputContainer?: HTMLElement | null
   externalViewerRequest?: ActionBarExternalViewerRequest | null
+  hideSingleObjectPreview?: boolean
+  onOpenGlobalPreview?: () => void
 }
 
 export default function ActionBar({
   previewContainer,
   outputContainer,
   externalViewerRequest = null,
+  hideSingleObjectPreview = false,
+  onOpenGlobalPreview,
 }: ActionBarProps = {}) {
   const { t } = useI18n()
   const workspace = useWorkspaceMode()
@@ -731,15 +735,19 @@ export default function ActionBar({
         loading={previewBusy}
         className={previewContainer ? "min-w-0 flex-1" : "w-full"}
       />
-      {previewContainer && hasPreview && (
+      {previewContainer && (hideSingleObjectPreview ? placedObjectCount > 0 : hasPreview) && (
         <Button
-          label={t("viewer_overall_open_btn")}
-          title={t("viewer_overall_open_btn")}
+          label={t(hideSingleObjectPreview ? "plate_layer_preview_open_btn" : "viewer_overall_open_btn")}
+          title={t(hideSingleObjectPreview ? "plate_layer_preview_open_btn" : "viewer_overall_open_btn")}
           variant="tonal"
           size="icon"
           data-testid="footer-open-overall-preview-btn"
           icon={<EyeIcon />}
           onClick={() => {
+            if (hideSingleObjectPreview && onOpenGlobalPreview) {
+              onOpenGlobalPreview()
+              return
+            }
             setActiveDiagnosticId(null)
             setViewerMode("overall")
             setViewerOpen(true)
@@ -891,7 +899,7 @@ export default function ActionBar({
 
       <BedSizeSelector />
 
-      {!batchMode && (
+      {!batchMode && !hideSingleObjectPreview && (
         <div className="flex flex-col gap-2">
           <div
             data-testid="preview-overall-status-banner"
@@ -991,7 +999,7 @@ export default function ActionBar({
         isCompact={workspace.isCompact}
       />
 
-      {activeLayerImages.length > 0 && (
+      {!hideSingleObjectPreview && activeLayerImages.length > 0 && (
         <div className="flex flex-col gap-3">
           <div className={cardDividerClass} aria-hidden="true" />
           <h4 className="text-xs font-medium text-slate-600 dark:text-slate-400">

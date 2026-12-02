@@ -437,7 +437,9 @@ export default function LayerMaskViewerDialog({
   const dialogWidthClass = isCompact
     ? "w-[94vw] max-w-[94vw]"
     : "w-[90vw] max-w-[1200px]"
-  const bodyHeightClass = isCompact ? "h-[60vh]" : "h-[68vh]"
+  const dialogHeightClass = isCompact
+    ? "h-[78vh] max-h-[95vh]"
+    : "h-[84vh] max-h-[95vh]"
   const iconButtonClass =
     "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors hover:bg-slate-200/60 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent dark:hover:bg-slate-700/50"
 
@@ -463,7 +465,7 @@ export default function LayerMaskViewerDialog({
           role="dialog"
           aria-modal="true"
           aria-label={dialogTitle}
-          className={`relative flex max-h-[95vh] flex-col overflow-hidden rounded-2xl border shadow-2xl ${dialogWidthClass}`}
+          className={`relative flex flex-col overflow-hidden rounded-2xl border shadow-2xl ${dialogWidthClass} ${dialogHeightClass}`}
           style={{
             borderColor: "var(--surface-outline)",
             background: "var(--surface-panel-strong)",
@@ -658,7 +660,7 @@ export default function LayerMaskViewerDialog({
               </div>
             )}
 
-          <div className={`relative min-h-0 flex-1 ${bodyHeightClass}`}>
+          <div className="relative min-h-0 flex-1 overflow-hidden">
             {effectiveCanvasSrc ? (
               <CanvasPreviewSurface
                 src={effectiveCanvasSrc}
@@ -668,6 +670,10 @@ export default function LayerMaskViewerDialog({
                 className="h-full w-full checkerboard-bg"
                 surfaceClassName="cursor-grab active:cursor-grabbing"
                 resetLabel={t("zoom_reset")}
+                showZoomControls={true}
+                resetOnDoubleClick={true}
+                minScale={0.25}
+                maxScale={8}
                 onHoverSample={handlePreviewHoverSample}
                 onSurfaceReady={handlePreviewSurfaceReady}
               />

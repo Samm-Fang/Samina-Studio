@@ -394,4 +394,26 @@ describe("LayerMaskViewerDialog", () => {
     expect(screen.getByTestId("layer-mask-hover-inspector")).toHaveTextContent("viewer_hover_transparent")
     expect(screen.queryByTestId("hover-four-color-concepts")).not.toBeInTheDocument()
   })
+
+  it("assigns explicit viewport height to the dialog and enables zoom controls on the preview surface", () => {
+    render(
+      <LayerMaskViewerDialog
+        open
+        mode="overall"
+        overallPreviewUrl="/api/files/overall.png"
+        overallStatus="ready"
+        layers={[{ layer_index: 0, name: "Layer 1", url: "/api/files/layer-1.png" }]}
+        activeIndex={0}
+        onChangeIndex={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+
+    const dialog = screen.getByTestId("layer-mask-viewer-dialog")
+    expect(dialog.className).toContain("h-[84vh]")
+    expect(dialog.className).toContain("max-h-[95vh]")
+    expect(capturedCanvasPreviewSurfaceProps?.showZoomControls).toBe(true)
+    expect(capturedCanvasPreviewSurfaceProps?.resetOnDoubleClick).toBe(true)
+    expect(capturedCanvasPreviewSurfaceProps?.maxScale).toBe(8)
+  })
 })

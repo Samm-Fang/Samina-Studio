@@ -20,6 +20,9 @@ import ObjectTransformPanel from "./ObjectTransformPanel";
 import ObjectStackTab from "./ObjectStackTab";
 import ExportPresetsPanel from "./ExportPresetsPanel";
 import EffectiveParamsTable from "./EffectiveParamsTable";
+import PlateLayerPreviewSection, {
+  type PlateLayerPreviewExternalRequest,
+} from "./PlateLayerPreviewSection";
 import PreExportChecklist from "./PreExportChecklist";
 import {
   GlobalBackingSeparationSection,
@@ -86,6 +89,12 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
     prevHasActiveRef.current = hasActiveObject;
   }, [hasActiveObject]);
 
+  useEffect(() => {
+    if (scope !== "global") {
+      setPlateViewerRequest(null);
+    }
+  }, [scope]);
+
   const [tab, setTab] = useState<InspectorTab>("object");
   const [openFeatureCards, setOpenFeatureCards] = useState<Record<string, boolean>>({
     outline: true,
@@ -94,8 +103,10 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null);
   const [outputContainer, setOutputContainer] = useState<HTMLDivElement | null>(null);
   const [externalViewerRequest, setExternalViewerRequest] = useState<ActionBarExternalViewerRequest | null>(null);
+  const [plateViewerRequest, setPlateViewerRequest] = useState<PlateLayerPreviewExternalRequest | null>(null);
   const [checklistAutoOpen, setChecklistAutoOpen] = useState(false);
   const viewerRequestNonceRef = useRef(0);
+  const plateViewerRequestNonceRef = useRef(0);
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const id = useId();
   const handleTabKeys = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -468,6 +479,12 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
           tabIndex={0}
           className="studio-tab-panel"
         >
+          {scope === "global" && (
+            <PlateLayerPreviewSection
+              externalViewerRequest={plateViewerRequest}
+              onExternalViewerRequestHandled={() => setPlateViewerRequest(null)}
+            />
+          )}
           {scope === "object" && activeObjectOwnedPreviewUrl && (
             <button
               type="button"
@@ -489,6 +506,14 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
             previewContainer={previewContainer}
             outputContainer={outputContainer}
             externalViewerRequest={externalViewerRequest}
+            hideSingleObjectPreview={scope === "global"}
+            onOpenGlobalPreview={() => {
+              plateViewerRequestNonceRef.current += 1;
+              setPlateViewerRequest({
+                nonce: plateViewerRequestNonceRef.current,
+                mode: "overall",
+              });
+            }}
           />
         </div>
       </div>
