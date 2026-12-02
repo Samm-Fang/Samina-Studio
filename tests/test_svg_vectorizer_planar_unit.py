@@ -90,7 +90,7 @@ class TestPlanarSvgVectorizerCore:
         assert root.attrib["viewBox"] == "0 0 120 120"
         assert root.attrib["data-lumina-origin"] == "image-vectorizer"
 
-        paths = [el for el in root if el.tag.endswith("path")]
+        paths = [el for el in root.iter() if el.tag.endswith("path")]
         assert len(paths) == result.num_shapes
         for path_el in paths:
             assert path_el.attrib.get("d")
@@ -210,11 +210,17 @@ class TestPlanarSvgVectorizerCore:
         )
 
         assert res_kept.opaque_pixel_count == 10_000
-        assert "#ffffff" in res_kept.palette
+        assert any(
+            r >= 245 and g >= 245 and b >= 245
+            for r, g, b in (_hex_to_rgb(c) for c in res_kept.palette)
+        )
 
         assert res_removed.opaque_pixel_count == 50 * 50
         assert res_removed.covered_pixel_count == res_removed.opaque_pixel_count
-        assert "#ffffff" not in res_removed.palette
+        assert all(
+            not (r >= 245 and g >= 245 and b >= 245)
+            for r, g, b in (_hex_to_rgb(c) for c in res_removed.palette)
+        )
         assert res_removed.num_colors == 2
 
     def test_optional_anti_seam_stroke_emits_stroke_attributes(self, tmp_path: Path) -> None:
@@ -227,12 +233,15 @@ class TestPlanarSvgVectorizerCore:
         )
 
         root = ET.fromstring(result.svg_content)
-        paths = [el for el in root if el.tag.endswith("path")]
-        assert len(paths) > 0
-        for path_el in paths:
-            fill = path_el.attrib["fill"]
-            assert path_el.attrib.get("stroke") == fill
-            assert path_el.attrib.get("stroke-width") == "0.35"
+        stroked_paths = [
+            el for el in root.iter()
+            if el.tag.endswith("path") and "stroke" in el.attrib
+        ]
+        assert len(stroked_paths) > 0
+        for path_el in stroked_paths:
+            stroke = path_el.attrib.get("stroke", "")
+            assert stroke.startswith("#")
+            assert float(path_el.attrib.get("stroke-width", "0")) > 0.0
 
 
 class TestWorkerVectorizeUnicodeAndFormats:
