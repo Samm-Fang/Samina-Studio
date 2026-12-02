@@ -2,27 +2,30 @@
 Vectorizer 功能的单元测试。
 
 Covers:
-- VectorizeParams schema field count and defaults
+- VectorizeParams schema field count (13) and defaults
+- Legacy 23-field payload normalization and extra-field ignoring
 - VectorizeResponse / VectorizeDefaultsResponse structure
 - SVG MIME type mapping in _guess_media_type
-- worker_vectorize return structure and temp-file cleanup (mocked neroued_vectorizer)
+- worker_vectorize return structure and temp-file cleanup (core.svg_vectorizer)
 - Pydantic ValidationError on out-of-range params
 """
 
 import os
-import sys
 import tempfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from PIL import Image
 from pydantic import ValidationError
 
+import config
+from api.file_bridge import _guess_media_type
 from api.schemas.vectorizer import (
     VectorizeDefaultsResponse,
     VectorizeParams,
     VectorizeResponse,
 )
-from api.file_bridge import _guess_media_type
+from api.workers.vectorizer_workers import worker_vectorize
 
 
 # ---------------------------------------------------------------------------
@@ -33,33 +36,54 @@ class TestVectorizeParamsSchema:
     """Tests for VectorizeParams Pydantic schema."""
 
     def test_field_count(self):
-        """VectorizeParams should have 23 configurable fields."""
-        assert len(VectorizeParams.model_fields) == 23
+        """VectorizeParams should have 13 configurable fields."""
+        assert len(VectorizeParams.model_fields) == 13
 
     def test_default_values(self):
-        """Default VectorizeParams should match neroued_vectorizer defaults."""
+        """Default VectorizeParams should match core.svg_vectorizer defaults."""
         p = VectorizeParams()
-        assert p.num_colors == 0
+        assert p.color_mode == "auto"
+        assert p.color_delta_e == 8.0
+        assert p.num_colors == 16
+        assert p.detail_level == 0.6
         assert p.smoothness == 0.5
-        assert p.detail_level == -1.0
-        assert p.svg_enable_stroke is True
-        assert p.svg_stroke_width == 0.5
-        assert p.min_region_area == 50
-        assert p.curve_fit_error == 0.8
+        assert p.denoise == "light"
+        assert p.remove_background is False
+        assert p.background_tolerance == 12.0
+        assert p.min_region_area is None
+        assert p.curve_fit_error is None
+        assert p.max_working_pixels == 2_000_000
+        assert p.anti_seam_stroke is False
+        assert p.anti_seam_stroke_width == 0.35
 
     def test_valid_params(self):
         """VectorizeParams should accept valid parameter values."""
-        p = VectorizeParams(num_colors=16, smoothness=0.8, detail_level=0.5)
+        p = VectorizeParams(
+            color_mode="fixed",
+            num_colors=16,
+            smoothness=0.8,
+            detail_level=0.5,
+            denoise="medium",
+        )
+        assert p.color_mode == "fixed"
         assert p.num_colors == 16
         assert p.smoothness == 0.8
         assert p.detail_level == 0.5
+        assert p.denoise == "medium"
 
     def test_invalid_num_colors_too_high(self):
-        """num_colors > 256 should raise ValidationError."""
+        """num_colors > 64 (when color_mode is explicit) should raise ValidationError."""
         with pytest.raises(ValidationError) as exc_info:
-            VectorizeParams(num_colors=999)
+            VectorizeParams(color_mode="fixed", num_colors=999)
         errors = exc_info.value.errors()
         assert any(e["loc"] == ("num_colors",) for e in errors)
+
+    def test_invalid_color_delta_e_out_of_range(self):
+        """color_delta_e outside [2.0, 35.0] should raise ValidationError."""
+        with pytest.raises(ValidationError):
+            VectorizeParams(color_delta_e=1.0)
+        with pytest.raises(ValidationError):
+            VectorizeParams(color_delta_e=50.0)
 
     def test_invalid_smoothness_above_range(self):
         """smoothness > 1.0 should raise ValidationError."""
@@ -73,10 +97,27 @@ class TestVectorizeParamsSchema:
 
     def test_partial_params_use_defaults(self):
         """Providing only some params should use defaults for the rest."""
-        p = VectorizeParams(num_colors=32)
+        p = VectorizeParams(color_mode="fixed", num_colors=32)
+        assert p.color_mode == "fixed"
         assert p.num_colors == 32
-        assert p.smoothness == 0.5  # default
-        assert p.detail_level == -1.0  # default
+        assert p.smoothness == 0.5
+        assert p.detail_level == 0.6
+        assert p.color_delta_e == 8.0
+        assert p.anti_seam_stroke is False
+
+    def test_legacy_payload_normalization(self):
+        """Legacy fields normalize cleanly without raising ValidationError."""
+        p = VectorizeParams(
+            num_colors=0,
+            detail_level=-1.0,
+            slic_region_size=20,
+            enable_coverage_fix=True,
+            svg_enable_stroke=True,
+        )
+        assert p.color_mode == "auto"
+        assert p.num_colors == 16
+        assert p.detail_level == 0.6
+        assert p.anti_seam_stroke is False
 
 
 # ---------------------------------------------------------------------------
@@ -115,8 +156,11 @@ class TestVectorizeDefaultsResponse:
     def test_defaults_response(self):
         """VectorizeDefaultsResponse should contain default VectorizeParams."""
         resp = VectorizeDefaultsResponse()
-        assert resp.defaults.num_colors == 0
+        assert resp.defaults.color_mode == "auto"
+        assert resp.defaults.num_colors == 16
         assert resp.defaults.smoothness == 0.5
+        assert resp.defaults.detail_level == 0.6
+        assert resp.defaults.anti_seam_stroke is False
 
 
 # ---------------------------------------------------------------------------
@@ -143,45 +187,18 @@ class TestSvgMimeType:
 
 
 # ---------------------------------------------------------------------------
-# Helpers: build a fake neroued_vectorizer module for sys.modules patching
+# Helpers: create real temporary PNG inputs
 # ---------------------------------------------------------------------------
 
-def _make_mock_nv(svg_content="<svg></svg>", width=800, height=600,
-                  num_shapes=10, resolved_num_colors=4,
-                  palette_rgb=None):
-    """Create a mock neroued_vectorizer module with configurable results.
-    创建可配置结果的 mock neroued_vectorizer 模块。
-    """
-    if palette_rgb is None:
-        palette_rgb = [(255, 0, 0)]
-
-    mock_nv = MagicMock()
-    mock_nv.VectorizerConfig.return_value = MagicMock()
-
-    palette_objs = []
-    for rgb in palette_rgb:
-        obj = MagicMock()
-        obj.to_rgb255.return_value = rgb
-        palette_objs.append(obj)
-
-    result = MagicMock()
-    result.svg_content = svg_content
-    result.width = width
-    result.height = height
-    result.num_shapes = num_shapes
-    result.resolved_num_colors = resolved_num_colors
-    result.palette = palette_objs
-    mock_nv.vectorize.return_value = result
-    return mock_nv
-
-
-def _create_temp_input(content: bytes = b"fake image data") -> str:
-    """Create a temporary input file and return its path.
-    创建临时输入文件并返回路径。
-    """
+def _create_temp_png(size: tuple[int, int] = (48, 32)) -> str:
+    """Create a temporary two-color PNG file and return its path."""
     fd, path = tempfile.mkstemp(suffix=".png")
-    os.write(fd, content)
     os.close(fd)
+    img = Image.new("RGBA", size, (240, 240, 240, 255))
+    for y in range(size[1] // 4, size[1] * 3 // 4):
+        for x in range(size[0] // 4, size[0] * 3 // 4):
+            img.putpixel((x, y), (220, 40, 40, 255))
+    img.save(path, format="PNG")
     return path
 
 
@@ -192,17 +209,15 @@ def _create_temp_input(content: bytes = b"fake image data") -> str:
 class TestWorkerVectorize:
     """Tests for worker_vectorize function."""
 
-    def test_returns_expected_keys(self):
+    def test_returns_expected_keys(self, tmp_path, monkeypatch):
         """worker_vectorize should return dict with expected keys."""
-        mock_nv = _make_mock_nv()
-        input_path = _create_temp_input()
+        monkeypatch.setattr(config, "TEMP_DIR", str(tmp_path))
+        input_path = _create_temp_png()
 
-        # Patch sys.modules so the lazy import inside worker_vectorize
-        # picks up our mock instead of the real C++ library.
-        with patch.dict(sys.modules, {"neroued_vectorizer": mock_nv}):
-            # Re-import to ensure the patched module is used
-            from api.workers.vectorizer_workers import worker_vectorize
-            result = worker_vectorize(input_path, {"num_colors": 8})
+        result = worker_vectorize(
+            input_path,
+            {"color_mode": "fixed", "num_colors": 2},
+        )
 
         assert "svg_path" in result
         assert "width" in result
@@ -210,48 +225,41 @@ class TestWorkerVectorize:
         assert "num_shapes" in result
         assert "num_colors" in result
         assert "palette" in result
-        assert result["width"] == 800
-        assert result["height"] == 600
-        assert result["num_shapes"] == 10
-        assert result["num_colors"] == 4
-        assert result["palette"] == ["#ff0000"]
+        assert result["width"] == 48
+        assert result["height"] == 32
+        assert result["num_shapes"] == 2
+        assert result["num_colors"] == 2
+        assert len(result["palette"]) == 2
 
-        # Verify SVG was written
         assert os.path.exists(result["svg_path"])
-        with open(result["svg_path"]) as f:
-            assert f.read() == '<svg data-lumina-origin="image-vectorizer"></svg>'
+        with open(result["svg_path"], encoding="utf-8") as f:
+            svg = f.read()
+            assert svg.startswith("<svg")
+            assert 'data-lumina-origin="image-vectorizer"' in svg
 
-        # Clean up SVG output
         os.unlink(result["svg_path"])
 
-    def test_cleans_up_input_file(self):
+    def test_cleans_up_input_file(self, tmp_path, monkeypatch):
         """worker_vectorize should delete the input temp file after processing."""
-        mock_nv = _make_mock_nv(num_shapes=1, resolved_num_colors=1, palette_rgb=[])
-        input_path = _create_temp_input()
+        monkeypatch.setattr(config, "TEMP_DIR", str(tmp_path))
+        input_path = _create_temp_png()
         assert os.path.exists(input_path)
 
-        with patch.dict(sys.modules, {"neroued_vectorizer": mock_nv}):
-            from api.workers.vectorizer_workers import worker_vectorize
-            result = worker_vectorize(input_path, {})
+        result = worker_vectorize(input_path, {})
 
         assert not os.path.exists(input_path)
-
-        # Clean up SVG output
         os.unlink(result["svg_path"])
 
     def test_cleans_up_on_failure(self):
         """worker_vectorize should clean up input file even on failure."""
-        mock_nv = MagicMock()
-        mock_nv.VectorizerConfig.return_value = MagicMock()
-        mock_nv.vectorize.side_effect = RuntimeError("vectorization failed")
-
-        input_path = _create_temp_input()
+        input_path = _create_temp_png()
         assert os.path.exists(input_path)
 
-        with patch.dict(sys.modules, {"neroued_vectorizer": mock_nv}):
-            from api.workers.vectorizer_workers import worker_vectorize
+        with patch(
+            "core.svg_vectorizer.vectorize_image_to_svg",
+            side_effect=RuntimeError("vectorization failed"),
+        ):
             with pytest.raises(RuntimeError, match="vectorization failed"):
                 worker_vectorize(input_path, {})
 
-        # Input file should still be cleaned up
         assert not os.path.exists(input_path)

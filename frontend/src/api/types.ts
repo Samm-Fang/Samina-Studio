@@ -2846,36 +2846,25 @@ export interface SlicerListResponse {
 
 // ========== Vectorizer Models ==========
 
+export type VectorizerColorMode = "auto" | "fixed";
+export type VectorizerDenoiseLevel = "none" | "light" | "medium" | "strong";
+
 export interface VectorizeParams {
-  // Core
+  // Core (4 intuitive controls + background removal)
+  color_mode: VectorizerColorMode;
+  color_delta_e: number;
   num_colors: number;
-  smoothness: number;
   detail_level: number;
-  // Output enhancement
-  svg_enable_stroke: boolean;
-  svg_stroke_width: number;
-  thin_line_max_radius: number;
-  enable_coverage_fix: boolean;
-  min_coverage_ratio: number;
-  // Preprocessing
-  smoothing_spatial: number;
-  smoothing_color: number;
+  smoothness: number;
+  denoise: VectorizerDenoiseLevel;
+  remove_background: boolean;
+  background_tolerance: number;
+  // Collapsible Advanced Tweaks (4 clear physical parameters)
+  min_region_area: number | null;
+  curve_fit_error: number | null;
   max_working_pixels: number;
-  // Segmentation
-  slic_region_size: number;
-  edge_sensitivity: number;
-  refine_passes: number;
-  enable_antialias_detect: boolean;
-  aa_tolerance: number;
-  // Curve fitting
-  curve_fit_error: number;
-  contour_simplify: number;
-  merge_segment_tolerance: number;
-  // Filtering
-  min_region_area: number;
-  max_merge_color_dist: number;
-  min_contour_area: number;
-  min_hole_area: number;
+  anti_seam_stroke: boolean;
+  anti_seam_stroke_width: number;
 }
 
 export interface VectorizeResponse {

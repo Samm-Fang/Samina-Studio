@@ -1,82 +1,136 @@
 """Vectorizer domain Pydantic schemas.
-Vectorizer 领域的 Pydantic 数据模型。
 
-This module defines request and response models for the image-to-SVG
-vectorization API powered by neroued_vectorizer.
-本模块定义由 neroued_vectorizer 驱动的图像转 SVG 矢量化 API
-的请求与响应模型。
+Defines intuitive request/response models for Samina's zero-pinhole planar
+bitmap-to-SVG vectorization API (``core.svg_vectorizer``), while remaining
+backward-compatible with legacy 23-field payloads via ``extra="ignore"`` and
+automatic field normalization.
 """
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class VectorizeParams(BaseModel):
-    """Parameters for image vectorization.
-    图像矢量化参数。
-    """
+    """Intuitive parameters for zero-pinhole planar SVG vectorization."""
 
-    # Core
-    num_colors: int = Field(0, ge=0, le=256, description="颜色数 (0=自动)")
-    smoothness: float = Field(0.5, ge=0.0, le=1.0, description="平滑度 [0, 1]")
-    detail_level: float = Field(-1.0, ge=-1.0, le=1.0, description="细节等级 (-1=禁用, 0~1)")
+    model_config = ConfigDict(extra="ignore")
 
-    # Output enhancement
-    svg_enable_stroke: bool = Field(True, description="启用描边")
-    svg_stroke_width: float = Field(0.5, ge=0.0, le=20.0, description="描边宽度")
-    thin_line_max_radius: float = Field(2.5, ge=0.5, le=10.0, description="薄线检测半径")
-    enable_coverage_fix: bool = Field(True, description="启用覆盖修复")
-    min_coverage_ratio: float = Field(0.998, ge=0.0, le=1.0, description="最小覆盖率阈值")
+    # Core (4 intuitive controls + background removal)
+    color_mode: Literal["auto", "fixed"] = Field(
+        "auto",
+        description="配色模式：auto（按 ΔE 容差自动分配）或 fixed（指定颜色数）",
+    )
+    color_delta_e: float = Field(
+        8.0,
+        ge=2.0,
+        le=35.0,
+        description="自动配色 CIELAB ΔE 容差（越小颜色越细腻，越大色块越简洁）",
+    )
+    num_colors: int = Field(
+        16,
+        ge=0,
+        le=64,
+        description="固定配色模式下的目标颜色数（兼容旧参数 0=自动）",
+    )
+    detail_level: float = Field(
+        0.6,
+        ge=-1.0,
+        le=1.0,
+        description="细节保真度 [0, 1]（兼容旧参数 -1 映射到默认 0.6）",
+    )
+    smoothness: float = Field(
+        0.5,
+        ge=0.0,
+        le=1.0,
+        description="边缘平滑度 [0, 1]（自动保护锐利拐角）",
+    )
+    denoise: Literal["none", "light", "medium", "strong"] = Field(
+        "light",
+        description="保边去噪强度（抑制压缩噪点与渐变条纹）",
+    )
+    remove_background: bool = Field(
+        False,
+        description="去除四角连通纯色背景（默认关闭，保留原图 Alpha 轮廓）",
+    )
+    background_tolerance: float = Field(
+        12.0,
+        ge=2.0,
+        le=40.0,
+        description="去背景色彩容差 (CIELAB ΔE)",
+    )
 
-    # Preprocessing
-    smoothing_spatial: float = Field(15.0, ge=0.0, le=50.0, description="空间平滑半径")
-    smoothing_color: float = Field(25.0, ge=0.0, le=80.0, description="颜色平滑半径")
-    max_working_pixels: int = Field(3000000, ge=100000, le=100000000, description="最大工作像素数")
+    # Collapsible Advanced Tweaks (4 clear physical parameters)
+    min_region_area: int | None = Field(
+        None,
+        ge=0,
+        le=100_000,
+        description="最小色块面积 (像素²，留空则随细节保真度自动计算；小块会并入邻近色块而非删成孔洞)",
+    )
+    curve_fit_error: float | None = Field(
+        None,
+        ge=0.1,
+        le=5.0,
+        description="曲线拟合误差 (像素，留空则随细节/平滑度自动计算)",
+    )
+    max_working_pixels: int = Field(
+        2_000_000,
+        ge=100_000,
+        le=16_000_000,
+        description="最大工作像素数",
+    )
+    anti_seam_stroke: bool = Field(
+        False,
+        description="导出时叠加极细同色防缝描边（仅用于 2D 浏览器/AI 消除抗锯齿发丝缝；3D 打印请保持关闭）",
+    )
+    anti_seam_stroke_width: float = Field(
+        0.35,
+        ge=0.1,
+        le=2.0,
+        description="防缝描边宽度 (px)",
+    )
 
-    # Segmentation
-    slic_region_size: int = Field(20, ge=5, le=100, description="超像素区域大小")
-    edge_sensitivity: float = Field(0.8, ge=0.0, le=1.0, description="边缘敏感度 [0, 1]")
-    refine_passes: int = Field(6, ge=0, le=20, description="边界细化迭代次数")
-    enable_antialias_detect: bool = Field(False, description="启用抗锯齿检测")
-    aa_tolerance: float = Field(10.0, ge=1.0, le=50.0, description="抗锯齿容差 (LAB ΔE)")
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_legacy_payload(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        payload = dict(data)
+        # Legacy callers sent num_colors=0 for auto and num_colors>0 for fixed without color_mode
+        if "color_mode" not in payload and "num_colors" in payload:
+            try:
+                nc = int(payload["num_colors"])
+            except (TypeError, ValueError):
+                nc = 0
+            if nc == 0:
+                payload["color_mode"] = "auto"
+                payload["num_colors"] = 16
+            elif nc > 0:
+                payload["color_mode"] = "fixed"
+                payload["num_colors"] = min(nc, 64)
+        # Legacy detail_level=-1 meant "disabled/default"
+        if "detail_level" in payload:
+            try:
+                dl = float(payload["detail_level"])
+            except (TypeError, ValueError):
+                dl = 0.6
+            if dl < 0.0:
+                payload["detail_level"] = 0.6
+        return payload
 
-    # Curve fitting
-    curve_fit_error: float = Field(0.8, ge=0.1, le=5.0, description="曲线拟合误差 (像素)")
-    contour_simplify: float = Field(0.45, ge=0.0, le=2.0, description="轮廓简化强度")
-    merge_segment_tolerance: float = Field(0.05, ge=0.0, le=0.5, description="线段合并容差")
-
-    # Filtering
-    min_region_area: int = Field(50, ge=0, le=1000000, description="最小区域面积 (像素²)")
-    max_merge_color_dist: float = Field(200.0, ge=0.0, le=2000.0, description="最大合并色差 (LAB ΔE²)")
-    min_contour_area: float = Field(10.0, ge=0.0, le=1000000.0, description="最小轮廓面积 (像素²)")
-    min_hole_area: float = Field(4.0, ge=0.0, le=100000.0, description="最小孔洞面积 (像素²)")
+    @model_validator(mode="after")
+    def _clamp_post_validation(self) -> "VectorizeParams":
+        if self.color_mode == "fixed" and self.num_colors < 2:
+            self.num_colors = 2
+        if self.detail_level < 0.0:
+            self.detail_level = 0.6
+        return self
 
 
 class VectorizeResponse(BaseModel):
-    """Response model for vectorization result.
-    矢量化结果的响应模型。
-
-    Attributes:
-        status: Operation status string.
-            操作状态。
-        message: Human-readable status message.
-            状态消息。
-        svg_url: URL to download the generated SVG file.
-            SVG 文件下载 URL。
-        width: Source image width in pixels.
-            源图像宽度（像素）。
-        height: Source image height in pixels.
-            源图像高度（像素）。
-        num_shapes: Number of shapes in the SVG output.
-            SVG 中的形状数量。
-        num_colors: Number of resolved colors.
-            实际颜色数。
-        palette: List of hex color strings in the palette.
-            调色板颜色列表（hex 格式）。
-    """
+    """Response model for vectorization result."""
 
     status: str = Field("ok", description="操作状态")
     message: str = Field("", description="状态消息")
@@ -89,12 +143,6 @@ class VectorizeResponse(BaseModel):
 
 
 class VectorizeDefaultsResponse(BaseModel):
-    """Response model returning default vectorization parameters.
-    返回默认矢量化参数的响应模型。
-
-    Attributes:
-        defaults: Default vectorization parameters.
-            默认矢量化参数。
-    """
+    """Response model returning default vectorization parameters."""
 
     defaults: VectorizeParams = Field(default_factory=VectorizeParams)

@@ -89,8 +89,9 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   image_editor_vec_already_svg_body: { zh: "原生 SVG 无需重复矢量化；如需转换其他位图，可直接导入新位图对象。", en: "Native SVG objects do not need vectorization. Import a new bitmap object to vectorize." },
   image_editor_vec_import_new_bitmap: { zh: "导入新位图对象", en: "Import New Bitmap" },
   image_editor_vec_presets_heading: { zh: "矢量化风格预设", en: "Style Presets" },
-  image_editor_vec_preset_flat: { zh: "扁平插画", en: "Flat Illustration" },
-  image_editor_vec_preset_detail: { zh: "高细节保真", en: "High Detail" },
+  image_editor_vec_preset_flat: { zh: "动漫 / 扁平", en: "Anime / Flat" },
+  image_editor_vec_preset_detail: { zh: "高保真细节", en: "High Detail" },
+  image_editor_vec_preset_gradient: { zh: "柔和渐变", en: "Soft Gradient" },
   image_editor_vec_preset_lineart: { zh: "简笔线稿", en: "Line Art" },
   image_editor_vec_reset_params: { zh: "恢复默认参数", en: "Reset Parameters" },
   image_editor_vec_source_summary: { zh: "当前输入源", en: "Input Source" },
@@ -8624,6 +8625,136 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   "vec.hint_min_hole_area": {
     zh: "面积小于此值的孔洞会被填充。用于去除区域内的微小空洞。",
     en: "Holes smaller than this area are filled in. Used to remove tiny voids inside regions.",
+  },
+
+  // Intuitive Zero-Pinhole Planar Vectorizer UI keys
+  "vec.color_mode": {
+    zh: "配色模式",
+    en: "Color Mode",
+  },
+  "vec.color_mode_auto": {
+    zh: "自动配色 (ΔE)",
+    en: "Auto (ΔE)",
+  },
+  "vec.color_mode_fixed": {
+    zh: "固定颜色数",
+    en: "Fixed Colors",
+  },
+  "vec.color_delta_e": {
+    zh: "色彩合并容差 (ΔE)",
+    en: "Color Tolerance (ΔE)",
+  },
+  "vec.hint_color_delta_e": {
+    zh: "CIELAB ΔE 容差：数值越小颜色越细腻，数值越大色块越简洁。",
+    en: "CIELAB ΔE tolerance: lower values keep finer shades; higher values produce cleaner flat regions.",
+  },
+  "vec.hint_num_colors_fixed": {
+    zh: "固定目标颜色数量（2–64）。",
+    en: "Target fixed palette size (2–64 colors).",
+  },
+  "vec.detail_fidelity": {
+    zh: "细节保真度",
+    en: "Detail Fidelity",
+  },
+  "vec.hint_detail_fidelity": {
+    zh: "控制微小色块与细线结构的保留程度（0%–100%）。",
+    en: "Controls retention of fine regions and thin structures (0%–100%).",
+  },
+  "vec.edge_smoothness": {
+    zh: "边缘平滑度",
+    en: "Edge Smoothness",
+  },
+  "vec.hint_edge_smoothness": {
+    zh: "控制轮廓曲线的平滑程度（0%–100%），同时自动保护锐利拐角。",
+    en: "Controls contour smoothness (0%–100%) while preserving sharp corners.",
+  },
+  "vec.denoise": {
+    zh: "保边去噪",
+    en: "Denoise",
+  },
+  "vec.denoise_none": {
+    zh: "无",
+    en: "None",
+  },
+  "vec.denoise_light": {
+    zh: "轻",
+    en: "Light",
+  },
+  "vec.denoise_medium": {
+    zh: "中",
+    en: "Medium",
+  },
+  "vec.denoise_strong": {
+    zh: "强",
+    en: "Strong",
+  },
+  "vec.hint_denoise": {
+    zh: "抑制压缩噪点与渐变条纹，同时尽量保留清晰边界。",
+    en: "Suppresses compression noise and gradient banding while preserving crisp edges.",
+  },
+  "vec.remove_background": {
+    zh: "去除纯色背景",
+    en: "Remove Solid Background",
+  },
+  "vec.hint_remove_background": {
+    zh: "自动识别并移除与四角连通的纯色背景（默认关闭，保留原图 Alpha 轮廓）。",
+    en: "Detects and removes corner-connected solid backgrounds (off by default to preserve original alpha).",
+  },
+  "vec.background_tolerance": {
+    zh: "去背景容差 (ΔE)",
+    en: "Background Tolerance (ΔE)",
+  },
+  "vec.hint_background_tolerance": {
+    zh: "四角连通纯色背景的 CIELAB ΔE 容差。",
+    en: "CIELAB ΔE tolerance for corner-connected background removal.",
+  },
+  "vec.auto": {
+    zh: "自动",
+    en: "Auto",
+  },
+  "vec.custom": {
+    zh: "自定义",
+    en: "Custom",
+  },
+  "vec.min_region_area_px": {
+    zh: "最小色块面积 (px²)",
+    en: "Min Region Area (px²)",
+  },
+  "vec.curve_fit_error_px": {
+    zh: "曲线拟合精度 (px)",
+    en: "Curve Fit Error (px)",
+  },
+  "vec.max_working_resolution": {
+    zh: "最大工作分辨率",
+    en: "Max Working Resolution",
+  },
+  "vec.res_1m": {
+    zh: "100 万像素",
+    en: "1M pixels",
+  },
+  "vec.res_2m": {
+    zh: "200 万像素 (推荐)",
+    en: "2M pixels (Recommended)",
+  },
+  "vec.res_4m": {
+    zh: "400 万像素",
+    en: "4M pixels",
+  },
+  "vec.res_8m": {
+    zh: "800 万像素",
+    en: "8M pixels",
+  },
+  "vec.anti_seam_stroke": {
+    zh: "导出时叠加极细同色防缝描边 (0.35px)",
+    en: "Add 0.35px anti-seam same-color stroke on export",
+  },
+  "vec.anti_seam_stroke_note": {
+    zh: "仅用于 2D 浏览器/AI 消除抗锯齿发丝缝；3D 打印请保持关闭。",
+    en: "Only for hiding hairline antialiasing seams in 2D viewers/AI; keep off for 3D printing.",
+  },
+  "vec.palette_preview": {
+    zh: "提取调色板",
+    en: "Extracted Palette",
   },
 
   app_logo_alt: {

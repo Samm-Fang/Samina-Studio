@@ -338,8 +338,10 @@ describe("Property 8: 请求取消状态一致性 (Request cancel state consiste
           expect(state.error).toBeNull();
           expect(state.result).toBeNull();
           expect(state.imageFile).toBeNull();
-          expect(state.params.num_colors).toBe(0);
+          expect(state.params.color_mode).toBe("auto");
+          expect(state.params.num_colors).toBe(16);
           expect(state.params.smoothness).toBe(0.5);
+          expect(state.params.detail_level).toBe(0.6);
         },
       ),
       { numRuns: 100 },

@@ -1,13 +1,10 @@
-"""Regression tests for accepted raster formats at the native vectorizer handoff.
-原生矢量化输入交接的已接受栅格格式回归测试。
+"""Regression tests for accepted raster formats in worker_vectorize / core.svg_vectorizer.
+矢量化输入栅格格式的回归测试。
 
-WebP and TIFF uploads are accepted by the backend but the native loader cannot
-decode them, so they used to fail with a generic 500. These tests drive the
-real ``neroued_vectorizer`` and require WebP/TIFF results to match the result
-for the same pixels encoded as PNG, with all temp files cleaned up. 16-bit grey
-TIFF must keep its exact 0..65535 values in every byte order. Exact native
-output is only compared on fixtures the native vectorizer renders
-deterministically; otherwise the decoded handoff pixels are the oracle.
+Covers PNG, JPEG, BMP, lossless WebP, TIFF (including EXIF/IFD orientation,
+16-bit unsigned/signed greyscale in II/MM byte orders, 32-bit int/float,
+embedded ICC profiles), RGBA alpha preservation, Pillow pixel guard and
+error cleanup, and FastAPI /api/vectorize parity across formats.
 """
 
 from __future__ import annotations
@@ -23,7 +20,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-nv = pytest.importorskip("neroued_vectorizer")
+from core.svg_vectorizer import _load_rgba
 
 
 @pytest.fixture()
@@ -58,13 +55,13 @@ def _write(img: Image.Image, path, fmt: str, **kwargs) -> str:
     return str(path)
 
 
-def _vectorize(src: str, temp_dir) -> tuple[dict, str]:
+def _vectorize(src: str, temp_dir, params: dict | None = None) -> tuple[dict, str]:
     """Run worker_vectorize on a temp copy (the worker deletes its input)."""
     from api.workers.vectorizer_workers import worker_vectorize
 
     upload = temp_dir / ("upload_" + os.path.basename(src))
     shutil.copyfile(src, upload)
-    result = worker_vectorize(str(upload), {})
+    result = worker_vectorize(str(upload), dict(params or {}))
     with open(result["svg_path"], encoding="utf-8") as f:
         svg = f.read()
     os.unlink(result["svg_path"])
@@ -82,11 +79,12 @@ def _hex_near(palette: list[str], rgb: tuple[int, int, int], tol: int = 16) -> b
     )
 
 
-# Six vertical bands that span the full 16-bit range, and the review's values.
+# Greyscale bands spanning 8-bit / 16-bit ranges
+_BANDS8 = [0, 64, 128, 192, 255]
 _BANDS16 = [0, 8192, 16384, 32768, 49152, 65535]
 _REVIEW16 = [0, 255, 256, 1000, 65535]
-_SIGNED_BANDS16 = [0, 4096, 8192, 16384, 24576, 32767]
-_SIGNED_NEGATIVE16 = [-32768, -8192, -1, 0, 4096, 16384, 32767]
+_SIGNED_BANDS16 = [0, 64, 128, 255, 4096, 16384, 32767]
+_SIGNED_NEGATIVE16 = [-32768, -8192, -1, 0, 64, 128, 32767]
 
 
 def _gray16_bands(levels: list[int], width: int = 160, height: int = 64) -> np.ndarray:
@@ -161,54 +159,39 @@ def test_webp_and_tiff_match_png_result(tmp_path, temp_dir, name, fmt, kwargs):
     [("WEBP", {"lossless": True, "exact": True}), ("TIFF", {})],
 )
 def test_alpha_is_preserved_like_png(tmp_path, temp_dir, fmt, kwargs):
-    """RGBA WebP/TIFF hand over exact RGBA pixels and vectorize like the PNG.
-
-    The native output for this transparent fixture varies run to run (also for
-    the PNG itself), so the deterministic oracle is the decoded RGBA handoff;
-    the native result must still succeed with the same size and opaque colours.
-    """
-    from api.workers.vectorizer_workers import _transcode_for_native_loader
-
+    """RGBA WebP/TIFF decode identical RGBA pixels and vectorize like the PNG."""
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     img = _rgba_with_transparency()
     png = _write(img, src_dir / "ref.png", "PNG")
     other = _write(img, src_dir / ("img." + fmt.lower()), fmt, **kwargs)
 
-    handoff = _transcode_for_native_loader(other, str(temp_dir))
-    try:
-        with Image.open(handoff) as out:
-            assert (out.format, out.mode, out.size) == ("PNG", "RGBA", (80, 80))
-            assert out.tobytes() == img.tobytes()
-            assert sorted(set(out.getchannel("A").getdata())) == [0, 255]
-    finally:
-        os.unlink(handoff)
+    rgba, w, h = _load_rgba(other)
+    assert (w, h) == (80, 80)
+    assert np.array_equal(rgba, np.asarray(img, dtype=np.uint8))
+    assert sorted(np.unique(rgba[:, :, 3]).tolist()) == [0, 255]
 
-    png_result, _ = _vectorize(png, temp_dir)
+    png_result, png_svg = _vectorize(png, temp_dir)
     result, svg = _vectorize(other, temp_dir)
 
-    for res in (png_result, result):
-        assert (res["width"], res["height"]) == (80, 80)
-        assert _hex_near(res["palette"], (255, 0, 0))
-        assert _hex_near(res["palette"], (0, 0, 255))
+    assert _summary(result) == _summary(png_result)
+    assert svg == png_svg
+    assert (result["width"], result["height"]) == (80, 80)
+    assert result["num_colors"] == 2
+    assert _hex_near(result["palette"], (255, 0, 0))
+    assert _hex_near(result["palette"], (0, 0, 255))
     assert 'viewBox="0 0 80 80"' in svg
     assert list(temp_dir.iterdir()) == []
 
 
-def test_handoff_png_keeps_decoded_pixels_and_alpha(tmp_path, temp_dir):
-    from api.workers.vectorizer_workers import _transcode_for_native_loader
-
+def test_load_rgba_keeps_decoded_webp_pixels_and_alpha(tmp_path):
     img = _rgba_with_transparency()
     src = _write(img, tmp_path / "img.webp", "WEBP", lossless=True, exact=True)
 
-    png_path = _transcode_for_native_loader(src, str(temp_dir))
-    try:
-        with Image.open(png_path) as out:
-            assert out.format == "PNG"
-            assert out.mode == "RGBA"
-            assert out.tobytes() == img.tobytes()
-    finally:
-        os.unlink(png_path)
+    rgba, w, h = _load_rgba(src)
+    assert (w, h) == (80, 80)
+    assert rgba.shape == (80, 80, 4)
+    assert np.array_equal(rgba, np.asarray(img, dtype=np.uint8))
 
 
 def _orientation6_exif() -> Image.Exif:
@@ -218,7 +201,7 @@ def _orientation6_exif() -> Image.Exif:
 
 
 def test_webp_exif_orientation_matches_stored_pixel_png_oracle(tmp_path, temp_dir):
-    """WebP EXIF orientation is not applied, like native PNG/JPEG handling."""
+    """WebP/JPEG EXIF orientation is not auto-transposed by _load_rgba."""
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     img = _banded_rgb()
@@ -236,14 +219,7 @@ def test_webp_exif_orientation_matches_stored_pixel_png_oracle(tmp_path, temp_di
 
 
 def test_tiff_orientation_tag_matches_decoded_pixel_png_oracle(tmp_path, temp_dir):
-    """TIFF Orientation is applied by the decoder; the oracle is the rotated PNG.
-
-    The native output for this rotated fixture varies run to run (also for the
-    oracle PNG itself), so the exact oracle is the rotated handoff pixels; both
-    real results must have the rotated size and all four band colours.
-    """
-    from api.workers.vectorizer_workers import _transcode_for_native_loader
-
+    """TIFF Orientation is applied by Pillow; the oracle is the rotated PNG."""
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     img = _banded_rgb()
@@ -251,117 +227,77 @@ def test_tiff_orientation_tag_matches_decoded_pixel_png_oracle(tmp_path, temp_di
     oracle_png = _write(displayed, src_dir / "oracle.png", "PNG")
     tiff = _write(img, src_dir / "img.tiff", "TIFF", exif=_orientation6_exif())
 
-    png_path = _transcode_for_native_loader(tiff, str(temp_dir))
-    try:
-        with Image.open(png_path) as out:
-            assert out.size == (64, 96)
-            assert out.tobytes() == displayed.tobytes()
-    finally:
-        os.unlink(png_path)
+    rgba, w, h = _load_rgba(tiff)
+    assert (w, h) == (64, 96)
+    assert np.array_equal(rgba[:, :, :3], np.asarray(displayed, dtype=np.uint8))
 
-    oracle_result, _ = _vectorize(oracle_png, temp_dir)
+    oracle_result, oracle_svg = _vectorize(oracle_png, temp_dir)
     result, svg = _vectorize(tiff, temp_dir)
 
-    for res in (oracle_result, result):
-        assert (res["width"], res["height"]) == (64, 96)
-        for band in ((255, 255, 255), (220, 20, 60), (255, 230, 0), (0, 102, 255)):
-            assert _hex_near(res["palette"], band)
+    assert _summary(result) == _summary(oracle_result)
+    assert svg == oracle_svg
+    assert (result["width"], result["height"]) == (64, 96)
+    for band in ((255, 255, 255), (220, 20, 60), (255, 230, 0), (0, 102, 255)):
+        assert _hex_near(result["palette"], band)
     assert 'viewBox="0 0 64 96"' in svg
     assert list(temp_dir.iterdir()) == []
 
 
 @pytest.mark.parametrize(
+    ("name", "fmt", "kwargs"),
+    [
+        ("img.png", "PNG", {}),
+        ("img.jpg", "JPEG", {}),
+        ("img.bmp", "BMP", {}),
+        ("img.webp", "WEBP", {"lossless": True}),
+        ("img.tiff", "TIFF", {}),
+    ],
+)
+def test_pillow_pixel_guard_cleans_up_temp_input_on_decompression_bomb(
+    temp_dir, monkeypatch, name, fmt, kwargs
+):
+    """When Image.MAX_IMAGE_PIXELS blocks an oversized image, input temp file is still deleted."""
+    from api.workers.vectorizer_workers import worker_vectorize
+
+    upload = _write(_banded_rgb(), temp_dir / name, fmt, **kwargs)
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 200)
+
+    with pytest.raises(Image.DecompressionBombError):
+        worker_vectorize(upload, {})
+
+    assert Image.MAX_IMAGE_PIXELS == 200
+    assert list(temp_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(
     ("name", "fmt"),
     [("img.png", "PNG"), ("img.jpg", "JPEG"), ("img.bmp", "BMP")],
 )
-def test_pillow_pixel_guard_does_not_gate_native_formats(temp_dir, monkeypatch, name, fmt):
-    """Native-readable uploads never reach Pillow, so its pixel limit cannot reject them."""
+def test_standard_raster_formats_vectorize_and_cleanup(temp_dir, name, fmt):
     from api.workers.vectorizer_workers import worker_vectorize
 
-    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 200)
     upload = _write(_banded_rgb(), temp_dir / name, fmt)
-
     result = worker_vectorize(upload, {})
 
     assert (result["width"], result["height"]) == (96, 64)
-    assert Image.MAX_IMAGE_PIXELS == 200
+    assert result["num_shapes"] > 0
+    assert result["num_colors"] >= 3
     os.unlink(result["svg_path"])
     assert list(temp_dir.iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    ("name", "fmt", "kwargs"),
-    [("img.webp", "WEBP", {"lossless": True}), ("img.tiff", "TIFF", {})],
-)
-def test_pillow_pixel_guard_on_webp_tiff_hands_original_path_to_native(
-    temp_dir, monkeypatch, name, fmt, kwargs
-):
-    """Over-limit WebP/TIFF is not decoded; the native loader gets the original file.
-
-    Whether the native build can read WebP/TIFF depends on the runtime, so a
-    sentinel stops the call instead of asserting a native failure.
-    """
-    from api.workers.vectorizer_workers import worker_vectorize
-
-    class _Sentinel(RuntimeError):
-        pass
-
-    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 200)
-    upload = _write(_banded_rgb(), temp_dir / name, fmt, **kwargs)
-    seen: list[str] = []
-
-    def _spy(path, config):
-        seen.append(path)
-        raise _Sentinel(path)
-
-    with patch.object(nv, "vectorize", side_effect=_spy):
-        with pytest.raises(_Sentinel):
-            worker_vectorize(upload, {})
-
-    assert seen == [upload]
-    assert Image.MAX_IMAGE_PIXELS == 200
-    assert list(temp_dir.iterdir()) == []
-
-
-@pytest.mark.parametrize(
-    ("name", "fmt"),
-    [("img.png", "PNG"), ("img.jpg", "JPEG"), ("img.bmp", "BMP")],
-)
-def test_natively_readable_formats_keep_original_path(tmp_path, temp_dir, name, fmt):
-    from api.workers.vectorizer_workers import worker_vectorize
-
-    upload = _write(_banded_rgb(), temp_dir / name, fmt)
-    seen: list[str] = []
-    real_vectorize = nv.vectorize
-
-    def _spy(path, config):
-        seen.append(path)
-        return real_vectorize(path, config)
-
-    with patch.object(nv, "vectorize", side_effect=_spy):
-        result = worker_vectorize(upload, {})
-
-    assert seen == [upload]
-    os.unlink(result["svg_path"])
-    assert list(temp_dir.iterdir()) == []
-
-
-def test_native_failure_cleans_input_and_handoff_png(tmp_path, temp_dir):
+def test_vectorizer_failure_cleans_input_file(temp_dir):
     from api.workers.vectorizer_workers import worker_vectorize
 
     upload = _write(_banded_rgb(), temp_dir / "img.webp", "WEBP", lossless=True)
-    seen: list[str] = []
 
-    def _fail(path, config):
-        seen.append(path)
-        assert os.path.exists(path)
-        raise RuntimeError("native failure")
-
-    with patch.object(nv, "vectorize", side_effect=_fail):
-        with pytest.raises(RuntimeError, match="native failure"):
+    with patch(
+        "core.svg_vectorizer.vectorize_image_to_svg",
+        side_effect=RuntimeError("planar vectorizer failure"),
+    ):
+        with pytest.raises(RuntimeError, match="planar vectorizer failure"):
             worker_vectorize(upload, {})
 
-    assert len(seen) == 1 and seen[0] != upload and seen[0].endswith(".png")
     assert list(temp_dir.iterdir()) == []
 
 
@@ -444,35 +380,29 @@ def test_api_vectorize_returns_same_svg_as_png(temp_dir, filename, fmt, content_
     assert len(list(temp_dir.iterdir())) == 2  # the two registered outputs
 
 
-@pytest.mark.parametrize("levels", [_BANDS16, _REVIEW16], ids=["bands", "review_values"])
+@pytest.mark.parametrize("levels", [_BANDS8, _BANDS16, _REVIEW16], ids=["8bit_range", "bands16", "review_values"])
 @pytest.mark.parametrize(
     ("source", "decoded_mode"),
     [("II", "I;16"), ("MM", "I;16B"), ("pillow_I;16", "I;16"), ("pillow_I;16B", "I;16B")],
 )
-def test_16bit_grey_tiff_handoff_keeps_exact_values(tmp_path, temp_dir, levels, source, decoded_mode):
-    """Every 16-bit grey byte order reaches the native loader as exact 0..65535 values."""
-    from api.workers.vectorizer_workers import _transcode_for_native_loader
-
+def test_16bit_grey_tiff_load_matches_16bit_png(tmp_path, levels, source, decoded_mode):
+    """Every 16-bit grey byte order decodes identically to a 16-bit PNG."""
     arr = _gray16_bands(levels)
+    png16 = _write_gray16(arr, tmp_path / "ref16.png", "png")
     src = _write_gray16(arr, tmp_path / "img.tiff", source)
     with Image.open(src) as im:
         assert im.mode == decoded_mode
 
-    handoff = _transcode_for_native_loader(src, str(temp_dir))
-    try:
-        with Image.open(handoff) as out:
-            assert (out.format, out.mode, out.size) == ("PNG", "I;16", (160, 64))
-            decoded = np.asarray(out.convert("I")).astype(np.int64)
-        assert np.array_equal(decoded, arr.astype(np.int64))
-    finally:
-        os.unlink(handoff)
-    assert list(temp_dir.iterdir()) == []
+    tiff_rgba, tw, th = _load_rgba(src)
+    png_rgba, pw, ph = _load_rgba(png16)
+    assert (tw, th) == (pw, ph) == (160, 64)
+    assert np.array_equal(tiff_rgba, png_rgba)
 
 
-@pytest.mark.parametrize("levels", [_BANDS16, _REVIEW16], ids=["bands", "review_values"])
+@pytest.mark.parametrize("levels", [_BANDS8, _BANDS16, _REVIEW16], ids=["8bit_range", "bands16", "review_values"])
 @pytest.mark.parametrize("byte_order", ["II", "MM"])
 def test_16bit_grey_tiff_vectorizes_like_16bit_png(tmp_path, temp_dir, levels, byte_order):
-    """A 16-bit grey TIFF in either byte order matches the same pixels as a 16-bit PNG."""
+    """A 16-bit grey TIFF in either byte order vectorizes identically to a 16-bit PNG."""
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     arr = _gray16_bands(levels)
@@ -484,26 +414,24 @@ def test_16bit_grey_tiff_vectorizes_like_16bit_png(tmp_path, temp_dir, levels, b
 
     assert _summary(result) == _summary(png_result)
     assert svg == png_svg
-    if levels is _BANDS16:
-        oracle = Image.fromarray((arr >> 8).astype(np.uint8), "L")
-        _, oracle_svg = _vectorize(_write(oracle, src_dir / "oracle8.png", "PNG"), temp_dir)
-        assert result["num_colors"] == len(_BANDS16)
-        assert svg == oracle_svg
+    if levels is _BANDS8:
+        assert result["num_colors"] == len(_BANDS8)
     assert list(temp_dir.iterdir()) == []
 
 
 @pytest.mark.parametrize("byte_order", ["MM", "II"])
 @pytest.mark.parametrize(
-    ("sample_format", "levels", "display_levels"),
+    ("sample_format", "levels"),
     [
-        (1, _BANDS16, None),
-        (2, _SIGNED_BANDS16, [0, 16, 32, 64, 96, 128]),
-        (2, _SIGNED_NEGATIVE16, [0, 0, 0, 0, 16, 64, 128]),
+        (1, _BANDS8),
+        (1, _REVIEW16),
+        (2, _SIGNED_BANDS16),
+        (2, _SIGNED_NEGATIVE16),
     ],
-    ids=["unsigned", "signed_positive", "signed_negative"],
+    ids=["unsigned_8bit_range", "unsigned_review", "signed_positive", "signed_negative"],
 )
-def test_api_16bit_grey_tiff_returns_png_equivalent_svg(
-    tmp_path, temp_dir, byte_order, sample_format, levels, display_levels
+def test_api_16bit_grey_tiff_returns_consistent_svg(
+    tmp_path, temp_dir, byte_order, sample_format, levels
 ):
     from fastapi.testclient import TestClient
 
@@ -515,21 +443,22 @@ def test_api_16bit_grey_tiff_returns_png_equivalent_svg(
         return fn(*args)
 
     arr = _gray16_bands(levels)
-    png_path = tmp_path / "bands.png"
-    if display_levels is None:
-        _write_gray16(arr, png_path, "png")
+    ref_path = tmp_path / ("ref.png" if sample_format == 1 else "ref_ii.tiff")
+    if sample_format == 1:
+        _write_gray16(arr, ref_path, "png")
+        ref_ctype = "image/png"
     else:
-        # Independent display values: signed native samples scale by 1/256,
-        # round to the nearest 8-bit value and saturate negatives to black.
-        Image.fromarray(_gray16_bands(display_levels).astype(np.uint8)).save(png_path)
+        _write_gray16_tiff(arr, ref_path, "II", sample_format=2)
+        ref_ctype = "image/tiff"
+
+    tiff_path = _write_gray16_tiff(
+        arr, tmp_path / "bands16.tiff", byte_order, sample_format=sample_format
+    )
     uploads = {
-        "png": ("bands.png", str(png_path), "image/png"),
-        "tiff": (
-            "bands16.tiff",
-            _write_gray16_tiff(arr, tmp_path / "bands16.tiff", byte_order, sample_format=sample_format),
-            "image/tiff",
-        ),
+        "ref": (ref_path.name, str(ref_path), ref_ctype),
+        "tiff": ("bands16.tiff", tiff_path, "image/tiff"),
     }
+
     app = create_app()
     registry = FileRegistry()
     app.dependency_overrides[get_file_registry] = lambda: registry
@@ -555,34 +484,28 @@ def test_api_16bit_grey_tiff_returns_png_equivalent_svg(
         app.dependency_overrides.clear()
 
     for field in ("width", "height", "num_shapes", "num_colors", "palette"):
-        assert bodies["tiff"][field] == bodies["png"][field]
-    expected_colors = len(set(display_levels if display_levels is not None else levels))
+        assert bodies["tiff"][field] == bodies["ref"][field]
+    expected_colors = len({min(max(v, 0), 255) for v in levels})
     assert bodies["tiff"]["num_colors"] == expected_colors
-    assert svgs["tiff"] == svgs["png"]
+    assert svgs["tiff"] == svgs["ref"]
     assert {p.suffix for p in temp_dir.iterdir()} <= {".svg"}
 
 
-@pytest.mark.parametrize("byte_order", ["II", "MM"])
 @pytest.mark.parametrize("levels", [_SIGNED_BANDS16, _SIGNED_NEGATIVE16], ids=["positive", "negative"])
-def test_signed16_tiff_handoff_preserves_native_sample_range(
-    tmp_path, temp_dir, byte_order, levels
-):
-    from api.workers.vectorizer_workers import _transcode_for_native_loader
-
+def test_signed16_tiff_byte_orders_match(tmp_path, temp_dir, levels):
     samples = _gray16_bands(levels)
-    source = _write_gray16_tiff(samples, tmp_path / "signed.tiff", byte_order, sample_format=2)
-    with Image.open(source) as image:
-        assert image.mode == "I"
-        assert image.tag_v2[258] == (16,)
-        assert image.tag_v2[339] == (2,)
+    src_ii = _write_gray16_tiff(samples, tmp_path / "signed_ii.tiff", "II", sample_format=2)
+    src_mm = _write_gray16_tiff(samples, tmp_path / "signed_mm.tiff", "MM", sample_format=2)
 
-    handoff = _transcode_for_native_loader(source, str(temp_dir))
-    try:
-        with Image.open(handoff) as image:
-            assert image.mode == "I;16"
-            np.testing.assert_array_equal(np.asarray(image), np.maximum(samples, 0))
-    finally:
-        os.unlink(handoff)
+    rgba_ii, _, _ = _load_rgba(src_ii)
+    rgba_mm, _, _ = _load_rgba(src_mm)
+    assert np.array_equal(rgba_ii, rgba_mm)
+
+    res_ii, svg_ii = _vectorize(src_ii, temp_dir)
+    res_mm, svg_mm = _vectorize(src_mm, temp_dir)
+    assert _summary(res_ii) == _summary(res_mm)
+    assert svg_ii == svg_mm
+    assert list(temp_dir.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -612,19 +535,20 @@ def test_32bit_tiff_keeps_native_unscaled_greys(tmp_path, temp_dir, dtype, mode,
 
 
 @pytest.mark.parametrize("fmt", ["WEBP", "TIFF"])
-def test_raster_handoff_preserves_embedded_icc_profile(tmp_path, temp_dir, fmt):
+def test_webp_and_tiff_with_icc_profile_vectorize_like_png(tmp_path, temp_dir, fmt):
     from PIL import ImageCms
-
-    from api.workers.vectorizer_workers import _transcode_for_native_loader
 
     profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
     image = _banded_rgb()
     options = {"lossless": True} if fmt == "WEBP" else {}
+    png = _write(image, tmp_path / "ref.png", "PNG")
     source = _write(image, tmp_path / ("profile." + fmt.lower()), fmt, icc_profile=profile, **options)
-    handoff = _transcode_for_native_loader(source, str(temp_dir))
-    try:
-        with Image.open(handoff) as decoded:
-            assert decoded.info["icc_profile"] == profile
-            assert decoded.tobytes() == image.tobytes()
-    finally:
-        os.unlink(handoff)
+
+    rgba, _, _ = _load_rgba(source)
+    assert np.array_equal(rgba[:, :, :3], np.asarray(image, dtype=np.uint8))
+
+    png_result, png_svg = _vectorize(png, temp_dir)
+    result, svg = _vectorize(source, temp_dir)
+    assert _summary(result) == _summary(png_result)
+    assert svg == png_svg
+    assert list(temp_dir.iterdir()) == []

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { useShallow } from "zustand/react/shallow";
 import { useI18n } from "../i18n/context";
@@ -12,10 +12,12 @@ import {
   buildApiResourceUrl,
   downloadResourceBlob,
 } from "../api/client";
+import type { VectorizerDenoiseLevel } from "../api/types";
 import ImageUpload from "./ui/ImageUpload";
 import Slider from "./ui/Slider";
 import Checkbox from "./ui/Checkbox";
 import Switch from "./ui/Switch";
+import Dropdown from "./ui/Dropdown";
 import Button from "./ui/Button";
 import Accordion from "./ui/Accordion";
 import ZoomViewport from "./ui/ZoomViewport";
@@ -25,6 +27,20 @@ import { WIKI_DOCS } from "../utils/wikiDocs";
 
 const ACCEPT_FORMATS = "image/png,image/jpeg,image/webp,image/bmp";
 const VECTORIZER_RESET_DELAY_MS = 0;
+
+const DENOISE_OPTIONS: readonly { value: VectorizerDenoiseLevel; labelKey: string }[] = [
+  { value: "none", labelKey: "vec.denoise_none" },
+  { value: "light", labelKey: "vec.denoise_light" },
+  { value: "medium", labelKey: "vec.denoise_medium" },
+  { value: "strong", labelKey: "vec.denoise_strong" },
+];
+
+const RESOLUTION_OPTIONS: readonly { value: string; labelKey: string }[] = [
+  { value: "1000000", labelKey: "vec.res_1m" },
+  { value: "2000000", labelKey: "vec.res_2m" },
+  { value: "4000000", labelKey: "vec.res_4m" },
+  { value: "8000000", labelKey: "vec.res_8m" },
+];
 
 let pendingVectorizerResetTimer: number | null = null;
 
@@ -156,7 +172,14 @@ export default function VectorizerPanel() {
     }
   }, [svgUrl, t]);
 
-  const isDetailEnabled = params.detail_level >= 0;
+  const resolutionOptions = useMemo(
+    () =>
+      RESOLUTION_OPTIONS.map((opt) => ({
+        value: opt.value,
+        label: t(opt.labelKey),
+      })),
+    [t],
+  );
 
   return (
     <motion.div
@@ -176,7 +199,7 @@ export default function VectorizerPanel() {
           preview={imagePreviewUrl ?? undefined}
         />
 
-        {/* ===== Basic Parameters ===== */}
+        {/* ===== Basic Parameters (Core 4 Controls) ===== */}
         <div className={cx(resolveSectionCardClass(workspace.mode), "flex flex-col gap-3")}>
           <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-500 dark:text-slate-400">
             <span>{t("vec.basic_params")}</span>
@@ -187,122 +210,144 @@ export default function VectorizerPanel() {
             />
           </h3>
 
-          {/* num_colors: Switch(Auto/Manual) + Slider */}
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-              {t("vec.num_colors")}
-              <HelpDot title={t("vec.num_colors")} description={t("vec.hint_num_colors")} wikiPath={WIKI_DOCS.vectorizerColorAndDetail} />
+          {/* 1. Color Mode */}
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              {t("vec.color_mode")}
             </span>
-            <Switch
-              checked={params.num_colors === 0}
-              onChange={(v) => setParam("num_colors", v ? 0 : 16)}
-              checkedLabel={t("vec.num_colors_auto")}
-              uncheckedLabel={t("vec.num_colors_manual")}
-            />
+            <div
+              role="group"
+              aria-label={t("vec.color_mode")}
+              className="grid grid-cols-2 rounded-xl bg-[var(--md-surface-container)] p-1"
+            >
+              {(
+                [
+                  { id: "auto", labelKey: "vec.color_mode_auto" },
+                  { id: "fixed", labelKey: "vec.color_mode_fixed" },
+                ] as const
+              ).map((mode) => {
+                const active = params.color_mode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setParam("color_mode", mode.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-[var(--md-surface-container-lowest)] text-slate-900 shadow-xs dark:text-slate-100"
+                        : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    {t(mode.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+            {params.color_mode === "auto" ? (
+              <Slider
+                label={t("vec.color_delta_e")}
+                tooltip={t("vec.hint_color_delta_e")}
+                wikiPath={WIKI_DOCS.vectorizerColorAndDetail}
+                value={params.color_delta_e}
+                min={2}
+                max={35}
+                step={0.5}
+                displayDecimals={1}
+                unit="ΔE"
+                onChange={(v) => setParam("color_delta_e", v)}
+              />
+            ) : (
+              <Slider
+                label={t("vec.num_colors")}
+                tooltip={t("vec.hint_num_colors_fixed")}
+                wikiPath={WIKI_DOCS.vectorizerColorAndDetail}
+                value={params.num_colors}
+                min={2}
+                max={64}
+                step={1}
+                onChange={(v) => setParam("num_colors", v)}
+              />
+            )}
           </div>
-          {params.num_colors > 0 && (
-            <Slider
-              label={t("vec.num_colors")}
-              value={params.num_colors}
-              min={2}
-              max={256}
-              step={1}
-              onChange={(v) => setParam("num_colors", v)}
-            />
-          )}
 
+          {/* 2. Detail Fidelity */}
           <Slider
-            label={t("vec.smoothness")}
-            tooltip={t("vec.hint_smoothness")}
+            label={t("vec.detail_fidelity")}
+            tooltip={t("vec.hint_detail_fidelity")}
             wikiPath={WIKI_DOCS.vectorizerColorAndDetail}
-            value={params.smoothness}
+            value={Math.round(params.detail_level * 100)}
             min={0}
-            max={1}
-            step={0.01}
-            onChange={(v) => setParam("smoothness", v)}
+            max={100}
+            step={1}
+            unit="%"
+            onChange={(v) => setParam("detail_level", Number((v / 100).toFixed(2)))}
           />
 
-          {/* detail_level: Switch(Enable/Disable) + Slider */}
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-              {t("vec.detail_level")}
-              <HelpDot title={t("vec.detail_level")} description={t("vec.hint_detail_level")} wikiPath={WIKI_DOCS.vectorizerColorAndDetail} />
+          {/* 3. Edge Smoothness */}
+          <Slider
+            label={t("vec.edge_smoothness")}
+            tooltip={t("vec.hint_edge_smoothness")}
+            wikiPath={WIKI_DOCS.vectorizerColorAndDetail}
+            value={Math.round(params.smoothness * 100)}
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            onChange={(v) => setParam("smoothness", Number((v / 100).toFixed(2)))}
+          />
+
+          {/* 4. Denoise + Remove Solid Background */}
+          <div className="flex flex-col gap-2 border-t border-slate-200/70 pt-2.5 dark:border-slate-700/70">
+            <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              {t("vec.denoise")}
             </span>
-            <Switch
-              checked={isDetailEnabled}
-              onChange={(v) => setParam("detail_level", v ? 0.5 : -1)}
-              checkedLabel={t("vec.detail_level_on")}
-              uncheckedLabel={t("vec.detail_level_off")}
+            <div
+              role="group"
+              aria-label={t("vec.denoise")}
+              className="grid grid-cols-4 rounded-xl bg-[var(--md-surface-container)] p-1"
+            >
+              {DENOISE_OPTIONS.map((opt) => {
+                const active = params.denoise === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setParam("denoise", opt.value)}
+                    className={`rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-[var(--md-surface-container-lowest)] text-slate-900 shadow-xs dark:text-slate-100"
+                        : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+            <Checkbox
+              appearance="checkbox"
+              label={t("vec.remove_background")}
+              tooltip={t("vec.hint_remove_background")}
+              checked={params.remove_background}
+              onChange={(v) => setParam("remove_background", v)}
             />
+            {params.remove_background && (
+              <Slider
+                label={t("vec.background_tolerance")}
+                tooltip={t("vec.hint_background_tolerance")}
+                value={params.background_tolerance}
+                min={2}
+                max={40}
+                step={0.5}
+                displayDecimals={1}
+                unit="ΔE"
+                onChange={(v) => setParam("background_tolerance", v)}
+              />
+            )}
           </div>
-          {isDetailEnabled && (
-            <Slider
-              label={t("vec.detail_level")}
-              value={params.detail_level}
-              min={0}
-              max={1}
-              step={0.01}
-              onChange={(v) => setParam("detail_level", v)}
-            />
-          )}
         </div>
-
-        {/* ===== Output Enhancement ===== */}
-        <Accordion title={t("vec.output_enhance")}>
-          <div className="flex flex-col gap-3 pt-1">
-            <Checkbox
-              label={t("vec.svg_enable_stroke")}
-              tooltip={t("vec.hint_svg_enable_stroke")}
-              wikiPath={WIKI_DOCS.vectorizerOutputEnhancement}
-              checked={params.svg_enable_stroke}
-              onChange={(v) => setParam("svg_enable_stroke", v)}
-            />
-            {params.svg_enable_stroke && (
-              <Slider
-                label={t("vec.svg_stroke_width")}
-                tooltip={t("vec.hint_svg_stroke_width")}
-                wikiPath={WIKI_DOCS.vectorizerOutputEnhancement}
-                value={params.svg_stroke_width}
-                min={0}
-                max={20}
-                step={0.1}
-                onChange={(v) => setParam("svg_stroke_width", v)}
-              />
-            )}
-
-            <Slider
-              label={t("vec.thin_line_max_radius")}
-              tooltip={t("vec.hint_thin_line_max_radius")}
-              wikiPath={WIKI_DOCS.vectorizerOutputEnhancement}
-              value={params.thin_line_max_radius}
-              min={0.5}
-              max={10}
-              step={0.1}
-              unit="px"
-              onChange={(v) => setParam("thin_line_max_radius", v)}
-            />
-
-            <Checkbox
-              label={t("vec.enable_coverage_fix")}
-              tooltip={t("vec.hint_enable_coverage_fix")}
-              wikiPath={WIKI_DOCS.vectorizerOutputEnhancement}
-              checked={params.enable_coverage_fix}
-              onChange={(v) => setParam("enable_coverage_fix", v)}
-            />
-            {params.enable_coverage_fix && (
-              <Slider
-                label={t("vec.min_coverage_ratio")}
-                tooltip={t("vec.hint_min_coverage_ratio")}
-                wikiPath={WIKI_DOCS.vectorizerOutputEnhancement}
-                value={params.min_coverage_ratio}
-                min={0}
-                max={1}
-                step={0.001}
-                onChange={(v) => setParam("min_coverage_ratio", v)}
-              />
-            )}
-          </div>
-        </Accordion>
 
         {/* Submit Button */}
         <Button
@@ -325,185 +370,90 @@ export default function VectorizerPanel() {
             </div>
             <div className="flex min-w-0 flex-col gap-5">
 
-        {/* ===== Advanced Parameters ===== */}
+        {/* ===== Advanced Parameters (4 Clear Parameters) ===== */}
         <Accordion title={t("vec.advanced_params")}>
-          <div className="flex flex-col gap-1">
-            {/* Preprocessing */}
-            <Accordion title={t("vec.adv_preprocess")}>
-              <div className="flex flex-col gap-3 pt-1">
-                <Slider
-                  label={t("vec.smoothing_spatial")}
-                  tooltip={t("vec.hint_smoothing_spatial")}
-                  wikiPath={WIKI_DOCS.vectorizerPreprocessing}
-                  value={params.smoothing_spatial}
-                  min={0}
-                  max={50}
-                  step={0.5}
-                  onChange={(v) => setParam("smoothing_spatial", v)}
-                />
-                <Slider
-                  label={t("vec.smoothing_color")}
-                  tooltip={t("vec.hint_smoothing_color")}
-                  wikiPath={WIKI_DOCS.vectorizerPreprocessing}
-                  value={params.smoothing_color}
-                  min={0}
-                  max={80}
-                  step={0.5}
-                  onChange={(v) => setParam("smoothing_color", v)}
-                />
-                <Slider
-                  label={t("vec.max_working_pixels")}
-                  tooltip={t("vec.hint_max_working_pixels")}
-                  wikiPath={WIKI_DOCS.vectorizerPreprocessing}
-                  value={params.max_working_pixels}
-                  min={100000}
-                  max={10000000}
-                  step={100000}
-                  onChange={(v) => setParam("max_working_pixels", v)}
+          <div className="flex flex-col gap-4 pt-1">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  {t("vec.min_region_area_px")}
+                </span>
+                <Switch
+                  checked={params.min_region_area === null}
+                  onChange={(isAuto) =>
+                    setParam("min_region_area", isAuto ? null : 40)
+                  }
+                  checkedLabel={t("vec.auto")}
+                  uncheckedLabel={t("vec.custom")}
+                  ariaLabel={t("vec.min_region_area_px")}
                 />
               </div>
-            </Accordion>
-
-            {/* Segmentation */}
-            <Accordion title={t("vec.adv_segmentation")}>
-              <div className="flex flex-col gap-3 pt-1">
+              {params.min_region_area !== null && (
                 <Slider
-                  label={t("vec.slic_region_size")}
-                  tooltip={t("vec.hint_slic_region_size")}
-                  wikiPath={WIKI_DOCS.vectorizerSegmentation}
-                  value={params.slic_region_size}
-                  min={5}
-                  max={100}
-                  step={1}
-                  onChange={(v) => setParam("slic_region_size", v)}
-                />
-                <Slider
-                  label={t("vec.edge_sensitivity")}
-                  tooltip={t("vec.hint_edge_sensitivity")}
-                  wikiPath={WIKI_DOCS.vectorizerSegmentation}
-                  value={params.edge_sensitivity}
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  onChange={(v) => setParam("edge_sensitivity", v)}
-                />
-                <Slider
-                  label={t("vec.refine_passes")}
-                  tooltip={t("vec.hint_refine_passes")}
-                  wikiPath={WIKI_DOCS.vectorizerSegmentation}
-                  value={params.refine_passes}
-                  min={0}
-                  max={20}
-                  step={1}
-                  onChange={(v) => setParam("refine_passes", v)}
-                />
-                <Checkbox
-                  label={t("vec.enable_antialias_detect")}
-                  tooltip={t("vec.hint_enable_antialias_detect")}
-                  wikiPath={WIKI_DOCS.vectorizerSegmentation}
-                  checked={params.enable_antialias_detect}
-                  onChange={(v) => setParam("enable_antialias_detect", v)}
-                />
-                {params.enable_antialias_detect && (
-                  <Slider
-                    label={t("vec.aa_tolerance")}
-                    tooltip={t("vec.hint_aa_tolerance")}
-                    wikiPath={WIKI_DOCS.vectorizerSegmentation}
-                    value={params.aa_tolerance}
-                    min={1}
-                    max={50}
-                    step={1}
-                    onChange={(v) => setParam("aa_tolerance", v)}
-                  />
-                )}
-              </div>
-            </Accordion>
-
-            {/* Curve Fitting */}
-            <Accordion title={t("vec.adv_curve_fitting")}>
-              <div className="flex flex-col gap-3 pt-1">
-                <Slider
-                  label={t("vec.curve_fit_error")}
-                  tooltip={t("vec.hint_curve_fit_error")}
-                  wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
-                  value={params.curve_fit_error}
-                  min={0.1}
-                  max={5}
-                  step={0.1}
-                  unit="px"
-                  onChange={(v) => setParam("curve_fit_error", v)}
-                />
-                <Slider
-                  label={t("vec.contour_simplify")}
-                  tooltip={t("vec.hint_contour_simplify")}
-                  wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
-                  value={params.contour_simplify}
-                  min={0}
-                  max={2}
-                  step={0.05}
-                  onChange={(v) => setParam("contour_simplify", v)}
-                />
-                <Slider
-                  label={t("vec.merge_segment_tolerance")}
-                  tooltip={t("vec.hint_merge_segment_tolerance")}
-                  wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
-                  value={params.merge_segment_tolerance}
-                  min={0}
-                  max={0.5}
-                  step={0.01}
-                  onChange={(v) => setParam("merge_segment_tolerance", v)}
-                />
-              </div>
-            </Accordion>
-
-            {/* Filtering */}
-            <Accordion title={t("vec.adv_filtering")}>
-              <div className="flex flex-col gap-3 pt-1">
-                <Slider
-                  label={t("vec.min_region_area")}
+                  label={t("vec.min_region_area_px")}
                   tooltip={t("vec.hint_min_region_area")}
                   wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
                   value={params.min_region_area}
-                  min={0}
-                  max={1000}
+                  min={2}
+                  max={500}
                   step={1}
                   unit="px²"
                   onChange={(v) => setParam("min_region_area", v)}
                 />
-                <Slider
-                  label={t("vec.max_merge_color_dist")}
-                  tooltip={t("vec.hint_max_merge_color_dist")}
-                  wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
-                  value={params.max_merge_color_dist}
-                  min={0}
-                  max={500}
-                  step={10}
-                  onChange={(v) => setParam("max_merge_color_dist", v)}
-                />
-                <Slider
-                  label={t("vec.min_contour_area")}
-                  tooltip={t("vec.hint_min_contour_area")}
-                  wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
-                  value={params.min_contour_area}
-                  min={0}
-                  max={500}
-                  step={1}
-                  unit="px²"
-                  onChange={(v) => setParam("min_contour_area", v)}
-                />
-                <Slider
-                  label={t("vec.min_hole_area")}
-                  tooltip={t("vec.hint_min_hole_area")}
-                  wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
-                  value={params.min_hole_area}
-                  min={0}
-                  max={100}
-                  step={0.5}
-                  unit="px²"
-                  onChange={(v) => setParam("min_hole_area", v)}
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  {t("vec.curve_fit_error_px")}
+                </span>
+                <Switch
+                  checked={params.curve_fit_error === null}
+                  onChange={(isAuto) =>
+                    setParam("curve_fit_error", isAuto ? null : 0.6)
+                  }
+                  checkedLabel={t("vec.auto")}
+                  uncheckedLabel={t("vec.custom")}
+                  ariaLabel={t("vec.curve_fit_error_px")}
                 />
               </div>
-            </Accordion>
+              {params.curve_fit_error !== null && (
+                <Slider
+                  label={t("vec.curve_fit_error_px")}
+                  tooltip={t("vec.hint_curve_fit_error")}
+                  wikiPath={WIKI_DOCS.vectorizerCurveAndFiltering}
+                  value={params.curve_fit_error}
+                  min={0.1}
+                  max={3.0}
+                  step={0.05}
+                  displayDecimals={2}
+                  unit="px"
+                  onChange={(v) => setParam("curve_fit_error", v)}
+                />
+              )}
+            </div>
+
+            <Dropdown
+              label={t("vec.max_working_resolution")}
+              tooltip={t("vec.hint_max_working_pixels")}
+              wikiPath={WIKI_DOCS.vectorizerPreprocessing}
+              value={String(params.max_working_pixels)}
+              options={resolutionOptions}
+              onChange={(v) => setParam("max_working_pixels", Number(v))}
+            />
+
+            <div className="flex flex-col gap-1">
+              <Checkbox
+                appearance="checkbox"
+                label={t("vec.anti_seam_stroke")}
+                checked={params.anti_seam_stroke}
+                onChange={(v) => setParam("anti_seam_stroke", v)}
+              />
+              <p className="px-1 text-xs text-slate-500 dark:text-slate-400">
+                {t("vec.anti_seam_stroke_note")}
+              </p>
+            </div>
           </div>
         </Accordion>
 

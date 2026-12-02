@@ -6,45 +6,35 @@ Uses Hypothesis to verify universal properties across all valid inputs.
 """
 
 import os
-import sys
 import tempfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
-from hypothesis import given, settings, assume
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from api.schemas.vectorizer import VectorizeParams
 from api.file_bridge import _guess_media_type
+from api.schemas.vectorizer import VectorizeParams
+from api.workers.vectorizer_workers import worker_vectorize
+from core.svg_vectorizer import PlanarVectorizeResult
 
 
 # ---------------------------------------------------------------------------
-# Field metadata derived from the actual VectorizeParams schema
+# Field metadata derived from the actual VectorizeParams schema (13 fields)
 # ---------------------------------------------------------------------------
 
 # Map of field_name -> (type, default, ge, le) for fields with BOTH ge and le
-CONSTRAINED_FIELDS: dict[str, tuple[str, float, float, float]] = {
-    "num_colors":              ("int",   0,       0,      256),
-    "smoothness":              ("float", 0.5,     0.0,    1.0),
-    "detail_level":            ("float", -1.0,    -1.0,   1.0),
-    "svg_stroke_width":        ("float", 0.5,     0.0,    20.0),
-    "thin_line_max_radius":    ("float", 2.5,     0.5,    10.0),
-    "min_coverage_ratio":      ("float", 0.998,   0.0,    1.0),
-    "smoothing_spatial":       ("float", 15.0,    0.0,    50.0),
-    "smoothing_color":         ("float", 25.0,    0.0,    80.0),
-    "max_working_pixels":      ("int",   3000000, 100000, 100000000),
-    "slic_region_size":        ("int",   20,      5,      100),
-    "edge_sensitivity":        ("float", 0.8,     0.0,    1.0),
-    "refine_passes":           ("int",   6,       0,      20),
-    "aa_tolerance":            ("float", 10.0,    1.0,    50.0),
-    "curve_fit_error":         ("float", 0.8,     0.1,    5.0),
-    "contour_simplify":        ("float", 0.45,    0.0,    2.0),
-    "merge_segment_tolerance": ("float", 0.05,    0.0,    0.5),
-    "min_region_area":         ("int",   50,      0,      1000000),
-    "max_merge_color_dist":    ("float", 200.0,   0.0,    2000.0),
-    "min_contour_area":        ("float", 10.0,    0.0,    1000000.0),
-    "min_hole_area":           ("float", 4.0,     0.0,    100000.0),
+CONSTRAINED_FIELDS: dict[str, tuple[str, float | None, float, float]] = {
+    "color_delta_e":          ("float", 8.0,       2.0,     35.0),
+    "num_colors":             ("int",   16,        0,       64),
+    "detail_level":           ("float", 0.6,       -1.0,    1.0),
+    "smoothness":             ("float", 0.5,       0.0,     1.0),
+    "background_tolerance":   ("float", 12.0,      2.0,     40.0),
+    "min_region_area":        ("int",   None,      0,       100_000),
+    "curve_fit_error":        ("float", None,      0.1,     5.0),
+    "max_working_pixels":     ("int",   2_000_000, 100_000, 16_000_000),
+    "anti_seam_stroke_width": ("float", 0.35,      0.1,     2.0),
 }
 
 # Snapshot of all defaults from a fresh VectorizeParams instance
@@ -63,7 +53,6 @@ field_subset_st = st.lists(
 )
 
 
-
 # =========================================================================
 # Property 1: Schema 参数默认值完整性
 # =========================================================================
@@ -75,12 +64,9 @@ class TestProperty1DefaultCompleteness:
     @given(subset=field_subset_st)
     @settings(max_examples=100)
     def test_unprovided_fields_equal_defaults(self, subset: list[str]) -> None:
-        """For any subset of fields provided, unprovided fields equal defaults.
-        对于任意提供的字段子集，未提供的字段应等于其默认值。
-
-        **Validates: Requirements 2.2**
+        """For any subset of fields provided, unprovided fields equal defaults
+        (accounting for legacy color_mode inference when only num_colors is sent).
         """
-        # Build kwargs using each field's known default (always valid)
         kwargs: dict = {}
         for name in subset:
             kwargs[name] = ALL_DEFAULTS[name]
@@ -90,9 +76,13 @@ class TestProperty1DefaultCompleteness:
 
         for name, default_value in ALL_DEFAULTS.items():
             if name not in subset:
-                assert result[name] == default_value, (
-                    f"Field '{name}' should be {default_value!r}, got {result[name]!r}"
-                )
+                if name == "color_mode" and "num_colors" in subset:
+                    expected = "fixed" if kwargs["num_colors"] > 0 else "auto"
+                    assert result[name] == expected
+                else:
+                    assert result[name] == default_value, (
+                        f"Field '{name}' should be {default_value!r}, got {result[name]!r}"
+                    )
 
 
 # =========================================================================
@@ -113,8 +103,6 @@ class TestProperty2RangeValidation:
     ) -> None:
         """Out-of-range values must trigger ValidationError naming the field.
         超出范围的值必须触发包含字段名的 ValidationError。
-
-        **Validates: Requirements 2.3**
         """
         typ, _default, lo, hi = CONSTRAINED_FIELDS[field_name]
 
@@ -127,24 +115,38 @@ class TestProperty2RangeValidation:
                 )
             )
         else:
-            # For float fields, generate values clearly outside the range
-            out_value = data.draw(
-                st.one_of(
-                    st.floats(
-                        max_value=lo - 0.01,
-                        allow_nan=False,
-                        allow_infinity=False,
-                    ),
+            if field_name == "detail_level":
+                # _normalize_legacy_payload maps any negative detail_level to 0.6
+                out_value = data.draw(
                     st.floats(
                         min_value=hi + 0.01,
                         allow_nan=False,
                         allow_infinity=False,
-                    ),
+                    )
                 )
-            )
+            else:
+                out_value = data.draw(
+                    st.one_of(
+                        st.floats(
+                            max_value=lo - 0.01,
+                            allow_nan=False,
+                            allow_infinity=False,
+                        ),
+                        st.floats(
+                            min_value=hi + 0.01,
+                            allow_nan=False,
+                            allow_infinity=False,
+                        ),
+                    )
+                )
+
+        payload: dict = {field_name: out_value}
+        if field_name == "num_colors":
+            # Explicit color_mode disables legacy >64 clamping so bounds check runs
+            payload["color_mode"] = "fixed"
 
         with pytest.raises(ValidationError) as exc_info:
-            VectorizeParams(**{field_name: out_value})
+            VectorizeParams(**payload)
 
         error_fields = [
             e["loc"][0] for e in exc_info.value.errors() if e.get("loc")
@@ -159,26 +161,17 @@ class TestProperty2RangeValidation:
 # =========================================================================
 
 
-def _make_mock_nv(*, success: bool = True) -> MagicMock:
-    """Build a mock ``neroued_vectorizer`` module.
-    构建 mock ``neroued_vectorizer`` 模块。
-    """
-    mock_nv = MagicMock()
-    mock_nv.VectorizerConfig.return_value = MagicMock()
-
-    if success:
-        result = MagicMock()
-        result.svg_content = "<svg></svg>"
-        result.width = 100
-        result.height = 100
-        result.num_shapes = 1
-        result.resolved_num_colors = 1
-        result.palette = []
-        mock_nv.vectorize.return_value = result
-    else:
-        mock_nv.vectorize.side_effect = RuntimeError("mock failure")
-
-    return mock_nv
+def _fake_planar_result() -> PlanarVectorizeResult:
+    return PlanarVectorizeResult(
+        svg_content='<svg xmlns="http://www.w3.org/2000/svg" data-lumina-origin="image-vectorizer"></svg>',
+        width=100,
+        height=100,
+        num_shapes=1,
+        num_colors=1,
+        palette=["#ff0000"],
+        opaque_pixel_count=10_000,
+        covered_pixel_count=10_000,
+    )
 
 
 class TestProperty3TempFileCleanup:
@@ -189,22 +182,19 @@ class TestProperty3TempFileCleanup:
     def test_input_file_cleaned_on_success(self, content: bytes) -> None:
         """Input temp file must not exist after successful vectorization.
         成功矢量化后输入临时文件不应存在。
-
-        **Validates: Requirements 1.5**
         """
         fd, input_path = tempfile.mkstemp(suffix=".png")
         os.write(fd, content)
         os.close(fd)
 
-        mock_nv = _make_mock_nv(success=True)
-        with patch.dict(sys.modules, {"neroued_vectorizer": mock_nv}):
-            from api.workers.vectorizer_workers import worker_vectorize
-
+        with patch(
+            "core.svg_vectorizer.vectorize_image_to_svg",
+            return_value=_fake_planar_result(),
+        ):
             result = worker_vectorize(input_path, {})
 
         assert not os.path.exists(input_path), "Input file should be deleted on success"
 
-        # Clean up generated SVG
         if os.path.exists(result["svg_path"]):
             os.unlink(result["svg_path"])
 
@@ -213,17 +203,15 @@ class TestProperty3TempFileCleanup:
     def test_input_file_cleaned_on_failure(self, content: bytes) -> None:
         """Input temp file must not exist after failed vectorization.
         失败矢量化后输入临时文件不应存在。
-
-        **Validates: Requirements 1.5**
         """
         fd, input_path = tempfile.mkstemp(suffix=".png")
         os.write(fd, content)
         os.close(fd)
 
-        mock_nv = _make_mock_nv(success=False)
-        with patch.dict(sys.modules, {"neroued_vectorizer": mock_nv}):
-            from api.workers.vectorizer_workers import worker_vectorize
-
+        with patch(
+            "core.svg_vectorizer.vectorize_image_to_svg",
+            side_effect=RuntimeError("mock failure"),
+        ):
             with pytest.raises(RuntimeError):
                 worker_vectorize(input_path, {})
 
@@ -260,13 +248,6 @@ class TestProperty9SvgMimeType:
     def test_svg_extension_always_returns_svg_mime(self, prefix: str, stem: str) -> None:
         """Any path ending in .svg must map to image/svg+xml.
         任何以 .svg 结尾的路径必须映射为 image/svg+xml。
-
-        The stem (filename without extension) must contain at least one
-        character so that ``os.path.splitext`` correctly identifies the
-        ``.svg`` extension.  A bare ``/.svg`` is treated by Python as a
-        hidden file with no extension, which is not a realistic file path.
-
-        **Validates: Requirements 4.3**
         """
         path = f"{prefix}{stem}.svg"
         assert _guess_media_type(path) == "image/svg+xml"

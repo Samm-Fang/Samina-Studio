@@ -9,6 +9,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { StrictMode, createElement } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useVectorizerStore } from "../stores/vectorizerStore";
+import {
+  DEFAULT_VECTORIZER_PARAMS,
+  VECTORIZER_STYLE_PRESETS,
+  useImageEditorVectorizerStore,
+} from "../studio/imageEditorVectorizerStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import VectorizerPanel, { buildFileUrl } from "../components/VectorizerPanel";
 import { translations } from "../i18n/translations";
@@ -130,13 +135,23 @@ describe("vectorizerStore", () => {
     expect(state.abortController).toBeNull();
   });
 
-  it("has default params with all 23 fields", () => {
+  it("has default params with all 13 fields", () => {
     const { params } = useVectorizerStore.getState();
     const keys = Object.keys(params);
-    expect(keys).toHaveLength(23);
-    expect(params.num_colors).toBe(0);
+    expect(keys).toHaveLength(13);
+    expect(params.color_mode).toBe("auto");
+    expect(params.color_delta_e).toBe(8.0);
+    expect(params.num_colors).toBe(16);
+    expect(params.detail_level).toBe(0.6);
     expect(params.smoothness).toBe(0.5);
-    expect(params.detail_level).toBe(-1);
+    expect(params.denoise).toBe("light");
+    expect(params.remove_background).toBe(false);
+    expect(params.background_tolerance).toBe(12.0);
+    expect(params.min_region_area).toBeNull();
+    expect(params.curve_fit_error).toBeNull();
+    expect(params.max_working_pixels).toBe(2_000_000);
+    expect(params.anti_seam_stroke).toBe(false);
+    expect(params.anti_seam_stroke_width).toBe(0.35);
   });
 
   // --- setParam ---
@@ -205,7 +220,8 @@ describe("vectorizerStore", () => {
         palette: ["#ff0000"],
       },
     });
-    useVectorizerStore.getState().setParam("num_colors", 128);
+    useVectorizerStore.getState().setParam("color_mode", "fixed");
+    useVectorizerStore.getState().setParam("num_colors", 48);
 
     useVectorizerStore.getState().reset();
 
@@ -215,8 +231,10 @@ describe("vectorizerStore", () => {
     expect(state.isProcessing).toBe(false);
     expect(state.error).toBeNull();
     expect(state.result).toBeNull();
-    expect(state.params.num_colors).toBe(0);
+    expect(state.params.color_mode).toBe("auto");
+    expect(state.params.num_colors).toBe(16);
     expect(state.params.smoothness).toBe(0.5);
+    expect(state.params.detail_level).toBe(0.6);
   });
 
   // --- submit without image ---
@@ -623,5 +641,68 @@ describe("buildFileUrl", () => {
   it("handles empty relative path", () => {
     const url = buildFileUrl("");
     expect(url).toBe("/api");
+  });
+});
+
+describe("imageEditorVectorizerStore presets & defaults", () => {
+  it("matches api/schemas/vectorizer.py defaults and 3 style presets", () => {
+    expect(Object.keys(DEFAULT_VECTORIZER_PARAMS)).toHaveLength(13);
+    expect(DEFAULT_VECTORIZER_PARAMS).toEqual({
+      color_mode: "auto",
+      color_delta_e: 8.0,
+      num_colors: 16,
+      detail_level: 0.6,
+      smoothness: 0.5,
+      denoise: "light",
+      remove_background: false,
+      background_tolerance: 12.0,
+      min_region_area: null,
+      curve_fit_error: null,
+      max_working_pixels: 2_000_000,
+      anti_seam_stroke: false,
+      anti_seam_stroke_width: 0.35,
+    });
+
+    expect(Object.keys(VECTORIZER_STYLE_PRESETS)).toEqual(["flat", "detail", "gradient"]);
+
+    const key = "p1:obj1";
+    useImageEditorVectorizerStore.getState().applyStylePreset(key, "flat");
+    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toMatchObject({
+      color_mode: "auto",
+      color_delta_e: 10,
+      detail_level: 0.55,
+      smoothness: 0.65,
+      denoise: "medium",
+      min_region_area: null,
+      curve_fit_error: null,
+    });
+
+    useImageEditorVectorizerStore.getState().applyStylePreset(key, "detail");
+    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toMatchObject({
+      color_mode: "auto",
+      color_delta_e: 5,
+      detail_level: 0.85,
+      smoothness: 0.35,
+      denoise: "light",
+      min_region_area: null,
+      curve_fit_error: null,
+    });
+
+    useImageEditorVectorizerStore.getState().applyStylePreset(key, "gradient");
+    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toMatchObject({
+      color_mode: "auto",
+      color_delta_e: 6,
+      detail_level: 0.7,
+      smoothness: 0.7,
+      denoise: "strong",
+      min_region_area: null,
+      curve_fit_error: null,
+    });
+
+    useImageEditorVectorizerStore.getState().resetParams(key);
+    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toEqual(
+      DEFAULT_VECTORIZER_PARAMS,
+    );
+    useImageEditorVectorizerStore.getState().clearDraft(key);
   });
 });
