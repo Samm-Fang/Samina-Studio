@@ -32,7 +32,13 @@ const {
   setGeneratedFileDirectory,
   isTrustedMainFrameSender,
 } = require("./generated-file-directory.cjs");
-const { assertPortsAvailable, selectBackendEndpoint, commitBackendEndpoint, validateHealthResponse } = require("./backend-endpoint.cjs");
+const {
+  assertPortsAvailable,
+  selectBackendEndpoint,
+  commitBackendEndpoint,
+  validateHealthResponse,
+  probeHealthOnce,
+} = require("./backend-endpoint.cjs");
 const {
   createInterfaceScaleController,
   getInterfaceScale,
@@ -274,22 +280,21 @@ function waitForHealth(url, timeoutMs, ownedChild = null) {
     }
     function probe() {
       if (settled) return;
-      const probeRequest = http.get(url, (res) => {
-        if (settled || request !== probeRequest) return;
-        validateHealthResponse(res, backendEndpoint.instanceId, valid => {
-          if (settled || request !== probeRequest) return;
-          if (valid) finish(); else retryProbe();
-        });
-      });
-      request = probeRequest;
-      function retryProbe() {
-        if (settled || request !== probeRequest) return;
+      // Every probe opens a fresh socket (agent:false + Connection:close), so
+      // a stale keep-alive connection to a foreign process on the same port
+      // can never carry later polls; probeHealthOnce also tears down both
+      // socket sides after each verdict.
+      const attempt = probeHealthOnce({ url, instanceId: backendEndpoint.instanceId, http });
+      request = attempt;
+      attempt.promise.then(valid => {
+        if (settled || request !== attempt) return;
         request = null;
-        probeRequest.destroy();
+        if (valid) finish(); else schedule();
+      }, () => {
+        if (settled || request !== attempt) return;
+        request = null;
         schedule();
-      }
-      probeRequest.on("error", retryProbe);
-      probeRequest.setTimeout(3000, retryProbe);
+      });
     }
     ownedChild?.once("exit", exited);
     ownedChild?.once("error", exited);
