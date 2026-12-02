@@ -394,13 +394,14 @@ class TestLegacyPayloadAndFastApiEndpoints:
             app.dependency_overrides.clear()
 
 
-def test_narrow_bridge_pruning_eliminates_thin_necks_with_zero_pinholes(tmp_path: Path) -> None:
-    """Two solid lobes connected by a 2px thin bridge are severed cleanly with 100% coverage."""
+def test_1px_spike_cleanup_preserves_2px_lineart_and_zero_pinholes(tmp_path: Path) -> None:
+    """1px isolated spikes are cleaned while genuine 2px lineart stays intact with 100% coverage."""
     arr = np.full((160, 160, 3), 240, dtype=np.uint8)
     arr[30:90, 20:70] = [200, 30, 30]
     arr[30:90, 90:140] = [200, 30, 30]
-    arr[59:61, 70:90] = [200, 30, 30]  # 2px narrow bridge
-    img_path = tmp_path / "narrow_bridge.png"
+    arr[59:61, 70:90] = [200, 30, 30]  # genuine 2px lineart bar — must NOT be blurred away!
+    arr[10, 10] = [200, 30, 30]        # 1px isolated spike — must be cleaned!
+    img_path = tmp_path / "lineart_sharpness.png"
     Image.fromarray(arr).save(img_path)
 
     res = vectorize_image_to_svg(
@@ -416,4 +417,5 @@ def test_narrow_bridge_pruning_eliminates_thin_necks_with_zero_pinholes(tmp_path
         if el.attrib.get("fill", "").lower() not in ("#f0f0f0", "#efefef", "#f1f1f1")
     ]
     assert len(red_paths) == 1
-    assert red_paths[0].count("M") >= 2
+    # Single connected red shape preserved (2px bar intact), 1px spike gone -> exactly 1 'M'
+    assert red_paths[0].count("M") == 1

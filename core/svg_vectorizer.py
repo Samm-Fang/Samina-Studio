@@ -44,9 +44,9 @@ DenoiseLevel = Literal["none", "light", "medium", "strong"]
 
 _DENOISE_PRESETS: dict[str, tuple[int, float, float] | None] = {
     "none": None,
-    "light": (5, 18.0, 5.0),
-    "medium": (7, 32.0, 8.0),
-    "strong": (9, 50.0, 12.0),
+    "light": (3, 10.0, 3.0),
+    "medium": (5, 22.0, 6.0),
+    "strong": (7, 40.0, 10.0),
 }
 
 _ALPHA_THRESHOLD = 128
@@ -77,19 +77,19 @@ class PlanarVectorizeConfig:
     def resolved_min_region_area(self, working_pixels: int) -> int:
         if self.min_region_area is not None:
             return max(0, int(self.min_region_area))
-        # Scale gently with image size; detail_level 0 -> coarser, 1 -> ultra-fine
+        # Preserve fine artwork details by default; only coarsen when detail_level is low
         d = float(np.clip(self.detail_level, 0.0, 1.0))
-        scale = math.sqrt(max(working_pixels, 10_000) / 500_000.0)
-        base_area = 4.0 + ((1.0 - d) ** 2.1) * 140.0
-        return max(2, int(round(base_area * max(0.5, min(scale, 2.2)))))
+        scale = math.sqrt(max(working_pixels, 10_000) / 1_000_000.0)
+        base_area = 2.0 + ((1.0 - d) ** 2.4) * 60.0
+        return max(2, int(round(base_area * max(0.6, min(scale, 1.6)))))
 
     def resolved_curve_fit_error(self) -> float:
         if self.curve_fit_error is not None:
             return float(np.clip(self.curve_fit_error, 0.1, 5.0))
         d = float(np.clip(self.detail_level, 0.0, 1.0))
         s = float(np.clip(self.smoothness, 0.0, 1.0))
-        # High detail -> tighter tolerance; high smoothness -> slightly looser
-        return round(float(np.clip(0.35 + (1.0 - d) * 0.95 + s * 0.45, 0.25, 2.2)), 3)
+        # Tight fidelity by default (~0.45 px at d=0.6, s=0.5)
+        return round(float(np.clip(0.15 + (1.0 - d) * 0.55 + s * 0.25, 0.15, 1.4)), 3)
 
 
 @dataclass(frozen=True)
@@ -580,99 +580,70 @@ def _regularize_labels_and_prune_narrow_bridges(
     detail_level: float,
     smoothness: float,
 ) -> np.ndarray:
-    """Eliminate 1-2px thin bridges, spikes, and checkerboard diagonal pinches.
+    """Eliminate only 1px quantization spikes and checkerboard diagonal pinches.
 
-    Operates strictly inside ``opaque`` pixels and reassigns every pruned pixel
-    to a valid opaque neighbor label (never ``-1``), preserving 100% opaque
-    coverage while dramatically reducing downstream ``narrow_bridge`` and
-    ``narrow_feature`` printability warnings.
+    Deliberately does NOT run morphological opening on solid regions so real
+    fine details (lineart, eyelashes, sharp corners, thin text strokes) stay
+    razor-sharp. Operates strictly inside ``opaque`` pixels (zero pinholes).
     """
     h, w = label_map.shape
     if h < 4 or w < 4:
         return label_map
 
+    if smoothness <= 0.05 and detail_level >= 0.95:
+        return label_map
+
     out = label_map.copy()
 
-    # Pass A: Vectorized 1px spike, hairline bridge, and checkerboard pinch cleanup
-    if smoothness > 0.05 or detail_level < 0.95:
-        passes = 2 if smoothness >= 0.35 else 1
-        for _ in range(passes):
-            padded = np.pad(out, 1, mode="constant", constant_values=-1)
-            c = out
-            up = padded[0:h, 1 : w + 1]
-            dn = padded[2 : h + 2, 1 : w + 1]
-            lt = padded[1 : h + 1, 0:w]
-            rt = padded[1 : h + 1, 2 : w + 2]
-            ul = padded[0:h, 0:w]
-            ur = padded[0:h, 2 : w + 2]
-            dl = padded[2 : h + 2, 0:w]
-            dr = padded[2 : h + 2, 2 : w + 2]
+    # Single gentle pass: remove only 1px isolated spikes (same4 == 0) and
+    # 1px checkerboard diagonal pinches (same4 == 1 & same8 <= 2), preserving 2px+ lines!
+    padded = np.pad(out, 1, mode="constant", constant_values=-1)
+    c = out
+    up = padded[0:h, 1 : w + 1]
+    dn = padded[2 : h + 2, 1 : w + 1]
+    lt = padded[1 : h + 1, 0:w]
+    rt = padded[1 : h + 1, 2 : w + 2]
+    ul = padded[0:h, 0:w]
+    ur = padded[0:h, 2 : w + 2]
+    dl = padded[2 : h + 2, 0:w]
+    dr = padded[2 : h + 2, 2 : w + 2]
 
-            same4 = (
-                (up == c).astype(np.int8)
-                + (dn == c).astype(np.int8)
-                + (lt == c).astype(np.int8)
-                + (rt == c).astype(np.int8)
-            )
-            same8 = (
-                same4
-                + (ul == c).astype(np.int8)
-                + (ur == c).astype(np.int8)
-                + (dl == c).astype(np.int8)
-                + (dr == c).astype(np.int8)
-            )
-            # Flag 1px tendrils/spikes (same4 <= 1) and 1px bridges / diagonal pinches (same4 == 2 & same8 <= 2)
-            unstable = opaque & (c >= 0) & ((same4 <= 1) | ((same4 == 2) & (same8 <= 2)))
-            if not np.any(unstable):
-                break
+    same4 = (
+        (up == c).astype(np.int8)
+        + (dn == c).astype(np.int8)
+        + (lt == c).astype(np.int8)
+        + (rt == c).astype(np.int8)
+    )
+    same8 = (
+        same4
+        + (ul == c).astype(np.int8)
+        + (ur == c).astype(np.int8)
+        + (dl == c).astype(np.int8)
+        + (dr == c).astype(np.int8)
+    )
+    # Only flag 1px isolated spikes (same4 == 0) or 1px single-connected tips/pinches (same4 == 1 & same8 <= 2)
+    unstable = opaque & (c >= 0) & ((same4 == 0) | ((same4 == 1) & (same8 <= 2)))
+    if not np.any(unstable):
+        return out
 
-            # Replace each unstable pixel with the most frequent opaque 4-neighbor != self
-            ys, xs = np.nonzero(unstable)
-            n_stack = np.stack([up[ys, xs], dn[ys, xs], lt[ys, xs], rt[ys, xs]], axis=1)
-            cur_vals = c[ys, xs]
-            changed = False
-            for idx in range(len(ys)):
-                cur_l = int(cur_vals[idx])
-                best_l = -1
-                best_cnt = 0
-                row = n_stack[idx]
-                for cand in row:
-                    cand_i = int(cand)
-                    if cand_i < 0 or cand_i == cur_l:
-                        continue
-                    cnt = int(np.sum(row == cand_i))
-                    if cnt > best_cnt:
-                        best_cnt = cnt
-                        best_l = cand_i
-                if best_l >= 0:
-                    out[ys[idx], xs[idx]] = best_l
-                    changed = True
-            if not changed:
-                break
-
-    # Pass B: Morphological thin-neck / narrow-bridge pruning on solid bodies
-    # Only runs when detail_level <= 0.88 and smoothness >= 0.15 so ultra-fine pixel art stays crisp.
-    if detail_level <= 0.88 and smoothness >= 0.15:
-        ksize = 5 if (detail_level <= 0.45 and smoothness >= 0.5) else 3
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
-        pruned_mask = np.zeros((h, w), dtype=bool)
-        present_labels = np.unique(out)
-        present_labels = present_labels[present_labels >= 0]
-
-        for lbl in present_labels:
-            mask = (out == lbl).astype(np.uint8)
-            opened = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-            # Only prune thin bridges/wisps attached to a real solid body (never erase standalone small features)
-            if not np.any(opened):
+    ys, xs = np.nonzero(unstable)
+    n_stack = np.stack([up[ys, xs], dn[ys, xs], lt[ys, xs], rt[ys, xs]], axis=1)
+    cur_vals = c[ys, xs]
+    for idx in range(len(ys)):
+        cur_l = int(cur_vals[idx])
+        best_l = -1
+        best_cnt = 0
+        row = n_stack[idx]
+        for cand in row:
+            cand_i = int(cand)
+            if cand_i < 0 or cand_i == cur_l:
                 continue
-            thin = (mask > 0) & (opened == 0)
-            if np.any(thin):
-                pruned_mask |= thin
-
-        valid_cores = opaque & (out >= 0) & (~pruned_mask)
-        if np.any(pruned_mask) and np.any(valid_cores):
-            _, indices = ndimage.distance_transform_edt(~valid_cores, return_indices=True)
-            out[pruned_mask] = out[indices[0][pruned_mask], indices[1][pruned_mask]]
+            cnt = int(np.sum(row == cand_i))
+            if cnt > best_cnt:
+                best_cnt = cnt
+                best_l = cand_i
+        if best_l >= 0:
+            out[ys[idx], xs[idx]] = best_l
 
     return out
 
@@ -826,45 +797,58 @@ def _smooth_chain(
     is_closed: bool,
     smoothness: float,
 ) -> np.ndarray:
-    """Corner-preserving iterative smoothing with pinned endpoints for open chains."""
+    """Corner-preserving Taubin (shrink-free) smoothing with pinned junction endpoints."""
     n = len(pts)
-    if smoothness <= 0.02 or n < 4:
+    if smoothness <= 0.08 or n < 5:
         return pts.astype(np.float64, copy=True)
 
-    # Remove closing duplicate before smoothing closed loops
-    work = pts[:-1].astype(np.float64, copy=True) if (is_closed and np.allclose(pts[0], pts[-1])) else pts.astype(np.float64, copy=True)
+    work = (
+        pts[:-1].astype(np.float64, copy=True)
+        if (is_closed and np.allclose(pts[0], pts[-1]))
+        else pts.astype(np.float64, copy=True)
+    )
     m = len(work)
-    if m < 3:
+    if m < 4:
         return pts.astype(np.float64, copy=True)
 
-    # Number of Chaikin / Laplacian-like smoothing passes controlled by smoothness [0..1]
-    iterations = max(1, int(round(1 + smoothness * 3.0)))
-    weight = 0.22 + 0.16 * smoothness  # gentle [0.22..0.38] to prevent shrinkage
+    # Gentle Taubin (+lam / -mu) smoothing removes pixel stair-steps without shrinking or blurring corners
+    iterations = 1 if smoothness < 0.65 else 2
+    lam = 0.20 + 0.16 * smoothness
+    mu = -0.18 - 0.14 * smoothness
 
     for _ in range(iterations):
-        if is_closed:
-            prev_p = np.roll(work, 1, axis=0)
-            next_p = np.roll(work, -1, axis=0)
-            avg = 0.5 * (prev_p + next_p)
-            # Detect sharp macro corners (> 65 deg turn) using 2-step chords to avoid stair-step noise
-            prev2 = np.roll(work, 2, axis=0)
-            next2 = np.roll(work, -2, axis=0)
-            v1 = work - prev2
-            v2 = next2 - work
-            n1 = np.linalg.norm(v1, axis=1)
-            n2 = np.linalg.norm(v2, axis=1)
-            cos_a = np.sum(v1 * v2, axis=1) / np.maximum(n1 * n2, 1e-9)
-            corner_protect = np.clip((cos_a + 0.2) / 0.8, 0.15, 1.0)[:, None]
-            work = work + (avg - work) * (weight * corner_protect)
-        else:
-            if m <= 2:
-                break
-            prev_p = work[:-2]
-            curr_p = work[1:-1]
-            next_p = work[2:]
-            avg = 0.5 * (prev_p + next_p)
-            # Keep endpoints strictly pinned at topological junction vertices!
-            work[1:-1] = curr_p + (avg - curr_p) * weight
+        for w_step in (lam, mu):
+            if is_closed:
+                prev_p = np.roll(work, 1, axis=0)
+                next_p = np.roll(work, -1, axis=0)
+                avg = 0.5 * (prev_p + next_p)
+                prev2 = np.roll(work, 2, axis=0)
+                next2 = np.roll(work, -2, axis=0)
+                v1 = work - prev2
+                v2 = next2 - work
+                cos_a = np.sum(v1 * v2, axis=1) / np.maximum(
+                    np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1), 1e-9
+                )
+                # Preserve crisp corners (turn > ~55 deg stays locked)
+                corner_protect = np.clip((cos_a - 0.15) / 0.70, 0.0, 1.0)[:, None]
+                work = work + (avg - work) * (w_step * corner_protect)
+            else:
+                if m <= 4:
+                    break
+                prev_p = work[:-2]
+                curr_p = work[1:-1]
+                next_p = work[2:]
+                avg = 0.5 * (prev_p + next_p)
+                # Macro-corner protection on open chains too (using 2-step chords)!
+                p_ext = np.vstack([work[0:1], work, work[-1:]])
+                v1 = work[1:-1] - p_ext[0 : m - 2]
+                v2 = p_ext[4 : m + 2] - work[1:-1]
+                cos_a = np.sum(v1 * v2, axis=1) / np.maximum(
+                    np.linalg.norm(v1, axis=1) * np.linalg.norm(v2, axis=1), 1e-9
+                )
+                corner_protect = np.clip((cos_a - 0.15) / 0.70, 0.0, 1.0)[:, None]
+                # Endpoints remain strictly pinned at topological junction vertices!
+                work[1:-1] = curr_p + (avg - curr_p) * (w_step * corner_protect)
 
     if is_closed:
         return np.vstack([work, work[0:1]])
