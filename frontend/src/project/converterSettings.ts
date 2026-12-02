@@ -4,6 +4,7 @@ import { scopedNativeFilamentProfiles } from "../stores/converter/nativeMaterial
 import type { SettingsState } from "../stores/settingsStore";
 import type { WorkshopRecipeSource } from "../workshop/types";
 import type { ObjectDocument, PlatePlan } from "./types";
+import { resolveEffectiveObjectParamsForObject } from "./effectiveObjectParams";
 
 type SharedGeometryKeys = "spacer_thick" | "backing_infill_density_percent" | "structure_mode" | "separate_backing" | "backing_output";
 type ObjectSourceKeys = "model_enable" | "model_only" | "model_threshold" | "model_margin";
@@ -83,13 +84,33 @@ export function joinConverterSettings(object: ObjectDocument, plate: PlatePlan):
   const resolvedCoating: ConverterRecipe["coating"] = shared.coating
     ?? legacyLocalCoating
     ?? { enable_coating: false, coating_height_mm: 0.08 };
+  const effective = resolveEffectiveObjectParamsForObject(object, plate).values;
   return structuredClone({
     ...localFeatures,
     coating: resolvedCoating,
-    base: { ...local.base, ...shared.base,
-      target_width_mm: object.transform.widthMm, target_height_mm: object.transform.heightMm },
+    base: {
+      ...local.base,
+      modeling_mode: effective.modeling_mode,
+      quantize_colors: effective.quantize_colors,
+      quantize_colors_unlocked: effective.quantize_colors_unlocked,
+      color_allocation_mode: effective.color_allocation_mode,
+      color_budget: effective.color_budget,
+      enable_cleanup: effective.enable_cleanup,
+      hue_enable: effective.hue_enable,
+      use_lut_constrained: effective.use_lut_constrained,
+      auto_dynamic_range: effective.auto_dynamic_range,
+      high_precision_3d_preview: effective.high_precision_3d_preview,
+      chroma_gate: effective.chroma_gate,
+      svg_pixels_per_mm: effective.svg_pixels_per_mm,
+      svg_hole_compensation_enabled: effective.svg_hole_compensation_enabled,
+      svg_hole_max_area_mm2: effective.svg_hole_max_area_mm2,
+      svg_hole_max_width_mm: effective.svg_hole_max_width_mm,
+      ...shared.base,
+      target_width_mm: object.transform.widthMm,
+      target_height_mm: object.transform.heightMm,
+    },
     geometry: { ...local.geometry, ...shared.geometry },
-    outline: { enable_outline: object.outline.enabled, outline_width: object.outline.widthMm },
+    outline: { enable_outline: effective.enable_outline, outline_width: effective.outline_width },
     ...(mergedSource ? { source: mergedSource } : {}),
     device: shared.device,
   });

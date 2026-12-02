@@ -472,19 +472,20 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     // Always-visible Preview button is rendered in the footer even on the initial tab
     expect(screen.getByRole("button", { name: "预览" })).toBeInTheDocument();
 
-    // Advanced tab ("高级设置") holds all 7 feature cards & Coating global badge
+    // P16: Advanced tab ("高级设置") in Global scope (no object selected) shows Coating; object-scope feature cards are hidden
     const advancedTab = screen.getByTestId("inspector-tab-advanced");
     expect(advancedTab).toHaveTextContent("高级设置");
     fireEvent.click(advancedTab);
-    for (const cardId of ["outline", "coating", "loop", "magnet", "puzzle", "relief", "cloisonne"]) {
-      expect(screen.getByTestId(`studio-feature-card-${cardId}`)).toBeInTheDocument();
+    expect(screen.getByTestId("studio-feature-card-coating")).toBeInTheDocument();
+    for (const cardId of ["outline", "loop", "magnet", "puzzle", "relief", "cloisonne"]) {
+      expect(screen.queryByTestId(`studio-feature-card-${cardId}`)).not.toBeInTheDocument();
     }
     expect(screen.getByTestId("studio-feature-coating-global-badge")).toHaveTextContent("全盘全局");
     expect(screen.getByTestId("coating-global-plate-badge")).toHaveTextContent("全盘全局");
 
-    // Color tab ("颜色") holds the 2D Color / Magic Wand button
+    // P16: Color tab ("颜色") in Global scope (no object selected) hides object-only 2D Color / Magic Wand button
     fireEvent.click(screen.getByTestId("inspector-tab-color"));
-    expect(screen.getByTestId("inspector-open-color-2d-btn")).toBeDisabled();
+    expect(screen.queryByTestId("inspector-open-color-2d-btn")).not.toBeInTheDocument();
 
     // P15: Presets, Effective Params, Checklist, and bottom Stack live inside the Config tab (inspector-tab-stack)
     const configTab = screen.getByTestId("inspector-tab-stack");

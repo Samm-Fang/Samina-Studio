@@ -17,6 +17,7 @@ import { useSettingsStore, type NozzleSize } from "../stores/settingsStore";
 import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import { joinConverterSettings } from "./converterSettings";
+import { resolveEffectiveObjectParamsForObject } from "./effectiveObjectParams";
 import type { ProjectAssets } from "./importFiles";
 import { readEditorCheckpointTargetWidthMm } from "./plateExport";
 import type { ObjectDocument, ObjectTransform, PlatePlan, ProjectDocument } from "./types";
@@ -55,14 +56,16 @@ export function computeObjectPreviewSignature(
   plate: PlatePlan,
 ): string {
   const cs = object.converterSettings;
+  const effective = resolveEffectiveObjectParamsForObject(object, plate).values;
   const dimsAffectPreview = Boolean(
     cs?.features?.large_format?.large_format_enabled ||
-    cs?.base?.svg_hole_compensation_enabled,
+    effective.svg_hole_compensation_enabled,
   );
   return JSON.stringify({
     workingImage: object.workingImage,
     editorCheckpointAssetId: object.editorCheckpointAssetId,
-    outline: object.outline,
+    outline: { enabled: effective.enable_outline, widthMm: effective.outline_width },
+    effectiveParams: effective,
     ...(dimsAffectPreview
       ? {
           widthMm: Number(object.transform.widthMm.toFixed(3)),

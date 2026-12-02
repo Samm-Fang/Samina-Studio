@@ -46,6 +46,31 @@ export function validatePlate(plate: PlatePlan): void {
       throw new Error("Z boundaries must be increasing integer micrometres");
     }
   });
+  if (plate.globalObjectDefaults !== undefined) {
+    if (
+      !plate.globalObjectDefaults ||
+      Array.isArray(plate.globalObjectDefaults) ||
+      typeof plate.globalObjectDefaults !== "object" ||
+      !jsonValue(plate.globalObjectDefaults)
+    ) {
+      throw new Error("Invalid plate global object defaults");
+    }
+  }
+  if (plate.viewDisplay !== undefined) {
+    const vd = plate.viewDisplay;
+    if (
+      !vd ||
+      typeof vd !== "object" ||
+      (vd.backgroundColor !== null &&
+        (typeof vd.backgroundColor !== "string" || !/^#[a-fA-F0-9]{6}$/.test(vd.backgroundColor))) ||
+      typeof vd.opacity !== "number" ||
+      !Number.isFinite(vd.opacity) ||
+      vd.opacity < 0.1 ||
+      vd.opacity > 1
+    ) {
+      throw new Error("Invalid plate view display settings");
+    }
+  }
 }
 
 export function validateDocument(document: ProjectDocument): void {
@@ -94,6 +119,16 @@ export function validateDocument(document: ProjectDocument): void {
     }
     if (!object.workingImage.assetId || !Number.isSafeInteger(object.workingImage.revision) || object.workingImage.revision < 0) {
       throw new Error("Invalid working image identity");
+    }
+    if (object.parameterOverrides !== undefined) {
+      if (
+        !object.parameterOverrides ||
+        Array.isArray(object.parameterOverrides) ||
+        typeof object.parameterOverrides !== "object" ||
+        !jsonValue(object.parameterOverrides)
+      ) {
+        throw new Error("Invalid object parameter overrides");
+      }
     }
     unique(object.colorEdits.map(edit => edit.id), "color edit ID");
     for (const edit of object.colorEdits) {

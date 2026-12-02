@@ -147,7 +147,11 @@ function extractOverrideRecipeTopToBottom(override: RecipeOverrideItem): {
  * material layer sequence for the active region/color selection, aligned with
  * Plate Z Plan, /layer-images, and exported 3MF slices.
  */
-export default function ObjectStackTab() {
+export default function ObjectStackTab({
+  hidePlateZPlan = false,
+}: {
+  hidePlateZPlan?: boolean;
+} = {}) {
   const { t, lang } = useI18n();
   const tt = useCallback(
     (key: string, zhFallback: string, enFallback?: string): string => {
@@ -1044,7 +1048,7 @@ export default function ObjectStackTab() {
             "No active object selected. Select an object from the list or plate canvas to inspect its layer stack.",
           )}
         </div>
-        <PlateZPlanSection />
+        {!hidePlateZPlan && <PlateZPlanSection />}
       </section>
     );
   }
@@ -1110,7 +1114,7 @@ export default function ObjectStackTab() {
           </dl>
         </div>
 
-        <PlateZPlanSection />
+        {!hidePlateZPlan && <PlateZPlanSection />}
       </section>
     );
   }
@@ -1463,7 +1467,7 @@ export default function ObjectStackTab() {
         onClose={() => setRecipeDialogOpen(false)}
       />
 
-      <PlateZPlanSection />
+      {!hidePlateZPlan && <PlateZPlanSection />}
     </section>
   );
 }

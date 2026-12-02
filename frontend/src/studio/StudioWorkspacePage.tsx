@@ -10,6 +10,7 @@ import { ConverterDropIntentBanner, useConverterDropRouting } from "../hooks/use
 import { useConverterDataInit } from "../hooks/useConverterDataInit";
 import { useI18n } from "../i18n/context";
 import { tRuntime } from "../i18n/runtime";
+import { normalizePlateViewDisplay } from "../project/effectiveObjectParams";
 import { getProjectWorkspace, inspectPlateMaterialUpgrades } from "../project/workspace";
 import { usePlatePreviewStore } from "../project/platePreview";
 import { resolveWorkbenchExportPlan } from "../project/plateExport";
@@ -123,6 +124,8 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
     [document, materialLibrary],
   );
 
+  const viewDisplay = normalizePlateViewDisplay(plate.viewDisplay);
+
   return (
     <div className="studio-workspace" data-testid="studio-workspace">
       <ProjectToolbar onImport={() => setImportOpen(true)} />
@@ -202,12 +205,24 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
             </div>
             <span>{currentName ?? imageFile?.name ?? t("project_untitled")}</span>
           </div>
-          <div className="studio-canvas-boundary" data-testid="studio-canvas-boundary">
+          <div
+            className="studio-canvas-boundary"
+            data-testid="studio-canvas-boundary"
+            data-view-bg={viewDisplay.backgroundColor ?? ""}
+            style={
+              viewDisplay.backgroundColor
+                ? { backgroundColor: viewDisplay.backgroundColor }
+                : undefined
+            }
+          >
             <div className="studio-view-panel" hidden={view !== "layout"}><ProjectLayoutCanvas /></div>
             <div
               className="studio-view-panel"
+              data-testid="studio-preview-view-panel"
               data-inactive={view !== "preview" || undefined}
               aria-hidden={view !== "preview" || undefined}
+              data-view-opacity={String(viewDisplay.opacity)}
+              style={{ opacity: viewDisplay.opacity }}
             >
               {children}
             </div>

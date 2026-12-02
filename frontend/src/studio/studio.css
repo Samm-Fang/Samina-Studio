@@ -125,12 +125,27 @@
 .studio-canvas-boundary { position: relative; min-width: 0; min-height: 0; flex: 1; overflow: hidden; isolation: isolate; }
 .studio-view-panel { position: absolute; inset: 0; min-width: 0; min-height: 0; }
 .studio-view-panel[hidden] { display: none; }
-.studio-view-panel[data-inactive="true"] { visibility: hidden; opacity: 0; pointer-events: none; z-index: 0; }
+.studio-view-panel[data-inactive="true"] { visibility: hidden; opacity: 0 !important; pointer-events: none; z-index: 0; }
 .studio-canvas-watermark { position: absolute; right: 12px; bottom: 24px; z-index: 1; width: 62%; aspect-ratio: 2.5; object-fit: contain; opacity: .07; pointer-events: none; user-select: none; }
 .dark .studio-canvas-watermark { filter: invert(1); opacity: .1; }
 .studio-inspector { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border-left: 1px solid var(--studio-line); background: var(--studio-panel); }
 .studio-inspector-heading { padding: 8px 12px 4px; flex: none; }
 .studio-inspector-heading > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
+.studio-scope-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: none; gap: 2px; margin: 2px 8px 4px; padding: 3px; border-radius: 999px; background: var(--md-surface-container); }
+.studio-scope-switch > button { min-height: 26px; padding: 3px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--studio-muted); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 130ms ease, color 130ms ease, transform 90ms ease; }
+.studio-scope-switch > button:hover { color: var(--studio-text); }
+.studio-scope-switch > button:active { transform: scale(0.97); }
+.studio-scope-switch > button[aria-pressed="true"] { background: var(--md-pink); color: var(--md-on-pink); font-weight: 600; }
+.studio-override-summary { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; margin: 0 8px 6px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--md-pink) 45%, var(--studio-line)); border-radius: 10px; background: color-mix(in srgb, var(--md-pink) 10%, var(--studio-surface)); font-size: 11.5px; color: var(--studio-text); }
+.studio-source-badge { display: inline-flex; flex: none; align-items: center; padding: 1px 6px; border: 1px solid var(--studio-line); border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.studio-source-badge[data-source="global"] { background: var(--studio-panel); color: var(--studio-muted); }
+.studio-source-badge[data-source="override"] { border-color: color-mix(in srgb, var(--md-pink) 55%, var(--studio-line)); background: color-mix(in srgb, var(--md-pink) 16%, var(--studio-surface)); color: var(--studio-text); }
+.studio-restore-inherit-btn { padding: 1px 6px; border: 1px solid var(--studio-line); border-radius: 999px; background: var(--studio-surface); color: var(--studio-muted); font-size: 10px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease; }
+.studio-restore-inherit-btn:hover:not(:disabled) { border-color: var(--md-pink); color: var(--studio-text); background: color-mix(in srgb, var(--md-pink) 10%, var(--studio-surface)); }
+.studio-restore-inherit-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.studio-scoped-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 10px; border: 1px solid var(--studio-line); border-radius: 12px; background: var(--studio-surface); }
+.studio-scoped-row { display: flex; flex-direction: column; gap: 5px; padding-top: 7px; border-top: 1px solid color-mix(in srgb, var(--studio-line) 65%, transparent); }
+.studio-scoped-row:first-of-type { padding-top: 0; border-top: 0; }
 .studio-inspector-tabs { display: flex; flex: none; gap: 2px; margin: 2px 8px 6px; padding: 3px; border-radius: 999px; background: var(--md-surface-container); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .studio-inspector-tabs::-webkit-scrollbar { display: none; }
 .studio-inspector-tabs > button { position: relative; z-index: 1; min-width: fit-content; flex: 1 0 auto; padding: 5px 7px; border-radius: 999px; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--studio-muted); transition: color 130ms ease, transform 90ms ease; }

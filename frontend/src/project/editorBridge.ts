@@ -7,10 +7,14 @@ import {
   splitConverterSettings,
   type PlateConverterSettings,
 } from "./converterSettings";
+import {
+  INHERITABLE_PARAM_KEYS,
+  resolveEffectiveObjectParamsForObject,
+} from "./effectiveObjectParams";
 import type { createProjectStore } from "./store";
 import { freezeTree } from "./store";
 import { ProjectAssets } from "./importFiles";
-import type { ObjectDocument, ProjectDocument } from "./types";
+import type { InheritableObjectSettings, ObjectDocument, ProjectDocument } from "./types";
 
 export type PlateExportRuntimeSettings = Pick<
   SettingsState,
@@ -166,6 +170,63 @@ export class ProjectEditorBridge<Prepared> {
     if (workingChanged && object.colorEdits.length > 0) {
       throw new Error("Working image change requires mapping the object's color masks");
     }
+    let nextParameterOverrides = object.parameterOverrides
+      ? { ...object.parameterOverrides }
+      : undefined;
+    if (before.document.plate.globalObjectDefaults !== undefined) {
+      const prevEffective = resolveEffectiveObjectParamsForObject(
+        object,
+        before.document.plate,
+      ).values;
+      const capturedInheritable: Partial<InheritableObjectSettings> = {
+        modeling_mode: captured.recipe.base.modeling_mode,
+        quantize_colors: captured.recipe.base.quantize_colors,
+        ...(captured.recipe.base.quantize_colors_unlocked !== undefined
+          ? { quantize_colors_unlocked: captured.recipe.base.quantize_colors_unlocked }
+          : {}),
+        ...(captured.recipe.base.color_allocation_mode !== undefined
+          ? { color_allocation_mode: captured.recipe.base.color_allocation_mode }
+          : {}),
+        ...(captured.recipe.base.color_budget !== undefined
+          ? { color_budget: captured.recipe.base.color_budget }
+          : {}),
+        enable_cleanup: captured.recipe.base.enable_cleanup,
+        hue_enable: captured.recipe.base.hue_enable,
+        ...(captured.recipe.base.use_lut_constrained !== undefined
+          ? { use_lut_constrained: captured.recipe.base.use_lut_constrained }
+          : {}),
+        ...(captured.recipe.base.auto_dynamic_range !== undefined
+          ? { auto_dynamic_range: captured.recipe.base.auto_dynamic_range }
+          : {}),
+        ...(captured.recipe.base.high_precision_3d_preview !== undefined
+          ? { high_precision_3d_preview: captured.recipe.base.high_precision_3d_preview }
+          : {}),
+        chroma_gate: captured.recipe.base.chroma_gate,
+        ...(captured.recipe.base.svg_pixels_per_mm !== undefined
+          ? { svg_pixels_per_mm: captured.recipe.base.svg_pixels_per_mm }
+          : {}),
+        ...(captured.recipe.base.svg_hole_compensation_enabled !== undefined
+          ? { svg_hole_compensation_enabled: captured.recipe.base.svg_hole_compensation_enabled }
+          : {}),
+        ...(captured.recipe.base.svg_hole_max_area_mm2 !== undefined
+          ? { svg_hole_max_area_mm2: captured.recipe.base.svg_hole_max_area_mm2 }
+          : {}),
+        ...(captured.recipe.base.svg_hole_max_width_mm !== undefined
+          ? { svg_hole_max_width_mm: captured.recipe.base.svg_hole_max_width_mm }
+          : {}),
+        enable_outline: captured.recipe.outline.enable_outline,
+        outline_width: captured.recipe.outline.outline_width,
+      };
+      for (const key of INHERITABLE_PARAM_KEYS) {
+        const nextVal = capturedInheritable[key];
+        if (nextVal !== undefined && !Object.is(nextVal, prevEffective[key])) {
+          nextParameterOverrides = {
+            ...(nextParameterOverrides ?? {}),
+            [key]: nextVal,
+          };
+        }
+      }
+    }
     const changes: Partial<ObjectDocument> = {
       transform: { ...object.transform, widthMm: captured.recipe.base.target_width_mm, heightMm: captured.recipe.base.target_height_mm },
       outline: { enabled: captured.recipe.outline.enable_outline, widthMm: captured.recipe.outline.outline_width },
@@ -173,6 +234,7 @@ export class ProjectEditorBridge<Prepared> {
       editorCheckpointAssetId: checkpointId,
       converterSettings: { ...settings.object, heightmapAssetId: heightmapId,
         workshopSource: structuredClone(captured.workshopSource) },
+      ...(nextParameterOverrides !== undefined ? { parameterOverrides: nextParameterOverrides } : {}),
     };
     this.store.getState().execute({ type: "transaction", commands: [
       { type: "set-plate", plate: { ...before.document.plate, converterSettings: settings.plate } },

@@ -1,8 +1,40 @@
 import type { ObjectConverterSettings, PlateConverterSettings } from "./converterSettings";
+import type { ColorAllocationMode } from "../api/types";
 import type { ModelTextureDocument } from "../modelTexture/document";
 
 /** Persistent project data. Session IDs, requests and preview URLs live elsewhere. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+/** Viewport-only display preferences stored at plate scope; never sent to backend generation/export. */
+export interface PlateViewDisplaySettings {
+  /** Optional hex color (#rrggbb) for viewport background; null uses active theme default. */
+  backgroundColor: string | null;
+  /** Preview surface opacity in [0.1, 1.0]. */
+  opacity: number;
+}
+
+/** Parameters defined at plate global scope that individual objects inherit by default and may override. */
+export interface InheritableObjectSettings {
+  modeling_mode: string;
+  quantize_colors: number;
+  quantize_colors_unlocked: boolean;
+  color_allocation_mode: ColorAllocationMode;
+  color_budget: number | null;
+  enable_cleanup: boolean;
+  hue_enable: boolean;
+  use_lut_constrained: boolean;
+  auto_dynamic_range: boolean;
+  high_precision_3d_preview: boolean;
+  chroma_gate: number;
+  svg_pixels_per_mm: number;
+  svg_hole_compensation_enabled: boolean;
+  svg_hole_max_area_mm2: number;
+  svg_hole_max_width_mm: number;
+  enable_outline: boolean;
+  outline_width: number;
+}
+
+export type InheritableParamKey = keyof InheritableObjectSettings;
 
 export interface SourceAsset {
   id: string;
@@ -50,6 +82,8 @@ export interface ObjectDocument {
   /** Reference to the existing portable editor checkpoint asset. */
   editorCheckpointAssetId: string | null;
   converterSettings?: ObjectConverterSettings;
+  /** Explicit per-object overrides over plate.globalObjectDefaults. Absent keys inherit global values. */
+  parameterOverrides?: Partial<InheritableObjectSettings>;
 }
 
 export interface PinnedMaterialSnapshot {
@@ -82,6 +116,10 @@ export interface PlatePlan {
   stackingDirection: "bottom-to-top" | "top-to-bottom";
   presets: { device: string | null; material: string | null; process: string | null };
   converterSettings?: PlateConverterSettings;
+  /** Plate-level inheritable defaults applied to all objects unless overridden per-object. */
+  globalObjectDefaults?: Partial<InheritableObjectSettings>;
+  /** Global-only viewport display settings (background color, preview opacity). */
+  viewDisplay?: PlateViewDisplaySettings;
 }
 
 export interface ProjectDocument {
@@ -102,7 +140,7 @@ export interface ProjectHistory {
 
 export type ObjectChanges = Partial<Pick<ObjectDocument,
   "name" | "placement" | "transform" | "outline" | "workingImage" |
-  "colorEdits" | "toolDrafts" | "editorCheckpointAssetId" | "converterSettings"
+  "colorEdits" | "toolDrafts" | "editorCheckpointAssetId" | "converterSettings" | "parameterOverrides"
 >>;
 
 export type ProjectCommand =

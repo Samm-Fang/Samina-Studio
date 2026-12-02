@@ -39,6 +39,8 @@ import {
   type ImageEditMaskImpact,
 } from "../studio/imageEditorProcessor";
 import type {
+  InheritableObjectSettings,
+  InheritableParamKey,
   JsonValue,
   LocalColorEdit,
   ObjectDocument,
@@ -46,10 +48,18 @@ import type {
   PinnedMaterialSnapshot,
   PlateMaterialSlot,
   PlatePlan,
+  PlateViewDisplaySettings,
   ProjectCommand,
   ProjectDocument,
   SourceAsset,
 } from "./types";
+import {
+  buildClearObjectParameterOverrideCommand,
+  buildSetGlobalObjectDefaultsCommand,
+  buildSetObjectParameterOverrideCommand,
+  buildSetPlateViewDisplayCommand,
+  resolveEffectiveObjectParamsForObject,
+} from "./effectiveObjectParams";
 import { arrangeCommand, transformCommand } from "./layout";
 import { applyProjectCommand, createProject, validatePlate } from "./document";
 import { createProjectStore, freezeTree, hasUnsavedChanges } from "./store";
@@ -2535,6 +2545,175 @@ export function createProjectWorkspace() {
           internalPortLoadDepth -= 1;
         }
       });
+    },
+    updateGlobalObjectDefaults(patch: Partial<InheritableObjectSettings>): Promise<boolean> {
+      return perform(async () => {
+        if (bridge.activeObjectId !== null) {
+          await bridge.flush();
+        }
+        const currentDoc = project.getState().document;
+        const command = buildSetGlobalObjectDefaultsCommand(currentDoc, patch);
+        project.getState().execute(command);
+        const updatedDoc = project.getState().document;
+        if (updatedDoc === currentDoc) return false;
+
+        localInvalidationRevision += 1;
+        if (ui.getState().plateExport) {
+          artifactExternallyInvalidated = true;
+          ui.setState({ plateExportStale: true });
+        }
+
+        const activeId = bridge.activeObjectId ?? project.getState().selectedObjectId;
+        const activeObj = activeId
+          ? updatedDoc.objects.find((item) => item.id === activeId) ?? null
+          : null;
+        if (activeObj) {
+          const effective = resolveEffectiveObjectParamsForObject(activeObj, updatedDoc.plate).values;
+          internalPortLoadDepth += 1;
+          try {
+            useConverterStore.setState({
+              modeling_mode: effective.modeling_mode as ModelingMode,
+              quantize_colors: effective.quantize_colors,
+              quantize_colors_unlocked: effective.quantize_colors_unlocked,
+              color_allocation_mode: effective.color_allocation_mode,
+              color_budget: effective.color_budget,
+              enable_cleanup: effective.enable_cleanup,
+              hue_enable: effective.hue_enable,
+              use_lut_constrained: effective.use_lut_constrained,
+              auto_dynamic_range: effective.auto_dynamic_range,
+              high_precision_3d_preview: effective.high_precision_3d_preview,
+              chroma_gate: effective.chroma_gate,
+              svg_hole_compensation_enabled: effective.svg_hole_compensation_enabled,
+              svg_hole_max_area_mm2: effective.svg_hole_max_area_mm2,
+              svg_hole_max_width_mm: effective.svg_hole_max_width_mm,
+              enable_outline: effective.enable_outline,
+              outline_width: effective.outline_width,
+              downloadUrl: null,
+              threemfDiskPath: null,
+              generateWarnings: [],
+            });
+            lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+          } finally {
+            internalPortLoadDepth -= 1;
+          }
+        }
+      });
+    },
+    setObjectParameterOverride(
+      objectId: string,
+      patch: Partial<InheritableObjectSettings>,
+    ): Promise<boolean> {
+      return perform(async () => {
+        if (bridge.activeObjectId === objectId) {
+          await bridge.flush();
+        }
+        const currentDoc = project.getState().document;
+        const command = buildSetObjectParameterOverrideCommand(currentDoc, objectId, patch);
+        project.getState().execute(command);
+        const updatedDoc = project.getState().document;
+        if (updatedDoc === currentDoc) return false;
+
+        localInvalidationRevision += 1;
+        if (ui.getState().plateExport) {
+          artifactExternallyInvalidated = true;
+          ui.setState({ plateExportStale: true });
+        }
+
+        if ((bridge.activeObjectId ?? project.getState().selectedObjectId) === objectId) {
+          const activeObj = updatedDoc.objects.find((item) => item.id === objectId);
+          if (activeObj) {
+            const effective = resolveEffectiveObjectParamsForObject(activeObj, updatedDoc.plate).values;
+            internalPortLoadDepth += 1;
+            try {
+              useConverterStore.setState({
+                modeling_mode: effective.modeling_mode as ModelingMode,
+                quantize_colors: effective.quantize_colors,
+                quantize_colors_unlocked: effective.quantize_colors_unlocked,
+                color_allocation_mode: effective.color_allocation_mode,
+                color_budget: effective.color_budget,
+                enable_cleanup: effective.enable_cleanup,
+                hue_enable: effective.hue_enable,
+                use_lut_constrained: effective.use_lut_constrained,
+                auto_dynamic_range: effective.auto_dynamic_range,
+                high_precision_3d_preview: effective.high_precision_3d_preview,
+                chroma_gate: effective.chroma_gate,
+                svg_hole_compensation_enabled: effective.svg_hole_compensation_enabled,
+                svg_hole_max_area_mm2: effective.svg_hole_max_area_mm2,
+                svg_hole_max_width_mm: effective.svg_hole_max_width_mm,
+                enable_outline: effective.enable_outline,
+                outline_width: effective.outline_width,
+                downloadUrl: null,
+                threemfDiskPath: null,
+                generateWarnings: [],
+              });
+              lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+            } finally {
+              internalPortLoadDepth -= 1;
+            }
+          }
+        }
+      });
+    },
+    clearObjectParameterOverrides(
+      objectId: string,
+      keys?: readonly InheritableParamKey[],
+    ): Promise<boolean> {
+      return perform(async () => {
+        if (bridge.activeObjectId === objectId) {
+          await bridge.flush();
+        }
+        const currentDoc = project.getState().document;
+        const command = buildClearObjectParameterOverrideCommand(currentDoc, objectId, keys);
+        project.getState().execute(command);
+        const updatedDoc = project.getState().document;
+        if (updatedDoc === currentDoc) return false;
+
+        localInvalidationRevision += 1;
+        if (ui.getState().plateExport) {
+          artifactExternallyInvalidated = true;
+          ui.setState({ plateExportStale: true });
+        }
+
+        if ((bridge.activeObjectId ?? project.getState().selectedObjectId) === objectId) {
+          const activeObj = updatedDoc.objects.find((item) => item.id === objectId);
+          if (activeObj) {
+            const effective = resolveEffectiveObjectParamsForObject(activeObj, updatedDoc.plate).values;
+            internalPortLoadDepth += 1;
+            try {
+              useConverterStore.setState({
+                modeling_mode: effective.modeling_mode as ModelingMode,
+                quantize_colors: effective.quantize_colors,
+                quantize_colors_unlocked: effective.quantize_colors_unlocked,
+                color_allocation_mode: effective.color_allocation_mode,
+                color_budget: effective.color_budget,
+                enable_cleanup: effective.enable_cleanup,
+                hue_enable: effective.hue_enable,
+                use_lut_constrained: effective.use_lut_constrained,
+                auto_dynamic_range: effective.auto_dynamic_range,
+                high_precision_3d_preview: effective.high_precision_3d_preview,
+                chroma_gate: effective.chroma_gate,
+                svg_hole_compensation_enabled: effective.svg_hole_compensation_enabled,
+                svg_hole_max_area_mm2: effective.svg_hole_max_area_mm2,
+                svg_hole_max_width_mm: effective.svg_hole_max_width_mm,
+                enable_outline: effective.enable_outline,
+                outline_width: effective.outline_width,
+                downloadUrl: null,
+                threemfDiskPath: null,
+                generateWarnings: [],
+              });
+              lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+            } finally {
+              internalPortLoadDepth -= 1;
+            }
+          }
+        }
+      });
+    },
+    updatePlateViewDisplay(patch: Partial<PlateViewDisplaySettings>): boolean {
+      const currentDoc = project.getState().document;
+      const command = buildSetPlateViewDisplayCommand(currentDoc, patch);
+      project.getState().execute(command);
+      return project.getState().document !== currentDoc;
     },
   };
   return workspace;

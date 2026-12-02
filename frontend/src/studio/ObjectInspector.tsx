@@ -1,13 +1,13 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
+import { resolveEffectiveObjectParamsForObject } from "../project/effectiveObjectParams";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
 import { openImageEditorView } from "./imageEditorViewStore";
 import ActionBar, { type ActionBarExternalViewerRequest } from "../components/sections/ActionBar";
-import AdvancedSettings from "../components/sections/AdvancedSettings";
 import CloisonneSettings from "../components/sections/CloisonneSettings";
 import CoatingSettings from "../components/sections/CoatingSettings";
 import FridgeMagnetSettings from "../components/sections/FridgeMagnetSettings";
@@ -21,6 +21,13 @@ import ObjectStackTab from "./ObjectStackTab";
 import ExportPresetsPanel from "./ExportPresetsPanel";
 import EffectiveParamsTable from "./EffectiveParamsTable";
 import PreExportChecklist from "./PreExportChecklist";
+import {
+  GlobalBackingSeparationSection,
+  GlobalViewDisplaySection,
+  ScopedInheritableColorSection,
+  ScopedInheritableCoreSection,
+  type InspectorScope,
+} from "./InspectorScopePanels";
 
 const INSPECTOR_TABS = [
   { id: "object", key: "tab.converterCore", testId: "inspector-tab-object" },
@@ -36,6 +43,7 @@ interface FeatureCardDescriptor {
   titleKey: string;
   enabled: boolean;
   globalPlateBadge?: boolean;
+  scope: InspectorScope;
   render: () => ReactNode;
 }
 
@@ -44,6 +52,7 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   const workspace = getProjectWorkspace();
   const projectId = useStore(workspace.project, state => state.document.id);
   const projectEpoch = useStore(workspace.project, state => state.projectEpoch);
+  const plate = useStore(workspace.project, state => state.document.plate);
   const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
   const current = useStore(workspace.project, state => state.document.objects.find(object => object.id === state.selectedObjectId));
   const objectCount = useStore(workspace.project, state => state.document.objects.length);
@@ -60,10 +69,23 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   const enableRelief = useConverterStore(state => state.enable_relief);
   const enableCloisonne = useConverterStore(state => state.enable_cloisonne);
   const previewDisplayUrl = previewBaseImageUrl ?? previewImageUrl;
+  const hasActiveObject = Boolean(current || imageFile);
   const activeObjectOwnedPreviewUrl =
     (selectedObjectId !== null || imageFile !== null) && sessionId
       ? previewDisplayUrl
       : null;
+
+  const [scope, setScope] = useState<InspectorScope>(() =>
+    hasActiveObject ? "object" : "global",
+  );
+  const prevHasActiveRef = useRef(hasActiveObject);
+  useEffect(() => {
+    if (!prevHasActiveRef.current && hasActiveObject) {
+      setScope("object");
+    }
+    prevHasActiveRef.current = hasActiveObject;
+  }, [hasActiveObject]);
+
   const [tab, setTab] = useState<InspectorTab>("object");
   const [openFeatureCards, setOpenFeatureCards] = useState<Record<string, boolean>>({
     outline: true,
@@ -88,21 +110,136 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
     tabButtons.current[next]?.focus();
   };
 
-  const hasActiveObject = Boolean(current || imageFile);
+  const resolution = useMemo(
+    () => (current ? resolveEffectiveObjectParamsForObject(current, plate) : null),
+    [current, plate],
+  );
 
   const featureCards: FeatureCardDescriptor[] = [
-    { id: "outline", titleKey: "widget.outlineSettings", enabled: enableOutline, render: () => <OutlineSettings /> },
-    { id: "coating", titleKey: "widget.coatingSettings", enabled: enableCoating, globalPlateBadge: true, render: () => <CoatingSettings /> },
-    { id: "loop", titleKey: "widget.keychainLoop", enabled: addLoop, render: () => <KeychainLoopSettings /> },
-    { id: "magnet", titleKey: "widget.fridgeMagnetSettings", enabled: enableFridgeMagnet, render: () => <FridgeMagnetSettings /> },
-    { id: "puzzle", titleKey: "widget.puzzleSettings", enabled: puzzleEnabled, render: () => <PuzzleSettings /> },
-    { id: "relief", titleKey: "widget.reliefSettings", enabled: enableRelief, render: () => <ReliefSettings /> },
-    { id: "cloisonne", titleKey: "widget.cloisonneSettings", enabled: enableCloisonne, render: () => <CloisonneSettings /> },
+    { id: "outline", titleKey: "widget.outlineSettings", enabled: enableOutline, scope: "object", render: () => <OutlineSettings /> },
+    { id: "coating", titleKey: "widget.coatingSettings", enabled: enableCoating, globalPlateBadge: true, scope: "global", render: () => <CoatingSettings /> },
+    { id: "loop", titleKey: "widget.keychainLoop", enabled: addLoop, scope: "object", render: () => <KeychainLoopSettings /> },
+    { id: "magnet", titleKey: "widget.fridgeMagnetSettings", enabled: enableFridgeMagnet, scope: "object", render: () => <FridgeMagnetSettings /> },
+    { id: "puzzle", titleKey: "widget.puzzleSettings", enabled: puzzleEnabled, scope: "object", render: () => <PuzzleSettings /> },
+    { id: "relief", titleKey: "widget.reliefSettings", enabled: enableRelief, scope: "object", render: () => <ReliefSettings /> },
+    { id: "cloisonne", titleKey: "widget.cloisonneSettings", enabled: enableCloisonne, scope: "object", render: () => <CloisonneSettings /> },
   ];
+
+  const scopedFeatureCards = featureCards.filter((card) => card.scope === scope);
+  const showObjectEmptyGuide = scope === "object" && !hasActiveObject;
+
+  const renderFeatureCards = (cards: FeatureCardDescriptor[]) => (
+    <div className="studio-feature-list" data-testid="studio-advanced-feature-list">
+      {cards.map((feature) => (
+        <details
+          key={feature.id}
+          data-testid={`studio-feature-card-${feature.id}`}
+          className="studio-feature-card"
+          open={Boolean(openFeatureCards[feature.id])}
+          onToggle={(event) => {
+            const isOpen = event.currentTarget.open;
+            setOpenFeatureCards((prev) =>
+              prev[feature.id] === isOpen ? prev : { ...prev, [feature.id]: isOpen },
+            );
+          }}
+        >
+          <summary>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+              </svg>
+              <span className="min-w-0 truncate">{t(feature.titleKey)}</span>
+            </span>
+            <span className="studio-feature-badges">
+              {feature.globalPlateBadge && (
+                <span
+                  data-testid="studio-feature-coating-global-badge"
+                  className="studio-global-badge"
+                >
+                  {t("coating_global_plate_badge")}
+                </span>
+              )}
+              <span
+                data-testid={`studio-feature-status-${feature.id}`}
+                data-active={feature.enabled ? "true" : "false"}
+                className="studio-status-pill"
+              >
+                {t(feature.enabled ? "studio_feature_enabled" : "studio_feature_disabled")}
+              </span>
+            </span>
+          </summary>
+          <div className="studio-feature-card-body">
+            {feature.render()}
+          </div>
+        </details>
+      ))}
+    </div>
+  );
 
   return (
     <aside className="studio-inspector" aria-label={t("project_objects")}>
-      <div className="studio-inspector-heading"><strong title={current?.name ?? imageFile?.name}>{current?.name ?? imageFile?.name ?? t("project_objects")}</strong></div>
+      <div className="studio-inspector-heading">
+        <strong
+          title={
+            scope === "global"
+              ? t("inspector_scope_global")
+              : (current?.name ?? imageFile?.name ?? t("project_objects"))
+          }
+        >
+          {scope === "global"
+            ? t("inspector_scope_global")
+            : (current?.name ?? imageFile?.name ?? t("project_objects"))}
+        </strong>
+      </div>
+
+      <div
+        className="studio-scope-switch"
+        data-testid="inspector-scope-switch"
+        role="group"
+        aria-label={t("inspector_scope_switch_label")}
+      >
+        <button
+          type="button"
+          data-testid="inspector-scope-global"
+          aria-pressed={scope === "global"}
+          onClick={() => setScope("global")}
+        >
+          {t("inspector_scope_global")}
+        </button>
+        <button
+          type="button"
+          data-testid="inspector-scope-object"
+          aria-pressed={scope === "object"}
+          onClick={() => setScope("object")}
+        >
+          {t("inspector_scope_object")}
+        </button>
+      </div>
+
+      {scope === "object" && hasActiveObject && current && resolution?.hasOverrides && (
+        <div
+          data-testid="object-override-summary"
+          className="studio-override-summary"
+          role="status"
+        >
+          <span className="min-w-0 truncate font-medium">
+            {t("inspector_override_summary_count").replace(
+              "{count}",
+              String(resolution.overrideKeys.length),
+            )}
+          </span>
+          <button
+            type="button"
+            data-testid="object-restore-all-inheritance-btn"
+            disabled={busy}
+            onClick={() => void workspace.clearObjectParameterOverrides(current.id)}
+            className="studio-restore-inherit-btn shrink-0"
+          >
+            {t("inspector_restore_all_inheritance_btn")}
+          </button>
+        </div>
+      )}
+
       <div className="studio-inspector-tabs" role="tablist" aria-label={t("project_objects")}>
         {INSPECTOR_TABS.map((item, index) => (
           <button
@@ -129,128 +266,209 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
           </button>
         ))}
       </div>
+
       <div className="studio-inspector-content">
-        <div role="tabpanel" id={`${id}-object-panel`} aria-labelledby={`${id}-object-tab`} hidden={tab !== "object"} tabIndex={0} className="studio-tab-panel">
-          {!hasActiveObject && (
-            <div data-testid="studio-inspector-empty-state" className="studio-inspector-empty">
-              {t("layout_empty")}
+        {showObjectEmptyGuide && (
+          <div
+            data-testid="inspector-object-empty-guide"
+            className="studio-inspector-empty flex flex-col gap-2"
+            role="status"
+          >
+            <strong className="text-xs font-semibold text-[var(--studio-text)]">
+              {t("inspector_object_empty_guide_title")}
+            </strong>
+            <p className="m-0 text-xs leading-5 text-[var(--studio-muted)]">
+              {t("inspector_object_empty_guide_body")}
+            </p>
+            <div>
+              <Button
+                variant="tonal"
+                size="sm"
+                data-testid="inspector-object-empty-to-global-btn"
+                label={t("inspector_object_switch_to_global")}
+                onClick={() => setScope("global")}
+              />
             </div>
+          </div>
+        )}
+
+        <div
+          role="tabpanel"
+          id={`${id}-object-panel`}
+          aria-labelledby={`${id}-object-tab`}
+          hidden={tab !== "object" || showObjectEmptyGuide}
+          tabIndex={0}
+          className="studio-tab-panel"
+        >
+          {scope === "global" ? (
+            <>
+              <div className="studio-inspector-empty">{t("inspector_global_banner")}</div>
+              <ScopedInheritableCoreSection mode="global" />
+              <GlobalViewDisplaySection />
+            </>
+          ) : (
+            hasActiveObject && (
+              <>
+                <ObjectTransformPanel />
+                <ScopedInheritableCoreSection mode="object" />
+              </>
+            )
           )}
-          <ObjectTransformPanel />
-          <div ref={onObjectContainer} className="studio-settings-slot" />
+          <div
+            ref={onObjectContainer}
+            className="studio-settings-slot"
+            hidden={scope !== "object" || !hasActiveObject}
+          />
         </div>
-        <div role="tabpanel" id={`${id}-outline-panel`} aria-labelledby={`${id}-outline-tab`} hidden={tab !== "outline"} tabIndex={0} className="studio-tab-panel">
-          {!hasActiveObject && (
-            <div className="studio-inspector-empty">{t("layout_empty")}</div>
-          )}
-          <div className="studio-feature-list" data-testid="studio-advanced-feature-list">
-            {featureCards.map((feature) => (
-              <details
-                key={feature.id}
-                data-testid={`studio-feature-card-${feature.id}`}
-                className="studio-feature-card"
-                open={Boolean(openFeatureCards[feature.id])}
-                onToggle={(event) => {
-                  const isOpen = event.currentTarget.open;
-                  setOpenFeatureCards((prev) =>
-                    prev[feature.id] === isOpen ? prev : { ...prev, [feature.id]: isOpen },
-                  );
-                }}
+
+        <div
+          role="tabpanel"
+          id={`${id}-outline-panel`}
+          aria-labelledby={`${id}-outline-tab`}
+          hidden={tab !== "outline" || showObjectEmptyGuide}
+          tabIndex={0}
+          className="studio-tab-panel"
+        >
+          {scope === "global" ? (
+            <>
+              <div
+                data-testid="global-advanced-object-features-hint"
+                className="studio-inspector-empty"
               >
-                <summary>
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-                    </svg>
-                    <span className="min-w-0 truncate">{t(feature.titleKey)}</span>
-                  </span>
-                  <span className="studio-feature-badges">
-                    {feature.globalPlateBadge && (
-                      <span
-                        data-testid="studio-feature-coating-global-badge"
-                        className="studio-global-badge"
-                      >
-                        {t("coating_global_plate_badge")}
-                      </span>
-                    )}
-                    <span
-                      data-testid={`studio-feature-status-${feature.id}`}
-                      data-active={feature.enabled ? "true" : "false"}
-                      className="studio-status-pill"
-                    >
-                      {t(feature.enabled ? "studio_feature_enabled" : "studio_feature_disabled")}
-                    </span>
-                  </span>
+                {t("inspector_global_advanced_hint")}
+              </div>
+              {renderFeatureCards(scopedFeatureCards)}
+            </>
+          ) : (
+            hasActiveObject && (
+              <>
+                <div
+                  data-testid="object-advanced-coating-hint"
+                  className="studio-inspector-empty"
+                >
+                  {t("inspector_object_coating_hint")}
+                </div>
+                {renderFeatureCards(scopedFeatureCards)}
+              </>
+            )
+          )}
+        </div>
+
+        <div
+          role="tabpanel"
+          id={`${id}-advanced-panel`}
+          aria-labelledby={`${id}-advanced-tab`}
+          hidden={tab !== "advanced" || showObjectEmptyGuide}
+          tabIndex={0}
+          className="studio-tab-panel"
+        >
+          {scope === "global" ? (
+            <>
+              <ScopedInheritableColorSection mode="global" />
+              <GlobalBackingSeparationSection />
+            </>
+          ) : (
+            hasActiveObject && (
+              <>
+                <div className="mb-3">
+                  <Button
+                    variant="tonal"
+                    size="sm"
+                    data-testid="inspector-open-color-2d-btn"
+                    label={t("studio_open_color_2d_editor")}
+                    title={!hasActiveObject ? t("studio_open_color_2d_editor_hint") : undefined}
+                    disabled={!hasActiveObject}
+                    onClick={() => openImageEditorView("color2d")}
+                    className="w-full"
+                  />
+                </div>
+                <ScopedInheritableColorSection mode="object" />
+              </>
+            )
+          )}
+        </div>
+
+        <div
+          role="tabpanel"
+          id={`${id}-stack-panel`}
+          aria-labelledby={`${id}-stack-tab`}
+          hidden={tab !== "stack" || showObjectEmptyGuide}
+          tabIndex={0}
+          className="studio-tab-panel"
+        >
+          {scope === "global" ? (
+            <div className="flex flex-col gap-2">
+              <details
+                open
+                data-testid="inspector-presets-details"
+                className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+              >
+                <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
+                  {t("export_presets_section_title")}
                 </summary>
-                <div className="studio-feature-card-body">
-                  {feature.render()}
+                <div className="mt-2">
+                  <ExportPresetsPanel />
                 </div>
               </details>
-            ))}
-          </div>
-        </div>
-        <div role="tabpanel" id={`${id}-advanced-panel`} aria-labelledby={`${id}-advanced-tab`} hidden={tab !== "advanced"} tabIndex={0} className="studio-tab-panel">
-          {!hasActiveObject && (
-            <div className="studio-inspector-empty">{t("layout_empty")}</div>
-          )}
-          <div className="mb-3">
-            <Button
-              variant="tonal"
-              size="sm"
-              data-testid="inspector-open-color-2d-btn"
-              label={t("studio_open_color_2d_editor")}
-              title={!hasActiveObject ? t("studio_open_color_2d_editor_hint") : undefined}
-              disabled={!hasActiveObject}
-              onClick={() => openImageEditorView("color2d")}
-              className="w-full"
-            />
-          </div>
-          <AdvancedSettings />
-        </div>
-        <div role="tabpanel" id={`${id}-stack-panel`} aria-labelledby={`${id}-stack-tab`} hidden={tab !== "stack"} tabIndex={0} className="studio-tab-panel">
-          <div className="flex flex-col gap-2">
-            <details
-              open
-              data-testid="inspector-presets-details"
-              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
-            >
-              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                {t("export_presets_section_title")}
-              </summary>
-              <div className="mt-2">
-                <ExportPresetsPanel />
+              <details
+                data-testid="inspector-effective-params-details"
+                className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+              >
+                <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
+                  {t("effective_params_section_title")}
+                </summary>
+                <div className="mt-2">
+                  <EffectiveParamsTable />
+                </div>
+              </details>
+              <details
+                open={checklistAutoOpen || undefined}
+                data-testid="inspector-pre-export-checklist-details"
+                className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+              >
+                <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
+                  {t("pre_export_checklist_section_title")}
+                </summary>
+                <div className="mt-2">
+                  <PreExportChecklist onAlertStateChange={setChecklistAutoOpen} />
+                </div>
+              </details>
+              <div data-testid="inspector-stack-bottom-section" className="mt-1">
+                <ObjectStackTab
+                  key={`${projectId}:${projectEpoch}:${selectedObjectId ?? "none"}`}
+                  hidePlateZPlan={false}
+                />
               </div>
-            </details>
-            <details
-              data-testid="inspector-effective-params-details"
-              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
-            >
-              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                {t("effective_params_section_title")}
-              </summary>
-              <div className="mt-2">
-                <EffectiveParamsTable />
-              </div>
-            </details>
-            <details
-              open={checklistAutoOpen || undefined}
-              data-testid="inspector-pre-export-checklist-details"
-              className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
-            >
-              <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                {t("pre_export_checklist_section_title")}
-              </summary>
-              <div className="mt-2">
-                <PreExportChecklist onAlertStateChange={setChecklistAutoOpen} />
-              </div>
-            </details>
-            <div data-testid="inspector-stack-bottom-section" className="mt-1">
-              <ObjectStackTab key={`${projectId}:${projectEpoch}:${selectedObjectId ?? "none"}`} />
             </div>
-          </div>
+          ) : (
+            hasActiveObject && (
+              <div className="flex flex-col gap-2">
+                <div
+                  data-testid="object-z-plan-hidden-hint"
+                  className="studio-inspector-empty mb-0"
+                >
+                  {t("inspector_object_z_plan_hidden_hint")}
+                </div>
+                <div data-testid="inspector-stack-bottom-section" className="mt-1">
+                  <ObjectStackTab
+                    key={`${projectId}:${projectEpoch}:${selectedObjectId ?? "none"}`}
+                    hidePlateZPlan={true}
+                  />
+                </div>
+              </div>
+            )
+          )}
         </div>
-        <div role="tabpanel" id={`${id}-preview-panel`} aria-labelledby={`${id}-preview-tab`} hidden={tab !== "preview"} tabIndex={0} className="studio-tab-panel">
-          {activeObjectOwnedPreviewUrl && (
+
+        <div
+          role="tabpanel"
+          id={`${id}-preview-panel`}
+          aria-labelledby={`${id}-preview-tab`}
+          hidden={tab !== "preview" || showObjectEmptyGuide}
+          tabIndex={0}
+          className="studio-tab-panel"
+        >
+          {scope === "object" && activeObjectOwnedPreviewUrl && (
             <button
               type="button"
               data-testid="studio-overall-preview-thumb"
@@ -274,6 +492,7 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
           />
         </div>
       </div>
+
       <div className="studio-inspector-footer">
         <div className="studio-footer-secondary-row">
           <div ref={setPreviewContainer} className="studio-preview-action-slot" />
