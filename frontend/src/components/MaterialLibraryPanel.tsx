@@ -21,10 +21,12 @@ import {
   exportGradientCardMaterials,
   importGradientCardMaterials,
   listGradientCardMaterials,
+  previewMaterialSecondaryCalibration,
   updateGradientCardMaterial,
 } from "../api/extractor";
 import type {
   MaterialProfileVersion,
+  MaterialSecondaryCalibrationPreviewResponse,
   MaterialSecondaryCalibrationRequest,
   SavedMaterialLibraryItem,
 } from "../api/types";
@@ -1529,18 +1531,37 @@ function MaterialSecondaryCalibrationDialog({
   const [notes, setNotes] = useState<string>(
     item.secondary_calibration_summary?.notes ?? "",
   );
+  const [adapterId, setAdapterId] = useState<
+    "kubelka_munk_secondary_v2" | "td_srgb_constrained_v1"
+  >("kubelka_munk_secondary_v2");
+  const [previewResult, setPreviewResult] =
+    useState<MaterialSecondaryCalibrationPreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewRequestSeqRef = useRef(0);
 
   const tdNumeric = Number(tdInput);
   const tdValid = tdInput.trim() !== "" && Number.isFinite(tdNumeric) && tdNumeric > 0;
   const tdError = tdValid ? null : t("mat_secondary_cal_td_invalid");
 
-  const handlePickerChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    const parsed = parseHexColor(event.target.value);
-    if (!parsed) return;
-    setColor(parsed);
-    setColorHex(toHex(parsed));
-    setColorHexError(null);
+  const invalidatePreview = useCallback(() => {
+    previewRequestSeqRef.current += 1;
+    setPreviewResult(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
   }, []);
+
+  const handlePickerChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const parsed = parseHexColor(event.target.value);
+      if (!parsed) return;
+      setColor(parsed);
+      setColorHex(toHex(parsed));
+      setColorHexError(null);
+      invalidatePreview();
+    },
+    [invalidatePreview],
+  );
 
   const handleHexChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -1553,9 +1574,60 @@ function MaterialSecondaryCalibrationDialog({
       } else {
         setColorHexError(t("mat_gradient_library_edit_color_invalid_hex"));
       }
+      invalidatePreview();
     },
-    [t],
+    [invalidatePreview, t],
   );
+
+  const handlePreview = useCallback(async () => {
+    if (!tdValid || Boolean(colorHexError)) {
+      return;
+    }
+    const seq = previewRequestSeqRef.current + 1;
+    previewRequestSeqRef.current = seq;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const result = await previewMaterialSecondaryCalibration(item.directory_name, {
+        calibrated_srgb: [
+          clampChannel(color[0]),
+          clampChannel(color[1]),
+          clampChannel(color[2]),
+        ],
+        calibrated_hex: toHex(color),
+        td_mm: tdNumeric,
+        source_type: sourceType,
+        vendor_name: vendorName.trim() || null,
+        instrument: instrument.trim() || null,
+        batch_code: batchCode.trim() || null,
+        notes: notes.trim() || null,
+        adapter_id: adapterId,
+        max_layers: 10,
+      });
+      if (previewRequestSeqRef.current !== seq) return;
+      setPreviewResult(result);
+    } catch (err) {
+      if (previewRequestSeqRef.current !== seq) return;
+      setPreviewError(formatMaterialLibraryError(err, "mat_secondary_cal_preview_failed", t));
+    } finally {
+      if (previewRequestSeqRef.current === seq) {
+        setPreviewLoading(false);
+      }
+    }
+  }, [
+    adapterId,
+    batchCode,
+    color,
+    colorHexError,
+    instrument,
+    item.directory_name,
+    notes,
+    sourceType,
+    t,
+    tdNumeric,
+    tdValid,
+    vendorName,
+  ]);
 
   const handleSubmit = useCallback(() => {
     if (!tdValid || Boolean(colorHexError)) {
@@ -1571,8 +1643,21 @@ function MaterialSecondaryCalibrationDialog({
       instrument: instrument.trim() || null,
       batch_code: batchCode.trim() || null,
       notes: notes.trim() || null,
+      adapter_id: adapterId,
     });
-  }, [batchCode, color, colorHexError, instrument, notes, onSave, sourceType, tdNumeric, tdValid, vendorName]);
+  }, [
+    adapterId,
+    batchCode,
+    color,
+    colorHexError,
+    instrument,
+    notes,
+    onSave,
+    sourceType,
+    tdNumeric,
+    tdValid,
+    vendorName,
+  ]);
 
   return (
     <div
@@ -1584,7 +1669,7 @@ function MaterialSecondaryCalibrationDialog({
         role="dialog"
         aria-modal="true"
         aria-label={t("mat_secondary_cal_title")}
-        className="relative flex max-h-[90vh] w-full max-w-lg flex-col gap-3.5 overflow-y-auto rounded-[28px] border p-4 shadow-2xl sm:p-5"
+        className="relative flex max-h-[90vh] w-full max-w-xl flex-col gap-3.5 overflow-y-auto rounded-[28px] border p-4 shadow-2xl sm:p-5"
         style={{
           borderColor: "var(--surface-outline)",
           background: "var(--surface-panel-strong)",
@@ -1659,7 +1744,10 @@ function MaterialSecondaryCalibrationDialog({
               min="0.01"
               data-testid="secondary-cal-td-input"
               value={tdInput}
-              onChange={(event) => setTdInput(event.target.value)}
+              onChange={(event) => {
+                setTdInput(event.target.value);
+                invalidatePreview();
+              }}
               placeholder={t("mat_secondary_cal_td_placeholder")}
               className={textInputClass}
             />
@@ -1680,7 +1768,10 @@ function MaterialSecondaryCalibrationDialog({
             <select
               data-testid="secondary-cal-source-select"
               value={sourceType}
-              onChange={(event) => setSourceType(event.target.value === "instrument" ? "instrument" : "vendor")}
+              onChange={(event) => {
+                setSourceType(event.target.value === "instrument" ? "instrument" : "vendor");
+                invalidatePreview();
+              }}
               className={textInputClass}
             >
               <option value="vendor">{t("mat_secondary_cal_source_vendor")}</option>
@@ -1688,6 +1779,32 @@ function MaterialSecondaryCalibrationDialog({
             </select>
           </label>
         </div>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+            {t("mat_secondary_cal_adapter_label")}
+          </span>
+          <select
+            data-testid="secondary-calibration-adapter-select"
+            value={adapterId}
+            onChange={(event) => {
+              setAdapterId(
+                event.target.value === "td_srgb_constrained_v1"
+                  ? "td_srgb_constrained_v1"
+                  : "kubelka_munk_secondary_v2",
+              );
+              invalidatePreview();
+            }}
+            className={textInputClass}
+          >
+            <option value="kubelka_munk_secondary_v2">
+              {t("mat_secondary_cal_adapter_km_v2")}
+            </option>
+            <option value="td_srgb_constrained_v1">
+              {t("mat_secondary_cal_adapter_constrained_v1")}
+            </option>
+          </select>
+        </label>
 
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="flex flex-col gap-1">
@@ -1737,6 +1854,154 @@ function MaterialSecondaryCalibrationDialog({
             className={textInputClass}
           />
         </label>
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              data-testid="secondary-calibration-preview-btn"
+              label={
+                previewLoading
+                  ? t("mat_secondary_cal_preview_loading")
+                  : t("mat_secondary_cal_preview_btn")
+              }
+              variant="secondary"
+              size="sm"
+              onClick={() => void handlePreview()}
+              disabled={!tdValid || Boolean(colorHexError) || previewLoading || pending}
+              loading={previewLoading}
+            />
+            {previewResult && (
+              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                {t("mat_secondary_cal_preview_mean_de")}:{" "}
+                <strong>{previewResult.mean_delta_e00.toFixed(2)}</strong>
+                {" · "}
+                {t("mat_secondary_cal_preview_max_de")}:{" "}
+                <strong>{previewResult.max_delta_e00.toFixed(2)}</strong>
+              </span>
+            )}
+          </div>
+
+          {previewError && (
+            <StatusBanner tone="error" role="alert" className="py-1.5 text-xs">
+              {previewError}
+            </StatusBanner>
+          )}
+
+          {previewResult && previewResult.layers.length > 0 && (
+            <div
+              data-testid="secondary-calibration-preview-strip"
+              className="space-y-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[var(--md-on-surface-variant)]">
+                <span className="font-mono">
+                  {previewResult.adapter_id} v{previewResult.adapter_version} ·{" "}
+                  {previewResult.layer_height_mm}mm × 1–{previewResult.max_layers}
+                </span>
+                <span>{t("mat_secondary_cal_preview_legend")}</span>
+              </div>
+
+              {[
+                {
+                  key: "white",
+                  label: t("mat_secondary_cal_preview_white_strip"),
+                  meanDe: previewResult.white_mean_delta_e00,
+                },
+                {
+                  key: "black",
+                  label: t("mat_secondary_cal_preview_black_strip"),
+                  meanDe: previewResult.black_mean_delta_e00,
+                },
+              ].map((strip) => (
+                <div key={strip.key} className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-[var(--md-on-surface-variant)]">
+                    <span className="font-medium">{strip.label}</span>
+                    <span className="font-mono">
+                      {t("mat_secondary_cal_preview_mean_de")} {strip.meanDe.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="overflow-hidden rounded-lg border border-[var(--md-outline-variant)]">
+                    <div
+                      className="grid"
+                      style={{
+                        gridTemplateColumns: `repeat(${previewResult.layers.length}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {previewResult.layers.map((layer) => {
+                        const origHex =
+                          strip.key === "white"
+                            ? layer.original_white_hex
+                            : layer.original_black_hex;
+                        const adaptedHex =
+                          strip.key === "white"
+                            ? layer.adapted_white_hex
+                            : layer.adapted_black_hex;
+                        const deltaE =
+                          strip.key === "white"
+                            ? layer.white_delta_e00
+                            : layer.black_delta_e00;
+                        return (
+                          <div
+                            key={`${strip.key}-orig-${layer.layer}`}
+                            className="h-3.5"
+                            style={{ backgroundColor: origHex }}
+                            title={`L${layer.layer} (${layer.thickness_mm}mm) Original ${origHex} → Calibrated ${adaptedHex} (ΔE00=${deltaE.toFixed(2)})`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div
+                      className="grid border-t border-black/10"
+                      style={{
+                        gridTemplateColumns: `repeat(${previewResult.layers.length}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {previewResult.layers.map((layer) => {
+                        const origHex =
+                          strip.key === "white"
+                            ? layer.original_white_hex
+                            : layer.original_black_hex;
+                        const adaptedHex =
+                          strip.key === "white"
+                            ? layer.adapted_white_hex
+                            : layer.adapted_black_hex;
+                        const deltaE =
+                          strip.key === "white"
+                            ? layer.white_delta_e00
+                            : layer.black_delta_e00;
+                        return (
+                          <div
+                            key={`${strip.key}-cal-${layer.layer}`}
+                            className="h-3.5"
+                            style={{ backgroundColor: adaptedHex }}
+                            title={`L${layer.layer} (${layer.thickness_mm}mm) Original ${origHex} → Calibrated ${adaptedHex} (ΔE00=${deltaE.toFixed(2)})`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div
+                      className="grid bg-[var(--md-surface-container-lowest)] text-center font-mono text-[9px] text-[var(--md-on-surface-variant)]"
+                      style={{
+                        gridTemplateColumns: `repeat(${previewResult.layers.length}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {previewResult.layers.map((layer) => {
+                        const deltaE =
+                          strip.key === "white"
+                            ? layer.white_delta_e00
+                            : layer.black_delta_e00;
+                        return (
+                          <div key={`${strip.key}-de-${layer.layer}`} className="py-0.5">
+                            {deltaE.toFixed(1)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Button

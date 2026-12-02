@@ -11,6 +11,7 @@ from api.schemas.lut import PaletteEntrySchema
 from config import DEFAULT_PRINTER_ID, DEFAULT_SLICER_ID
 from core.single_stage.material_td_adapter import (
     DEFAULT_TD_ADAPTER_ID,
+    KUBELKA_MUNK_SECONDARY_ADAPTER_ID,
     SecondaryCalibrationInput,
 )
 
@@ -542,5 +543,99 @@ class MaterialVersionActivateResponse(BaseModel):
     directory_name: str
     active_version_id: str
     active_version: MaterialProfileVersionResponse
+    versions: list[MaterialProfileVersionResponse] = Field(default_factory=list)
+    material: dict[str, Any]
+
+
+class MaterialSecondaryCalibrationPreviewRequest(MaterialSecondaryCalibrationRequest):
+    """Read-only preview request for comparing Stage A baseline vs secondary calibration."""
+
+    adapter_id: str = Field(
+        KUBELKA_MUNK_SECONDARY_ADAPTER_ID,
+        description="Secondary calibration adapter ID (defaults to kubelka_munk_secondary_v2).",
+    )
+    max_layers: int = Field(
+        10,
+        ge=1,
+        le=20,
+        description="Number of simulated layers for white/black comparison strips.",
+    )
+
+
+class MaterialSecondaryCalibrationPreviewLayer(BaseModel):
+    layer: int
+    thickness_mm: float
+    original_white_srgb: list[int]
+    original_white_hex: str
+    adapted_white_srgb: list[int]
+    adapted_white_hex: str
+    white_delta_e00: float
+    original_black_srgb: list[int]
+    original_black_hex: str
+    adapted_black_srgb: list[int]
+    adapted_black_hex: str
+    black_delta_e00: float
+
+
+class MaterialSecondaryCalibrationPreviewResponse(BaseModel):
+    """Read-only 1..N layer comparison preview for secondary calibration."""
+
+    status: str
+    directory_name: str
+    material_name: str
+    adapter_id: str
+    adapter_version: str
+    confidence_level: str
+    approximation_disclosure: str
+    layer_height_mm: float
+    max_layers: int
+    original_optical_params: dict[str, Any]
+    adapted_optical_params: dict[str, Any]
+    k_scale_factor: float
+    e_blend_weight: float
+    reference_td_mm: float
+    mean_delta_e00: float
+    max_delta_e00: float
+    white_mean_delta_e00: float
+    black_mean_delta_e00: float
+    layers: list[MaterialSecondaryCalibrationPreviewLayer] = Field(default_factory=list)
+    diagnostics: dict[str, Any] = Field(default_factory=dict)
+
+
+class PromoteVirtualMaterialRequest(BaseModel):
+    """Promote an existing virtual filament archive to a measured Stage A version."""
+
+    session_id: str | None = Field(
+        None,
+        description="Active gradient-card Stage A extraction session ID.",
+    )
+    stage_a_params: dict[str, Any] | None = Field(
+        None,
+        description="Direct Stage A parameters JSON payload (alternative to session_id).",
+    )
+    notes: str | None = Field(
+        None,
+        description="Optional promotion notes.",
+    )
+
+    @model_validator(mode="after")
+    def validate_source(self) -> "PromoteVirtualMaterialRequest":
+        has_session = bool(self.session_id and self.session_id.strip())
+        has_params = isinstance(self.stage_a_params, dict) and len(self.stage_a_params) > 0
+        if not has_session and not has_params:
+            raise ValueError("Either session_id or stage_a_params must be provided")
+        return self
+
+
+class PromoteVirtualMaterialResponse(BaseModel):
+    """Response for promoting a virtual filament archive to a measured Stage A version."""
+
+    status: str
+    message: str
+    profile_id: str
+    directory_name: str
+    active_version_id: str
+    promoted_from_version_id: str
+    created_version: MaterialProfileVersionResponse
     versions: list[MaterialProfileVersionResponse] = Field(default_factory=list)
     material: dict[str, Any]

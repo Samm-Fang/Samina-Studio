@@ -267,6 +267,7 @@ def _saved_material_library_item_from_archive(
         "brand": brand_value,
         "notes": material_files._clean_optional_archive_text(archive_payload.get("notes")),
         "virtual_material": archive_payload.get("virtual_material"),
+        "is_virtual": bool(archive_payload.get("virtual_material")),
         **picker_metadata,
         **version_summary,
         "created_at": archive_payload.get("created_at"),

@@ -27,6 +27,7 @@ from . import material_files
 from .material_td_adapter import (
     DEFAULT_TD_ADAPTER_ID,
     DEFAULT_TD_ADAPTER_VERSION,
+    KUBELKA_MUNK_SECONDARY_ADAPTER_ID,
     SecondaryCalibrationAdapterResult,
     SecondaryCalibrationInput,
     StageABaseOpticalParams,
@@ -963,6 +964,14 @@ def activate_material_version(
             )
         else:
             archive_payload.pop("secondary_calibration", None)
+        promoted_info = archive_payload.get("promoted_from_virtual")
+        if isinstance(promoted_info, dict):
+            prev_vid = promoted_info.get("previous_version_id")
+            prev_vm = promoted_info.get("previous_virtual_material")
+            if prev_vid and target_version.version_id == prev_vid and isinstance(prev_vm, dict):
+                archive_payload["virtual_material"] = material_files._json_clone(prev_vm)
+            elif target_version.source == "measured_promotion":
+                archive_payload.pop("virtual_material", None)
         archive_payload["updated_at"] = updated_at
         all_persisted = _load_persisted_versions(
             material_dir,
@@ -996,6 +1005,349 @@ def activate_material_version(
         "active_version_id": target_version.version_id,
         "active_version": active_ver_dict,
         "versions": versions_list,
+        "material": material_item,
+        "archive_path": str(archive_path),
+        "stage_a_params_path": str(stage_a_path),
+    }
+
+
+def preview_secondary_calibration(
+    directory_name: str,
+    calibration_input: SecondaryCalibrationInput | None = None,
+    *,
+    calibrated_srgb: Sequence[int] | None = None,
+    calibrated_hex: str | None = None,
+    td_mm: float | None = None,
+    source_type: str = "vendor",
+    vendor_name: str | None = None,
+    instrument: str | None = None,
+    batch_code: str | None = None,
+    notes: str | None = None,
+    adapter_id: str = KUBELKA_MUNK_SECONDARY_ADAPTER_ID,
+    adapter_version: str | None = None,
+    max_layers: int = 10,
+    materials_dir: str | None = None,
+) -> dict[str, Any]:
+    """Strictly read-only preview of secondary calibration vs Stage A baseline (1..N layers).
+
+    Never modifies ``material.json``, ``stage_A_parameters.json``, or ``versions/``.
+    """
+    import numpy as np
+    from core.colorchecker.color_metrics import delta_e_2000
+    from .virtual_material_optics import (
+        _rgb255_to_lab,
+        _rgb_to_hex,
+        _simulate_beer_lambert_layers,
+    )
+
+    if calibration_input is None:
+        calibration_input = SecondaryCalibrationInput(
+            calibrated_srgb=calibrated_srgb,  # type: ignore[arg-type]
+            calibrated_hex=calibrated_hex,
+            td_mm=td_mm if td_mm is not None else 0.0,
+            source_type=source_type,  # type: ignore[arg-type]
+            vendor_name=vendor_name,
+            instrument=instrument,
+            batch_code=batch_code,
+            notes=notes,
+        )
+    elif not isinstance(calibration_input, SecondaryCalibrationInput):
+        raise TypeError("calibration_input must be a SecondaryCalibrationInput")
+
+    clamped_layers = max(1, min(int(max_layers), 20))
+    target_root = Path(materials_dir or material_files.MATERIALS_DIR)
+    material_dir = material_files.resolve_saved_material_dir(
+        target_root, directory_name
+    )
+    archive_path = material_dir / "material.json"
+    if not archive_path.is_file():
+        raise FileNotFoundError(f"Saved material archive not found: {directory_name}")
+    archive_payload = material_files._load_json_object(
+        archive_path,
+        "Existing material archive is not valid UTF-8 JSON",
+    )
+    relative_directory_name = material_files._relative_directory_name(
+        target_root, material_dir
+    )
+    stage_a_path = material_files._resolve_stage_a_params_path(
+        material_dir, archive_payload
+    )
+    if not stage_a_path.is_file():
+        raise FileNotFoundError(
+            f"Saved Stage A parameters not found for material: {relative_directory_name}"
+        )
+    current_stage_a_payload = material_files._load_json_object(
+        stage_a_path,
+        "Saved Stage A parameters are not valid UTF-8 JSON",
+    )
+
+    _, _, all_versions = load_all_material_versions(
+        material_dir,
+        archive_payload,
+        relative_directory_name=relative_directory_name,
+    )
+    baseline_version = next(
+        (v for v in all_versions if v.source == "stage_a_baseline"),
+        all_versions[0] if all_versions else None,
+    )
+    base_optical = (
+        baseline_version.optical_params
+        if baseline_version is not None
+        else extract_optical_params_from_stage_a(current_stage_a_payload)
+    )
+    base_params = StageABaseOpticalParams(
+        E=base_optical["E"],
+        k=base_optical["k"],
+        C0_white=base_optical["C0_white"],
+        C0_black=base_optical["C0_black"],
+        layer_height_mm=float(base_optical["layer_height_mm"]),
+    )
+
+    adapter_result = apply_secondary_calibration(
+        base_params,
+        calibration_input,
+        adapter_id=adapter_id,
+        adapter_version=adapter_version,
+    )
+
+    lh = float(base_params.layer_height_mm)
+    base_e = np.asarray(base_params.E, dtype=np.float64)
+    base_k = np.asarray(base_params.k, dtype=np.float64)
+    adapted_e = np.asarray(adapter_result.adapted_E, dtype=np.float64)
+    adapted_k = np.asarray(adapter_result.adapted_k, dtype=np.float64)
+    c0w = np.asarray(base_params.C0_white, dtype=np.float64)
+    c0b = np.asarray(base_params.C0_black, dtype=np.float64)
+
+    base_white = _simulate_beer_lambert_layers(
+        base_e, base_k, c0w, layer_height_mm=lh, max_layers=clamped_layers
+    )
+    base_black = _simulate_beer_lambert_layers(
+        base_e, base_k, c0b, layer_height_mm=lh, max_layers=clamped_layers
+    )
+    adapted_white = _simulate_beer_lambert_layers(
+        adapted_e, adapted_k, c0w, layer_height_mm=lh, max_layers=clamped_layers
+    )
+    adapted_black = _simulate_beer_lambert_layers(
+        adapted_e, adapted_k, c0b, layer_height_mm=lh, max_layers=clamped_layers
+    )
+
+    de_white = delta_e_2000(_rgb255_to_lab(base_white), _rgb255_to_lab(adapted_white))
+    de_black = delta_e_2000(_rgb255_to_lab(base_black), _rgb255_to_lab(adapted_black))
+
+    layers: list[dict[str, Any]] = []
+    for idx in range(clamped_layers):
+        bw_rgb = [int(round(float(v))) for v in base_white[idx]]
+        bb_rgb = [int(round(float(v))) for v in base_black[idx]]
+        aw_rgb = [int(round(float(v))) for v in adapted_white[idx]]
+        ab_rgb = [int(round(float(v))) for v in adapted_black[idx]]
+        layers.append(
+            {
+                "layer": idx + 1,
+                "thickness_mm": round((idx + 1) * lh, 4),
+                "original_white_srgb": bw_rgb,
+                "original_white_hex": _rgb_to_hex(bw_rgb),
+                "adapted_white_srgb": aw_rgb,
+                "adapted_white_hex": _rgb_to_hex(aw_rgb),
+                "white_delta_e00": round(float(de_white[idx]), 4),
+                "original_black_srgb": bb_rgb,
+                "original_black_hex": _rgb_to_hex(bb_rgb),
+                "adapted_black_srgb": ab_rgb,
+                "adapted_black_hex": _rgb_to_hex(ab_rgb),
+                "black_delta_e00": round(float(de_black[idx]), 4),
+            }
+        )
+
+    all_de = np.concatenate([de_white, de_black])
+    return {
+        "directory_name": relative_directory_name,
+        "material_name": str(archive_payload.get("material_name") or material_dir.name),
+        "adapter_id": adapter_result.adapter_id,
+        "adapter_version": adapter_result.adapter_version,
+        "confidence_level": adapter_result.confidence_level,
+        "approximation_disclosure": adapter_result.approximation_disclosure,
+        "layer_height_mm": round(lh, 6),
+        "max_layers": clamped_layers,
+        "original_optical_params": base_params.to_dict(),
+        "adapted_optical_params": adapter_result.optical_params_dict(),
+        "k_scale_factor": adapter_result.k_scale_factor,
+        "e_blend_weight": adapter_result.e_blend_weight,
+        "reference_td_mm": adapter_result.reference_td_mm,
+        "mean_delta_e00": round(float(np.mean(all_de)), 4),
+        "max_delta_e00": round(float(np.max(all_de)), 4),
+        "white_mean_delta_e00": round(float(np.mean(de_white)), 4),
+        "black_mean_delta_e00": round(float(np.mean(de_black)), 4),
+        "layers": layers,
+        "diagnostics": adapter_result.diagnostics,
+    }
+
+
+def promote_virtual_material_to_measured(
+    directory_name: str,
+    measured_stage_a_payload: dict[str, Any],
+    *,
+    notes: str | None = None,
+    materials_dir: str | None = None,
+) -> dict[str, Any]:
+    """Promote an existing virtual filament archive to a measured Stage A version.
+
+    Preserves ``material_profile_id``, ``directory_name``, brand/category metadata, and
+    all historical virtual versions in ``versions/`` so legacy projects pinned to ``v1``
+    continue loading losslessly and can upgrade or roll back cleanly.
+    """
+    from core.material_lut_provider import clear_memo_caches
+    from core.material_lut_synthesis import validate_stage_a_solver_parameters
+    from . import material_library
+
+    if not isinstance(measured_stage_a_payload, dict):
+        raise ValueError("measured_stage_a_payload must be a JSON object")
+
+    target_root = Path(materials_dir or material_files.MATERIALS_DIR)
+    material_dir = material_files.resolve_saved_material_dir(
+        target_root, directory_name
+    )
+    archive_path = material_dir / "material.json"
+    if not archive_path.is_file():
+        raise FileNotFoundError(f"Saved material archive not found: {directory_name}")
+    archive_payload = material_files._load_json_object(
+        archive_path,
+        "Existing material archive is not valid UTF-8 JSON",
+    )
+    relative_directory_name = material_files._relative_directory_name(
+        target_root, material_dir
+    )
+    stage_a_path = material_files._resolve_stage_a_params_path(
+        material_dir, archive_payload
+    )
+    if not stage_a_path.is_file():
+        raise FileNotFoundError(
+            f"Saved Stage A parameters not found for material: {relative_directory_name}"
+        )
+    current_stage_a_payload = material_files._load_json_object(
+        stage_a_path,
+        "Saved Stage A parameters are not valid UTF-8 JSON",
+    )
+
+    if not archive_payload.get("virtual_material"):
+        raise ValueError(
+            f"Material {relative_directory_name!r} is already a measured archive and does not require virtual promotion"
+        )
+
+    # Validate incoming measured Stage A optical parameters before any disk mutation.
+    measured_optical = extract_optical_params_from_stage_a(measured_stage_a_payload)
+    validate_stage_a_solver_parameters(
+        measured_stage_a_payload,
+        material_label=f"measured promotion for {relative_directory_name}",
+    )
+
+    # 1. Persist existing virtual v1 baseline into versions/ if not yet persisted.
+    baseline_version = ensure_stage_a_baseline_version(
+        material_dir,
+        archive_payload,
+        current_stage_a_payload,
+        relative_directory_name=relative_directory_name,
+    )
+    persisted_versions = _load_persisted_versions(
+        material_dir,
+        archive_payload,
+        relative_directory_name=relative_directory_name,
+    )
+    max_version_number = max(
+        (v.version_number for v in persisted_versions),
+        default=baseline_version.version_number,
+    )
+    new_version_number = max_version_number + 1
+    parent_version_id = str(
+        archive_payload.get("active_version_id") or baseline_version.version_id
+    )
+
+    profile_id = resolve_profile_id(archive_payload, relative_directory_name)
+    optical_sha256 = compute_optical_version_sha256(measured_optical, None)
+    new_version_id = format_version_id(new_version_number, optical_sha256)
+    created_at = material_files._now_iso()
+    material_name = str(archive_payload.get("material_name") or material_dir.name)
+
+    measured_snapshot = _apply_optical_params_to_stage_a_payload(
+        measured_stage_a_payload,
+        optical_params=measured_optical,
+        version_id=new_version_id,
+        secondary_calibration=None,
+        material_name=material_name,
+    )
+    meta = measured_snapshot.setdefault("meta", {})
+    if isinstance(meta, dict):
+        meta["promoted_from_virtual_version_id"] = parent_version_id
+        if notes and notes.strip():
+            meta["promotion_notes"] = notes.strip()
+
+    new_version = MaterialProfileVersion(
+        version_id=new_version_id,
+        version_number=new_version_number,
+        profile_id=profile_id,
+        directory_name=relative_directory_name,
+        source="measured_promotion",
+        created_at=created_at,
+        optical_sha256=optical_sha256,
+        optical_params=measured_optical,
+        secondary_calibration=None,
+        parent_version_id=parent_version_id,
+        is_active=True,
+        is_virtual=False,
+        stage_a_snapshot=measured_snapshot,
+    )
+
+    versions_dir = material_dir / VERSIONS_DIRNAME
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    version_file = versions_dir / f"{new_version_id}.json"
+    version_file.write_text(
+        json.dumps(new_version.to_dict(include_snapshot=True), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    # Update active stage_A_parameters.json and material.json atomically.
+    stage_a_path.write_text(
+        json.dumps(measured_snapshot, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    prior_virtual_meta = material_files._json_clone(archive_payload.get("virtual_material"))
+    archive_payload["material_profile_id"] = profile_id
+    archive_payload["active_version_id"] = new_version_id
+    archive_payload["updated_at"] = created_at
+    archive_payload["promoted_from_virtual"] = {
+        "previous_version_id": parent_version_id,
+        "promoted_at": created_at,
+        "notes": notes.strip() if isinstance(notes, str) and notes.strip() else None,
+        "previous_virtual_material": prior_virtual_meta,
+    }
+    archive_payload.pop("virtual_material", None)
+    archive_payload.pop("secondary_calibration", None)
+
+    all_persisted = _load_persisted_versions(
+        material_dir,
+        archive_payload,
+        relative_directory_name=relative_directory_name,
+    )
+    archive_payload["versions"] = [v.to_index_entry() for v in all_persisted]
+    archive_path.write_text(
+        json.dumps(archive_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    material_files._invalidate_material_library_cache(target_root)
+    clear_memo_caches()
+
+    material_item = material_library._saved_material_library_item_from_archive(
+        target_root,
+        material_dir,
+        archive_payload,
+    )
+    return {
+        "profile_id": profile_id,
+        "directory_name": relative_directory_name,
+        "active_version_id": new_version_id,
+        "promoted_from_version_id": parent_version_id,
+        "created_version": new_version.to_dict(include_snapshot=False),
+        "versions": [v.to_dict(include_snapshot=False) for v in all_persisted],
         "material": material_item,
         "archive_path": str(archive_path),
         "stage_a_params_path": str(stage_a_path),

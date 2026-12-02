@@ -24,8 +24,12 @@ import type {
   MaterialRecipePreviewResponse,
   MaterialRecipeSwatchRequest,
   MaterialRecipeSwatchResponse,
+  MaterialSecondaryCalibrationPreviewRequest,
+  MaterialSecondaryCalibrationPreviewResponse,
   MaterialTdFitCompareRequest,
   MaterialTdFitCompareResponse,
+  PromoteVirtualMaterialRequest,
+  PromoteVirtualMaterialResponse,
   RawMaterialTdFitCompareRequest,
   SingleStageExtractResponse,
   StageAFitResponse,
@@ -654,6 +658,33 @@ export async function compareSavedMaterialTdFit(
     `/extractor/gradient-card-materials/${encodeDirectoryNameForPath(directoryName)}/compare-td-fit`,
     payload,
     { signal, timeout: 30_000 },
+  );
+  return data;
+}
+
+/** Preview 1..N layer white/black substrate comparison for secondary calibration. */
+export async function previewMaterialSecondaryCalibration(
+  directoryName: string,
+  payload: MaterialSecondaryCalibrationPreviewRequest,
+  signal?: AbortSignal,
+): Promise<MaterialSecondaryCalibrationPreviewResponse> {
+  const { data } = await apiClient.post<MaterialSecondaryCalibrationPreviewResponse>(
+    `/extractor/gradient-card-materials/${encodeDirectoryNameForPath(directoryName)}/secondary-calibration/preview`,
+    payload,
+    { signal, timeout: 60_000 },
+  );
+  return data;
+}
+
+/** Promote an existing virtual filament archive to a measured Stage A version. */
+export async function promoteVirtualMaterialToMeasured(
+  directoryName: string,
+  payload: PromoteVirtualMaterialRequest,
+): Promise<PromoteVirtualMaterialResponse> {
+  const { data } = await apiClient.post<PromoteVirtualMaterialResponse>(
+    `/extractor/gradient-card-materials/${encodeDirectoryNameForPath(directoryName)}/promote-measured`,
+    payload,
+    { timeout: 60_000 },
   );
   return data;
 }

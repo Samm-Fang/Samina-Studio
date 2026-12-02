@@ -35,11 +35,16 @@ from api.schemas.single_stage import (
     MaterialRecipePreviewRequest,
     MaterialRecipeSwatchRequest,
     MaterialRecipeSwatchResponse,
+    MaterialSecondaryCalibrationPreviewLayer,
+    MaterialSecondaryCalibrationPreviewRequest,
+    MaterialSecondaryCalibrationPreviewResponse,
     MaterialSecondaryCalibrationRequest,
     MaterialSecondaryCalibrationResponse,
     MaterialTdFitCompareRequest,
     MaterialVersionActivateResponse,
     MaterialVersionListResponse,
+    PromoteVirtualMaterialRequest,
+    PromoteVirtualMaterialResponse,
     RawMaterialTdFitCompareRequest,
     VirtualMaterialBatchRequest,
 )
@@ -151,6 +156,8 @@ from core.single_stage.material_versions import (
     activate_material_version,
     create_secondary_calibration_version,
     list_material_versions,
+    preview_secondary_calibration,
+    promote_virtual_material_to_measured,
 )
 
 router = APIRouter(prefix="/api/extractor", tags=["Extractor"])
@@ -1957,6 +1964,147 @@ async def extractor_list_gradient_card_material_versions(
         versions=[
             MaterialProfileVersionResponse(**entry) for entry in result["versions"]
         ],
+    )
+
+
+@router.post(
+    "/gradient-card-materials/{directory_name:path}/secondary-calibration/preview",
+    dependencies=[Depends(require_local_app_origin)],
+)
+async def extractor_preview_material_secondary_calibration(
+    directory_name: str,
+    payload: MaterialSecondaryCalibrationPreviewRequest,
+) -> MaterialSecondaryCalibrationPreviewResponse:
+    """Strictly read-only preview of secondary calibration vs Stage A baseline (1..N layers)."""
+    try:
+        calibration_input = SecondaryCalibrationInput(
+            calibrated_srgb=payload.calibrated_srgb,  # type: ignore[arg-type]
+            calibrated_hex=payload.calibrated_hex,
+            td_mm=payload.td_mm,
+            source_type=payload.source_type,  # type: ignore[arg-type]
+            vendor_name=payload.vendor_name,
+            instrument=payload.instrument,
+            batch_code=payload.batch_code,
+            notes=payload.notes,
+        )
+        result = preview_secondary_calibration(
+            directory_name=directory_name,
+            calibration_input=calibration_input,
+            adapter_id=payload.adapter_id,
+            adapter_version=payload.adapter_version,
+            max_layers=payload.max_layers,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        _raise_internal_route_error(
+            exc,
+            context="Gradient card material secondary calibration preview",
+            event="extractor_material_secondary_calibration_preview_failed",
+        )
+
+    return MaterialSecondaryCalibrationPreviewResponse(
+        status="ok",
+        directory_name=result["directory_name"],
+        material_name=result["material_name"],
+        adapter_id=result["adapter_id"],
+        adapter_version=result["adapter_version"],
+        confidence_level=result["confidence_level"],
+        approximation_disclosure=result["approximation_disclosure"],
+        layer_height_mm=result["layer_height_mm"],
+        max_layers=result["max_layers"],
+        original_optical_params=result["original_optical_params"],
+        adapted_optical_params=result["adapted_optical_params"],
+        k_scale_factor=result["k_scale_factor"],
+        e_blend_weight=result["e_blend_weight"],
+        reference_td_mm=result["reference_td_mm"],
+        mean_delta_e00=result["mean_delta_e00"],
+        max_delta_e00=result["max_delta_e00"],
+        white_mean_delta_e00=result["white_mean_delta_e00"],
+        black_mean_delta_e00=result["black_mean_delta_e00"],
+        layers=[
+            MaterialSecondaryCalibrationPreviewLayer(**layer)
+            for layer in result["layers"]
+        ],
+        diagnostics=result["diagnostics"],
+    )
+
+
+@router.post(
+    "/gradient-card-materials/{directory_name:path}/promote-measured",
+    dependencies=[Depends(require_local_app_origin)],
+)
+async def extractor_promote_virtual_material_to_measured(
+    directory_name: str,
+    payload: PromoteVirtualMaterialRequest,
+    store: SessionStore = Depends(get_session_store),
+) -> PromoteVirtualMaterialResponse:
+    """Promote an existing virtual filament archive to a measured Stage A version."""
+    params_payload: dict[str, Any] | None = None
+    if payload.stage_a_params is not None:
+        params_payload = payload.stage_a_params
+    elif payload.session_id:
+        bind_session_id(payload.session_id)
+        session_data = store.get(payload.session_id)
+        if session_data is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Session {payload.session_id} not found",
+            )
+        candidate = session_data.get("gradient_card_stage_a_params")
+        if not isinstance(candidate, dict):
+            raise HTTPException(
+                status_code=400,
+                detail="Session does not contain a computed gradient-card Stage A result",
+            )
+        params_payload = candidate
+
+    if not isinstance(params_payload, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="Either session_id or stage_a_params must provide valid Stage A parameters",
+        )
+
+    try:
+        result = promote_virtual_material_to_measured(
+            directory_name=directory_name,
+            measured_stage_a_payload=params_payload,
+            notes=payload.notes,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        _raise_internal_route_error(
+            exc,
+            context="Promote virtual filament to measured Stage A archive",
+            event="extractor_promote_virtual_material_failed",
+        )
+
+    log.info(
+        "Promoted virtual filament archive to measured Stage A version",
+        extra={
+            "event": "extractor_promote_virtual_material_done",
+            "directory_name": result["directory_name"],
+            "active_version_id": result["active_version_id"],
+            "promoted_from_version_id": result["promoted_from_version_id"],
+        },
+    )
+    return PromoteVirtualMaterialResponse(
+        status="ok",
+        message="Virtual filament promoted to measured Stage A version",
+        profile_id=result["profile_id"],
+        directory_name=result["directory_name"],
+        active_version_id=result["active_version_id"],
+        promoted_from_version_id=result["promoted_from_version_id"],
+        created_version=MaterialProfileVersionResponse(**result["created_version"]),
+        versions=[
+            MaterialProfileVersionResponse(**entry) for entry in result["versions"]
+        ],
+        material=public_material_response_item(result["material"]),
     )
 
 

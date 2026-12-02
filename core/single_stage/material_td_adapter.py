@@ -24,6 +24,15 @@ from core.material_color_solver import srgb_to_linear
 
 DEFAULT_TD_ADAPTER_ID: str = "td_srgb_constrained_v1"
 DEFAULT_TD_ADAPTER_VERSION: str = "1.0.0"
+KUBELKA_MUNK_SECONDARY_ADAPTER_ID: str = "kubelka_munk_secondary_v2"
+KUBELKA_MUNK_SECONDARY_ADAPTER_VERSION: str = "2.0.0"
+KUBELKA_MUNK_SECONDARY_CONFIDENCE_LEVEL: str = "physics_bounded_km_v2"
+KUBELKA_MUNK_SECONDARY_DISCLOSURE: str = (
+    "Physics-grounded Kubelka-Munk secondary calibration (kubelka_munk_secondary_v2): "
+    "anchors to the measured Stage A gradient-card baseline (E_real, k_real), preserves "
+    "75% of Stage A spectral channel anisotropy while applying bounded Fresnel-boundary "
+    "Kubelka-Munk scattering/attenuation adjustment toward (calibrated_srgb, td_mm)."
+)
 DEFAULT_TD_CONFIDENCE_LEVEL: str = "approximate_pending_sample_validation"
 DEFAULT_APPROXIMATION_DISCLOSURE: str = (
     "Constrained relative Stage A adaptation (td_srgb_constrained_v1): "
@@ -509,4 +518,178 @@ def apply_secondary_calibration(
     return adapter.adapt(base, calibration_input)
 
 
+class KubelkaMunkSecondaryAdapterV2:
+    """Physics-grounded Kubelka-Munk secondary adapter (``kubelka_munk_secondary_v2``, ``2.0.0``).
+
+    Unifies P08 secondary calibration with the Fresnel-boundary Kubelka-Munk optical model
+    validated in ``virtual_material_optics.py``:
+    - Keeps the measured Stage A gradient-card ``(E_real, k_real, C0_white, C0_black)``
+      as the authoritative multi-channel baseline.
+    - Blends equilibrium reflectance ``E`` toward ``srgb_to_linear(calibrated_srgb)`` with
+      weight ``E_BLEND_WEIGHT = 0.90``, strictly bounded in ``[0, 1]``.
+    - Solves the exact Kubelka-Munk scattering ``S_target`` and projected per-channel
+      Beer-Lambert attenuation ``k_km_target`` for ``(adapted_E, td_mm)``.
+    - Preserves Stage A channel anisotropy (75% measured shape + 25% KM spectral shape)
+      while scaling luminance attenuation monotonically with bounded ``k_scale_factor``
+      in ``[0.20, 5.00]``.
+    """
+
+    adapter_id: str = KUBELKA_MUNK_SECONDARY_ADAPTER_ID
+    adapter_version: str = KUBELKA_MUNK_SECONDARY_ADAPTER_VERSION
+    confidence_level: str = KUBELKA_MUNK_SECONDARY_CONFIDENCE_LEVEL
+    approximation_disclosure: str = KUBELKA_MUNK_SECONDARY_DISCLOSURE
+
+    E_BLEND_WEIGHT: float = 0.90
+    ANISOTROPY_KM_BLEND: float = 0.25
+    MIN_K_SCALE: float = 0.20
+    MAX_K_SCALE: float = 5.00
+    MIN_K_CHANNEL: float = 1e-4
+    MAX_K_CHANNEL: float = 200.0
+
+    @staticmethod
+    def _estimate_baseline_km_td_mm(
+        base_e: np.ndarray,
+        k_luma_base: float,
+        layer_height_mm: float,
+    ) -> float:
+        """Invert Stage A baseline ``(base_e, k_luma_base)`` to an equivalent KM TD (mm)."""
+        from core.single_stage.virtual_material_optics import (
+            project_km_to_beer_lambert_k,
+            solve_km_scattering_from_td,
+        )
+
+        luma_weights = np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float64)
+        lo_td, hi_td = 0.05, 60.0
+        for _ in range(28):
+            mid_td = 0.5 * (lo_td + hi_td)
+            s_mid = solve_km_scattering_from_td(base_e, mid_td)
+            k_mid = project_km_to_beer_lambert_k(
+                base_e,
+                s_mid,
+                layer_height_mm=layer_height_mm,
+                reference_layers=10,
+            )
+            k_luma_mid = float(np.dot(k_mid, luma_weights))
+            # Larger TD -> smaller k_luma
+            if k_luma_mid > k_luma_base:
+                lo_td = mid_td
+            else:
+                hi_td = mid_td
+        return 0.5 * (lo_td + hi_td)
+
+    def adapt(
+        self,
+        base: StageABaseOpticalParams,
+        calibration_input: SecondaryCalibrationInput,
+    ) -> SecondaryCalibrationAdapterResult:
+        from core.single_stage.virtual_material_optics import (
+            project_km_to_beer_lambert_k,
+            solve_km_scattering_from_td,
+        )
+
+        if not isinstance(base, StageABaseOpticalParams):
+            base = StageABaseOpticalParams(
+                E=base.E,
+                k=base.k,
+                C0_white=base.C0_white,
+                C0_black=getattr(base, "C0_black", (0.0, 0.0, 0.0)),
+                layer_height_mm=getattr(base, "layer_height_mm", 0.08),
+            )
+        if not isinstance(calibration_input, SecondaryCalibrationInput):
+            raise TypeError("calibration_input must be a SecondaryCalibrationInput")
+
+        base_e = np.asarray(base.E, dtype=np.float64)
+        base_k = np.asarray(base.k, dtype=np.float64)
+        luma_weights = np.asarray([0.2126, 0.7152, 0.0722], dtype=np.float64)
+
+        target_srgb_arr = np.asarray(calibration_input.calibrated_srgb, dtype=np.uint8)
+        target_linear = srgb_to_linear(target_srgb_arr).astype(np.float64)
+
+        w_e = float(self.E_BLEND_WEIGHT)
+        adapted_e_arr = np.clip((1.0 - w_e) * base_e + w_e * target_linear, 0.0, 1.0)
+
+        # Solve exact Kubelka-Munk target (S, k_km) at calibrated (E, td_mm)
+        s_target = float(solve_km_scattering_from_td(adapted_e_arr, float(calibration_input.td_mm)))
+        k_km_target = project_km_to_beer_lambert_k(
+            adapted_e_arr,
+            s_target,
+            layer_height_mm=float(base.layer_height_mm),
+            reference_layers=10,
+        )
+
+        k_luma_base = max(float(np.dot(base_k, luma_weights)), 1e-6)
+        k_luma_km = max(float(np.dot(k_km_target, luma_weights)), 1e-6)
+
+        unclamped_scale = float(k_luma_km / k_luma_base)
+        k_scale_factor = float(
+            np.clip(unclamped_scale, self.MIN_K_SCALE, self.MAX_K_SCALE)
+        )
+
+        # Preserve measured Stage A spectral anisotropy while blending gently toward KM shape
+        shape_base = base_k / k_luma_base
+        shape_km = k_km_target / k_luma_km
+        alpha_aniso = float(self.ANISOTROPY_KM_BLEND)
+        blended_shape = (1.0 - alpha_aniso) * shape_base + alpha_aniso * shape_km
+        # Renormalize blended shape so dot(blended_shape, luma_weights) == 1.0
+        shape_luma = max(float(np.dot(blended_shape, luma_weights)), 1e-6)
+        blended_shape = blended_shape / shape_luma
+
+        adapted_k_arr = np.clip(
+            k_luma_base * k_scale_factor * blended_shape,
+            self.MIN_K_CHANNEL,
+            self.MAX_K_CHANNEL,
+        )
+
+        reference_td_mm = self._estimate_baseline_km_td_mm(
+            base_e,
+            k_luma_base,
+            float(base.layer_height_mm),
+        )
+
+        adapted_E = (
+            round(float(adapted_e_arr[0]), 6),
+            round(float(adapted_e_arr[1]), 6),
+            round(float(adapted_e_arr[2]), 6),
+        )
+        adapted_k = (
+            round(float(adapted_k_arr[0]), 6),
+            round(float(adapted_k_arr[1]), 6),
+            round(float(adapted_k_arr[2]), 6),
+        )
+
+        base_ratios = (base_k / max(float(base_k[0]), 1e-9)).tolist()
+        adapted_ratios = (adapted_k_arr / max(float(adapted_k_arr[0]), 1e-9)).tolist()
+
+        return SecondaryCalibrationAdapterResult(
+            adapter_id=self.adapter_id,
+            adapter_version=self.adapter_version,
+            confidence_level=self.confidence_level,
+            approximation_disclosure=self.approximation_disclosure,
+            adapted_E=adapted_E,
+            adapted_k=adapted_k,
+            C0_white=tuple(round(float(v), 6) for v in base.C0_white),  # type: ignore[arg-type]
+            C0_black=tuple(round(float(v), 6) for v in base.C0_black),  # type: ignore[arg-type]
+            layer_height_mm=round(float(base.layer_height_mm), 6),
+            k_scale_factor=round(k_scale_factor, 6),
+            e_blend_weight=round(w_e, 6),
+            reference_td_mm=round(reference_td_mm, 6),
+            diagnostics={
+                "base_E": [round(float(v), 6) for v in base.E],
+                "base_k": [round(float(v), 6) for v in base.k],
+                "target_linear_rgb": [round(float(v), 6) for v in target_linear.tolist()],
+                "km_scattering_s": round(s_target, 6),
+                "km_target_k": [round(float(v), 6) for v in k_km_target.tolist()],
+                "k_luma_base": round(k_luma_base, 6),
+                "k_luma_km": round(k_luma_km, 6),
+                "reference_td_mm": round(reference_td_mm, 6),
+                "unclamped_k_scale": round(unclamped_scale, 6),
+                "anisotropy_km_blend": round(alpha_aniso, 6),
+                "clamped": bool(unclamped_scale != k_scale_factor),
+                "channel_ratio_r_g_b_base": [round(float(v), 6) for v in base_ratios],
+                "channel_ratio_r_g_b_adapted": [round(float(v), 6) for v in adapted_ratios],
+            },
+        )
+
+
 register_secondary_calibration_adapter(ConstrainedTdSrgbAdapterV1())
+register_secondary_calibration_adapter(KubelkaMunkSecondaryAdapterV2())

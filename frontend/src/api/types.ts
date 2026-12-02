@@ -1371,6 +1371,82 @@ export interface MaterialVersionActivateResponse {
   material: SavedMaterialLibraryItem;
 }
 
+export interface MaterialSecondaryCalibrationPreviewRequest
+  extends MaterialSecondaryCalibrationRequest {
+  adapter_id?: string;
+  max_layers?: number;
+}
+
+export interface MaterialSecondaryCalibrationPreviewLayer {
+  layer: number;
+  thickness_mm: number;
+  original_white_srgb: number[];
+  original_white_hex: string;
+  adapted_white_srgb: number[];
+  adapted_white_hex: string;
+  white_delta_e00: number;
+  original_black_srgb: number[];
+  original_black_hex: string;
+  adapted_black_srgb: number[];
+  adapted_black_hex: string;
+  black_delta_e00: number;
+}
+
+export interface MaterialSecondaryCalibrationPreviewResponse {
+  status: string;
+  directory_name: string;
+  material_name: string;
+  adapter_id: string;
+  adapter_version: string;
+  confidence_level: string;
+  approximation_disclosure: string;
+  layer_height_mm: number;
+  max_layers: number;
+  original_optical_params: {
+    E?: number[];
+    k?: number[];
+    C0_white?: number[];
+    C0_black?: number[];
+    layer_height_mm?: number;
+    [key: string]: unknown;
+  };
+  adapted_optical_params: {
+    E?: number[];
+    k?: number[];
+    C0_white?: number[];
+    C0_black?: number[];
+    layer_height_mm?: number;
+    [key: string]: unknown;
+  };
+  k_scale_factor: number;
+  e_blend_weight: number;
+  reference_td_mm: number;
+  mean_delta_e00: number;
+  max_delta_e00: number;
+  white_mean_delta_e00: number;
+  black_mean_delta_e00: number;
+  layers: MaterialSecondaryCalibrationPreviewLayer[];
+  diagnostics: Record<string, unknown>;
+}
+
+export interface PromoteVirtualMaterialRequest {
+  session_id?: string | null;
+  stage_a_params?: Record<string, unknown> | null;
+  notes?: string | null;
+}
+
+export interface PromoteVirtualMaterialResponse {
+  status: string;
+  message: string;
+  profile_id: string;
+  directory_name: string;
+  active_version_id: string;
+  promoted_from_version_id: string;
+  created_version: MaterialProfileVersion;
+  versions: MaterialProfileVersion[];
+  material: SavedMaterialLibraryItem;
+}
+
 export interface SavedMaterialLibraryItem {
   material_name: string;
   directory_name: string;
