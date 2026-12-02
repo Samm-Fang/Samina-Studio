@@ -142,6 +142,15 @@ export default function ModelTextureConversionPanel({
     : printers;
   const visiblePrinters =
     compatiblePrintersForSlicer.length > 0 ? compatiblePrintersForSlicer : printers;
+  const activePrinter = visiblePrinters.find((p) => p.id === recipe?.device.printer_id);
+  const nozzleOptions = Array.from(
+    new Set([
+      ...(activePrinter?.supported_nozzle_sizes?.length
+        ? activePrinter.supported_nozzle_sizes
+        : MODEL_TEXTURE_NOZZLES),
+      ...(recipe?.device.nozzle_size ? [recipe.device.nozzle_size] : []),
+    ]),
+  );
   const slicerOptions = Array.from(
     new Set([
       ...(slicers.length > 0 ? slicers.map((item) => item.id) : MODEL_TEXTURE_SLICERS),
@@ -208,7 +217,7 @@ export default function ModelTextureConversionPanel({
                 });
               }}
             >
-              {Array.from(new Set([...MODEL_TEXTURE_NOZZLES, recipe.device.nozzle_size].filter(Boolean))).map((nozzle) => (
+              {nozzleOptions.map((nozzle) => (
                 <option key={nozzle} value={nozzle}>{nozzle} {t("layout_mm")}</option>
               ))}
             </select>

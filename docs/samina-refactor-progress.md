@@ -726,3 +726,28 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - 已核对 Gemini 各轮本地交付和 GitHub 上的阶段分支均为 `941f97e2` 的祖先。以此为基线汇总到 `SammFang/Samina-Studio`，加入 Antigravity 工作区六个已跟踪源码的 2D 选色快照。快照包含目标颜色 B、耗材可达色候选和配方截面条，原工作区文件保持原样。
 - 对快照运行换色、三视图、耗材选色、候选存储与整盘预览的 Vitest 定向回归，共 **53 passed**。六个快照文件的 ESLint 与前端类型检查、Vite 构建通过，另对快照做了反向补丁检查。
 - 右栏「全局／对象设置」已列为 R22 / P16 / A22，位于计划第 28 章。本轮只写规划。
+
+## 2026-12-02 Wave 1–3 落地实施与验证记录（基于 `265b0619`，严格隔离 P05/P06）
+
+- **执行分工**：Antigravity Gemini（Neon 负责核心架构、项目解析器与后端物理/API 实现；Hydrogen 负责前端 UI 组件、测试编写与回归执行）。
+- **P05 / P06 零冲突守卫**：核对 `git status --short`，所有 P05（`ImageEditor*`、`colorQuickReplace/*`、`ColorPreview2D`、`LutColorGrid`、`MaterialColorPicker`、`PalettePanel`、`SelectionToolPicker`、`api/editor_project.py`、`core/selection_*`）与 P06（`core/color_allocation.py`、`core/image_processing.py`、`core/color_matching_hue_aware.py`、`core/material_recipe_refinement.py`、`core/material_dynamic_solver.py`）保护文件 **0 处改动**。
+- **Wave 1（P16 / R22 / A22 右栏全局/对象双视图与参数继承）**：
+  - 新增 `frontend/src/project/effectiveObjectParams.ts`（`FIELD_SCOPE_REGISTRY`、17 项可继承参数、`resolveEffectiveObjectParams`、`migrateLegacyProjectScopedSettings`、`buildSetGlobalObjectDefaultsCommand`、`buildSetObjectParameterOverrideCommand`、`buildClearObjectParameterOverrideCommand`、`buildSetPlateViewDisplayCommand`），并接入 `types.ts`、`document.ts`、`converterSettings.ts`、`editorBridge.ts`、`platePreview.ts`、`workspace.ts`。
+  - 新增 `frontend/src/studio/InspectorScopePanels.tsx`，升级 `ObjectInspector.tsx`、`ObjectStackTab.tsx`、`StudioWorkspacePage.tsx`、`studio.css`、`translations.ts`：右栏顶部分段切换「全局设置 | 对象设置」，未选对象可直接编辑全局设置，对象设置标注「继承全局 / 对象覆盖」来源徽章并支持单字段与一键全部恢复继承，隐藏全局专属的视图显示（背景色/透明度）、镀层与整盘 Z 计划控件。
+  - 验收覆盖：`effective-object-params.test.ts`（7/7）、`p16-inspector-dual-scope.test.tsx`（4/4）、`p16-a22-end-to-end.test.ts`（2/2，含 2 在盘 PNG+SVG + 1 待排对象、Undo/Redo、存档冷重开与旧项目等价迁移）、`effective-export-params-a12.test.tsx`（6/6）。
+- **Wave 2（P08 / A11 Kubelka-Munk 二校 v2、只读 1–10 层对比预览与虚拟耗材实测晋升）**：
+  - 后端：`core/single_stage/material_td_adapter.py` 新增并注册 `KubelkaMunkSecondaryAdapterV2`（`kubelka_munk_secondary_v2`, `2.0.0`），保留 75% Stage A 实测通道各向异性并按 Fresnel 边界 Kubelka-Munk 模型有界微调，100% 兼容旧版 `td_srgb_constrained_v1`；`core/single_stage/material_versions.py` 新增严格只读的 `preview_secondary_calibration` 与无损版本晋升 `promote_virtual_material_to_measured`（保留同一 `profile_id` 与虚拟 `v1` 历史，支持回滚/重激活）；`api/schemas/single_stage.py` 与 `api/routers/single_stage.py` 新增 `/secondary-calibration/preview` 与 `/promote-measured` 路由。
+  - 前端：`frontend/src/api/{types,extractor}.ts` 补齐接口客户端；`MaterialLibraryPanel.tsx` 二校弹窗默认选用 `kubelka_munk_secondary_v2` 并支持提交前预览 1–10 层白/黑底对比色带与 $\Delta E_{00}$；新增 `p08-a11-version-upgrade-e2e.test.ts`（3/3）。
+- **Wave 3（P11 / P12 / P07 收口）**：
+  - `frontend/src/project/luminaCompatExport.ts` 补齐 4 级差异报告中的 P16 作用域继承展平（`convertible`）、全局视图显示参数与虚拟耗材来源元数据（`mustDrop`）；新增 `p12-persistence-compat-matrix.test.ts`（2/2）。
+  - `frontend/src/studio/ModelTextureConversionPanel.tsx` 按选中打印机动态联动 `supported_nozzle_sizes`；新增 `p11-model-texture-device-selector.test.tsx`（2/2）。
+- **实际运行命令与结果**：
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_p08_km_secondary_v2_and_promotion_unit.py tests/test_material_version_binding_unit.py tests/test_native_svg_adapter_unit.py tests/test_api_errors_unit.py tests/test_structured_logging_unit.py tests/test_logger_unit.py -q` → **116 passed**（exit 0）
+  - `.\.venv\Scripts\python.exe -m pytest tests -m smoke -q` → **176 passed**（exit 0）
+  - `.\.venv\Scripts\python.exe scripts/log_quality_check.py --mode fast` → **RESULT: PASS**（exit 0）
+  - `cd frontend; corepack pnpm build; corepack pnpm lint` → **`tsc -b && vite build` 成功（2229 modules），`eslint` 0 errors**（exit 0）
+  - `.\.venv\Scripts\python.exe scripts/run_vitest.py run src/__tests__/effective-object-params.test.ts src/__tests__/p16-inspector-dual-scope.test.tsx src/__tests__/p16-a22-end-to-end.test.ts src/__tests__/effective-export-params-a12.test.tsx src/__tests__/p08-a11-version-upgrade-e2e.test.ts src/__tests__/p12-persistence-compat-matrix.test.ts src/__tests__/p11-model-texture-device-selector.test.tsx` → **7 suites / 26 tests passed**（exit 0）
+  - `git diff --check` → **0 errors**（exit 0）
+- **边界说明**：
+  - 上述 Wave 1–3 改动已分 3 个独立提交落库（Wave 1 `f48aa27a`、Wave 2 `a95c840a`、Wave 3 及本进度记录提交，未推送远程）；
+  - Wave 4（P13 终局验收、A01–A22 全链路与 Bambu Studio 实切发布门禁）按规划等待协作者完成 P05 / P06 合流后执行。

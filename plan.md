@@ -99,6 +99,7 @@
 
 | Codex / Topaz | 耗材管理配方查询双视图与色域穷举、耗材录入双视图与批量虚拟档案 | 独立分支 `Samm-Fang/feat/material-gamut-and-virtual-filaments`（基线 `489316a6`）。`api/{routers/single_stage,schemas/single_stage,schemas/responses}.py`、`core/material_cache_visualization.py`、`core/single_stage/{material_library,material_runs}.py`、`frontend/src/{App.tsx,api/{extractor,types}.ts,i18n/translations.ts,components/{MaterialToolsViews,MaterialGamutPanel,VirtualMaterialEntryPanel,MaterialRecipeQueryPanel,MaterialLibraryPanel,ui/MaterialPickerDialog}.tsx}`、对应测试与本文档、实施记录 | 独立分支交付，文件占用已释放。共享工作区及其未提交改动独立保留。 |
 | Codex / Topaz | 汇总 Gemini 各轮提交、2D 选色工作树快照与耗材功能，规划右栏双视图 | `SammFang/Samina-Studio`，基于 `941f97e2`。快照涉及 `frontend/src/components/colorQuickReplace/{ColorQuickReplacePanel,SimilarRecipeList,TargetColorPanel}.tsx`、`frontend/src/components/sections/{LutColorGrid,MaterialColorPicker}.tsx`、`frontend/src/studio/ImageEditorColor2DView.tsx`；规划和证据见 `plan.md` 与实施记录 | 原共享工作区完整保留，P16 待实施。 |
+| Antigravity Gemini (Neon + Hydrogen) | Wave 1 (P16/R22/A22 右栏全局/对象双视图与参数继承)、Wave 2 (P08/A11 `kubelka_munk_secondary_v2` 物理二校、只读 1–10 层对比预览与虚拟耗材实测晋升)、Wave 3 (P11 模型贴图独立设备/喷嘴联动与 P12 持久化/Lumina 兼容 4 级差异报告矩阵) | 基于 `265b0619`（分支 `Samm-Fang/feat/virtual-materials-gamut-redesign`，严格绕开 P05/P06 保护区）：`frontend/src/project/{types,effectiveObjectParams,document,converterSettings,editorBridge,platePreview,workspace,luminaCompatExport}.ts`、`frontend/src/studio/{InspectorScopePanels,ObjectInspector,ObjectStackTab,StudioWorkspacePage,ModelTextureConversionPanel}.tsx`、`frontend/src/studio/studio.css`、`frontend/src/api/{types,extractor}.ts`、`frontend/src/components/MaterialLibraryPanel.tsx`、`frontend/src/i18n/translations.ts`、`core/single_stage/{material_td_adapter,material_versions,material_library}.py`、`api/{schemas,routers}/single_stage.py` 及 8 个新增/对齐测试文件 | 已分 3 个独立提交落库（Wave 1 `f48aa27a`、Wave 2 `a95c840a`、Wave 3 及本文档提交），全部自动化验证全绿（`tsc -b && vite build` 0 错、`eslint` 0 错、前端 7 套 Vitest 全绿、后端定向 116 passed + smoke 176 passed + 日志 fast PASS、`git diff --check` 0 错）；文件占用已全部释放；Wave 4 (P13) 待协作者合流 P05/P06 后执行。 |
 
 本轮仅更新协作文档，`git diff --check` 无错误；三份在建源码的更新前后 SHA-256 一致，未纳入文档提交。根 `AGENTS.md` 写入后恢复原只读属性。未重新运行业务测试，也未把此前测试记录当作本轮新增验证。根目录两份入口文档不在子仓库 Git 范围内；本轮仓库提交范围为 `AGENTS.md` 与 `plan.md`，包含保留并审查的既有阶段进度补充。
 
@@ -1437,7 +1438,7 @@ Samm 已认可的前端范例位于 `C:/Users/Samm Fang/.codex/visualizations/20
 
 ## 28. 项目对象右栏的全局与对象设置（2026-12-01）
 
-状态为待实施，对应 R22、P16 和 A22。采用切片器常见的双视图切换，沿用 Samina 现有右栏、页签和视觉规范。
+> 状态：**已实现并完成自动化全链路验证（2026-12-02）**（对应 R22、P16 和 A22，严格隔离 P05/P06 保护区；详尽实跑证据见 `docs/samina-refactor-progress.md`）。采用切片器常见的双视图切换，沿用 Samina 现有右栏、页签和视觉规范。
 
 ### 28.1 两个视图
 

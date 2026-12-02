@@ -281,6 +281,17 @@ export function analyzeLuminaCompatExport(
     });
   }
 
+  const objectsWithOverrides = targetObjects.filter(
+    (obj) => obj.parameterOverrides && Object.keys(obj.parameterOverrides).length > 0,
+  );
+  if (document.plate.globalObjectDefaults !== undefined || objectsWithOverrides.length > 0) {
+    convertible.push({
+      code: "p16_scoped_param_inheritance",
+      label: "Global defaults & per-object parameter overrides flattened",
+      detail: `Effective resolved parameters (${objectsWithOverrides.length} object(s) with explicit overrides) are baked into Lumina v5 recipes; Samina global/object inheritance links are not retained.`,
+    });
+  }
+
   // Must-drop items (honest, explicit disclosure — never silent!)
   if (options.target === "lumina-json-v5-current" && document.objects.length > 1) {
     const skipped = document.objects
@@ -327,6 +338,18 @@ export function analyzeLuminaCompatExport(
   }
 
   if (
+    document.plate.viewDisplay &&
+    (document.plate.viewDisplay.backgroundColor !== null ||
+      document.plate.viewDisplay.opacity < 0.999)
+  ) {
+    mustDrop.push({
+      code: "plate_view_display_settings",
+      label: "Global viewport display settings (background color / preview opacity)",
+      detail: "Samina viewport-only display preferences are omitted in Lumina v5.",
+    });
+  }
+
+  if (
     document.plate.materialSlots.some(
       (slot) => Boolean(slot.pinnedSnapshot) || (slot.profileVersion && slot.profileVersion !== "unversioned"),
     )
@@ -335,6 +358,19 @@ export function analyzeLuminaCompatExport(
       code: "pinned_material_calibration_versions",
       label: "Pinned filament calibration snapshots & TD secondary calibration versions",
       detail: "Immutable Samina calibration snapshots are omitted; Lumina will resolve materials by directory name.",
+    });
+  }
+
+  if (
+    document.plate.materialSlots.some((slot) => {
+      const opt = slot.pinnedSnapshot?.opticalParams as Record<string, unknown> | undefined;
+      return Boolean(opt && (opt.source === "virtual_material" || opt.virtual_model));
+    })
+  ) {
+    mustDrop.push({
+      code: "virtual_filament_provenance",
+      label: "Virtual filament Kubelka-Munk provenance metadata",
+      detail: "Samina virtual filament TD/Kubelka-Munk provenance is omitted; Lumina resolves the saved archive by directory name.",
     });
   }
 
