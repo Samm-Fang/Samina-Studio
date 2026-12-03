@@ -53,9 +53,12 @@ def worker_vectorize(image_path: str, params: dict[str, Any]) -> dict[str, Any]:
         result = vectorize_image_to_svg(image_path, config)
 
         fd, svg_path = tempfile.mkstemp(suffix=".svg", dir=TEMP_DIR)
-        os.close(fd)
-        with open(svg_path, "w", encoding="utf-8") as f:
-            f.write(result.svg_content)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(result.svg_content)
+        except BaseException:
+            os.unlink(svg_path)
+            raise
 
         return {
             "svg_path": svg_path,

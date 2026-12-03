@@ -22,6 +22,8 @@ from math import isfinite
 from pathlib import Path
 from typing import Any
 
+_STARTED_AT = time.perf_counter()
+
 from api.async_jobs import AsyncJobMiddleware
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
@@ -405,15 +407,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         extra={"event": "worker_pool_started", "max_workers": worker_pool.max_workers},
     )
 
-    if os.environ.get("LUMINA_RUNTIME_PROBE", "").strip() == "1":
-        try:
+    try:
+        async with _background_services():
+            app.state.ready_ms = round((time.perf_counter() - app.state.start_marker) * 1000)
             yield
-        finally:
-            worker_pool.shutdown(wait=True)
-            log.info(
-                "Worker pool shutdown complete",
-                extra={"event": "worker_pool_shutdown"},
-            )
+    finally:
+        worker_pool.shutdown(wait=True)
+        log.info("Worker pool shutdown complete", extra={"event": "worker_pool_shutdown"})
+
+
+@asynccontextmanager
+async def _background_services() -> AsyncIterator[None]:
+    if os.environ.get("LUMINA_RUNTIME_PROBE", "").strip() == "1":
+        yield
         return
 
     # Feedback startup cleanup: best-effort; never blocks app boot.
@@ -515,15 +521,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
 
     cleanup_task = asyncio.create_task(_cleanup_loop())
-    material_sync_refresh_tasks = start_material_sync_auto_refresh_tasks()
-
-    yield
-
-    # --- Shutdown ---
-    cleanup_task.cancel()
-    await cancel_material_sync_auto_refresh_tasks(material_sync_refresh_tasks)
-    worker_pool.shutdown(wait=True)
-    log.info("Worker pool shutdown complete", extra={"event": "worker_pool_shutdown"})
+    try:
+        material_sync_refresh_tasks = start_material_sync_auto_refresh_tasks()
+        try:
+            yield
+        finally:
+            await cancel_material_sync_auto_refresh_tasks(material_sync_refresh_tasks)
+    finally:
+        cleanup_task.cancel()
+        await asyncio.gather(cleanup_task, return_exceptions=True)
 
 
 def create_app() -> FastAPI:
@@ -535,7 +541,10 @@ def create_app() -> FastAPI:
             lifespan manager, and all domain routers registered.
             配置完整的应用实例，已注册 CORS 中间件、生命周期管理器和所有领域路由。
     """
+    start_marker = time.perf_counter()
     app = FastAPI(title="Lumina Studio API", version="2.0", lifespan=lifespan)
+
+    app.state.start_marker = start_marker
 
     # Long requests -> pollable jobs, so reverse proxies do not time out (504).
     # Added before CORS so job responses still carry CORS headers.
@@ -667,12 +676,12 @@ def create_app() -> FastAPI:
             content={"detail": encoded_errors},
         )
 
+    app.include_router(health_router)
     app.include_router(converter_router)
     app.include_router(extractor_router)
     app.include_router(feedback_router)
     app.include_router(calibration_router)
     app.include_router(five_color_router)
-    app.include_router(health_router)
     app.include_router(lut_router)
     app.include_router(lut_registry_router)
     if _material_registry_service_enabled():
@@ -782,3 +791,4 @@ def create_app() -> FastAPI:
 
 
 app: FastAPI = create_app()
+app.state.start_marker = _STARTED_AT

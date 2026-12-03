@@ -1275,6 +1275,8 @@ class HealthResponse(BaseModel):
     version: str
     uptime_seconds: float
     worker_pool: WorkerPoolStatus
+    startup_stage: str | None = None
+    ready_ms: int | None = None
 
 
 class ExtractResponse(BaseModel):

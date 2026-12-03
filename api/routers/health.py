@@ -9,7 +9,7 @@ version, uptime, and Worker Pool health information.
 import os
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from api.dependencies import get_worker_pool
 from api.schemas.responses import HealthResponse, WorkerPoolStatus
@@ -20,7 +20,6 @@ router = APIRouter(prefix="/api", tags=["Health"])
 _start_time: float = time.time()
 
 
-@router.get("/health")
 def health_check(
     pool: WorkerPoolManager = Depends(get_worker_pool),
 ) -> HealthResponse:
@@ -30,6 +29,7 @@ def health_check(
     return HealthResponse(
         status="ok",
         version="2.0",
+        startup_stage="ready" if pool.is_alive else "inactive",
         desktop_instance_id=os.environ.get("LUMINA_DESKTOP_INSTANCE_ID") or None,
         uptime_seconds=round(time.time() - _start_time, 2),
         worker_pool=WorkerPoolStatus(
@@ -37,3 +37,10 @@ def health_check(
             max_workers=pool.max_workers,
         ),
     )
+
+
+@router.get("/health", name="health_check", summary="Health Check", description=health_check.__doc__)
+def _health_response(request: Request, pool: WorkerPoolManager = Depends(get_worker_pool)) -> HealthResponse:
+    health = health_check(pool)
+    health.ready_ms = getattr(request.app.state, "ready_ms", None)
+    return health

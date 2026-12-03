@@ -8,6 +8,7 @@ the neroued_vectorizer library.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from typing import Any
@@ -182,7 +183,25 @@ async def vectorize_image(
         image_path = await ensure_png_tempfile(image)
 
         try:
-            result = await pool.submit(worker_vectorize, image_path, params_clean)
+            job = asyncio.create_task(pool.submit(worker_vectorize, image_path, params_clean))
+            try:
+                result = await asyncio.shield(job)
+            except asyncio.CancelledError:
+                # The executor may already be reading the input. Transfer ownership
+                # until its result arrives, including any unregistered SVG.
+                pending_input = image_path
+                image_path = None
+
+                def discard_result(finished: asyncio.Task) -> None:
+                    abandoned_svg = None
+                    if not finished.cancelled() and finished.exception() is None:
+                        output = finished.result()
+                        if isinstance(output, dict):
+                            abandoned_svg = output.get("svg_path")
+                    _cleanup_vectorize_temp_paths(pending_input, abandoned_svg)
+
+                job.add_done_callback(discard_result)
+                raise
         except _VECTORIZER_BOUNDARY_ERRORS as e:
             _log_vectorize_failure("worker", e)
             raise HTTPException(
