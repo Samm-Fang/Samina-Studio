@@ -491,6 +491,89 @@ def _fill_svg_pinholes_and_gaps(
     return patched_svg, len(patch_elements), opaque_count, covered_after
 
 
+def _is_neroued_v3(nv: object) -> bool:
+    """Detect neroued-vectorizer v0.3+ bindings via exported topology controls."""
+    cfg_cls = getattr(nv, "VectorizerConfig", None)
+    return cfg_cls is not None and {"method", "seam_strategy"}.issubset(dir(cfg_cls))
+
+
+def _build_neroued_config(
+    nv: object,
+    cfg: PlanarVectorizeConfig,
+    *,
+    resolved_colors: int,
+    orig_w: int,
+    orig_h: int,
+) -> tuple[object, bool]:
+    """Build either a v0.3 abutting config or a v0.2 legacy config for neroued_vectorizer."""
+    d_clamped = float(np.clip(cfg.detail_level, 0.0, 1.0))
+    s_clamped = float(np.clip(cfg.smoothness, 0.0, 1.0))
+    min_area = cfg.resolved_min_region_area(orig_w * orig_h)
+
+    if _is_neroued_v3(nv):
+        fidelity = 60.0 + 40.0 * (d_clamped - 0.5) + 40.0 * (0.5 - s_clamped)
+        if cfg.curve_fit_error is not None:
+            fidelity += 20.0 * (0.8 - float(np.clip(cfg.curve_fit_error, 0.1, 5.0)))
+        v3_options = {
+            "method": "abutting",
+            "seam_strategy": "micro_overlap" if cfg.anti_seam_stroke else "none",
+            "detect_gradients": False,
+            "palette": "limited",
+            "max_colors": max(2, int(resolved_colors)),
+            "path_fidelity": round(max(0.0, min(100.0, fidelity)), 2),
+            "noise_min_area": min_area,
+            "max_working_dim": max(64, math.isqrt(max(4096, int(cfg.max_working_pixels)))),
+        }
+        return nv.VectorizerConfig(**v3_options), True
+
+    # v0.2 legacy binding: keep detail_level = -1.0 so explicit min_region_area /
+    # curve_fit_error / contour_simplify / slic_region_size are respected directly.
+    nv_cfg = nv.VectorizerConfig()
+    nv_cfg.num_colors = int(resolved_colors)
+    nv_cfg.smoothness = s_clamped
+    nv_cfg.detail_level = -1.0
+    nv_cfg.max_working_pixels = int(cfg.max_working_pixels)
+
+    spatial, color_sigma = _DENOISE_TO_NV.get(cfg.denoise, (8.0, 14.0))
+    nv_cfg.smoothing_spatial = spatial
+    nv_cfg.smoothing_color = color_sigma
+
+    nv_cfg.slic_region_size = max(8, int(round(32 - d_clamped * 20)))
+    nv_cfg.min_region_area = min_area
+    nv_cfg.curve_fit_error = cfg.resolved_curve_fit_error()
+    nv_cfg.contour_simplify = round(
+        float(np.clip(0.18 + (1.0 - d_clamped) * 0.45 + nv_cfg.smoothness * 0.25, 0.10, 1.2)),
+        3,
+    )
+    nv_cfg.enable_coverage_fix = True
+    nv_cfg.min_coverage_ratio = 0.999
+    nv_cfg.svg_enable_stroke = bool(cfg.anti_seam_stroke)
+    nv_cfg.svg_stroke_width = float(np.clip(cfg.anti_seam_stroke_width, 0.1, 2.0))
+    return nv_cfg, False
+
+
+def _extract_neroued_result(nv_result: object, *, is_v3: bool) -> tuple[str, list[str]]:
+    """Extract (svg_content, palette_hex) across neroued-vectorizer v0.2 and v0.3."""
+    if is_v3:
+        svg_content = str(getattr(nv_result, "svg", ""))
+        raw_palette_hex = getattr(nv_result, "palette_hex", None)
+        if raw_palette_hex is not None:
+            palette_hex = [str(c) for c in raw_palette_hex]
+        else:
+            palette_hex = [
+                f"#{int(rgb.r):02x}{int(rgb.g):02x}{int(rgb.b):02x}"
+                for rgb in getattr(nv_result, "palette", [])
+            ]
+        return svg_content, palette_hex
+
+    svg_content = str(getattr(nv_result, "svg_content", ""))
+    palette_hex = []
+    for rgb in getattr(nv_result, "palette", []):
+        r, g, b = rgb.to_rgb255()
+        palette_hex.append(f"#{int(r):02x}{int(g):02x}{int(b):02x}")
+    return svg_content, palette_hex
+
+
 # ---------------------------------------------------------------------------
 # Public Entry Point
 # ---------------------------------------------------------------------------
@@ -540,38 +623,21 @@ def vectorize_image_to_svg(
     else:
         resolved_colors = max(2, min(int(cfg.num_colors), 64))
 
-    # 2. Map intuitive controls cleanly onto neroued_vectorizer.VectorizerConfig
-    # Keep nv_cfg.detail_level = -1.0 so our explicit min_region_area / curve_fit_error /
-    # contour_simplify / slic_region_size values are respected directly without internal override.
-    nv_cfg = nv.VectorizerConfig()
-    nv_cfg.num_colors = int(resolved_colors)
-    nv_cfg.smoothness = float(np.clip(cfg.smoothness, 0.0, 1.0))
-    nv_cfg.detail_level = -1.0
-    nv_cfg.max_working_pixels = int(cfg.max_working_pixels)
-
-    spatial, color_sigma = _DENOISE_TO_NV.get(cfg.denoise, (8.0, 14.0))
-    nv_cfg.smoothing_spatial = spatial
-    nv_cfg.smoothing_color = color_sigma
-
-    d_clamped = float(np.clip(cfg.detail_level, 0.0, 1.0))
-    nv_cfg.slic_region_size = max(8, int(round(32 - d_clamped * 20)))
-    nv_cfg.min_region_area = cfg.resolved_min_region_area(orig_w * orig_h)
-    nv_cfg.curve_fit_error = cfg.resolved_curve_fit_error()
-    nv_cfg.contour_simplify = round(
-        float(np.clip(0.18 + (1.0 - d_clamped) * 0.45 + nv_cfg.smoothness * 0.25, 0.10, 1.2)),
-        3,
+    # 2. Map intuitive controls onto neroued_vectorizer (dual v0.3 abutting / v0.2 legacy)
+    nv_cfg, is_v3 = _build_neroued_config(
+        nv,
+        cfg,
+        resolved_colors=resolved_colors,
+        orig_w=orig_w,
+        orig_h=orig_h,
     )
-    nv_cfg.enable_coverage_fix = True
-    nv_cfg.min_coverage_ratio = 0.999
-    nv_cfg.svg_enable_stroke = bool(cfg.anti_seam_stroke)
-    nv_cfg.svg_stroke_width = float(np.clip(cfg.anti_seam_stroke_width, 0.1, 2.0))
 
     # 3. Hand clean RGBA PNG bytes directly to neroued_vectorizer (zero Windows Unicode/WebP/TIFF bugs!)
     png_buf = io.BytesIO()
     Image.fromarray(rgba_clean, mode="RGBA").save(png_buf, format="PNG")
     nv_result = nv.vectorize(png_buf.getvalue(), nv_cfg)
 
-    svg_content = nv_result.svg_content
+    svg_content, palette_hex = _extract_neroued_result(nv_result, is_v3=is_v3)
     if "data-lumina-origin=" not in svg_content:
         svg_content = re.sub(
             r"(<svg\b)",
@@ -580,11 +646,6 @@ def vectorize_image_to_svg(
             count=1,
             flags=re.IGNORECASE,
         )
-
-    palette_hex: list[str] = []
-    for rgb in nv_result.palette:
-        r, g, b = rgb.to_rgb255()
-        palette_hex.append(f"#{int(r):02x}{int(g):02x}{int(b):02x}")
 
     # 4. Fill every remaining pinhole / narrow crack strictly underneath neroued's smooth Bezier paths
     patched_svg, added_shapes, audited_opaque, audited_covered = _fill_svg_pinholes_and_gaps(

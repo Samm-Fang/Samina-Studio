@@ -428,3 +428,73 @@ def test_1px_spike_cleanup_preserves_2px_lineart_and_zero_pinholes(tmp_path: Pat
     assert len(red_paths) == 1
     # Single connected red shape preserved (2px bar intact), 1px spike gone -> exactly 1 'M'
     assert red_paths[0].count("M") == 1
+
+
+class TestNerouedV3AbuttingDualVersion:
+    """Verify dual-version neroued-vectorizer v0.3 abutting contract alongside v0.2."""
+
+    def test_v3_abutting_binding_maps_controls_and_skips_underlay_when_fully_covered(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import sys
+        from types import SimpleNamespace
+
+        captured_kwargs: list[dict[str, object]] = []
+
+        class FakeV3Config:
+            method = None
+            seam_strategy = None
+
+            def __init__(self, **kwargs: object) -> None:
+                captured_kwargs.append(kwargs)
+                self.kwargs = kwargs
+
+        full_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+            '<path d="M0 0 L64 0 L64 64 L0 64 Z" fill="#dc5a1e"/>'
+            "</svg>"
+        )
+
+        def fake_vectorize(png_bytes: bytes, cfg: FakeV3Config) -> SimpleNamespace:
+            assert png_bytes.startswith(b"\x89PNG")
+            return SimpleNamespace(
+                svg=full_svg,
+                palette_hex=["#dc5a1e"],
+                width=64,
+                height=64,
+                num_shapes=1,
+            )
+
+        fake_nv = SimpleNamespace(VectorizerConfig=FakeV3Config, vectorize=fake_vectorize)
+        monkeypatch.setitem(sys.modules, "neroued_vectorizer", fake_nv)
+
+        img_path = tmp_path / "solid_orange.png"
+        Image.new("RGB", (64, 64), (220, 90, 30)).save(img_path, format="PNG")
+
+        res = vectorize_image_to_svg(
+            img_path,
+            PlanarVectorizeConfig(
+                color_mode="fixed",
+                num_colors=4,
+                detail_level=0.8,
+                smoothness=0.25,
+                anti_seam_stroke=True,
+                max_working_pixels=1_000_000,
+            ),
+        )
+
+        assert len(captured_kwargs) == 1
+        opts = captured_kwargs[0]
+        assert opts["method"] == "abutting"
+        assert opts["seam_strategy"] == "micro_overlap"
+        assert opts["detect_gradients"] is False
+        assert opts["palette"] == "limited"
+        assert opts["max_colors"] == 4
+        assert opts["max_working_dim"] == 1000
+        assert 0.0 <= float(opts["path_fidelity"]) <= 100.0
+        assert res.palette == ["#dc5a1e"]
+        assert res.covered_pixel_count == res.opaque_pixel_count == 64 * 64
+        # Fully covered by v0.3 abutting -> zero pinhole-gap-fill underlay needed
+        assert 'data-lumina-role="pinhole-gap-fill"' not in res.svg_content
+        assert 'data-lumina-origin="image-vectorizer"' in res.svg_content
+
