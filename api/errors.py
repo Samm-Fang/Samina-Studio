@@ -10,10 +10,6 @@ from core.errors import (
     CoreValidationError,
     NativeMaterialSelectionError,
 )
-from core.material_dynamic_solver import (
-    DynamicMaterialCandidateError,
-    DynamicMaterialSolverError,
-)
 
 
 def to_http_exception(exc: Exception, context: str) -> HTTPException:
@@ -31,6 +27,8 @@ def to_http_exception(exc: Exception, context: str) -> HTTPException:
         HTTPException: Existing HTTP exception or a stable mapped response.
             原有 HTTP 异常，或映射后的稳定 HTTP 响应异常。
     """
+    from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
+
     if isinstance(exc, HTTPException):
         return exc
     if isinstance(exc, NativeMaterialSelectionError):

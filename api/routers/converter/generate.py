@@ -120,10 +120,6 @@ from core.vector_large_format import (
     resolve_large_format_grid_shape,
 )
 from core.material_lut_synthesis import infer_material_archive_base_channel_idx
-from core.material_dynamic_solver import (
-    DynamicMaterialCandidateError,
-    DynamicMaterialSolverError,
-)
 from core.single_stage import record_material_usage
 from utils.bambu_3mf_writer import read_wipe_tower_placement_warnings
 from utils.lut_manager import LUTManager
@@ -2138,6 +2134,8 @@ async def _generate_validated_session_model(
     allow_surface_overlay: bool = True,
 ) -> dict[str, object]:
     """Validate one session snapshot and run its 3MF worker."""
+    from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
+
     (
         session_data,
         committed_content_revision,
@@ -4753,6 +4751,8 @@ async def _generate_large_format_svg_native(
     warnings: list[str] | None = None,
     base_channel_idx: int = 0,
 ) -> dict:
+    from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
+
     shared_params = _resolve_large_format_shared_params(
         session_data,
         request,
@@ -5023,6 +5023,8 @@ async def _generate_large_format_raster(
     warnings: list[str] | None = None,
     log_tile_failures: bool = True,
 ) -> dict:
+    from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
+
     full_img: Image.Image | None = None
     px_w = px_h = 0
     if image_path is not None:
@@ -6362,6 +6364,8 @@ async def convert_batch(
         separate_backing: Emit the backing as a separate mesh object when true.
             (为 true 时将底板作为独立网格对象输出。)
     """
+    from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
+
     if backing_output != "same_project":
         raise HTTPException(status_code=422, detail="Independent backing projects are available for single-model generation, not batch merging.")
     validate_export_device_selection(

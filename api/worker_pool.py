@@ -34,6 +34,7 @@ _ENV_MAX_TASKS_PER_CHILD = "LUMINA_WORKER_MAX_TASKS_PER_CHILD"
 _DEFAULT_MAX_TASKS_PER_CHILD = 20
 _DARWIN_DEFAULT_MAX_TASKS_PER_CHILD = 1
 _TERMINATE_GRACE_SECONDS = 1.0
+_SHUTDOWN_GRACE_SECONDS = 10.0
 @dataclass
 class _LifecycleWaiter:
     loop: asyncio.AbstractEventLoop
@@ -203,9 +204,10 @@ def _terminate_executor_workers(
     """
 
     processes = getattr(executor, "_processes", None)
-    if not processes:
-        return 0, 0
+    return _terminate_processes(processes or {})
 
+
+def _terminate_processes(processes: dict) -> tuple[int, int]:
     terminated = 0
     survivors = 0
     for proc in list(processes.values()):
@@ -800,11 +802,30 @@ class WorkerPoolManager:
             self._signal_lifecycle_locked()
 
         if executor is not None:
-            _shutdown_executor(
-                executor,
-                wait=wait,
-                cancel_futures=not wait,
-            )
+            # CPython clears these references in shutdown(wait=False). The
+            # manager retains the live mapping, including recycled children.
+            manager = getattr(executor, "_executor_manager_thread", None)
+            processes = getattr(executor, "_processes", None)
+            if manager is not None and processes is not None:
+                _shutdown_executor(executor, wait=False, cancel_futures=not wait)
+
+                def reap() -> None:
+                    manager.join(timeout=_SHUTDOWN_GRACE_SECONDS)
+                    if manager.is_alive():
+                        _, survivors = _terminate_processes(processes)
+                        manager.join(timeout=_SHUTDOWN_GRACE_SECONDS)
+                        if survivors or manager.is_alive():
+                            raise RuntimeError("Worker pool shutdown did not finish")
+                    if generation is not None:
+                        self._complete_executor_generation(generation)
+                    self._maybe_cleanup_publisher()
+
+                if not wait:
+                    threading.Thread(target=reap, name="worker-pool-shutdown").start()
+                    return
+                reap()
+                return
+            _shutdown_executor(executor, wait=wait, cancel_futures=not wait)
         if wait and generation is not None:
             self._complete_executor_generation(generation)
         self._maybe_cleanup_publisher()

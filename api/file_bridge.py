@@ -220,7 +220,8 @@ async def upload_to_tempfile(
                 )
             _write_all(fd, chunk)
         os.close(fd)
-    except (OSError, RuntimeError, ValueError):
+    except BaseException:
+        # Cancellation during an upload still owns the descriptor and path.
         with suppress(OSError):
             os.close(fd)
         with suppress(OSError):

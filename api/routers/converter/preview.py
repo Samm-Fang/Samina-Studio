@@ -70,14 +70,10 @@ from config import (
     TEMP_DIR,
     normalize_svg_pixels_per_mm,
 )
-from core.converter import generate_empty_bed_glb, generate_segmented_glb
+from core.pipeline.s11_glb_preview import generate_empty_bed_glb, generate_segmented_glb
 from core.naming import generate_segmented_glb_filename
 from core.heightmap_loader import HeightmapLoader
 from core.image_preprocessor import ImagePreprocessor
-from core.material_dynamic_solver import (
-    DynamicMaterialCandidateError,
-    DynamicMaterialSolverError,
-)
 from core.vector_large_format import inspect_svg_large_format_support, normalize_large_format_source_basename
 from utils.lut_manager import LUTManager
 
@@ -1104,6 +1100,8 @@ async def convert_preview(
     CPU 密集型转换在工作进程池执行；同步结果发布在线程中完成，
     保持健康检查和其他 API 请求可响应。
     """
+    from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
+
     _api_t0 = time.perf_counter()
     temp_path: str | None = None
     surface_original_image_path: str | None = None

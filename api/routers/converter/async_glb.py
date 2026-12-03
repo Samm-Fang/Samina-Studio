@@ -46,10 +46,9 @@ from api.preview_cache_artifacts import (
 from api.session_store import SessionStore
 from api.structured_logging import get_logger
 from config import OUTPUT_DIR
-from core.converter import generate_segmented_glb
 from core.errors import CoreError
 from core.naming import generate_segmented_glb_filename
-from core.pipeline.s11_glb_preview import extract_color_contours
+from core.pipeline.s11_glb_preview import extract_color_contours, generate_segmented_glb
 from core.pipeline.vector_glb_preview import (
     build_vector_quick_preview_parts,
     coerce_preview_rgba,

@@ -69,10 +69,6 @@ from core.puzzle_3mf import (
     PuzzlePiece3MFSource,
     assemble_puzzle_3mf,
 )
-from core.material_dynamic_solver import (
-    DynamicMaterialCandidateError,
-    DynamicMaterialSolverError,
-)
 from utils.bambu_3mf_writer import read_wipe_tower_placement_warnings
 from utils.fatcat_metadata import select_metadata_target
 from utils.merged_bambu_3mf_writer import MaterialSlot as WriterMaterialSlot
@@ -1064,6 +1060,8 @@ async def generate_puzzle(
         PuzzleGenerateResponse: Download URL and resolved grid summary.
             (包含下载地址与网格摘要的响应)
     """
+
+    from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
 
     request = body.params
     generate_params = request.params

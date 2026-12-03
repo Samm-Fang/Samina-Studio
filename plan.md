@@ -60,11 +60,11 @@
 - **Wave 4（P13）与 P18 准入条件**：待协作者合流 P05 / P06 分支后执行 `P13`（`A01–A23` 全链路 + Bambu 实切 + 清理废弃 `CreativeCustomPage`），随后执行 `P18`（Electron 双产物打包与性能冲刺，`A24`）。
 
 #### 当前任务与文件交接表
-
 此表记录协作意图，不提供自动互斥锁。开工前先核对最新 diff，再登记精确文件；同文件写入和共享 Git 操作必须串行。未登记的脏文件不等于可覆盖，双方都可主动选择无冲突任务，不需要为正常分工再次询问 Samm。
 
 | 执行者 | 当前任务 | 当前占用文件 | 状态与交接条件 |
 | --- | --- | --- | --- |
+| Topaz | P18/R24 后端专项 | `api/{app,errors,file_bridge,worker_pool}.py`、`api/routers/{health,vectorizer}.py`、`api/routers/converter/{async_glb,generate,preview,puzzle,replace}.py`、`api/schemas/responses.py`、`api/workers/vectorizer_workers.py`、`core/material_dynamic_replacement.py`、`core/single_stage/material_calibration.py`、`scripts/{profile_backend_cold_start,check_backend_leaks,build_windows_backend_bundle}.py`、`tests/{test_backend_leak_guard_unit,test_windows_bundle_manifest_unit}.py`、`plan.md`、`docs/samina-refactor-progress.md` | 后端三阶段门禁已验证，文件占用释放，待主控复审。额外矢量化断言失败已在 HEAD 基线复现，详见进度记录。 |
 | Codex / Topaz & Antigravity Gemini | P02/P10 整盘已确认输入快照、显式 `plate_z_boundaries_um` 全链路透传、整盘多对象独立会话生成与 `write_layout` 合包导出、工作台右栏第 5 页签「堆叠」/ 顶部「创意中心」下拉定制页 / 独立「图像编辑」板块 | `frontend/src/project/{editorBridge,store,workspace,plateExport}.ts`、`core/plate_z_plan.py`、`core/converter.py`、`core/pipeline/stages/s06_voxel_building.py`、`api/schemas/converter.py`、`api/routers/converter/{generation_params,generate}.py`、`api/workers/converter_workers.py`、`utils/{merged_bambu_3mf_writer,slicer_3mf_writer}.py`、`frontend/src/studio/{ObjectInspector,ObjectStackTab,CreativeCustomPage,imageEditorProcessor,ImageEditorWorkspacePage}.tsx`、`frontend/src/components/widget/TabNavBar.tsx`、`frontend/src/App.tsx` 及对应单测文件 | 已在分支 `Samm-Fang/feat/project-refactor-continuation` 分 4 个独立提交落库（`850ba888`、`3ff1e1ab`、`c14f8884`、`1d517f3f`）并完成后端 Pytest（169 passed）与前端 Vitest（52 passed）、`tsc -b`、`eslint` 验证；文件占用已释放 |
 | Codex / Topaz | 写入本轮共目录协作规则 | 根及仓库 `AGENTS.md`、`plan.md` | 已写入并核对，文档写入占用释放 |
 | Antigravity Gemini | 安装项目级 Agent Skills（8 项开源与领域规范） | `.agents/skills/*/SKILL.md`（8 个目录）、`plan.md`（§0.4 本表更新） | 已写入并完成 UTF-8 / frontmatter / `git diff --check` 校验；文件写入占用已释放 |
@@ -1397,7 +1397,7 @@ Samm 已认可的前端范例位于 `C:/Users/Samm Fang/.codex/visualizations/20
 
 ## 30. Electron 桌面双产物打包分发与冷启动/渲染性能冲刺（2026-12-02 规划）
 
-> 状态：**待实施（排在 P13 合流与 A01–A23 终局门禁之后）**（对应 R24 / P18 / A24）。
+> 后端专项于 2026-12-03 落地。冷启动、进程与文件回收、Windows 后端包及隔离冒烟证据见 [进度记录](docs/samina-refactor-progress.md)。Electron 双产物及干净 Windows 的完整 A24 验收仍待执行。
 
 ### 30.1 Windows 双产物发布与自包含运行时
 

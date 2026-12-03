@@ -8,7 +8,6 @@ from typing import Callable
 import numpy as np
 
 from core.material_color_solver import MaterialParams
-from core.material_dynamic_solver import DynamicMaterialCandidateError
 from core.pipeline.material_dynamic_layers import (
     recompute_dynamic_material_benefit_curve,
     solve_dynamic_material_targets,
@@ -82,6 +81,8 @@ def rebuild_dynamic_material_after_replacement(
         DynamicMaterialCandidateError: If inputs or solver output are
             inconsistent. 输入或求解结果不一致时抛出。
     """
+    from core.material_dynamic_solver import DynamicMaterialCandidateError
+
     matched = np.asarray(updated_rgb, dtype=np.uint8).copy()
     changed = np.asarray(diff_mask, dtype=bool)
     targets = np.asarray(target_rgb_map, dtype=np.uint8)
