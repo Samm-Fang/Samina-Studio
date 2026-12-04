@@ -55,8 +55,10 @@ import {
   DEFAULT_IMAGE_EDIT_LEVELS,
   normalizeImageEditLevels,
   normalizeImageEditCurves,
+  parseSvgIntrinsicDimensions,
   rasterizeSvgToPngFile,
   resolveOutputDimensions,
+  transformSvgGeometry,
   type DecodedRgbaBitmap,
   type ImageEditAdjustments,
   type ImageEditLevels,
@@ -180,7 +182,7 @@ const ZH_COPY: EditorCopy = {
   emptyTitle: "暂无可编辑图像对象",
   emptyHint: "请先在项目工作台导入位图或 SVG 对象后再进入图像编辑。",
   svgProtectionTitle: "当前对象为 SVG 矢量图，像素级明暗/色彩调整仅适用于位图",
-  svgProtectionBody: "为保留 SVG 矢量权威几何与真实孔洞精度，像素调色和裁剪不会静默覆盖原 SVG。你可以创建独立的位图副本再编辑。",
+  svgProtectionBody: "「裁剪与几何」中的裁剪、旋转与翻转会直接以原生矢量生效，保留孔洞与路径精度；像素调色、曲线或画笔不会静默覆盖原 SVG，可创建独立位图副本再编辑。",
   bitmapSizeLabel: "副本长边像素",
   createBitmapCopy: "创建位图副本并编辑",
   creatingBitmapCopy: "正在生成位图副本…",
@@ -252,7 +254,7 @@ const EN_COPY: EditorCopy = {
   emptyTitle: "No Editable Image Object",
   emptyHint: "Import a raster or SVG object in the Project Workbench before editing.",
   svgProtectionTitle: "This object is an SVG vector; pixel tone/color adjustments apply to bitmaps only",
-  svgProtectionBody: "To preserve authoritative vector geometry and true holes, pixel edits will never overwrite the SVG silently. Create an independent bitmap copy to edit.",
+  svgProtectionBody: "Crop, rotate, and flip under Crop & Geometry apply natively as vector SVG while preserving paths and holes. For pixel tone, curves, or brush edits, create an independent bitmap copy.",
   bitmapSizeLabel: "Copy long edge",
   createBitmapCopy: "Create Bitmap Copy & Edit",
   creatingBitmapCopy: "Creating bitmap copy…",
@@ -553,6 +555,13 @@ export default function ImageEditorWorkspacePage({
     error: string | null;
   } | null>(null);
   const [fallbackBlobUrl, setFallbackBlobUrl] = useState<{ file: File; url: string } | null>(null);
+  const [svgSourceState, setSvgSourceState] = useState<{
+    file: File;
+    text: string;
+    dims: { width: number; height: number };
+    error: string | null;
+  } | null>(null);
+  const [svgPreviewUrlState, setSvgPreviewUrlState] = useState<{ key: string; url: string } | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const originalCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -627,14 +636,95 @@ export default function ImageEditorWorkspacePage({
   const decodeError =
     workingFile && !isSvg && decodedState?.file === workingFile ? decodedState.error : null;
 
+  // Load raw SVG text & intrinsic dimensions for native vector geometry preview/editing.
+  useEffect(() => {
+    if (!workingFile || !isSvg) return;
+    let cancelled = false;
+    void workingFile.text()
+      .then(text => {
+        if (!cancelled) {
+          setSvgSourceState({
+            file: workingFile,
+            text,
+            dims: parseSvgIntrinsicDimensions(text),
+            error: null,
+          });
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setSvgSourceState({
+            file: workingFile,
+            text: "",
+            dims: { width: currentSource?.width ?? 100, height: currentSource?.height ?? 100 },
+            error: error instanceof Error ? error.message : copy.decodeFailed,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workingFile, isSvg, currentSource?.width, currentSource?.height, copy.decodeFailed]);
+
+  const svgSourceText = workingFile && isSvg && svgSourceState?.file === workingFile ? svgSourceState.text : null;
+  const svgWorkingDims = workingFile && isSvg && svgSourceState?.file === workingFile ? svgSourceState.dims : null;
+
   const isInteractiveCropActive = Boolean(
     activeView === "pixel" &&
       activeTool === "geometry" &&
       !compareMode &&
-      !isSvg &&
       !previewCroppedInGeometry &&
-      decodedBitmap,
+      (isSvg ? Boolean(svgWorkingDims || currentSource) : Boolean(decodedBitmap)),
   );
+
+  const svgPreview = useMemo(() => {
+    if (!isSvg || !svgSourceText) return { text: null, key: null, error: null };
+    const renderAdj = isInteractiveCropActive
+      ? {
+          rotationDeg: adjustments.rotationDeg,
+          flipHorizontal: adjustments.flipHorizontal,
+          flipVertical: adjustments.flipVertical,
+          crop: null,
+        }
+      : {
+          rotationDeg: adjustments.rotationDeg,
+          flipHorizontal: adjustments.flipHorizontal,
+          flipVertical: adjustments.flipVertical,
+          crop: adjustments.crop,
+        };
+    if (
+      renderAdj.rotationDeg === 0 &&
+      !renderAdj.flipHorizontal &&
+      !renderAdj.flipVertical &&
+      !renderAdj.crop
+    ) {
+      return { text: null, key: null, error: null };
+    }
+    try {
+      const transformed = transformSvgGeometry(svgSourceText, renderAdj);
+      const key = `${baseAssetId ?? workingFile?.name ?? "svg"}:${renderAdj.rotationDeg}:${renderAdj.flipHorizontal ? 1 : 0}:${renderAdj.flipVertical ? 1 : 0}:${renderAdj.crop ? JSON.stringify(renderAdj.crop) : "full"}`;
+      return { text: transformed.svgText, key, error: null };
+    } catch (error) {
+      return { text: null, key: null, error: error instanceof Error ? error.message : copy.decodeFailed };
+    }
+  }, [isSvg, svgSourceText, isInteractiveCropActive, adjustments.rotationDeg, adjustments.flipHorizontal, adjustments.flipVertical, adjustments.crop, baseAssetId, workingFile?.name, copy.decodeFailed]);
+
+  useEffect(() => {
+    if (!svgPreview.text || !svgPreview.key) return;
+    const blob = new Blob([svgPreview.text], { type: "image/svg+xml" });
+    const url = URL.createObjectURL(blob);
+    const key = svgPreview.key;
+    const timer = setTimeout(() => setSvgPreviewUrlState({ key, url }), 0);
+    return () => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    };
+  }, [svgPreview.text, svgPreview.key]);
+
+  const activeSvgPreviewUrl =
+    svgPreview.key && svgPreviewUrlState?.key === svgPreview.key
+      ? svgPreviewUrlState.url
+      : null;
 
   const preview = useMemo(() => {
     if (!decodedBitmap || selectionBlocked) return { result: null, error: null };
@@ -674,10 +764,11 @@ export default function ImageEditorWorkspacePage({
 
   const commitDiscreteChange = useCallback(
     (updater: (prev: ImageEditAdjustments) => ImageEditAdjustments) => {
-      if (!draftKey || isSvg) return;
+      if (!draftKey) return;
       flushPendingGesture();
       const current = imageEditorDraftStore.getState().drafts[draftKey]?.current ?? createDefaultImageEditAdjustments();
       const next = updater(current);
+      if (isSvg && (hasToneOrColorAdjustments(next) || next.selection)) return;
       imageEditorDraftStore.getState().commitAdjustment(draftKey, next, current, baseAssetId);
       setErrorMessage(null);
       setStatusMessage(null);
@@ -756,28 +847,28 @@ export default function ImageEditorWorkspacePage({
   };
 
   const handleLocalUndo = useCallback(() => {
-    if (!draftKey || isSvg) return;
+    if (!draftKey) return;
     flushPendingGesture();
     imageEditorDraftStore.getState().undo(draftKey);
     setErrorMessage(null);
     setStatusMessage(null);
-  }, [draftKey, flushPendingGesture, isSvg]);
+  }, [draftKey, flushPendingGesture]);
 
   const handleLocalRedo = useCallback(() => {
-    if (!draftKey || isSvg) return;
+    if (!draftKey) return;
     flushPendingGesture();
     imageEditorDraftStore.getState().redo(draftKey);
     setErrorMessage(null);
     setStatusMessage(null);
-  }, [draftKey, flushPendingGesture, isSvg]);
+  }, [draftKey, flushPendingGesture]);
 
   const handleResetAll = useCallback(() => {
-    if (!draftKey || isSvg) return;
+    if (!draftKey) return;
     flushPendingGesture();
     imageEditorDraftStore.getState().resetAll(draftKey);
     setErrorMessage(null);
     setStatusMessage(null);
-  }, [draftKey, flushPendingGesture, isSvg]);
+  }, [draftKey, flushPendingGesture]);
 
   const handleDiscardDraft = useCallback(() => {
     if (!draftKey) return;
@@ -897,7 +988,8 @@ export default function ImageEditorWorkspacePage({
     appliedAdjustments: ImageEditAdjustments,
     unmappablePolicy: "reject" | "clear",
   ) => {
-    if (!workingFile || isSvg || !draftKey) return;
+    if (!workingFile || !draftKey) return;
+    if (isSvg && (hasToneOrColorAdjustments(appliedAdjustments) || appliedAdjustments.selection)) return;
     setApplying(true);
     setErrorMessage(null);
     setStatusMessage(null);
@@ -934,13 +1026,14 @@ export default function ImageEditorWorkspacePage({
   };
 
   const handleApplyToObject = async () => {
-    if (!workingFile || isSvg || !draftKey) return;
+    if (!workingFile || !draftKey) return;
     flushPendingGesture();
     const targetObjectId = activeObject?.id ?? null;
     const appliedAdjustments = cloneImageEditAdjustments(
       imageEditorDraftStore.getState().drafts[draftKey]?.current ?? adjustments,
     );
     if (!hasImageEditAdjustments({ ...appliedAdjustments, selection: undefined })) return;
+    if (isSvg && (hasToneOrColorAdjustments(appliedAdjustments) || appliedAdjustments.selection)) return;
     if (appliedAdjustments.selection) {
       if (selectionBlocked || !previewResult) return;
       if (appliedAdjustments.rotationDeg !== 0 || appliedAdjustments.flipHorizontal ||
@@ -951,7 +1044,9 @@ export default function ImageEditorWorkspacePage({
       await executeApply(targetObjectId, appliedAdjustments, "reject");
       return;
     }
-    const impact = classifyImageEditMaskImpact(appliedAdjustments, hasLocalEdits);
+    const impact = isSvg
+      ? (hasLocalEdits ? "confirm-clear" : "none")
+      : classifyImageEditMaskImpact(appliedAdjustments, hasLocalEdits);
     if (impact === "confirm-clear") {
       const reasons: string[] = [];
       if (hasToneOrColorAdjustments({ ...appliedAdjustments, brushStrokes: undefined })) {
@@ -1051,9 +1146,10 @@ export default function ImageEditorWorkspacePage({
 
   const sourceDims = useMemo(() => {
     if (decodedBitmap) return { width: decodedBitmap.width, height: decodedBitmap.height };
+    if (svgWorkingDims) return svgWorkingDims;
     if (currentSource) return { width: currentSource.width, height: currentSource.height };
     return null;
-  }, [decodedBitmap, currentSource]);
+  }, [decodedBitmap, svgWorkingDims, currentSource]);
 
   const geomDims = useMemo(() => {
     if (!sourceDims) return null;
@@ -1066,7 +1162,7 @@ export default function ImageEditorWorkspacePage({
 
   const handleCropPreview = useCallback(
     (nextCrop: ImageEditCropRect | null) => {
-      if (!draftKey || isSvg) return;
+      if (!draftKey) return;
       if (!gestureBaselineRef.current || gestureBaselineRef.current.key !== draftKey) {
         const baseline =
           imageEditorDraftStore.getState().drafts[draftKey]?.current ??
@@ -1087,7 +1183,7 @@ export default function ImageEditorWorkspacePage({
       setErrorMessage(null);
       setStatusMessage(null);
     },
-    [baseAssetId, draftKey, isSvg],
+    [baseAssetId, draftKey],
   );
 
   const resolvePresetRatio = useCallback(
@@ -1208,6 +1304,7 @@ export default function ImageEditorWorkspacePage({
   }, [sourceDims, adjustments]);
 
   const controlsBusy = workspaceBusy || applying || creatingCopy || freezingSelection;
+  const geometryControlsDisabled = !workingFile || controlsBusy;
   const pixelControlsDisabled = !workingFile || isSvg || controlsBusy;
   const brushCount = adjustments.brushStrokes?.length ?? 0;
   const brushHasGeometry = Boolean(adjustments.crop || adjustments.rotationDeg ||
@@ -1215,7 +1312,9 @@ export default function ImageEditorWorkspacePage({
   const canDrawBrush = !pixelControlsDisabled && !selectionBlocked && !brushHasGeometry &&
     brushCount < MAX_BRUSH_STROKES && Boolean(decodedBitmap);
   const canApply = hasImageEditAdjustments({ ...adjustments, selection: undefined }) &&
-    !selectionBlocked && !preview.error && (!selection || Boolean(previewResult));
+    (isSvg
+      ? !hasToneOrColorAdjustments(adjustments) && !svgPreview.error
+      : !selectionBlocked && !preview.error && (!selection || Boolean(previewResult)));
   const currentBlobUrl = fallbackBlobUrl?.file === workingFile ? fallbackBlobUrl.url : null;
   const cropRect = adjustments.crop ?? { x: 0, y: 0, width: 1, height: 1 };
 
@@ -1285,14 +1384,14 @@ export default function ImageEditorWorkspacePage({
   const handleRequestViewSwitch = useCallback(
     (nextView: ImageEditorViewMode) => {
       if (nextView === activeView) return;
-      if (activeView === "pixel" && hasChanges && !isSvg) {
+      if (activeView === "pixel" && hasChanges) {
         setPendingViewSwitch(nextView);
         return;
       }
       setPendingViewSwitch(null);
       setActiveView(nextView);
     },
-    [activeView, hasChanges, isSvg, setActiveView],
+    [activeView, hasChanges, setActiveView],
   );
 
   const canvasTransformStyle =
@@ -1461,7 +1560,7 @@ export default function ImageEditorWorkspacePage({
               title={`${copy.localUndo} (Ctrl+Z)`}
               data-testid="image-editor-undo-btn"
               leadingIcon={<ArrowUturnLeftIcon className="size-4" />}
-              disabled={!canLocalUndo || controlsBusy || isSvg}
+              disabled={!canLocalUndo || controlsBusy}
               onClick={handleLocalUndo}
             />
             <Button
@@ -1470,7 +1569,7 @@ export default function ImageEditorWorkspacePage({
               title={`${copy.localRedo} (Ctrl+Y)`}
               data-testid="image-editor-redo-btn"
               leadingIcon={<ArrowUturnRightIcon className="size-4" />}
-              disabled={!canLocalRedo || controlsBusy || isSvg}
+              disabled={!canLocalRedo || controlsBusy}
               onClick={handleLocalRedo}
             />
             <Button
@@ -1479,14 +1578,14 @@ export default function ImageEditorWorkspacePage({
               active={compareMode}
               label={copy.compareToggle}
               data-testid="image-editor-compare-btn"
-              disabled={!workingFile || isSvg}
+              disabled={!workingFile}
               onClick={() => setCompareMode(prev => !prev)}
             />
             <Button
               size="sm"
               label={copy.resetAll}
               data-testid="image-editor-reset-btn"
-              disabled={!hasChanges || pixelControlsDisabled}
+              disabled={!hasChanges || geometryControlsDisabled}
               onClick={handleResetAll}
             />
             <Button
@@ -1495,7 +1594,7 @@ export default function ImageEditorWorkspacePage({
               label={copy.discardDraft}
               data-testid="image-editor-discard-btn"
               leadingIcon={<TrashIcon className="size-3.5" />}
-              disabled={(!hasChanges && !canLocalUndo && !canLocalRedo) || pixelControlsDisabled}
+              disabled={(!hasChanges && !canLocalUndo && !canLocalRedo) || geometryControlsDisabled}
               onClick={handleDiscardDraft}
             />
           </div>
@@ -1510,7 +1609,7 @@ export default function ImageEditorWorkspacePage({
               data-testid="image-editor-apply-btn"
               loading={applying}
               leadingIcon={<CheckIcon className="size-4" />}
-              disabled={!canApply || pixelControlsDisabled}
+              disabled={!canApply || geometryControlsDisabled}
               onClick={() => void handleApplyToObject()}
             />
           )}
@@ -1700,16 +1799,69 @@ export default function ImageEditorWorkspacePage({
                 <Button size="sm" variant="primary" label={copy.backToWorkbench} onClick={onBack} />
               </div>
             ) : isSvg ? (
-              <div className="flex max-h-full max-w-full items-center justify-center p-4" style={canvasTransformStyle}>
-                {currentBlobUrl && (
-                  <img
-                    src={currentBlobUrl}
-                    alt={activeObject?.name ?? workingFile.name}
-                    draggable={false}
-                    className="max-h-full max-w-full object-contain"
-                  />
-                )}
-              </div>
+              compareMode ? (
+                <div
+                  data-testid="image-editor-compare-view"
+                  className="grid h-full w-full grid-cols-2 gap-3 p-3"
+                >
+                  <div className="flex min-h-0 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[var(--studio-line)] bg-[color-mix(in_srgb,var(--studio-panel)_35%,transparent)] p-2">
+                    <span className="rounded bg-[var(--studio-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--studio-text)]">
+                      {copy.originalLabel}
+                    </span>
+                    {currentBlobUrl && (
+                      <img
+                        src={currentBlobUrl}
+                        alt={copy.originalLabel}
+                        draggable={false}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    )}
+                  </div>
+                  <div className="flex min-h-0 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg border border-[var(--studio-line)] bg-[color-mix(in_srgb,var(--studio-panel)_35%,transparent)] p-2">
+                    <span className="rounded bg-[var(--studio-selected)] px-2 py-0.5 text-[11px] font-medium text-[var(--studio-text)]">
+                      {copy.editedLabel}
+                    </span>
+                    {(activeSvgPreviewUrl ?? currentBlobUrl) && (
+                      <img
+                        src={activeSvgPreviewUrl ?? currentBlobUrl ?? undefined}
+                        alt={copy.editedLabel}
+                        data-testid="image-editor-svg-preview"
+                        draggable={false}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="relative flex max-h-full max-w-full items-center justify-center p-4" style={canvasTransformStyle}>
+                  <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+                    {(activeSvgPreviewUrl ?? currentBlobUrl) && (
+                      <img
+                        src={activeSvgPreviewUrl ?? currentBlobUrl ?? undefined}
+                        alt={activeObject?.name ?? workingFile.name}
+                        data-testid="image-editor-svg-preview"
+                        draggable={false}
+                        className="block max-h-[calc(100dvh-230px)] max-w-full object-contain"
+                      />
+                    )}
+                    {isInteractiveCropActive && geomDims && (
+                      <ImageEditorCropOverlay
+                        crop={adjustments.crop}
+                        imageWidth={geomDims.width}
+                        imageHeight={geomDims.height}
+                        aspectRatio={lockedAspectRatio}
+                        gridMode={cropGridMode}
+                        disabled={geometryControlsDisabled}
+                        onPreview={handleCropPreview}
+                        onCommit={flushPendingGesture}
+                        onDirectCommit={(nextCrop) =>
+                          commitDiscreteChange(prev => ({ ...prev, crop: nextCrop }))
+                        }
+                      />
+                    )}
+                  </div>
+                </div>
+              )
             ) : compareMode ? (
               <div
                 data-testid="image-editor-compare-view"
@@ -1900,7 +2052,7 @@ export default function ImageEditorWorkspacePage({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        disabled={pixelControlsDisabled}
+                        disabled={geometryControlsDisabled}
                         aria-pressed={previewCroppedInGeometry}
                         data-testid="crop-preview-result-toggle"
                         title={lang === "en" ? "Preview cropped result" : "预览裁剪后效果"}
@@ -1920,7 +2072,7 @@ export default function ImageEditorWorkspacePage({
                         variant="ghost"
                         label={copy.cropReset}
                         data-testid="crop-reset-btn"
-                        disabled={pixelControlsDisabled || adjustments.crop === null}
+                        disabled={geometryControlsDisabled || adjustments.crop === null}
                         onClick={() => {
                           setCropAspectPreset("free");
                           setCropAspectLocked(false);
@@ -1951,7 +2103,7 @@ export default function ImageEditorWorkspacePage({
                         active={cropAspectPreset === preset.id}
                         data-testid={`crop-ratio-${preset.id}`}
                         label={preset.label}
-                        disabled={pixelControlsDisabled}
+                        disabled={geometryControlsDisabled}
                         onClick={() => handleSelectCropPreset(preset.id)}
                       />
                     ))}
@@ -1960,7 +2112,7 @@ export default function ImageEditorWorkspacePage({
                       variant="ghost"
                       data-testid="crop-swap-ratio-btn"
                       label={lang === "en" ? "Swap" : "横竖"}
-                      disabled={pixelControlsDisabled}
+                      disabled={geometryControlsDisabled}
                       onClick={handleSwapCropAspect}
                     />
                   </div>
@@ -1969,7 +2121,7 @@ export default function ImageEditorWorkspacePage({
                   <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-1.5 text-[11px]">
                     <button
                       type="button"
-                      disabled={pixelControlsDisabled}
+                      disabled={geometryControlsDisabled}
                       aria-pressed={cropAspectLocked}
                       data-testid="crop-lock-aspect-btn"
                       onClick={() => setCropAspectLocked(prev => !prev)}
@@ -1990,7 +2142,7 @@ export default function ImageEditorWorkspacePage({
 
                     <button
                       type="button"
-                      disabled={pixelControlsDisabled || adjustments.crop === null}
+                      disabled={geometryControlsDisabled || adjustments.crop === null}
                       data-testid="crop-center-btn"
                       onClick={handleCenterCrop}
                       className="rounded-md px-2 py-1 font-medium text-[var(--studio-muted)] transition-colors hover:bg-[var(--studio-panel)] hover:text-[var(--studio-text)] disabled:opacity-45"
@@ -2066,7 +2218,7 @@ export default function ImageEditorWorkspacePage({
                         min={0}
                         max={cropUnit === "px" ? Math.max(0, (geomDims?.width ?? 100) - 1) : 99}
                         step={1}
-                        disabled={pixelControlsDisabled}
+                        disabled={geometryControlsDisabled}
                         value={
                           cropUnit === "px"
                             ? Math.round(cropRect.x * (geomDims?.width ?? 100))
@@ -2083,7 +2235,7 @@ export default function ImageEditorWorkspacePage({
                         min={0}
                         max={cropUnit === "px" ? Math.max(0, (geomDims?.height ?? 100) - 1) : 99}
                         step={1}
-                        disabled={pixelControlsDisabled}
+                        disabled={geometryControlsDisabled}
                         value={
                           cropUnit === "px"
                             ? Math.round(cropRect.y * (geomDims?.height ?? 100))
@@ -2100,7 +2252,7 @@ export default function ImageEditorWorkspacePage({
                         min={1}
                         max={cropUnit === "px" ? Math.max(1, geomDims?.width ?? 100) : 100}
                         step={1}
-                        disabled={pixelControlsDisabled}
+                        disabled={geometryControlsDisabled}
                         value={
                           cropUnit === "px"
                             ? Math.max(1, Math.round(cropRect.width * (geomDims?.width ?? 100)))
@@ -2117,7 +2269,7 @@ export default function ImageEditorWorkspacePage({
                         min={1}
                         max={cropUnit === "px" ? Math.max(1, geomDims?.height ?? 100) : 100}
                         step={1}
-                        disabled={pixelControlsDisabled}
+                        disabled={geometryControlsDisabled}
                         value={
                           cropUnit === "px"
                             ? Math.max(1, Math.round(cropRect.height * (geomDims?.height ?? 100)))
@@ -2140,7 +2292,7 @@ export default function ImageEditorWorkspacePage({
                       label={copy.rotateLeft90}
                       data-testid="rotate-ccw-90-btn"
                       leadingIcon={<ArrowPathIcon className="size-3.5 -scale-x-100" />}
-                      disabled={pixelControlsDisabled}
+                      disabled={geometryControlsDisabled}
                       onClick={() => handleRotate(270)}
                     />
                     <Button
@@ -2148,13 +2300,13 @@ export default function ImageEditorWorkspacePage({
                       label={copy.rotateRight90}
                       data-testid="rotate-cw-90-btn"
                       leadingIcon={<ArrowPathIcon className="size-3.5" />}
-                      disabled={pixelControlsDisabled}
+                      disabled={geometryControlsDisabled}
                       onClick={() => handleRotate(90)}
                     />
                     <Button
                       size="sm"
                       label={copy.rotate180}
-                      disabled={pixelControlsDisabled}
+                      disabled={geometryControlsDisabled}
                       onClick={() => handleRotate(180)}
                     />
                     <Button
@@ -2164,7 +2316,7 @@ export default function ImageEditorWorkspacePage({
                       label={copy.flipHorizontal}
                       data-testid="flip-horizontal-btn"
                       leadingIcon={<ArrowsRightLeftIcon className="size-3.5" />}
-                      disabled={pixelControlsDisabled}
+                      disabled={geometryControlsDisabled}
                       onClick={() =>
                         commitDiscreteChange(prev => ({
                           ...prev,
@@ -2179,7 +2331,7 @@ export default function ImageEditorWorkspacePage({
                       label={copy.flipVertical}
                       data-testid="flip-vertical-btn"
                       leadingIcon={<ArrowsUpDownIcon className="size-3.5" />}
-                      disabled={pixelControlsDisabled}
+                      disabled={geometryControlsDisabled}
                       onClick={() =>
                         commitDiscreteChange(prev => ({
                           ...prev,

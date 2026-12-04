@@ -831,6 +831,242 @@ function buildEditedFilename(sourceName: string): string {
   return `${stripped}-edited.png`;
 }
 
+function buildEditedSvgFilename(sourceName: string): string {
+  const trimmed = sourceName.trim() || "vector";
+  const stripped = trimmed.replace(/\.svg$/i, "") || "vector";
+  return `${stripped}-edited.svg`;
+}
+
+function escapeXmlAttribute(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function formatSvgNumber(value: number): string {
+  const rounded = Number(value.toFixed(6));
+  return Object.is(rounded, -0) ? "0" : String(rounded);
+}
+
+function parseSvgAbsoluteLengthToPx(raw: string | null): number | null {
+  if (!raw) return null;
+  const match = /^\s*((?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(px|in|cm|mm|q|pt|pc)?\s*$/i.exec(raw);
+  if (!match) return null;
+  const num = Number(match[1]);
+  const unit = (match[2] ?? "px").toLowerCase();
+  const pxPerUnit: Record<string, number> = {
+    px: 1,
+    in: 96,
+    cm: 96 / 2.54,
+    mm: 96 / 25.4,
+    q: 96 / 101.6,
+    pt: 96 / 72,
+    pc: 16,
+  };
+  const value = num * (pxPerUnit[unit] ?? 1);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function serializeSvgInnerAttributes(root: Element): string {
+  const blocked = new Set(["x", "y", "width", "height", "viewbox", "preserveaspectratio"]);
+  const attrs: string[] = [];
+  for (const attr of Array.from(root.attributes)) {
+    if (blocked.has(attr.name.toLowerCase())) continue;
+    attrs.push(`${attr.name}="${escapeXmlAttribute(attr.value)}"`);
+  }
+  return attrs.join(" ");
+}
+
+function pickUniqueSvgClipId(innerMarkup: string): string {
+  let index = 1;
+  while (innerMarkup.includes(`samina-svg-crop-${index}`)) {
+    index += 1;
+  }
+  return `samina-svg-crop-${index}`;
+}
+
+export interface TransformedSvgGeometryResult {
+  svgText: string;
+  sourceWidth: number;
+  sourceHeight: number;
+  geomWidth: number;
+  geomHeight: number;
+  cropX: number;
+  cropY: number;
+  outputWidth: number;
+  outputHeight: number;
+}
+
+/**
+ * Pure native SVG geometry transformer: applies CW 90/180/270 rotation, horizontal/vertical flip,
+ * and normalized crop directly in vector space without rasterizing paths or holes.
+ * Transform order matches `applyImageAdjustmentsToRgba`: rotate CW -> flip H/V -> crop.
+ */
+export function transformSvgGeometry(
+  svgText: string,
+  adjustments: Pick<ImageEditAdjustments, "rotationDeg" | "flipHorizontal" | "flipVertical" | "crop">,
+): TransformedSvgGeometryResult {
+  if (typeof DOMParser === "undefined") {
+    throw new Error("DOMParser is unavailable for SVG geometry editing");
+  }
+  const parsed = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  const root = parsed.documentElement;
+  if (parsed.querySelector("parsererror") || !root || root.localName !== "svg") {
+    throw new Error("Invalid SVG document for geometry transform");
+  }
+
+  const rawViewBox = root.getAttribute("viewBox")?.trim() ?? null;
+  const explicitW = parseSvgAbsoluteLengthToPx(root.getAttribute("width"));
+  const explicitH = parseSvgAbsoluteLengthToPx(root.getAttribute("height"));
+
+  let vbMinX = 0;
+  let vbMinY = 0;
+  let vbW = explicitW ?? 100;
+  let vbH = explicitH ?? 100;
+  let hasValidViewBox = false;
+  if (rawViewBox) {
+    const parts = rawViewBox.split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+      [vbMinX, vbMinY, vbW, vbH] = parts;
+      hasValidViewBox = true;
+    }
+  }
+
+  let srcW = vbW;
+  let srcH = vbH;
+  if (hasValidViewBox && explicitW !== null && explicitH !== null) {
+    const vbRatio = vbH / vbW;
+    const explicitRatio = explicitH / explicitW;
+    if (Math.abs(explicitRatio - vbRatio) > 1e-6) {
+      srcW = explicitW;
+      srcH = explicitH;
+    }
+  }
+
+  const rotationDeg = normalizeRotationDeg(adjustments.rotationDeg);
+  const flipHorizontal = Boolean(adjustments.flipHorizontal);
+  const flipVertical = Boolean(adjustments.flipVertical);
+  const crop = normalizeCropRect(adjustments.crop);
+
+  const swapped = rotationDeg === 90 || rotationDeg === 270;
+  const geomWidth = swapped ? srcH : srcW;
+  const geomHeight = swapped ? srcW : srcH;
+
+  const cropX = crop ? Number((crop.x * geomWidth).toFixed(6)) : 0;
+  const cropY = crop ? Number((crop.y * geomHeight).toFixed(6)) : 0;
+  const outputWidth = crop
+    ? Math.max(1e-4, Number((crop.width * geomWidth).toFixed(6)))
+    : geomWidth;
+  const outputHeight = crop
+    ? Math.max(1e-4, Number((crop.height * geomHeight).toFixed(6)))
+    : geomHeight;
+
+  if (rotationDeg === 0 && !flipHorizontal && !flipVertical && !crop) {
+    return {
+      svgText,
+      sourceWidth: srcW,
+      sourceHeight: srcH,
+      geomWidth,
+      geomHeight,
+      cropX: 0,
+      cropY: 0,
+      outputWidth: geomWidth,
+      outputHeight: geomHeight,
+    };
+  }
+
+  const transforms: string[] = [];
+  if (crop && (cropX !== 0 || cropY !== 0)) {
+    transforms.push(`translate(${formatSvgNumber(-cropX)} ${formatSvgNumber(-cropY)})`);
+  }
+  if (flipHorizontal) {
+    transforms.push(`translate(${formatSvgNumber(geomWidth)} 0) scale(-1 1)`);
+  }
+  if (flipVertical) {
+    transforms.push(`translate(0 ${formatSvgNumber(geomHeight)}) scale(1 -1)`);
+  }
+  if (rotationDeg === 90) {
+    transforms.push(`translate(${formatSvgNumber(srcH)} 0) rotate(90)`);
+  } else if (rotationDeg === 180) {
+    transforms.push(`translate(${formatSvgNumber(srcW)} ${formatSvgNumber(srcH)}) rotate(180)`);
+  } else if (rotationDeg === 270) {
+    transforms.push(`translate(0 ${formatSvgNumber(srcW)}) rotate(270)`);
+  }
+
+  const origViewBoxAttr = hasValidViewBox
+    ? `${formatSvgNumber(vbMinX)} ${formatSvgNumber(vbMinY)} ${formatSvgNumber(vbW)} ${formatSvgNumber(vbH)}`
+    : `0 0 ${formatSvgNumber(srcW)} ${formatSvgNumber(srcH)}`;
+  const preservedAttrs = serializeSvgInnerAttributes(root);
+  const innerAttrsPrefix = preservedAttrs ? `${preservedAttrs} ` : "";
+  const innerSvg = `<svg ${innerAttrsPrefix}x="0" y="0" width="${formatSvgNumber(srcW)}" height="${formatSvgNumber(srcH)}" viewBox="${escapeXmlAttribute(origViewBoxAttr)}" preserveAspectRatio="none">${root.innerHTML}</svg>`;
+  const transformedGroup = transforms.length > 0
+    ? `<g transform="${escapeXmlAttribute(transforms.join(" "))}">${innerSvg}</g>`
+    : innerSvg;
+
+  const outWStr = formatSvgNumber(outputWidth);
+  const outHStr = formatSvgNumber(outputHeight);
+
+  let body = transformedGroup;
+  if (crop) {
+    const clipId = pickUniqueSvgClipId(root.innerHTML);
+    body = `<defs><clipPath id="${clipId}"><rect x="0" y="0" width="${outWStr}" height="${outHStr}" /></clipPath></defs><g clip-path="url(#${clipId})">${transformedGroup}</g>`;
+  }
+
+  const transformedSvgText = `<svg xmlns="http://www.w3.org/2000/svg" width="${outWStr}" height="${outHStr}" viewBox="0 0 ${outWStr} ${outHStr}">${body}</svg>`;
+  return {
+    svgText: transformedSvgText,
+    sourceWidth: srcW,
+    sourceHeight: srcH,
+    geomWidth,
+    geomHeight,
+    cropX,
+    cropY,
+    outputWidth,
+    outputHeight,
+  };
+}
+
+/**
+ * Render native geometric adjustments (crop, 90/180/270 rotation, H/V flip) onto an SVG `File`
+ * while preserving vector geometry and rejecting any pixel-only tone/color/brush/selection edits.
+ */
+export async function renderEditedSvgWithMetadata(
+  sourceFile: File,
+  adjustments: ImageEditAdjustments,
+  immutableOriginalFile?: File | null,
+): Promise<RenderedEditedImageResult> {
+  if (!isSvgImageFile(sourceFile)) {
+    throw new Error("Expected an SVG file for native vector geometry edit");
+  }
+  const normalized = normalizeImageEditAdjustments(adjustments);
+  if (hasToneOrColorAdjustments(normalized) || normalized.selection) {
+    throw new Error("SVG vector files must not be silently overwritten with pixel edits");
+  }
+  const rawSvg = await sourceFile.text();
+  const transformed = transformSvgGeometry(rawSvg, normalized);
+  const editedFile = new File([transformed.svgText], buildEditedSvgFilename(sourceFile.name), {
+    type: "image/svg+xml",
+    lastModified: Date.now(),
+  });
+  rememberDerivedImageSource(
+    editedFile,
+    immutableOriginalFile ?? resolveSourceFile(sourceFile) ?? sourceFile,
+  );
+  return {
+    file: editedFile,
+    sourceWidthPx: transformed.sourceWidth,
+    sourceHeightPx: transformed.sourceHeight,
+    geomWidthPx: transformed.geomWidth,
+    geomHeightPx: transformed.geomHeight,
+    cropXPx: transformed.cropX,
+    cropYPx: transformed.cropY,
+    outputWidthPx: transformed.outputWidth,
+    outputHeightPx: transformed.outputHeight,
+  };
+}
+
 function buildBitmapCopyFilename(sourceName: string): string {
   const trimmed = sourceName.trim() || "vector";
   const stripped = trimmed.replace(/\.svg$/i, "") || "vector";

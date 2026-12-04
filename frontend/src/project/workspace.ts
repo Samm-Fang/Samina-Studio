@@ -33,11 +33,13 @@ import {
 import {
   classifyImageEditMaskImpact,
   computeTransformedObjectDimensions,
+  hasToneOrColorAdjustments,
   imageEditorDraftStore,
   makeStandaloneImageEditorDraftKey,
   normalizeImageEditAdjustments,
   normalizeImageEditSelectionRef,
   renderEditedImageWithMetadata,
+  renderEditedSvgWithMetadata,
   transformMaskAssetFile,
   type ImageEditAdjustments,
   type ImageEditMaskImpact,
@@ -1598,9 +1600,7 @@ export function createProjectWorkspace() {
         const source = initialDoc.sources.find(item => item.id === initialObject.sourceId);
         if (!source) throw new Error("Missing object source");
         const initialWorkingFile = assets.get(initialObject.workingImage.assetId);
-        if (source.kind === "svg" || isSvgImageFile(initialWorkingFile)) {
-          throw new Error("SVG vector files must not be silently overwritten with pixel edits");
-        }
+        const isSvgTarget = source.kind === "svg" || isSvgImageFile(initialWorkingFile);
 
         const isTargetActive = bridge.activeObjectId === objectId;
         const liveConverterState = isTargetActive ? useConverterStore.getState() : null;
@@ -1619,6 +1619,9 @@ export function createProjectWorkspace() {
 
         const normalizedAdjustments = normalizeImageEditAdjustments(options.adjustments);
         const selection = normalizedAdjustments.selection;
+        if (isSvgTarget && (hasToneOrColorAdjustments(normalizedAdjustments) || selection)) {
+          throw new Error("SVG vector files must not be silently overwritten with pixel edits");
+        }
         if (selection && (selection.sourceAssetId !== initialObject.workingImage.assetId ||
             selection.sourceRevision !== initialObject.workingImage.revision)) {
           throw new Error(tRuntime("image_editor_selection_stale"));
@@ -1627,7 +1630,11 @@ export function createProjectWorkspace() {
             normalizedAdjustments.flipHorizontal || normalizedAdjustments.flipVertical)) {
           throw new Error(tRuntime("image_editor_selection_geometry"));
         }
-        const impact = selection ? "rematch" : classifyImageEditMaskImpact(normalizedAdjustments, hadLocalEdits);
+        const impact = selection
+          ? "rematch"
+          : isSvgTarget
+            ? (hadLocalEdits ? "confirm-clear" : "none")
+            : classifyImageEditMaskImpact(normalizedAdjustments, hadLocalEdits);
         if (impact === "confirm-clear" && options.unmappablePolicy !== "clear") {
           throw new Error(tRuntime("image_editor_unmappable_requires_confirm"));
         }
@@ -1668,7 +1675,7 @@ export function createProjectWorkspace() {
           const split = splitConverterSettings(captured.recipe);
           effectiveWorkingAssetId = capturedWorkingId;
           effectiveWorkingFile = assets.get(capturedWorkingId);
-          if (isSvgImageFile(effectiveWorkingFile)) {
+          if (!isSvgTarget && isSvgImageFile(effectiveWorkingFile)) {
             throw new Error("SVG vector files must not be silently overwritten with pixel edits");
           }
           effectiveCheckpointId = capturedCheckpointId;
@@ -1691,18 +1698,38 @@ export function createProjectWorkspace() {
         }
         const mask = selection ? await workspace.readImageEditSelectionMask(selection) : undefined;
         const originalFile = assets.get(source.sha256);
-        const rendered = await renderEditedImageWithMetadata(
-          effectiveWorkingFile,
-          normalizedAdjustments,
-          originalFile,
-          mask,
-        );
-        const dims = computeTransformedObjectDimensions(
-          { widthMm: effectiveWidthMm, heightMm: effectiveHeightMm },
-          rendered.sourceWidthPx,
-          rendered.sourceHeightPx,
-          normalizedAdjustments,
-        );
+        const rendered = isSvgTarget
+          ? await renderEditedSvgWithMetadata(
+              effectiveWorkingFile,
+              normalizedAdjustments,
+              originalFile,
+            )
+          : await renderEditedImageWithMetadata(
+              effectiveWorkingFile,
+              normalizedAdjustments,
+              originalFile,
+              mask,
+            );
+        const dims = isSvgTarget
+          ? (() => {
+              const swapped =
+                normalizedAdjustments.rotationDeg === 90 ||
+                normalizedAdjustments.rotationDeg === 270;
+              const rotWidthMm = swapped ? effectiveHeightMm : effectiveWidthMm;
+              const rotHeightMm = swapped ? effectiveWidthMm : effectiveHeightMm;
+              const scaleX = rendered.outputWidthPx / Math.max(1e-6, rendered.geomWidthPx);
+              const scaleY = rendered.outputHeightPx / Math.max(1e-6, rendered.geomHeightPx);
+              return {
+                widthMm: Math.max(0.5, Number((rotWidthMm * scaleX).toFixed(4))),
+                heightMm: Math.max(0.5, Number((rotHeightMm * scaleY).toFixed(4))),
+              };
+            })()
+          : computeTransformedObjectDimensions(
+              { widthMm: effectiveWidthMm, heightMm: effectiveHeightMm },
+              rendered.sourceWidthPx,
+              rendered.sourceHeightPx,
+              normalizedAdjustments,
+            );
 
         const nextRevision = initialObject.workingImage.revision + 1;
         let nextCheckpointId: string | null = effectiveCheckpointId;
