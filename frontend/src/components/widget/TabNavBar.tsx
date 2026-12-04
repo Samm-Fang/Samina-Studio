@@ -29,7 +29,6 @@ type PrimaryTabId =
   | 'vectorizer'
   | 'workshop'
   | 'settings';
-type CreativeSubTabId = 'creative-puzzle' | 'creative-relief' | 'creative-cloisonne';
 type LutSubTabId = 'lut-library' | 'calibration' | 'extractor' | 'lut-manager' | 'lut-cloud-sync' | 'lut-details' | 'lut-compare' | 'five-color';
 type MaterialSubTabId =
   | 'gradient-card-generate'
@@ -38,7 +37,6 @@ type MaterialSubTabId =
   | 'material-cloud-sync'
   | 'material-recipe';
 
-const CREATIVE_SUB_TAB_IDS: CreativeSubTabId[] = ['creative-puzzle', 'creative-relief', 'creative-cloisonne'];
 const LUT_SUB_TAB_IDS: LutSubTabId[] = ['lut-library', 'calibration', 'extractor', 'lut-manager', 'lut-cloud-sync', 'lut-details', 'lut-compare', 'five-color'];
 const MATERIAL_SUB_TAB_IDS: MaterialSubTabId[] = ['material-library', 'material-cloud-sync', 'gradient-card-generate', 'gradient-card-extract', 'material-recipe'];
 
@@ -98,10 +96,6 @@ const PRIMARY_TAB_LIST: { id: PrimaryTabId; titleKey: string }[] = [
   { id: 'settings', titleKey: 'tab.settings' },
 ];
 
-export function isCreativeSubTab(tab: TabId): tab is CreativeSubTabId {
-  return CREATIVE_SUB_TAB_IDS.includes(tab as CreativeSubTabId);
-}
-
 export function isLutSubTab(tab: TabId): tab is LutSubTabId {
   return LUT_SUB_TAB_IDS.includes(tab as LutSubTabId);
 }
@@ -112,7 +106,6 @@ export function isMaterialSubTab(tab: TabId): tab is MaterialSubTabId {
 
 export function resolvePrimaryTab(activeTab: TabId): PrimaryTabId {
   if (activeTab === 'vectorizer') return 'image-editor';
-  if (isCreativeSubTab(activeTab)) return 'converter';
   if (isLutSubTab(activeTab)) return 'lut-management';
   if (isMaterialSubTab(activeTab)) return 'material-management';
   return activeTab;

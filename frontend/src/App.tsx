@@ -36,7 +36,6 @@ import { ThemeToggle } from "./components/ThemeToggle";
 import { TutorialHost } from "./components/tutorial/TutorialHost";
 import { WidgetWorkspace } from "./components/widget/WidgetWorkspace";
 import StudioWorkspacePage from "./studio/StudioWorkspacePage";
-import CreativeCustomPage, { type CreativeToolId } from "./studio/CreativeCustomPage";
 import ImageEditorWorkspacePage from "./studio/ImageEditorWorkspacePage";
 import { useWidgetStore, WIDGET_REGISTRY, TAB_WIDGET_MAP, CONVERTER_SUB_TAB_WIDGET_MAP } from "./stores/widgetStore";
 import TabNavBar, { hasSubTabs } from "./components/widget/TabNavBar";
@@ -578,16 +577,6 @@ function AppContent({ connected }: { connected: boolean | null }) {
           <div className="h-full min-h-0">
             <ImageEditorWorkspacePage
               initialView={activeTab === 'vectorizer' ? 'vectorizer' : undefined}
-              onBack={() => handleTabChange('converter')}
-            />
-          </div>
-        )}
-
-        {(activeTab === 'creative-puzzle' || activeTab === 'creative-relief' || activeTab === 'creative-cloisonne') && (
-          <div className="h-full min-h-0">
-            <CreativeCustomPage
-              tool={(activeTab === 'creative-puzzle' ? 'puzzle' : activeTab === 'creative-relief' ? 'relief' : 'cloisonne') as CreativeToolId}
-              onSelectTool={(nextTool) => handleTabChange(nextTool === 'puzzle' ? 'creative-puzzle' : nextTool === 'relief' ? 'creative-relief' : 'creative-cloisonne')}
               onBack={() => handleTabChange('converter')}
             />
           </div>
