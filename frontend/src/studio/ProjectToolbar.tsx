@@ -6,9 +6,12 @@ import {
   ArrowUpTrayIcon,
   ArrowUturnLeftIcon,
   ArrowUturnRightIcon,
+  CheckIcon,
   FolderOpenIcon,
+  PencilSquareIcon,
   PlusIcon,
   Squares2X2Icon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import Button from "../components/ui/Button";
 import CloseButton from "../components/ui/CloseButton";
@@ -32,8 +35,32 @@ export default function ProjectToolbar({
   disabled?: boolean;
 }) {
   const workspace = getProjectWorkspace();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const name = useStore(workspace.project, (state) => state.document.name);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const renameInputRef = useRef<HTMLInputElement>(null);
+
+  const beginRename = () => {
+    if (busy) return;
+    setRenameDraft(name);
+    setRenaming(true);
+    setTimeout(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }, 0);
+  };
+
+  const commitRename = () => {
+    const trimmed = renameDraft.trim();
+    setRenaming(false);
+    if (!trimmed || trimmed === name) return;
+    workspace.project.getState().execute({ type: "rename", name: trimmed });
+  };
+
+  const cancelRename = () => {
+    setRenaming(false);
+  };
   const objectCount = useStore(
     workspace.project,
     (state) => state.document.objects.length,
@@ -89,10 +116,72 @@ export default function ProjectToolbar({
         role="toolbar"
         aria-label={t("project_objects")}
       >
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
-          <strong className="studio-project-name" title={name}>
-            {name}
-          </strong>
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+          {renaming ? (
+            <div className="flex items-center gap-1">
+              <input
+                ref={renameInputRef}
+                type="text"
+                data-testid="project-rename-input"
+                aria-label={lang === "en" ? "Project name" : "项目名称"}
+                value={renameDraft}
+                maxLength={120}
+                onChange={(event) => setRenameDraft(event.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    commitRename();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancelRename();
+                  }
+                }}
+                className="h-7 w-44 rounded-lg border border-[var(--md-pink-accent)] bg-[var(--studio-panel)] px-2 text-xs font-semibold text-[var(--studio-text)] outline-none"
+              />
+              <button
+                type="button"
+                data-testid="project-rename-confirm"
+                aria-label={lang === "en" ? "Confirm rename" : "确认重命名"}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={commitRename}
+                className="inline-flex size-6 items-center justify-center rounded-md text-[var(--studio-text)] hover:bg-[var(--studio-surface)]"
+              >
+                <CheckIcon className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="project-rename-cancel"
+                aria-label={lang === "en" ? "Cancel rename" : "取消重命名"}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={cancelRename}
+                className="inline-flex size-6 items-center justify-center rounded-md text-[var(--studio-muted)] hover:bg-[var(--studio-surface)]"
+              >
+                <XMarkIcon className="size-3.5" />
+              </button>
+            </div>
+          ) : (
+            <>
+              <strong
+                className="studio-project-name cursor-pointer"
+                title={name}
+                onDoubleClick={beginRename}
+              >
+                {name}
+              </strong>
+              <button
+                type="button"
+                data-testid="project-rename-btn"
+                disabled={busy}
+                aria-label={lang === "en" ? "Rename project" : "重命名项目"}
+                title={lang === "en" ? "Rename project" : "重命名项目"}
+                onClick={beginRename}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-[var(--studio-muted)] transition-colors hover:bg-[var(--studio-surface)] hover:text-[var(--studio-text)] disabled:opacity-40"
+              >
+                <PencilSquareIcon className="size-3.5" />
+              </button>
+            </>
+          )}
           {dirty && (
             <span
               role="status"

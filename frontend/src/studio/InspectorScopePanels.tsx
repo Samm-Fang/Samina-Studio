@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useStore } from "zustand";
 import {
@@ -104,30 +104,50 @@ function ScopedNumberInput({
   onCommit: (next: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [isFocused, setIsFocused] = useState(false);
+  const focusedRef = useRef(false);
 
   useEffect(() => {
-    setDraft(null);
+    if (!focusedRef.current) {
+      setDraft(null);
+    }
   }, [value]);
 
-  const handleChange = (raw: string) => {
-    setDraft(raw);
-    if (raw.trim() === "") return;
-    const parsed = Number(raw);
-    if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
-      onCommit(parsed);
+  const commitDraft = (raw: string | null) => {
+    if (raw === null) return;
+    const trimmed = raw.trim();
+    if (trimmed === "") return;
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.min(max, Math.max(min, parsed));
+      if (clamped !== value) {
+        onCommit(clamped);
+      }
     }
   };
 
-  const handleBlur = () => {
-    if (draft !== null) {
-      const parsed = Number(draft);
-      if (draft.trim() !== "" && Number.isFinite(parsed)) {
-        const clamped = Math.min(max, Math.max(min, parsed));
-        if (clamped !== value) {
-          onCommit(clamped);
-        }
+  const handleChange = (raw: string) => {
+    setDraft(raw);
+    // Keep live typing smooth while focused; commit immediately only for
+    // unfocused/programmatic changes (e.g. direct tests or external updates).
+    if (!focusedRef.current) {
+      if (raw.trim() === "") return;
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+        onCommit(parsed);
       }
     }
+  };
+
+  const handleFocus = () => {
+    focusedRef.current = true;
+    setIsFocused(true);
+  };
+
+  const handleBlur = () => {
+    focusedRef.current = false;
+    setIsFocused(false);
+    commitDraft(draft);
     setDraft(null);
   };
 
@@ -140,10 +160,25 @@ function ScopedNumberInput({
         min={min}
         max={max}
         step={step}
-        disabled={disabled}
+        disabled={disabled && !isFocused}
         value={draft ?? String(value)}
+        onFocus={handleFocus}
         onChange={(event) => handleChange(event.target.value)}
         onBlur={handleBlur}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commitDraft(draft);
+            setDraft(null);
+            event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            focusedRef.current = false;
+            setIsFocused(false);
+            setDraft(null);
+            event.currentTarget.blur();
+          }
+        }}
         className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)] tabular-nums"
       />
       {unit && (
@@ -432,7 +467,7 @@ export function ScopedInheritableCoreSection({ mode }: { mode: InspectorScope })
           value={values.outline_width}
           min={0.5}
           max={10}
-          step={0.5}
+          step={0.1}
           unit="mm"
           disabled={busy}
           onCommit={(next) => updateParam({ outline_width: next })}

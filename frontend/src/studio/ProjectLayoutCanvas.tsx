@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { ArrowPathIcon } from "@heroicons/react/24/outline";
 import { useStore } from "zustand";
 import Button from "../components/ui/Button";
 import { workstationInputClass } from "../components/ui/panelPrimitives";
@@ -39,9 +40,22 @@ type Gesture = {
 };
 const RESIZE_HANDLES: Array<[number, number]> = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 
+type PanGesture = {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startPanX: number;
+  startPanY: number;
+  mmPerPxX: number;
+  mmPerPxY: number;
+};
+
+const MIN_LAYOUT_ZOOM = 0.5;
+const MAX_LAYOUT_ZOOM = 8;
+
 /** Only local pointer drafts live here; committed layout belongs to the project document. */
 export default function ProjectLayoutCanvas() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const workspace = getProjectWorkspace();
   const document = useStore(workspace.project, state => state.document);
   const selected = useStore(workspace.project, state => state.selectedObjectId);
@@ -49,16 +63,76 @@ export default function ProjectLayoutCanvas() {
   const epoch = useStore(workspace.project, state => state.projectEpoch);
   const [draft, setDraft] = useState<{ objectId: string; transform: ObjectTransform } | null>(null);
   const [gapMm, setGapMm] = useState("2");
+  const [view, setView] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const [isPanning, setIsPanning] = useState(false);
   const svg = useRef<SVGSVGElement>(null);
   const gesture = useRef<Gesture | null>(null);
+  const panGesture = useRef<PanGesture | null>(null);
   const gridId = useId().replaceAll(":", "");
   const { widthMm: width, heightMm: height } = document.plate;
   const margin = Math.max(width, height) * .075;
-  const handleSize = Math.max(width, height) / 100;
+  const baseX = -margin;
+  const baseY = -margin;
+  const baseW = width + margin * 2;
+  const baseH = height + margin * 2;
+  const vbW = baseW / view.zoom;
+  const vbH = baseH / view.zoom;
+  const vbX = baseX + (baseW - vbW) / 2 + view.panX;
+  const vbY = baseY + (baseH - vbH) / 2 + view.panY;
+  const isViewModified =
+    Math.abs(view.zoom - 1) > 1e-3 ||
+    Math.abs(view.panX) > 1e-3 ||
+    Math.abs(view.panY) > 1e-3;
+  const resetView = useCallback(() => {
+    setView({ zoom: 1, panX: 0, panY: 0 });
+  }, []);
+  const handleSize = Math.max(width, height) / (100 * view.zoom);
   const objects = document.objects.filter(object => object.placement === "plate").map(object =>
     draft?.objectId === object.id ? { ...object, transform: draft.transform } : object);
   const outOfBounds = objects.filter(object => !fitsPlate(object, document.plate));
   const overlapping = inspectLayout({ ...document, objects }).overlappingBounds;
+
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const matrix = el.getScreenCTM();
+      const cursorSvg = matrix
+        ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
+        : null;
+      setView(prev => {
+        const nextZoom = Math.min(
+          MAX_LAYOUT_ZOOM,
+          Math.max(MIN_LAYOUT_ZOOM, Number((prev.zoom * factor).toFixed(4))),
+        );
+        if (nextZoom === prev.zoom) return prev;
+        if (!cursorSvg) {
+          return { ...prev, zoom: nextZoom };
+        }
+        const prevVbW = baseW / prev.zoom;
+        const prevVbH = baseH / prev.zoom;
+        const prevVbX = baseX + (baseW - prevVbW) / 2 + prev.panX;
+        const prevVbY = baseY + (baseH - prevVbH) / 2 + prev.panY;
+        const relX = (cursorSvg.x - prevVbX) / prevVbW;
+        const relY = (cursorSvg.y - prevVbY) / prevVbH;
+        const nextVbW = baseW / nextZoom;
+        const nextVbH = baseH / nextZoom;
+        const nextVbX = cursorSvg.x - relX * nextVbW;
+        const nextVbY = cursorSvg.y - relY * nextVbH;
+        return {
+          zoom: nextZoom,
+          panX: nextVbX - (baseX + (baseW - nextVbW) / 2),
+          panY: nextVbY - (baseY + (baseH - nextVbH) / 2),
+        };
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [baseX, baseY, baseW, baseH]);
 
   useEffect(() => {
     if (gesture.current && (gesture.current.projectId !== document.id || gesture.current.epoch !== epoch ||
@@ -85,7 +159,42 @@ export default function ProjectLayoutCanvas() {
     gesture.current = { pointerId: event.pointerId, objectId: object.id, projectId: document.id, epoch,
       start, original: object.transform, current: object.transform, mode, handle, activated };
   };
+  const beginPan = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.button !== 1 || panGesture.current || gesture.current) return;
+    const el = svg.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Compute uniform scale matching SVG preserveAspectRatio="xMidYMid meet"
+    const scale = Math.max(vbW / rect.width, vbH / rect.height);
+    el.setPointerCapture(event.pointerId);
+    panGesture.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startPanX: view.panX,
+      startPanY: view.panY,
+      mmPerPxX: scale,
+      mmPerPxY: scale,
+    };
+    setIsPanning(true);
+  };
+
   const move = (event: ReactPointerEvent) => {
+    const pan = panGesture.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      event.preventDefault();
+      const dxPx = event.clientX - pan.startClientX;
+      const dyPx = event.clientY - pan.startClientY;
+      setView(prev => ({
+        ...prev,
+        panX: pan.startPanX - dxPx * pan.mmPerPxX,
+        panY: pan.startPanY - dyPx * pan.mmPerPxY,
+      }));
+      return;
+    }
     const active = gesture.current;
     const cursor = point(event);
     if (!active || active.pointerId !== event.pointerId || !cursor) return;
@@ -119,6 +228,15 @@ export default function ProjectLayoutCanvas() {
     setDraft({ objectId: active.objectId, transform: next });
   };
   const finish = async (event: ReactPointerEvent, cancel = false) => {
+    const pan = panGesture.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      panGesture.current = null;
+      setIsPanning(false);
+      if (svg.current?.hasPointerCapture(event.pointerId)) {
+        svg.current.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
     const active = gesture.current;
     if (!active || active.pointerId !== event.pointerId) return;
     gesture.current = null;
@@ -139,10 +257,27 @@ export default function ProjectLayoutCanvas() {
         value={gapMm} disabled={busy} onChange={event => setGapMm(event.target.value)} /> <span>{t("layout_mm")}</span></label>
       <Button size="sm" label={t("layout_arrange")} disabled={busy || objects.length === 0 || gapMm.trim() === "" || !Number.isFinite(Number(gapMm)) || Number(gapMm) < 0}
         onClick={() => void workspace.arrange({ gapMm: Number(gapMm) })} />
+      <span className="studio-muted ml-auto tabular-nums text-[11px]" data-testid="layout-zoom-readout">
+        {Math.round(view.zoom * 100)}%
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        data-testid="layout-reset-view-btn"
+        label={lang === "en" ? "Reset View" : "复位视图"}
+        leadingIcon={<ArrowPathIcon className="size-3.5" />}
+        disabled={!isViewModified}
+        onClick={resetView}
+      />
     </div>
-    <svg ref={svg} className="studio-layout-svg" viewBox={`${-margin} ${-margin} ${width + margin * 2} ${height + margin * 2}`}
-      role="group" aria-label={t("layout_canvas")} onPointerMove={move} onPointerUp={event => void finish(event)}
-      onPointerCancel={event => void finish(event, true)} onLostPointerCapture={event => { if (gesture.current) void finish(event, true); }}>
+    <svg ref={svg} className="studio-layout-svg" style={isPanning ? { cursor: "grabbing" } : undefined}
+      viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
+      role="group" aria-label={t("layout_canvas")}
+      onPointerDown={beginPan}
+      onAuxClick={event => { if (event.button === 1) event.preventDefault(); }}
+      onPointerMove={move} onPointerUp={event => void finish(event)}
+      onPointerCancel={event => void finish(event, true)}
+      onLostPointerCapture={event => { if (gesture.current || panGesture.current) void finish(event, true); }}>
       <defs><pattern id={gridId} width="10" height="10" patternUnits="userSpaceOnUse"><path d="M 10 0 L 0 0 0 10" fill="none" className="studio-layout-grid" strokeWidth=".25" /></pattern></defs>
       <rect width={width} height={height} className="studio-layout-plate" onClick={() => { if (!busy) void workspace.deselect(); }} />
       <rect width={width} height={height} fill={`url(#${gridId})`} pointerEvents="none" />
