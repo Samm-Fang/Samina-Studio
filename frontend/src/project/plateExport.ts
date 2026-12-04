@@ -1158,16 +1158,47 @@ export async function executePlateExport(
   const sessionIds: string[] = [];
   const placements: PlateObjectPlacementRequest[] = [];
   try {
-    for (const { object, input } of resolvedObjects) {
-      const placement = await prepareObjectPlacementRequest(
-        object,
-        input,
-        runtimeContext,
-        plateZBoundariesUm,
-        snapshot.document.plate.materialSlots,
-        sessionIds,
-      );
-      placements.push(placement);
+    const concurrency = Math.min(4, Math.max(1, resolvedObjects.length));
+    const prepared: Array<PlateObjectPlacementRequest | undefined> = new Array(
+      resolvedObjects.length,
+    );
+    let nextIndex = 0;
+    let firstError: unknown = null;
+
+    const runWorker = async (): Promise<void> => {
+      while (firstError === null) {
+        const currentIndex = nextIndex;
+        if (currentIndex >= resolvedObjects.length) {
+          return;
+        }
+        nextIndex += 1;
+        const { object, input } = resolvedObjects[currentIndex];
+        try {
+          prepared[currentIndex] = await prepareObjectPlacementRequest(
+            object,
+            input,
+            runtimeContext,
+            plateZBoundariesUm,
+            snapshot.document.plate.materialSlots,
+            sessionIds,
+          );
+        } catch (err) {
+          if (firstError === null) {
+            firstError = err;
+          }
+          return;
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+    if (firstError !== null) {
+      throw firstError;
+    }
+    for (const placement of prepared) {
+      if (placement) {
+        placements.push(placement);
+      }
     }
 
     const rawPlateProcessPresetId = runtimeContext.settings.processPresetId ?? undefined;

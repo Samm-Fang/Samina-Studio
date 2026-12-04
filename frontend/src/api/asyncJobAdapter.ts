@@ -17,7 +17,11 @@ import axios, {
 } from "axios";
 
 export const ASYNC_REQUEST_HEADER = "X-Lumina-Async";
-const ASYNC_PATHS = new Set(["/convert/preview", "/convert/generate"]);
+const ASYNC_PATHS = new Set([
+  "/convert/preview",
+  "/convert/generate",
+  "/convert/generate-plate",
+]);
 const MAX_CONSECUTIVE_POLL_FAILURES = 5;
 
 function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {

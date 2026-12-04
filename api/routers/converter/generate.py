@@ -4278,7 +4278,10 @@ async def convert_generate_plate(
     registration_complete = False
 
     try:
-        for item in body.objects:
+        max_parallel = max(1, min(len(body.objects), int(getattr(pool, "max_workers", 4) or 4)))
+        semaphore = asyncio.Semaphore(max_parallel)
+
+        async def _generate_plate_item(item):
             item_updates: dict[str, object] = {}
             if effective_z is not None:
                 item_updates["plate_z_boundaries_um"] = effective_z
@@ -4291,14 +4294,33 @@ async def convert_generate_plate(
                 if item_updates
                 else item.params
             )
-            generated = await _generate_validated_session_model(
-                session_id=item.session_id,
-                request=item_request,
-                store=store,
-                registry=registry,
-                pool=pool,
-                allow_surface_overlay=False,
+            async with semaphore:
+                return await _generate_validated_session_model(
+                    session_id=item.session_id,
+                    request=item_request,
+                    store=store,
+                    registry=registry,
+                    pool=pool,
+                    allow_surface_overlay=False,
+                )
+
+        if len(body.objects) == 1:
+            results: list[object] = [await _generate_plate_item(body.objects[0])]
+        else:
+            results = list(
+                await asyncio.gather(
+                    *(_generate_plate_item(item) for item in body.objects),
+                    return_exceptions=True,
+                )
             )
+
+        first_exception: BaseException | None = None
+        for item, res in zip(body.objects, results):
+            if isinstance(res, BaseException):
+                if first_exception is None:
+                    first_exception = res
+                continue
+            generated = res  # type: ignore[assignment]
             threemf_path = str(generated["threemf_path"])
             temp_3mf_paths.append(threemf_path)
             glb_path = generated.get("glb_path")
@@ -4311,6 +4333,8 @@ async def convert_generate_plate(
                     "threemf_path": threemf_path,
                 }
             )
+        if first_exception is not None:
+            raise first_exception
 
         _validate_plate_shared_session_source(
             [
@@ -4432,7 +4456,8 @@ async def convert_generate_plate(
         merged_3mf_path = Path(merged_path_str)
 
         try:
-            MergedBambu3MFWriter().write_layout(
+            await asyncio.to_thread(
+                MergedBambu3MFWriter().write_layout,
                 merged_items,
                 merged_3mf_path,
                 build_transforms=build_transforms,
