@@ -762,3 +762,8 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - `scripts/build_windows_test_installer.py` 使用 Electron 44.9.3、Python 3.12 和 NSIS，生成工作区根目录下的 `.scratch/p05-p06-release/Samina-Studio-2.0.1-P05-P06-Test-win-x64.exe`（456,311,944 字节）。独立复算 SHA-256 为 `3024f755543c69c1f8bbcc709f316a68c0c61f70361a5d97934fd1e9422b35e6`，与构建产物的校验文件一致，详见 `.scratch/installer-release.log`。
 - 用 7-Zip 解开交付安装包，以独立配置和仅含 Windows System32 的 PATH 启动其中的 Electron。工作台渲染就绪 **6.299 s**，`/api/health` 与 `/api/vectorize/defaults` 均为 200。通过 Playwright 导入 PNG，核对画笔、撤销、重做、擦成透明和应用后的实际 RGBA。测试 Electron 与后端已关闭，回环端口 8001 的健康检查已无法连接。记录见 `.scratch/desktop-from-installer.log`。
 - 实施范围仍待补足原生 SVG 裁剪、旋转和翻转，以及 P05/P06 合流后从实际局部配方提交到 3MF 的实切复核。本轮未做实体打印或完整 A24 发布验收。
+
+### 项目 README 重写
+
+- 中英文首页改以 Samina 的位图与 SVG 混排、对象编辑、颜色与分层检查、`.samina.json` 和整盘 3MF 为使用主线。源码安装指向 Samina 仓库，Windows 安装说明以本测试分支为范围。上游署名、许可和图片来源保留在末节。
+- 两版各核对 16 个已跟踪的本地链接或资源，核验 UTF-8、PowerShell 示例语法、双语安装命令一致性及包管理器版本。暂存差异空白检查通过。本轮仅修改文档。
