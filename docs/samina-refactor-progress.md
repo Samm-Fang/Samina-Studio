@@ -751,3 +751,22 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - **边界说明**：
   - 上述 Wave 1–3 改动已分 3 个独立提交落库（Wave 1 `f48aa27a`、Wave 2 `a95c840a`、Wave 3 及本进度记录提交，未推送远程）；
   - Wave 4（P13 终局验收、A01–A22 全链路与 Bambu Studio 实切发布门禁）按规划等待协作者完成 P05 / P06 合流后执行。
+
+### 2026-12-03 · P18 / R24 后端冷启动、资源回收与 Windows 运行时
+
+- 冷启动在 Windows 11 build 26300、AMD64、31.2 GiB RAM、CPython 3.12.13 上测量。采用独立进程和随机回环端口，三次测量及额外一次 import trace。基线从 `ec129f7a` 导出的源码快照运行，最终检查时共享分支 HEAD 为 `f1ada5fc`。两者的后端源码提交差异仅涉及在 worker 内加载的 `core/svg_vectorizer.py`。探针改用短连接超时后，两侧均重新测量。
+- `.scratch/cold_start_before.json` 的中位数为 **2.112 s**，`.scratch/cold_start_after.json` 为 **1.793 s**，降低 **15.1%**。启动链延迟加载转换协调器、网格流水线及动态耗材求解器，健康响应新增 `startup_stage` 和 `ready_ms`。
+- 使用项目解释器运行 `scripts/check_backend_leaks.py`，十轮真实 API 矢量化及下载均成功。第 1/10 轮父进程 RSS 为 179404800 / 179576832 字节，worker RSS 为 91582464 / 92205056 字节。每轮临时文件仅包含还在 TTL 内的 SVG，数量随轮次从 1 增至 10。临时输入和关闭后的 worker 均为 0，源会话关闭后最终文件字节保持一致。完整采样见 `.scratch/p18-leaks.log`。
+- `scripts/build_windows_backend_bundle.py --smoke-isolated --output-dir .scratch/windows-backend-p18` 退出 0。运行时含 11511 个文件，清单在 `.scratch/bundle_manifest.json`。随包 Python 从该目录启动，隔离宿主 Python 环境，`/api/health` 和 `/api/vectorize/defaults` 均返回 200，历时 **4.880 s** 并记录正常关闭。原生 SVG、材料采样自检及 FatCat、neroued 3MF、矢量化扩展导入均成功。详细输出见 `.scratch/p18-verify-bundle.txt` 和 `.scratch/p18-verify-native.txt`。
+
+| 命令（Python 使用 `.\.venv\Scripts\python.exe`） | 退出码 | 结果 |
+| --- | --- | --- |
+| `scripts/profile_backend_cold_start.py --output .scratch/cold_start_after.json` | 0 | median=1.793s |
+| `scripts/build_windows_backend_bundle.py --dry-run` | 0 | 11511 files |
+| `-m pytest tests/test_backend_leak_guard_unit.py tests/test_windows_bundle_manifest_unit.py tests/test_api_errors_unit.py tests/test_structured_logging_unit.py tests/test_logger_unit.py -v` | 0 | 37 passed in 9.33s |
+| `scripts/log_quality_check.py --mode fast` | 0 | RESULT: PASS |
+| `-m pytest tests -m smoke -q` | 0 | 176 passed, 8481 deselected, 1 warning in 45.98s |
+| `git diff --check`、`git status --short` | 0 | 无空白错误，文件留在工作树，暂存区为空 |
+
+- 扩展检查 `-m pytest tests/test_worker_pool_unit.py tests/test_converter_generate_unit.py tests/test_health_lut_unit.py tests/test_vectorizer_unit.py tests/test_segmented_glb_unit.py -q` 为 **357 passed, 1 failed**（退出 1）。`TestWorkerVectorize::test_returns_expected_keys` 的形状数断言期望 2，实测 4。相同失败在 `f1ada5fc` 无改动源码快照复现。证据见 `.scratch/p18-verify-contracts.txt` 和 `.scratch/p18-verify-vectorizer-baseline.txt`。
+- 初次尝试保留运行目录时，Windows 拒绝重命名；一次重试因自动审批用量限制未执行。最终直接组装至新目录并从该目录执行隔离冒烟成功。完整 A24 仍需干净 Windows 上的 NSIS 和便携 ZIP、窗口首帧、5+ 对象及 2D/3D 资源检查。
