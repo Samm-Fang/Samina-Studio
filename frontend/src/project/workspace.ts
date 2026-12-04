@@ -2180,6 +2180,94 @@ export function createProjectWorkspace() {
       });
       return success ? result : null;
     },
+    async replaceObjectFile(objectId: string, file: File): Promise<boolean> {
+      return perform(async () => {
+        if (useConverterStore.getState().contentCommitStatus === "unknown") {
+          throw new Error(tRuntime("recipe_export_wait_edits"));
+        }
+        await bridge.flush();
+        const initialState = project.getState();
+        const initialDoc = initialState.document;
+        const initialObject = initialDoc.objects.find(item => item.id === objectId);
+        if (!initialObject) throw new Error("Object no longer exists");
+
+        const isSvg = isSvgImageFile(file);
+        const dims = await readImageDimensions(file);
+        const nextAssetId = await assets.add(file);
+
+        const latestState = project.getState();
+        if (latestState.projectEpoch !== initialState.projectEpoch) {
+          throw new Error("Project changed while replacing object");
+        }
+        const latestDoc = latestState.document;
+        const latestObject = latestDoc.objects.find(item => item.id === objectId);
+        if (!latestObject) throw new Error("Object no longer exists");
+
+        const nextWidthMm = latestObject.transform.widthMm;
+        const nextHeightMm =
+          latestObject.transform.lockAspectRatio && dims.width > 0 && dims.height > 0
+            ? Number(((nextWidthMm * dims.height) / dims.width).toFixed(3))
+            : latestObject.transform.heightMm;
+
+        const nextSourceId = crypto.randomUUID();
+        const nextSource: SourceAsset = {
+          id: nextSourceId,
+          kind: isSvg ? "svg" : "raster",
+          filename: file.name,
+          mimeType: file.type || (isSvg ? "image/svg+xml" : "image/png"),
+          byteLength: file.size,
+          sha256: nextAssetId,
+          width: dims.width,
+          height: dims.height,
+          ...(dims.viewport ? { viewport: dims.viewport } : {}),
+        };
+
+        const nextConverterSettings = latestObject.converterSettings
+          ? structuredClone(latestObject.converterSettings)
+          : undefined;
+        if (nextConverterSettings) {
+          if (isSvg) {
+            nextConverterSettings.base.modeling_mode = ModelingMode.VECTOR;
+          } else if (nextConverterSettings.base.modeling_mode === ModelingMode.VECTOR) {
+            nextConverterSettings.base.modeling_mode = ModelingMode.HIGH_FIDELITY;
+          }
+          nextConverterSettings.features.color_ops.recipe_overrides = [];
+          nextConverterSettings.features.color_ops.replacement_regions = [];
+          nextConverterSettings.features.color_ops.free_color_set = [];
+        }
+
+        const nextRevision = latestObject.workingImage.revision + 1;
+        const replaceCommand: ProjectCommand = {
+          type: "replace-object-source",
+          objectId,
+          source: nextSource,
+          changes: {
+            name: file.name,
+            placement: latestObject.placement,
+            transform: {
+              ...latestObject.transform,
+              widthMm: nextWidthMm,
+              heightMm: nextHeightMm,
+            },
+            outline: latestObject.outline,
+            workingImage: { assetId: nextAssetId, revision: nextRevision },
+            editorCheckpointAssetId: null,
+            colorEdits: [],
+            ...(nextConverterSettings ? { converterSettings: nextConverterSettings } : {}),
+          },
+        };
+
+        const target = applyProjectCommand(latestDoc, replaceCommand);
+        await loadDocument(
+          target,
+          assets,
+          () => {
+            project.getState().execute(replaceCommand);
+          },
+          objectId,
+        );
+      });
+    },
     commitActiveCreativeDraft() {
       return perform(async () => {
         await bridge.flush();

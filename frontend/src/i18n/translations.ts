@@ -8,6 +8,7 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   ...splashTranslations,
   project_untitled: { zh: "未命名项目", en: "Untitled project" },
   project_import_object: { zh: "导入新对象", en: "Import new object" },
+  project_replace_object: { zh: "替换对象", en: "Replace object" },
   project_open: { zh: "打开项目", en: "Open project" },
   project_delete: { zh: "删除对象", en: "Delete object" },
   project_undo: { zh: "撤销项目操作", en: "Undo project operation" },

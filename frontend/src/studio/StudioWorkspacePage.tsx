@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
@@ -11,10 +11,10 @@ import { useConverterDataInit } from "../hooks/useConverterDataInit";
 import { useI18n } from "../i18n/context";
 import { tRuntime } from "../i18n/runtime";
 import { normalizePlateViewDisplay } from "../project/effectiveObjectParams";
-import { getProjectWorkspace, inspectPlateMaterialUpgrades } from "../project/workspace";
+import { getProjectWorkspace, importProjectImages, inspectPlateMaterialUpgrades } from "../project/workspace";
 import { usePlatePreviewStore } from "../project/platePreview";
 import { resolveWorkbenchExportPlan } from "../project/plateExport";
-import { useConverterStore } from "../stores/converter";
+import { ACCEPT_IMAGE_FORMATS, useConverterStore } from "../stores/converter";
 import { useCreativeDraftStore } from "./creativeDraftStore";
 import ProjectToolbar from "./ProjectToolbar";
 import ProjectObjectList from "./ProjectObjectList";
@@ -40,7 +40,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const plate = document.plate;
   const selectedObjectId = useStore(workspace.project, state => state.selectedObjectId);
   useCreativeDraftStore(state => state.entries);
-  const objectCount = objects.length;
   const contentCommitStatus = useConverterStore(state => state.contentCommitStatus);
   const replacePreviewLoading = useConverterStore(state => state.replacePreviewLoading);
   const isGenerating = useConverterStore(state => state.isGenerating);
@@ -89,10 +88,9 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
     batchReady: false,
     largeFormatModelSurfaceConflict: largeFormatEnabled && modelSurfaceEnabled,
   });
-  const [inputContainer, setInputContainer] = useState<HTMLDivElement | null>(null);
   const [sourceContainer, setSourceContainer] = useState<HTMLDivElement | null>(null);
   const [objectContainer, setObjectContainer] = useState<HTMLDivElement | null>(null);
-  const [importOpen, setImportOpen] = useState(!imageFile && objectCount === 0);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const view = usePlatePreviewStore((state) => state.studioViewportView);
   const setView = usePlatePreviewStore((state) => state.setStudioViewportView);
   const [materialLibrary, setMaterialLibrary] = useState<SavedMaterialLibraryItem[]>([]);
@@ -128,7 +126,22 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
 
   return (
     <div className="studio-workspace" data-testid="studio-workspace">
-      <ProjectToolbar onImport={() => setImportOpen(true)} />
+      <input
+        ref={importInputRef}
+        type="file"
+        multiple
+        accept={ACCEPT_IMAGE_FORMATS}
+        className="hidden"
+        aria-label={t("project_import_object")}
+        onChange={(event) => {
+          const files = event.target.files ? Array.from(event.target.files) : [];
+          event.target.value = "";
+          if (files.length > 0) {
+            importProjectImages(files);
+          }
+        }}
+      />
+      <ProjectToolbar onImport={() => importInputRef.current?.click()} />
       {upgradeCandidates.length > 0 && (
         <div
           role="status"
@@ -176,9 +189,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
               <Button size="sm" label={t("project_recovery_clear_corrupt")} data-testid="studio-clear-corrupt-recovery-btn" disabled={busy} onClick={() => void workspace.dismissRecovery()} />
             </div>}
             <ProjectObjectList />
-            <details open={importOpen} onToggle={event => setImportOpen(event.currentTarget.open)} className="studio-import-section">
-              <summary>{t("project_import_object")}</summary><div ref={setInputContainer} className="studio-settings-slot" />
-            </details>
             <div ref={setSourceContainer} className="studio-settings-slot studio-color-source" />
           </div>
         </aside>
@@ -226,7 +236,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
             >
               {children}
             </div>
-            <img className="studio-canvas-watermark" src="/samina-workspace-watermark.webp" alt="" aria-hidden="true" draggable={false} />
           </div>
         </section>
         <ObjectInspector onObjectContainer={setObjectContainer} />
@@ -284,7 +293,7 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
           </span>
         )}
       </footer>
-      <BasicSettings studioSlots={{ input: inputContainer, source: sourceContainer, object: objectContainer }} />
+      <BasicSettings studioSlots={{ input: null, source: sourceContainer, object: objectContainer }} />
       <ConverterDropIntentBanner intent={dropImportIntent} />
       {upgradeModalOpen && upgradeCandidates.length > 0 && (
         <div

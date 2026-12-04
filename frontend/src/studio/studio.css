@@ -76,10 +76,15 @@
 .studio-object-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; gap: 5px; margin: 8px 0; }
 .studio-object-actions > button { width: 100%; height: auto; min-height: 30px; padding-inline: 6px; }
 .studio-object-actions [translate="no"] { overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.3; }
-.studio-pending-section, .studio-import-section { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--studio-line); }
-.studio-pending-section summary, .studio-import-section summary { cursor: pointer; font-size: 12.5px; font-weight: 600; transition: color 120ms ease; }
-.studio-pending-section summary:hover, .studio-import-section summary:hover { color: var(--md-primary); }
-.studio-pending-section[open] summary, .studio-import-section[open] summary { margin-bottom: 10px; }
+.studio-object-preview-card { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 6px; }
+.studio-object-preview-stage { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; min-height: 120px; max-height: 196px; padding: 8px; overflow: hidden; border: 1px solid var(--studio-line); border-radius: 14px; background-color: var(--studio-surface); background-image: linear-gradient(45deg, color-mix(in srgb, var(--studio-line) 55%, transparent) 25%, transparent 25%), linear-gradient(-45deg, color-mix(in srgb, var(--studio-line) 55%, transparent) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--studio-line) 55%, transparent) 75%), linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--studio-line) 55%, transparent) 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.studio-object-preview-img { display: block; max-width: 100%; max-height: 180px; width: auto; height: auto; object-fit: contain; border-radius: 6px; }
+.studio-object-preview-actions { display: flex; flex-direction: column; gap: 6px; }
+.studio-object-preview-actions > button { width: 100%; }
+.studio-pending-section { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--studio-line); }
+.studio-pending-section summary { cursor: pointer; font-size: 12.5px; font-weight: 600; transition: color 120ms ease; }
+.studio-pending-section summary:hover { color: var(--md-primary); }
+.studio-pending-section[open] summary { margin-bottom: 10px; }
 .studio-color-source { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--studio-line); }
 .studio-settings-slot { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
 .studio-settings-slot .settings-group { padding: 0; background: transparent; }
@@ -126,8 +131,6 @@
 .studio-view-panel { position: absolute; inset: 0; min-width: 0; min-height: 0; }
 .studio-view-panel[hidden] { display: none; }
 .studio-view-panel[data-inactive="true"] { visibility: hidden; opacity: 0 !important; pointer-events: none; z-index: 0; }
-.studio-canvas-watermark { position: absolute; right: 12px; bottom: 24px; z-index: 1; width: 62%; aspect-ratio: 2.5; object-fit: contain; opacity: .07; pointer-events: none; user-select: none; }
-.dark .studio-canvas-watermark { filter: invert(1); opacity: .1; }
 .studio-inspector { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border-left: 1px solid var(--studio-line); background: var(--studio-panel); }
 .studio-inspector-heading { padding: 8px 12px 4px; flex: none; }
 .studio-inspector-heading > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
