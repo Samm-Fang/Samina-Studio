@@ -8,6 +8,8 @@ import {
   type BackingOutput,
   type ColorAllocationMode,
 } from "../api/types";
+import { SwitchTrack } from "../components/ui/Switch";
+import { cx, workstationInputClass } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
 import {
   normalizePlateViewDisplay,
@@ -179,16 +181,19 @@ function ScopedNumberInput({
             event.currentTarget.blur();
           }
         }}
-        className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)] tabular-nums"
+        className={cx(
+          workstationInputClass,
+          "!min-h-8 !rounded-lg !px-2.5 !py-1 !text-xs tabular-nums",
+        )}
       />
       {unit && (
-        <span className="shrink-0 text-[11px] text-[var(--studio-muted)]">{unit}</span>
+        <span className="shrink-0 text-[11px] font-medium text-[var(--studio-muted)]">{unit}</span>
       )}
     </div>
   );
 }
 
-function ScopedCheckboxControl({
+function ScopedSwitchControl({
   testId,
   ariaLabel,
   checked,
@@ -202,20 +207,99 @@ function ScopedCheckboxControl({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--studio-text)]">
+    <label
+      className={cx(
+        "inline-flex shrink-0 items-center",
+        disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
+      )}
+    >
       <input
         type="checkbox"
+        role="switch"
         data-testid={testId}
         aria-label={ariaLabel}
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
-        className="h-3.5 w-3.5 accent-[var(--md-pink)]"
+        className="peer sr-only"
       />
-      <span className="text-[11px] text-[var(--studio-muted)]">
-        {checked ? "ON" : "OFF"}
+      <span className="inline-flex rounded-full peer-focus-visible:ring-4 peer-focus-visible:ring-[var(--focus-ring)]">
+        <SwitchTrack checked={checked} />
       </span>
     </label>
+  );
+}
+
+function ScopedToggleRow({
+  paramKey,
+  label,
+  mode,
+  source,
+  busy,
+  onRestore,
+  testId,
+  checked,
+  disabled,
+  onChange,
+}: {
+  paramKey: InheritableParamKey;
+  label: string;
+  mode: InspectorScope;
+  source?: ParamValueSource;
+  busy: boolean;
+  onRestore: (key: InheritableParamKey) => void;
+  testId: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const effectiveSource: ParamValueSource = source ?? "global";
+  const isDisabled = disabled ?? busy;
+  return (
+    <div
+      className="flex items-center justify-between gap-2 py-0.5"
+      data-testid={`scoped-param-${paramKey}`}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className="min-w-0 truncate text-xs font-medium text-[var(--studio-text)]">
+          {label}
+        </span>
+        {mode === "object" && (
+          <div className="flex shrink-0 items-center gap-1">
+            <span
+              data-testid={`param-source-${paramKey}`}
+              data-source={effectiveSource}
+              className="studio-source-badge"
+            >
+              {t(
+                effectiveSource === "override"
+                  ? "inspector_param_source_override"
+                  : "inspector_param_source_global",
+              )}
+            </span>
+            {effectiveSource === "override" && (
+              <button
+                type="button"
+                data-testid={`restore-inherit-${paramKey}`}
+                disabled={busy}
+                onClick={() => onRestore(paramKey)}
+                className="studio-restore-inherit-btn"
+              >
+                {t("inspector_restore_inherit_btn")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <ScopedSwitchControl
+        testId={testId}
+        ariaLabel={label}
+        checked={checked}
+        disabled={isDisabled}
+        onChange={onChange}
+      />
+    </div>
   );
 }
 
@@ -426,7 +510,7 @@ export function ScopedInheritableCoreSection({ mode }: { mode: InspectorScope })
           disabled={busy}
           value={values.modeling_mode}
           onChange={(event) => updateParam({ modeling_mode: event.target.value })}
-          className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)]"
+          className={cx(workstationInputClass, "!min-h-8 !rounded-lg !px-2.5 !py-1 !text-xs")}
         >
           {Object.values(ModelingMode).map((opt) => (
             <option key={opt} value={opt}>
@@ -436,22 +520,17 @@ export function ScopedInheritableCoreSection({ mode }: { mode: InspectorScope })
         </select>
       </ScopedFieldRow>
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="enable_outline"
         label={t("outline_enable")}
         mode={mode}
         source={sources?.enable_outline}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-enable_outline"
-          ariaLabel={t("outline_enable")}
-          checked={values.enable_outline}
-          disabled={busy}
-          onChange={(checked) => updateParam({ enable_outline: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-enable_outline"
+        checked={values.enable_outline}
+        onChange={(checked) => updateParam({ enable_outline: checked })}
+      />
 
       <ScopedFieldRow
         paramKey="outline_width"
@@ -474,22 +553,17 @@ export function ScopedInheritableCoreSection({ mode }: { mode: InspectorScope })
         />
       </ScopedFieldRow>
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="svg_hole_compensation_enabled"
         label={t("svg_hole_compensation")}
         mode={mode}
         source={sources?.svg_hole_compensation_enabled}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-svg_hole_compensation_enabled"
-          ariaLabel={t("svg_hole_compensation")}
-          checked={values.svg_hole_compensation_enabled}
-          disabled={busy}
-          onChange={(checked) => updateParam({ svg_hole_compensation_enabled: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-svg_hole_compensation_enabled"
+        checked={values.svg_hole_compensation_enabled}
+        onChange={(checked) => updateParam({ svg_hole_compensation_enabled: checked })}
+      />
     </section>
   );
 }
@@ -569,22 +643,17 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
         />
       </ScopedFieldRow>
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="quantize_colors_unlocked"
         label={t("adv_unlock_quantize")}
         mode={mode}
         source={sources?.quantize_colors_unlocked}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-quantize_colors_unlocked"
-          ariaLabel={t("adv_unlock_quantize")}
-          checked={values.quantize_colors_unlocked}
-          disabled={busy}
-          onChange={(checked) => updateParam({ quantize_colors_unlocked: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-quantize_colors_unlocked"
+        checked={values.quantize_colors_unlocked}
+        onChange={(checked) => updateParam({ quantize_colors_unlocked: checked })}
+      />
 
       <ScopedFieldRow
         paramKey="color_allocation_mode"
@@ -602,7 +671,7 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
           onChange={(event) =>
             updateParam({ color_allocation_mode: event.target.value as ColorAllocationMode })
           }
-          className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)]"
+          className={cx(workstationInputClass, "!min-h-8 !rounded-lg !px-2.5 !py-1 !text-xs")}
         >
           <option value="detail_hue_priority">
             {t("basic_color_allocation_detail_hue")}
@@ -621,8 +690,8 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
         busy={busy}
         onRestore={restoreParam}
       >
-        <div className="flex flex-col gap-1.5">
-          <ScopedCheckboxControl
+        <div className="flex items-center justify-between gap-2">
+          <ScopedSwitchControl
             testId="scoped-input-color_budget-toggle"
             ariaLabel={t("basic_color_budget_limit_toggle")}
             checked={values.color_budget !== null}
@@ -634,87 +703,70 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
             }
           />
           {values.color_budget !== null && (
-            <ScopedNumberInput
-              testId="scoped-input-color_budget"
-              ariaLabel={t("basic_color_budget_label")}
-              value={values.color_budget}
-              min={1}
-              max={8192}
-              step={1}
-              disabled={busy}
-              onCommit={(next) => updateParam({ color_budget: Math.round(next) })}
-            />
+            <div className="min-w-0 flex-1">
+              <ScopedNumberInput
+                testId="scoped-input-color_budget"
+                ariaLabel={t("basic_color_budget_label")}
+                value={values.color_budget}
+                min={1}
+                max={8192}
+                step={1}
+                disabled={busy}
+                onCommit={(next) => updateParam({ color_budget: Math.round(next) })}
+              />
+            </div>
           )}
         </div>
       </ScopedFieldRow>
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="enable_cleanup"
         label={t("adv_isolated_pixel_cleanup")}
         mode={mode}
         source={sources?.enable_cleanup}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-enable_cleanup"
-          ariaLabel={t("adv_isolated_pixel_cleanup")}
-          checked={values.enable_cleanup}
-          disabled={busy}
-          onChange={(checked) => updateParam({ enable_cleanup: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-enable_cleanup"
+        checked={values.enable_cleanup}
+        onChange={(checked) => updateParam({ enable_cleanup: checked })}
+      />
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="use_lut_constrained"
         label={t("adv_precise_color_matching")}
         mode={mode}
         source={sources?.use_lut_constrained}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-use_lut_constrained"
-          ariaLabel={t("adv_precise_color_matching")}
-          checked={values.use_lut_constrained}
-          disabled={busy}
-          onChange={(checked) => updateParam({ use_lut_constrained: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-use_lut_constrained"
+        checked={values.use_lut_constrained}
+        onChange={(checked) => updateParam({ use_lut_constrained: checked })}
+      />
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="auto_dynamic_range"
         label={t("adv_auto_dynamic_range")}
         mode={mode}
         source={sources?.auto_dynamic_range}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-auto_dynamic_range"
-          ariaLabel={t("adv_auto_dynamic_range")}
-          checked={values.auto_dynamic_range}
-          disabled={busy}
-          onChange={(checked) => updateParam({ auto_dynamic_range: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-auto_dynamic_range"
+        checked={values.auto_dynamic_range}
+        onChange={(checked) => updateParam({ auto_dynamic_range: checked })}
+      />
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="hue_enable"
         label={t("adv_hue_protection")}
         mode={mode}
         source={sources?.hue_enable}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-hue_enable"
-          ariaLabel={t("adv_hue_protection")}
-          checked={values.hue_enable}
-          disabled={busy || values.use_lut_constrained}
-          onChange={(checked) => updateParam({ hue_enable: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-hue_enable"
+        checked={values.hue_enable}
+        disabled={busy || values.use_lut_constrained}
+        onChange={(checked) => updateParam({ hue_enable: checked })}
+      />
 
       <ScopedFieldRow
         paramKey="chroma_gate"
@@ -736,22 +788,17 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
         />
       </ScopedFieldRow>
 
-      <ScopedFieldRow
+      <ScopedToggleRow
         paramKey="high_precision_3d_preview"
         label={t("adv_high_precision_3d_preview")}
         mode={mode}
         source={sources?.high_precision_3d_preview}
         busy={busy}
         onRestore={restoreParam}
-      >
-        <ScopedCheckboxControl
-          testId="scoped-input-high_precision_3d_preview"
-          ariaLabel={t("adv_high_precision_3d_preview")}
-          checked={values.high_precision_3d_preview}
-          disabled={busy}
-          onChange={(checked) => updateParam({ high_precision_3d_preview: checked })}
-        />
-      </ScopedFieldRow>
+        testId="scoped-input-high_precision_3d_preview"
+        checked={values.high_precision_3d_preview}
+        onChange={(checked) => updateParam({ high_precision_3d_preview: checked })}
+      />
     </section>
   );
 }
@@ -823,11 +870,15 @@ export function GlobalPlateGeometryAndSizeSection() {
         <span className="text-xs font-medium text-[var(--studio-text)]">
           {t("basic_structure_mode")}
         </span>
-        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={t("basic_structure_mode")}>
+        <div
+          className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--md-surface-container)] p-0.5"
+          role="radiogroup"
+          aria-label={t("basic_structure_mode")}
+        >
           {(
             [
-              { value: StructureMode.SINGLE_SIDED, label: t("structure_single_sided") },
-              { value: StructureMode.DOUBLE_SIDED, label: t("structure_double_sided") },
+              { value: StructureMode.SINGLE_SIDED, label: t("conv_structure_single") },
+              { value: StructureMode.DOUBLE_SIDED, label: t("conv_structure_double") },
             ] as const
           ).map((opt) => {
             const selected = structureMode === opt.value;
@@ -842,11 +893,12 @@ export function GlobalPlateGeometryAndSizeSection() {
                 data-testid={`global-structure-${opt.value}`}
                 disabled={isDisabled}
                 onClick={() => void workspace.updateGlobalPlateGeometry({ structure_mode: opt.value })}
-                className={`rounded-lg border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-45 ${
+                className={cx(
+                  "rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-45",
                   selected
-                    ? "border-[var(--md-pink-accent)] bg-[var(--studio-selected)] text-[var(--studio-selected-text)]"
-                    : "border-[var(--studio-line)] bg-[var(--studio-panel)] text-[var(--studio-muted)] hover:text-[var(--studio-text)]"
-                }`}
+                    ? "bg-[var(--studio-panel)] text-[var(--studio-text)] shadow-sm ring-1 ring-[var(--studio-line)]"
+                    : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+                )}
               >
                 {opt.label}
               </button>
@@ -876,15 +928,20 @@ export function GlobalPlateGeometryAndSizeSection() {
                 void workspace.applyGlobalPrintWidth(parsedWidth);
               }
             }}
-            className="min-w-0 flex-1 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)] tabular-nums"
+            className={cx(
+              workstationInputClass,
+              "!min-h-8 min-w-0 flex-1 !rounded-lg !px-2.5 !py-1 !text-xs tabular-nums",
+            )}
           />
-          <span className="shrink-0 text-[11px] text-[var(--studio-muted)]">mm</span>
+          <span className="shrink-0 text-[11px] font-medium text-[var(--studio-muted)]">
+            {t("layout_mm")}
+          </span>
           <button
             type="button"
             data-testid="global-apply-print_width-btn"
             disabled={!canApplyWidth}
             onClick={() => void workspace.applyGlobalPrintWidth(parsedWidth)}
-            className="shrink-0 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-[11px] font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)] disabled:opacity-45"
+            className="h-8 shrink-0 rounded-lg border border-[var(--studio-line)] bg-[var(--md-surface-container)] px-2.5 text-[11px] font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)] disabled:opacity-45"
           >
             {objectCount > 0
               ? (lang === "en" ? `Apply (${objectCount})` : `应用全部 (${objectCount})`)
@@ -940,16 +997,18 @@ export function GlobalPlateGeometryAndSizeSection() {
 
       {/* Separate Backing */}
       <div className="studio-scoped-row" data-testid="global-param-separate_backing">
-        <span className="text-xs font-medium text-[var(--studio-text)]">
-          {t("adv_separate_backing")}
-        </span>
-        <ScopedCheckboxControl
-          testId="global-core-separate-backing-toggle"
-          ariaLabel={t("adv_separate_backing")}
-          checked={separateBacking}
-          disabled={busy}
-          onChange={(checked) => void workspace.updateGlobalPlateGeometry({ separate_backing: checked })}
-        />
+        <div className="flex items-center justify-between gap-2 py-0.5">
+          <span className="text-xs font-medium text-[var(--studio-text)]">
+            {t("adv_separate_backing")}
+          </span>
+          <ScopedSwitchControl
+            testId="global-core-separate-backing-toggle"
+            ariaLabel={t("adv_separate_backing")}
+            checked={separateBacking}
+            disabled={busy}
+            onChange={(checked) => void workspace.updateGlobalPlateGeometry({ separate_backing: checked })}
+          />
+        </div>
         {separateBacking && canSeparateProjects && (
           <select
             data-testid="global-core-backing-output-select"
@@ -961,7 +1020,7 @@ export function GlobalPlateGeometryAndSizeSection() {
                 backing_output: event.target.value as BackingOutput,
               })
             }
-            className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)]"
+            className={cx(workstationInputClass, "!min-h-8 !rounded-lg !px-2.5 !py-1 !text-xs")}
           >
             <option value="same_project">{t("adv_backing_output_same")}</option>
             <option value="separate_project">{t("adv_backing_output_separate")}</option>
@@ -998,16 +1057,18 @@ export function GlobalBackingSeparationSection() {
       className="studio-scoped-section"
       aria-label={t("inspector_global_backing_title")}
     >
-      <h3 className="text-xs font-semibold text-[var(--studio-text)]">
-        {t("inspector_global_backing_title")}
-      </h3>
-      <ScopedCheckboxControl
-        testId="global-separate-backing-toggle"
-        ariaLabel={t("adv_separate_backing")}
-        checked={separateBacking}
-        disabled={busy}
-        onChange={(checked) => void workspace.updateGlobalPlateGeometry({ separate_backing: checked })}
-      />
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+          {t("inspector_global_backing_title")}
+        </h3>
+        <ScopedSwitchControl
+          testId="global-separate-backing-toggle"
+          ariaLabel={t("adv_separate_backing")}
+          checked={separateBacking}
+          disabled={busy}
+          onChange={(checked) => void workspace.updateGlobalPlateGeometry({ separate_backing: checked })}
+        />
+      </div>
       {separateBacking && canSeparateProjects && (
         <select
           data-testid="global-backing-output-select"
@@ -1019,7 +1080,7 @@ export function GlobalBackingSeparationSection() {
               backing_output: event.target.value as BackingOutput,
             })
           }
-          className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)]"
+          className={cx(workstationInputClass, "!min-h-8 !rounded-lg !px-2.5 !py-1 !text-xs")}
         >
           <option value="same_project">{t("adv_backing_output_same")}</option>
           <option value="separate_project">{t("adv_backing_output_separate")}</option>
