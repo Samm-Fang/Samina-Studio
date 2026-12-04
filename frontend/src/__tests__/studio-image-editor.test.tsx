@@ -505,7 +505,7 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     const projectHistory = workspace.project.getState().past.length;
     const view = render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
     await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "RGB 色阶" }));
+    expect(screen.getByTestId("editor-tool-tab-adjust")).toBeInTheDocument();
     expect(screen.getByTestId("editor-tool-tab-curves")).toBeEnabled();
     const black = screen.getByTestId("slider-levels-inputBlack");
     fireEvent.change(black, { target: { value: "20" } });
@@ -546,12 +546,10 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     const gamma = screen.getByTestId("slider-gamma");
     fireEvent.change(gamma, { target: { value: "1.5" } });
     fireEvent.pointerUp(gamma);
-    fireEvent.click(screen.getByTestId("editor-tool-tab-tone"));
     expect((screen.getByTestId("slider-gamma") as HTMLInputElement).value).toBe("1.5");
     expect(workspace.project.getState().past).toHaveLength(projectHistory);
     view.unmount();
     render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
-    fireEvent.click(screen.getByTestId("editor-tool-tab-levels"));
     expect((screen.getByTestId("slider-levels-outputWhite") as HTMLInputElement).value).toBe("200");
     const other = workspace.project.getState().document.objects[1];
     await act(async () => {
@@ -661,7 +659,6 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
   it("keeps RGB levels disabled for SVG originals", async () => {
     expect(await workspace.importFiles([makeSvgFile()])).toBe(true);
     render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "RGB 色阶" }));
     for (const field of ["inputBlack", "inputWhite", "outputBlack", "outputWhite"]) {
       expect(screen.getByTestId(`slider-levels-${field}`)).toBeDisabled();
     }
@@ -705,8 +702,7 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     fireEvent.pointerUp(brightnessSlider);
     expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 1 步");
 
-    // Switch to Color category and adjust saturation
-    fireEvent.click(screen.getByRole("button", { name: "色彩调整" }));
+    // Adjust saturation in the unified Color & Levels tab
     const satSlider = screen.getByTestId("slider-saturation") as HTMLInputElement;
     fireEvent.change(satSlider, { target: { value: "-50" } });
     fireEvent.pointerUp(satSlider);

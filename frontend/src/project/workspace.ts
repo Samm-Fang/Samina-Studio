@@ -1591,6 +1591,42 @@ export function createProjectWorkspace() {
       validateImageEditSelectionMask(mask);
       return mask;
     },
+    async storeImageEditSelectionMask(
+      objectId: string,
+      mask: ImageEditSelectionMask,
+    ): Promise<ImageEditSelectionRef | null> {
+      let reference: ImageEditSelectionRef | null = null;
+      const success = await perform(async () => {
+        const current = project.getState().document;
+        const target = current.objects.find((entry) => entry.id === objectId);
+        if (!target) {
+          throw new Error(tRuntime("image_editor_selection_stale"));
+        }
+        validateImageEditSelectionMask(mask);
+        const file = new File(
+          [new Uint8Array(mask.bits)],
+          "image-editor-selection.bin",
+          { type: "application/octet-stream" },
+        );
+        const assetId = await assets.add(file);
+        const latest = project.getState().document.objects.find((entry) => entry.id === objectId);
+        if (
+          !latest ||
+          latest.workingImage.assetId !== target.workingImage.assetId ||
+          latest.workingImage.revision !== target.workingImage.revision
+        ) {
+          throw new Error(tRuntime("image_editor_selection_stale"));
+        }
+        reference = {
+          assetId,
+          width: mask.width,
+          height: mask.height,
+          sourceAssetId: target.workingImage.assetId,
+          sourceRevision: target.workingImage.revision,
+        };
+      });
+      return success ? reference : null;
+    },
     async applyImageEdit(
       objectId: string,
       options: ApplyImageEditOptions,

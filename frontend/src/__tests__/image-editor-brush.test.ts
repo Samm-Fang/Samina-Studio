@@ -3,6 +3,15 @@ import { imageEditorDraftCommands, hydrateImageEditorDrafts } from "../project/i
 import type { ObjectDocument, ProjectDocument } from "../project/types";
 import { applyBrushStroke, type ImageEditBrushStroke } from "../studio/imageEditorBrush";
 import {
+  combineSelectionMasks,
+  countSelectedPixels,
+  createEllipseSelectionMask,
+  createLassoSelectionMask,
+  createMagicWandSelectionMask,
+  createRectSelectionMask,
+  invertSelectionMask,
+} from "../studio/imageEditorSelection";
+import {
   applyImageAdjustmentsToRgba, createDefaultImageEditAdjustments, imageEditorDraftStore,
   makeImageEditorDraftKey,
 } from "../studio/imageEditorProcessor";
@@ -52,5 +61,94 @@ describe("raster brush drafts", () => {
     expect(store.redo(key)).toBe(true);
     expect(imageEditorDraftStore.getState().drafts[key].current.brushStrokes).toEqual([paint, erase]);
     imageEditorDraftStore.setState({ drafts: {} });
+  });
+
+  it("supports opacity blending, square tip, flood fill, and blur strokes", () => {
+    // 50% opacity paint over white -> blends smoothly without double-darkening
+    const white = new Uint8ClampedArray(4 * 4 * 4).fill(255);
+    const semiPaint: ImageEditBrushStroke = {
+      mode: "paint",
+      color: "#000000",
+      diameter: 0.25,
+      opacity: 0.5,
+      shape: "square",
+      points: [[0.5, 0.5]],
+    };
+    expect(applyBrushStroke(white, 4, 4, semiPaint)).toBe(true);
+    const centerIdx = (2 * 4 + 2) * 4;
+    expect(white[centerIdx]).toBeGreaterThan(100);
+    expect(white[centerIdx]).toBeLessThan(150);
+    expect(white[centerIdx + 3]).toBe(255);
+
+    // Flood fill fills contiguous region and stops at color boundary
+    const split = new Uint8ClampedArray(4 * 4 * 4);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) {
+        const idx = (y * 4 + x) * 4;
+        split[idx] = x < 2 ? 10 : 240;
+        split[idx + 1] = x < 2 ? 10 : 240;
+        split[idx + 2] = x < 2 ? 10 : 240;
+        split[idx + 3] = 255;
+      }
+    }
+    const fillStroke: ImageEditBrushStroke = {
+      mode: "fill",
+      color: "#e6442c",
+      diameter: 0.02,
+      tolerance: 10,
+      points: [[0.1, 0.5]],
+    };
+    expect(applyBrushStroke(split, 4, 4, fillStroke)).toBe(true);
+    expect(split[0]).toBe(230); // left side filled
+    expect(split[(0 * 4 + 3) * 4]).toBe(240); // right side untouched
+
+    // Blur stroke softens high-contrast boundary
+    const blurStroke: ImageEditBrushStroke = {
+      mode: "blur",
+      color: "#000000",
+      diameter: 0.5,
+      opacity: 1,
+      points: [[0.5, 0.5]],
+    };
+    expect(applyBrushStroke(split, 4, 4, blurStroke)).toBe(true);
+  });
+
+  it("creates rect, ellipse, lasso, magic-wand selections and supports combine/invert", () => {
+    const rect = createRectSelectionMask(8, 8, 0, 0, 0.5, 0.5);
+    expect(rect).not.toBeNull();
+    expect(countSelectedPixels(rect!)).toBe(16);
+
+    const inverted = invertSelectionMask(rect!);
+    expect(inverted).not.toBeNull();
+    expect(countSelectedPixels(inverted!)).toBe(48);
+
+    const rect2 = createRectSelectionMask(8, 8, 0.25, 0.25, 0.75, 0.75)!;
+    const union = combineSelectionMasks(rect, rect2, "add")!;
+    expect(countSelectedPixels(union)).toBe(28);
+    const diff = combineSelectionMasks(rect, rect2, "subtract")!;
+    expect(countSelectedPixels(diff)).toBe(12);
+
+    const ellipse = createEllipseSelectionMask(16, 16, 0.1, 0.1, 0.9, 0.9);
+    expect(ellipse).not.toBeNull();
+    expect(countSelectedPixels(ellipse!)).toBeGreaterThan(50);
+
+    const lasso = createLassoSelectionMask(10, 10, [
+      [0.1, 0.1],
+      [0.9, 0.1],
+      [0.9, 0.9],
+      [0.1, 0.9],
+    ]);
+    expect(lasso).not.toBeNull();
+    expect(countSelectedPixels(lasso!)).toBe(64);
+
+    const img = new Uint8ClampedArray(4 * 4 * 4);
+    for (let i = 0; i < 16; i++) {
+      const idx = i * 4;
+      img[idx] = i < 8 ? 200 : 20;
+      img[idx + 3] = 255;
+    }
+    const wand = createMagicWandSelectionMask(img, 4, 4, 0.1, 0.1, 10, true);
+    expect(wand).not.toBeNull();
+    expect(countSelectedPixels(wand!)).toBe(8);
   });
 });

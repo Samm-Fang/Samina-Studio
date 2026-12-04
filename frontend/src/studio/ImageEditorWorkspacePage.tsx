@@ -20,12 +20,20 @@ import {
   PlusIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
-import ImageEditorBrushCanvas from "./ImageEditorBrushCanvas";
+import ImageEditorBrushCanvas, { type BrushCanvasTool } from "./ImageEditorBrushCanvas";
 import ImageEditorColor2DView from "./ImageEditorColor2DView";
 import ImageEditorCurvePanel from "./ImageEditorCurvePanel";
 import ImageEditorCropOverlay, { type CropGridMode } from "./ImageEditorCropOverlay";
 import ImageEditorObjectSidebar from "./ImageEditorObjectSidebar";
+import ImageEditorSelectionCanvas from "./ImageEditorSelectionCanvas";
 import ImageEditorVectorizerView from "./ImageEditorVectorizerView";
+import {
+  combineSelectionMasks,
+  countSelectedPixels,
+  invertSelectionMask,
+  type SelectionCombineOp,
+  type SelectionDrawTool,
+} from "./imageEditorSelection";
 import {
   useImageEditorViewStore,
   type ImageEditorViewMode,
@@ -74,9 +82,24 @@ export interface ImageEditorWorkspacePageProps {
   initialView?: ImageEditorViewMode;
 }
 
-type ToolCategory = "geometry" | "tone" | "color" | "levels" | "curves" | "brush";
+type ToolCategory = "geometry" | "adjust" | "curves" | "brush";
 type CropAspectPreset = "free" | "original" | "1:1" | "4:3" | "3:2" | "16:9" | "9:16";
 type CropUnitMode = "percent" | "px";
+
+const QUICK_BRUSH_SWATCHES = [
+  "#111111",
+  "#ffffff",
+  "#e6442c",
+  "#f59e0b",
+  "#facc15",
+  "#22c55e",
+  "#0ea5e9",
+  "#2563eb",
+  "#8b5cf6",
+  "#ec4899",
+  "#f3c6a5",
+  "#8d6e63",
+] as const;
 
 const DEFAULT_ADJUSTMENTS_SNAPSHOT = createDefaultImageEditAdjustments();
 
@@ -93,6 +116,7 @@ interface EditorCopy {
   backToWorkbench: string;
   toolsHeading: string;
   toolGeometry: string;
+  toolAdjust: string;
   toolTone: string;
   toolColor: string;
   toolLevels: string;
@@ -165,6 +189,7 @@ const ZH_COPY: EditorCopy = {
   backToWorkbench: "返回工作台",
   toolsHeading: "编辑工具",
   toolGeometry: "裁剪与几何",
+  toolAdjust: "调色与色阶",
   toolTone: "明暗调整",
   toolColor: "色彩调整",
   toolLevels: "RGB 色阶",
@@ -237,6 +262,7 @@ const EN_COPY: EditorCopy = {
   backToWorkbench: "Back to Workbench",
   toolsHeading: "Tools",
   toolGeometry: "Crop & Geometry",
+  toolAdjust: "Color & Levels",
   toolTone: "Light & Tone",
   toolColor: "Color",
   toolLevels: "RGB Levels",
@@ -513,10 +539,28 @@ export default function ImageEditorWorkspacePage({
   const canLocalRedo = futureCount > 0;
   const hasChanges = hasImageEditAdjustments(adjustments);
 
-  const [activeTool, setActiveTool] = useState<ToolCategory>("tone");
+  const [activeTool, setActiveTool] = useState<ToolCategory>("adjust");
   const [brush, setBrush] = useState<Omit<ImageEditBrushStroke, "points">>({
-    mode: "paint", color: "#e6442c", diameter: 0.02,
+    mode: "paint",
+    color: "#e6442c",
+    diameter: 0.02,
+    opacity: 1,
+    hardness: 1,
+    shape: "round",
+    tolerance: 24,
   });
+  const [brushToolMode, setBrushToolMode] = useState<BrushCanvasTool>("paint");
+  const [brushStraightLine, setBrushStraightLine] = useState(false);
+  const [recentBrushColors, setRecentBrushColors] = useState<string[]>([
+    "#e6442c",
+    "#111111",
+    "#ffffff",
+    "#2563eb",
+  ]);
+  const [selectionDrawTool, setSelectionDrawTool] = useState<SelectionDrawTool>("none");
+  const [selectionCombineOp, setSelectionCombineOp] = useState<SelectionCombineOp>("replace");
+  const [selectionWandTolerance, setSelectionWandTolerance] = useState(24);
+  const [selectionWandContiguous, setSelectionWandContiguous] = useState(true);
   const [cropAspectPreset, setCropAspectPreset] = useState<CropAspectPreset>("free");
   const [cropAspectLocked, setCropAspectLocked] = useState(false);
   const [cropAspectSwapped, setCropAspectSwapped] = useState(false);
@@ -672,6 +716,7 @@ export default function ImageEditorWorkspacePage({
   const isInteractiveCropActive = Boolean(
     activeView === "pixel" &&
       activeTool === "geometry" &&
+      selectionDrawTool === "none" &&
       !compareMode &&
       !previewCroppedInGeometry &&
       (isSvg ? Boolean(svgWorkingDims || currentSource) : Boolean(decodedBitmap)),
@@ -806,6 +851,100 @@ export default function ImageEditorWorkspacePage({
     }
   };
 
+  const handleCommitDirectSelection = useCallback(
+    async (incoming: ImageEditSelectionMask) => {
+      if (!activeObject || !draftKey || isSvg) return;
+      flushPendingGesture();
+      const combined = combineSelectionMasks(selectionMask, incoming, selectionCombineOp);
+      if (!combined) {
+        commitDiscreteChange(prev => ({ ...prev, selection: undefined }));
+        return;
+      }
+      setFreezingSelection(true);
+      setErrorMessage(null);
+      try {
+        const stored = await workspace.storeImageEditSelectionMask(activeObject.id, combined);
+        if (!stored) {
+          setErrorMessage(workspace.ui.getState().error ?? selectionUnavailable);
+          return;
+        }
+        commitDiscreteChange(prev => ({ ...prev, selection: stored }));
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : selectionUnavailable);
+      } finally {
+        setFreezingSelection(false);
+      }
+    },
+    [
+      activeObject,
+      commitDiscreteChange,
+      draftKey,
+      flushPendingGesture,
+      isSvg,
+      selectionCombineOp,
+      selectionMask,
+      selectionUnavailable,
+      workspace,
+    ],
+  );
+
+  const handleInvertSelection = useCallback(async () => {
+    if (!activeObject || !draftKey || isSvg || !selectionMask) return;
+    flushPendingGesture();
+    const inverted = invertSelectionMask(selectionMask);
+    if (!inverted) {
+      commitDiscreteChange(prev => ({ ...prev, selection: undefined }));
+      return;
+    }
+    setFreezingSelection(true);
+    setErrorMessage(null);
+    try {
+      const stored = await workspace.storeImageEditSelectionMask(activeObject.id, inverted);
+      if (!stored) {
+        setErrorMessage(workspace.ui.getState().error ?? selectionUnavailable);
+        return;
+      }
+      commitDiscreteChange(prev => ({ ...prev, selection: stored }));
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : selectionUnavailable);
+    } finally {
+      setFreezingSelection(false);
+    }
+  }, [
+    activeObject,
+    commitDiscreteChange,
+    draftKey,
+    flushPendingGesture,
+    isSvg,
+    selectionMask,
+    selectionUnavailable,
+    workspace,
+  ]);
+
+  const rememberBrushColor = useCallback((hex: string) => {
+    const normalized = hex.toLowerCase();
+    setRecentBrushColors(prev => [normalized, ...prev.filter(c => c !== normalized)].slice(0, 8));
+  }, []);
+
+  const handlePickBrushColor = useCallback(
+    (xNorm: number, yNorm: number) => {
+      const source = previewResult ?? decodedBitmap;
+      if (!source) return;
+      const px = Math.min(source.width - 1, Math.max(0, Math.floor(xNorm * source.width)));
+      const py = Math.min(source.height - 1, Math.max(0, Math.floor(yNorm * source.height)));
+      const idx = (py * source.width + px) * 4;
+      const toHex = (n: number) => n.toString(16).padStart(2, "0");
+      const hex = `#${toHex(source.data[idx])}${toHex(source.data[idx + 1])}${toHex(source.data[idx + 2])}`;
+      setBrush(prev => ({ ...prev, color: hex }));
+      rememberBrushColor(hex);
+      if (brushToolMode === "eyedropper") {
+        setBrushToolMode("paint");
+        setBrush(prev => ({ ...prev, mode: "paint", color: hex }));
+      }
+    },
+    [brushToolMode, decodedBitmap, previewResult, rememberBrushColor],
+  );
+
   const handleSliderPreview = useCallback(
     (field: keyof ImageEditAdjustments, value: number | ImageEditLevels | ImageEditCurves | undefined) => {
       if (!draftKey || isSvg) return;
@@ -890,14 +1029,30 @@ export default function ImageEditorWorkspacePage({
         }
         return;
       }
-      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.key === "Escape" && selectionDrawTool !== "none") {
+        setSelectionDrawTool("none");
+        return;
+      }
       const target = event.target;
-      if (
+      const isTextInput =
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
         (target instanceof HTMLInputElement && target.type !== "range") ||
-        (target instanceof HTMLElement && target.isContentEditable)
-      ) {
+        (target instanceof HTMLElement && target.isContentEditable);
+      if (!event.ctrlKey && !event.metaKey && !isTextInput && activeView === "pixel" && activeTool === "brush") {
+        if (event.key === "[") {
+          event.preventDefault();
+          setBrush(prev => ({ ...prev, diameter: Math.max(0.002, Number((prev.diameter - 0.005).toFixed(3))) }));
+          return;
+        }
+        if (event.key === "]") {
+          event.preventDefault();
+          setBrush(prev => ({ ...prev, diameter: Math.min(0.2, Number((prev.diameter + 0.005).toFixed(3))) }));
+          return;
+        }
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (isTextInput) {
         return;
       }
       const key = event.key.toLowerCase();
@@ -913,7 +1068,7 @@ export default function ImageEditorWorkspacePage({
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [handleLocalUndo, handleLocalRedo, pendingConfirmApply]);
+  }, [handleLocalUndo, handleLocalRedo, pendingConfirmApply, selectionDrawTool, activeView, activeTool]);
 
   const handleObjectSwitch = async (nextObjectId: string) => {
     if (!nextObjectId) return;
@@ -1320,6 +1475,9 @@ export default function ImageEditorWorkspacePage({
 
   const commitStroke = (stroke: ImageEditBrushStroke) => {
     if (!canDrawBrush || !decodedBitmap) return;
+    if (stroke.mode === "paint" || stroke.mode === "fill") {
+      rememberBrushColor(stroke.color);
+    }
     const { width, height } = decodedBitmap;
     const painted = decodedBitmap.data.slice();
     for (const previous of adjustments.brushStrokes ?? []) {
@@ -1917,13 +2075,29 @@ export default function ImageEditorWorkspacePage({
                       data-testid="image-editor-preview-canvas"
                       className="block max-h-[calc(100dvh-230px)] max-w-full object-contain"
                     />
-                    {activeTool === "brush" && canDrawBrush && (
+                    {!isSvg && (
+                      <ImageEditorSelectionCanvas
+                        width={previewResult.width}
+                        height={previewResult.height}
+                        activeSelection={selectionMask}
+                        drawTool={pixelControlsDisabled || brushCount > 0 || brushHasGeometry ? "none" : selectionDrawTool}
+                        wandTolerance={selectionWandTolerance}
+                        wandContiguous={selectionWandContiguous}
+                        rgbaData={decodedBitmap?.data ?? null}
+                        disabled={pixelControlsDisabled || brushCount > 0 || brushHasGeometry}
+                        onCommitMask={mask => void handleCommitDirectSelection(mask)}
+                      />
+                    )}
+                    {activeTool === "brush" && canDrawBrush && selectionDrawTool === "none" && (
                       <ImageEditorBrushCanvas
                         key={`${draftKey}:${baseAssetId ?? converterSessionId}`}
                         width={previewResult.width}
                         height={previewResult.height}
                         brush={brush}
+                        toolMode={brushToolMode}
+                        straightLine={brushStraightLine}
                         onStroke={commitStroke}
+                        onPickColor={handlePickBrushColor}
                       />
                     )}
                     {isInteractiveCropActive && geomDims && (
@@ -1959,15 +2133,13 @@ export default function ImageEditorWorkspacePage({
           </div>
         </section>
 
-        {/* Right Parameter Panel with Horizontal Tool Tabs (matching Studio Workbench) */}
+        {/* Right Parameter Panel with Consolidated 4 Tool Tabs */}
         <aside className="studio-inspector" aria-label={copy.toolsHeading}>
           <div className="studio-inspector-tabs mt-2" role="group" aria-label={copy.toolsHeading}>
             {(
               [
                 { id: "geometry", label: copy.toolGeometry },
-                { id: "tone", label: copy.toolTone },
-                { id: "color", label: copy.toolColor },
-                { id: "levels", label: copy.toolLevels },
+                { id: "adjust", label: copy.toolAdjust },
                 { id: "curves", label: t("image_editor_curve_title") },
                 { id: "brush", label: t("image_editor_brush_tab") },
               ] as const
@@ -1994,50 +2166,428 @@ export default function ImageEditorWorkspacePage({
             })}
           </div>
 
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain border-t border-[var(--studio-line)] p-3.5">
-            <section className="space-y-2.5" aria-label={tr("image_editor_selection_scope")}>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain border-t border-[var(--studio-line)] p-3.5">
+            {/* Universal Selection Controls — available across EVERY tool view */}
+            <section
+              className="space-y-2 rounded-xl border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5"
+              aria-label={tr("image_editor_selection_scope")}
+              data-testid="image-editor-universal-selection"
+            >
               <div className="flex items-center justify-between gap-2 text-xs text-[var(--studio-text)]">
                 <span className="font-semibold">{tr("image_editor_selection_scope")}</span>
-                <span role="status" aria-live="polite">{tr(selection ? "image_editor_selection_frozen" : "image_editor_selection_whole")}</span>
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--studio-muted)]"
+                >
+                  {selection && selectionMask
+                    ? `${tr("image_editor_selection_frozen")} · ${Math.max(1, Math.round((countSelectedPixels(selectionMask) / Math.max(1, selectionMask.width * selectionMask.height)) * 100))}%`
+                    : tr(selection ? "image_editor_selection_frozen" : "image_editor_selection_whole")}
+                </span>
               </div>
-              <p className="text-xs text-[var(--studio-muted)]">{tr("image_editor_selection_hint")}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" label={tr("image_editor_selection_freeze")}
-                  data-testid="image-editor-freeze-selection" loading={freezingSelection}
+
+              {/* Direct interactive selection tools usable in any view */}
+              <div className="grid grid-cols-4 gap-1" role="group" aria-label={lang === "en" ? "Selection tools" : "选区工具"}>
+                {(
+                  [
+                    { id: "rect", label: lang === "en" ? "Rect" : "矩形" },
+                    { id: "ellipse", label: lang === "en" ? "Ellipse" : "椭圆" },
+                    { id: "lasso", label: lang === "en" ? "Lasso" : "套索" },
+                    { id: "wand", label: lang === "en" ? "Wand" : "魔棒" },
+                  ] as const
+                ).map(tool => {
+                  const active = selectionDrawTool === tool.id;
+                  return (
+                    <Button
+                      key={tool.id}
+                      size="sm"
+                      variant="ghost"
+                      active={active}
+                      aria-pressed={active}
+                      data-testid={`image-editor-select-${tool.id}`}
+                      label={tool.label}
+                      disabled={pixelControlsDisabled || !activeObject || brushCount > 0 || brushHasGeometry}
+                      onClick={() => setSelectionDrawTool(prev => (prev === tool.id ? "none" : tool.id))}
+                    />
+                  );
+                })}
+              </div>
+
+              {selectionDrawTool !== "none" && (
+                <div className="space-y-2 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] p-2">
+                  <div className="flex items-center justify-between gap-1 text-[11px]">
+                    <span className="text-[var(--studio-muted)]">{lang === "en" ? "Mode" : "运算"}</span>
+                    <div className="inline-flex rounded-md bg-[var(--md-surface-container)] p-0.5">
+                      {(
+                        [
+                          { id: "replace", label: lang === "en" ? "New" : "新建" },
+                          { id: "add", label: lang === "en" ? "Add" : "加选" },
+                          { id: "subtract", label: lang === "en" ? "Sub" : "减选" },
+                        ] as const
+                      ).map(op => (
+                        <button
+                          key={op.id}
+                          type="button"
+                          onClick={() => setSelectionCombineOp(op.id)}
+                          className={cx(
+                            "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                            selectionCombineOp === op.id
+                              ? "bg-[var(--md-pink)] text-[var(--md-on-pink)]"
+                              : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+                          )}
+                        >
+                          {op.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {selectionDrawTool === "wand" && (
+                    <div className="space-y-1.5">
+                      <label className="flex flex-col gap-1 text-[11px] text-[var(--studio-muted)]">
+                        <span className="flex justify-between">
+                          <span>{lang === "en" ? "Wand Tolerance" : "魔棒容差"}</span>
+                          <span className="tabular-nums text-[var(--studio-text)]">{selectionWandTolerance}</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={selectionWandTolerance}
+                          onChange={e => setSelectionWandTolerance(Number(e.target.value))}
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[11px] text-[var(--studio-text)]">
+                        <input
+                          type="checkbox"
+                          checked={selectionWandContiguous}
+                          onChange={e => setSelectionWandContiguous(e.target.checked)}
+                        />
+                        <span>{lang === "en" ? "Contiguous region only" : "仅选择连续区域"}</span>
+                      </label>
+                    </div>
+                  )}
+                  <p className="text-[10px] text-[var(--studio-muted)]">
+                    {lang === "en"
+                      ? "Draw/click on canvas to select. Press Esc or click tool again to exit selection mode."
+                      : "在画布上拖拽或点击创建选区，按 Esc 或再次点击工具退出选区模式。"}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  label={tr("image_editor_selection_freeze")}
+                  data-testid="image-editor-freeze-selection"
+                  loading={freezingSelection}
                   disabled={pixelControlsDisabled || !activeObject || brushCount > 0}
-                  onClick={() => void handleFreezeSelection()} />
-                {selection && <Button size="sm" label={tr("image_editor_selection_clear")}
-                  data-testid="image-editor-clear-selection-target" disabled={pixelControlsDisabled || brushCount > 0}
-                  onClick={() => commitDiscreteChange(prev => ({ ...prev, selection: undefined }))} />}
+                  onClick={() => void handleFreezeSelection()}
+                />
+                {selection && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    label={lang === "en" ? "Invert" : "反选"}
+                    data-testid="image-editor-invert-selection"
+                    disabled={pixelControlsDisabled || !selectionMask || brushCount > 0}
+                    onClick={() => void handleInvertSelection()}
+                  />
+                )}
+                {selection && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    label={tr("image_editor_selection_clear")}
+                    data-testid="image-editor-clear-selection-target"
+                    disabled={pixelControlsDisabled || brushCount > 0}
+                    onClick={() => commitDiscreteChange(prev => ({ ...prev, selection: undefined }))}
+                  />
+                )}
               </div>
-              {(selectionError || preview.error) && <p role="alert" className="text-xs text-[var(--studio-text)]">
-                {selectionError ?? preview.error}
-              </p>}
-              {brushCount > 0 && <p className="text-xs text-[var(--studio-muted)]">{t("image_editor_brush_selection_lock")}</p>}
+              {(selectionError || preview.error) && (
+                <p role="alert" className="text-xs text-[var(--studio-text)]">
+                  {selectionError ?? preview.error}
+                </p>
+              )}
+              {brushCount > 0 && (
+                <p className="text-[11px] text-[var(--studio-muted)]">{t("image_editor_brush_selection_lock")}</p>
+              )}
             </section>
+
             {activeTool === "brush" && (
               <section className="space-y-3.5" aria-label={t("image_editor_brush_title")}>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" label={t("image_editor_brush_tab")} aria-pressed={brush.mode === "paint"}
-                    disabled={pixelControlsDisabled}
-                    onClick={() => setBrush(previous => ({ ...previous, mode: "paint" }))} />
-                  <Button size="sm" label={t("image_editor_eraser")} aria-pressed={brush.mode === "erase"}
-                    data-testid="image-editor-eraser" disabled={pixelControlsDisabled}
-                    onClick={() => setBrush(previous => ({ ...previous, mode: "erase" }))} />
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                    {t("image_editor_brush_title")}
+                  </h3>
+                  <span className="text-[11px] tabular-nums text-[var(--studio-muted)]">
+                    {brushCount}/{MAX_BRUSH_STROKES}
+                  </span>
                 </div>
-                {brush.mode === "paint" && (
-                  <label className="flex items-center justify-between text-xs">
-                    {t("image_editor_brush_color")}
-                    <input type="color" value={brush.color} disabled={pixelControlsDisabled}
-                      onChange={event => setBrush(previous => ({ ...previous, color: event.target.value }))} />
-                  </label>
+
+                {/* Enriched 5-mode brush tool bar */}
+                <div className="grid grid-cols-5 gap-1" role="group" aria-label={t("image_editor_brush_title")}>
+                  {(
+                    [
+                      { id: "paint", label: lang === "en" ? "Paint" : "画笔", testId: "image-editor-brush-paint" },
+                      { id: "erase", label: t("image_editor_eraser"), testId: "image-editor-eraser" },
+                      { id: "fill", label: lang === "en" ? "Fill" : "填充", testId: "image-editor-brush-fill" },
+                      { id: "blur", label: lang === "en" ? "Blur" : "柔化", testId: "image-editor-brush-blur" },
+                      { id: "eyedropper", label: lang === "en" ? "Pick" : "吸管", testId: "image-editor-brush-eyedropper" },
+                    ] as const
+                  ).map(item => (
+                    <Button
+                      key={item.id}
+                      size="sm"
+                      variant="ghost"
+                      active={brushToolMode === item.id}
+                      aria-pressed={brushToolMode === item.id}
+                      data-testid={item.testId}
+                      label={item.label}
+                      disabled={pixelControlsDisabled}
+                      onClick={() => {
+                        setBrushToolMode(item.id);
+                        if (item.id !== "eyedropper") {
+                          setBrush(prev => ({ ...prev, mode: item.id }));
+                        }
+                      }}
+                    />
+                  ))}
+                </div>
+
+                {/* Color Picker + Hex + Swatches + Recent Colors (for Paint & Fill) */}
+                {(brushToolMode === "paint" || brushToolMode === "fill" || brushToolMode === "eyedropper") && (
+                  <div className="space-y-2 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-[var(--studio-text)]">{t("image_editor_brush_color")}</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          aria-label={t("image_editor_brush_color")}
+                          value={brush.color}
+                          disabled={pixelControlsDisabled}
+                          onChange={event => setBrush(previous => ({ ...previous, color: event.target.value }))}
+                          className="h-6 w-8 cursor-pointer rounded border border-[var(--studio-line)] bg-transparent p-0"
+                        />
+                        <input
+                          type="text"
+                          aria-label="Hex"
+                          value={brush.color.toUpperCase()}
+                          disabled={pixelControlsDisabled}
+                          onChange={event => {
+                            const raw = event.target.value.trim();
+                            if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+                              setBrush(previous => ({ ...previous, color: raw.toLowerCase() }));
+                            }
+                          }}
+                          className="w-[74px] rounded border border-[var(--studio-line)] bg-[var(--studio-panel)] px-1.5 py-0.5 font-mono text-[11px] uppercase text-[var(--studio-text)]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Quick swatches */}
+                    <div className="grid grid-cols-6 gap-1.5 pt-0.5">
+                      {QUICK_BRUSH_SWATCHES.map(hex => (
+                        <button
+                          key={hex}
+                          type="button"
+                          title={hex.toUpperCase()}
+                          disabled={pixelControlsDisabled}
+                          onClick={() => {
+                            setBrush(prev => ({ ...prev, color: hex }));
+                            if (brushToolMode === "eyedropper") {
+                              setBrushToolMode("paint");
+                              setBrush(prev => ({ ...prev, mode: "paint", color: hex }));
+                            }
+                          }}
+                          className={cx(
+                            "h-5 w-full rounded border transition-transform hover:scale-105 disabled:opacity-45",
+                            brush.color.toLowerCase() === hex
+                              ? "border-[var(--md-pink-accent)] ring-1 ring-[var(--md-pink-accent)]"
+                              : "border-[var(--studio-line)]",
+                          )}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+
+                    {/* Recent colors */}
+                    {recentBrushColors.length > 0 && (
+                      <div className="flex items-center gap-1.5 pt-1 text-[10px] text-[var(--studio-muted)]">
+                        <span className="shrink-0">{lang === "en" ? "Recent" : "最近"}</span>
+                        <div className="flex flex-wrap gap-1">
+                          {recentBrushColors.map(hex => (
+                            <button
+                              key={hex}
+                              type="button"
+                              title={hex.toUpperCase()}
+                              disabled={pixelControlsDisabled}
+                              onClick={() => setBrush(prev => ({ ...prev, color: hex }))}
+                              className="size-4 rounded-full border border-[var(--studio-line)]"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
-                <label className="flex flex-col gap-1 text-xs">
-                  {t("image_editor_brush_diameter")} · {Math.round(brush.diameter * 1000) / 10}%
-                  <input type="range" min={0.2} max={12} step={0.1} value={brush.diameter * 100}
+
+                {/* Tip Shape & Straight-Line Mode (for Paint / Erase / Blur) */}
+                {(brushToolMode === "paint" || brushToolMode === "erase" || brushToolMode === "blur") && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-1.5 text-[11px]">
+                    <div className="inline-flex rounded-md bg-[var(--md-surface-container)] p-0.5">
+                      {(
+                        [
+                          { id: "round", label: lang === "en" ? "Round" : "圆形" },
+                          { id: "square", label: lang === "en" ? "Square" : "方形" },
+                        ] as const
+                      ).map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled={pixelControlsDisabled}
+                          data-testid={`image-editor-brush-shape-${item.id}`}
+                          onClick={() => setBrush(prev => ({ ...prev, shape: item.id }))}
+                          className={cx(
+                            "rounded px-2 py-0.5 font-medium transition-colors disabled:opacity-45",
+                            (brush.shape ?? "round") === item.id
+                              ? "bg-[var(--md-pink)] text-[var(--md-on-pink)]"
+                              : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+                          )}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={pixelControlsDisabled}
+                      aria-pressed={brushStraightLine}
+                      data-testid="image-editor-brush-straight-line"
+                      onClick={() => setBrushStraightLine(prev => !prev)}
+                      className={cx(
+                        "rounded-md border px-2 py-0.5 font-medium transition-colors disabled:opacity-45",
+                        brushStraightLine
+                          ? "border-[var(--md-pink-accent)] bg-[var(--studio-selected)] text-[var(--studio-selected-text)]"
+                          : "border-[var(--studio-line)] text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
+                      )}
+                    >
+                      {lang === "en" ? "Line (Shift)" : "直线 (Shift)"}
+                    </button>
+                  </div>
+                )}
+
+                {/* Diameter / Opacity / Hardness / Fill Tolerance Sliders */}
+                <div className="space-y-3">
+                  {(brushToolMode === "paint" || brushToolMode === "erase" || brushToolMode === "blur") && (
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="flex justify-between">
+                        <span>{t("image_editor_brush_diameter")}</span>
+                        <span className="tabular-nums text-[var(--studio-muted)]">
+                          {Math.round(brush.diameter * 1000) / 10}%
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={20}
+                        step={0.1}
+                        value={brush.diameter * 100}
+                        disabled={pixelControlsDisabled}
+                        onChange={event => setBrush(previous => ({ ...previous, diameter: Number(event.target.value) / 100 }))}
+                      />
+                    </label>
+                  )}
+
+                  {brushToolMode !== "eyedropper" && (
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="flex justify-between">
+                        <span>{lang === "en" ? "Opacity" : "不透明度"}</span>
+                        <span className="tabular-nums text-[var(--studio-muted)]">
+                          {Math.round((brush.opacity ?? 1) * 100)}%
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={5}
+                        max={100}
+                        step={1}
+                        data-testid="image-editor-brush-opacity"
+                        value={Math.round((brush.opacity ?? 1) * 100)}
+                        disabled={pixelControlsDisabled}
+                        onChange={event =>
+                          setBrush(previous => ({ ...previous, opacity: Number(event.target.value) / 100 }))
+                        }
+                      />
+                    </label>
+                  )}
+
+                  {(brushToolMode === "paint" || brushToolMode === "erase" || brushToolMode === "blur") && (
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="flex justify-between">
+                        <span>{lang === "en" ? "Hardness" : "边缘硬度"}</span>
+                        <span className="tabular-nums text-[var(--studio-muted)]">
+                          {Math.round((brush.hardness ?? 1) * 100)}%
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        data-testid="image-editor-brush-hardness"
+                        value={Math.round((brush.hardness ?? 1) * 100)}
+                        disabled={pixelControlsDisabled}
+                        onChange={event =>
+                          setBrush(previous => ({ ...previous, hardness: Number(event.target.value) / 100 }))
+                        }
+                      />
+                    </label>
+                  )}
+
+                  {brushToolMode === "fill" && (
+                    <label className="flex flex-col gap-1 text-xs">
+                      <span className="flex justify-between">
+                        <span>{lang === "en" ? "Fill Tolerance" : "填充容差"}</span>
+                        <span className="tabular-nums text-[var(--studio-muted)]">
+                          {brush.tolerance ?? 24}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        data-testid="image-editor-brush-tolerance"
+                        value={brush.tolerance ?? 24}
+                        disabled={pixelControlsDisabled}
+                        onChange={event =>
+                          setBrush(previous => ({ ...previous, tolerance: Number(event.target.value) }))
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+
+                {brushCount > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    label={lang === "en" ? `Clear Strokes (${brushCount})` : `清空笔触 (${brushCount})`}
+                    data-testid="image-editor-brush-clear"
                     disabled={pixelControlsDisabled}
-                    onChange={event => setBrush(previous => ({ ...previous, diameter: Number(event.target.value) / 100 }))} />
-                </label>
+                    onClick={() => commitDiscreteChange(prev => ({ ...prev, brushStrokes: undefined }))}
+                  />
+                )}
+
+                <p className="text-[11px] leading-relaxed text-[var(--studio-muted)]">
+                  {lang === "en"
+                    ? "Tips: [ / ] resize brush, Shift+drag draws a straight line, Alt+click samples color."
+                    : "快捷键：[ / ] 缩放笔刷，Shift+拖拽画直线，Alt+点击快速吸色。"}
+                </p>
+
                 {brushHasGeometry && <p className="text-xs">{t("image_editor_brush_apply_geometry")}</p>}
                 {brushCount >= MAX_BRUSH_STROKES && <p role="status" className="text-xs">{t("image_editor_brush_limit")}</p>}
               </section>
@@ -2344,163 +2894,157 @@ export default function ImageEditorWorkspacePage({
               </div>
             )}
 
-            {activeTool === "tone" && (
-              <section className="space-y-3.5">
-                <h3 className="text-xs font-semibold text-[var(--studio-text)]">
-                  {copy.toneSection}
-                </h3>
-                <EditorSlider
-                  id="gamma"
-                  label={copy.gamma}
-                  value={adjustments.gamma}
-                  min={0.2}
-                  max={3.0}
-                  step={0.05}
-                  decimals={2}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("gamma", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("gamma", value)}
-                />
-                <EditorSlider
-                  id="brightness"
-                  label={copy.brightness}
-                  value={adjustments.brightness}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("brightness", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("brightness", value)}
-                />
-                <EditorSlider
-                  id="contrast"
-                  label={copy.contrast}
-                  value={adjustments.contrast}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("contrast", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("contrast", value)}
-                />
-                <EditorSlider
-                  id="highlights"
-                  label={copy.highlights}
-                  value={adjustments.highlights}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("highlights", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("highlights", value)}
-                />
-                <EditorSlider
-                  id="shadows"
-                  label={copy.shadows}
-                  value={adjustments.shadows}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("shadows", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("shadows", value)}
-                />
-              </section>
-            )}
-
-            {activeTool === "color" && (
-              <section className="space-y-3.5">
-                <h3 className="text-xs font-semibold text-[var(--studio-text)]">
-                  {copy.colorSection}
-                </h3>
-                <EditorSlider
-                  id="saturation"
-                  label={copy.saturation}
-                  value={adjustments.saturation}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("saturation", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("saturation", value)}
-                />
-                <EditorSlider
-                  id="hueDeg"
-                  label={copy.hue}
-                  value={adjustments.hueDeg}
-                  min={-180}
-                  max={180}
-                  step={1}
-                  unit="°"
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("hueDeg", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("hueDeg", value)}
-                />
-                <EditorSlider
-                  id="temperature"
-                  label={copy.temperature}
-                  value={adjustments.temperature}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("temperature", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("temperature", value)}
-                />
-                <EditorSlider
-                  id="tint"
-                  label={copy.tint}
-                  value={adjustments.tint}
-                  min={-100}
-                  max={100}
-                  step={1}
-                  disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("tint", value)}
-                  onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("tint", value)}
-                />
-              </section>
-            )}
-
-            {activeTool === "levels" && (
-              <section className="space-y-3.5" aria-label={copy.toolLevels}>
-                <div className="space-y-1.5">
-                  <h3 className="text-xs font-semibold text-[var(--studio-text)]">{copy.toolLevels}</h3>
-                  <p className="text-[11px] leading-relaxed text-[var(--studio-muted)]">{copy.levelsHint}</p>
-                </div>
-                {([
-                  { field: "inputBlack", min: 0, max: levels.inputWhite - 1 },
-                  { field: "inputWhite", min: levels.inputBlack + 1, max: 255 },
-                ] as const).map(({ field, min, max }) => (
-                  <EditorSlider key={field} id={`levels-${field}`} label={copy[field]}
-                    value={levels[field]} min={min} max={max} step={1} disabled={pixelControlsDisabled}
-                    onPreview={value => handleSliderPreview("levels", nextLevels(field, value))}
+            {activeTool === "adjust" && (
+              <div className="space-y-4">
+                <section className="space-y-3" aria-label={copy.toneSection}>
+                  <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                    {copy.toneSection}
+                  </h3>
+                  <EditorSlider
+                    id="gamma"
+                    label={copy.gamma}
+                    value={adjustments.gamma}
+                    min={0.2}
+                    max={3.0}
+                    step={0.05}
+                    decimals={2}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("gamma", value)}
                     onCommit={flushPendingGesture}
-                    onDirectCommit={value => commitDiscreteChange(prev => ({ ...prev, levels: nextLevels(field, value) }))} />
-                ))}
-                <EditorSlider id="gamma" label={copy.gamma} value={adjustments.gamma}
-                  min={0.2} max={3} step={0.05} decimals={2} disabled={pixelControlsDisabled}
-                  onPreview={value => handleSliderPreview("gamma", value)} onCommit={flushPendingGesture}
-                  onDirectCommit={value => handleSliderDirectCommit("gamma", value)} />
-                {([
-                  { field: "outputBlack", min: 0, max: levels.outputWhite },
-                  { field: "outputWhite", min: levels.outputBlack, max: 255 },
-                ] as const).map(({ field, min, max }) => (
-                  <EditorSlider key={field} id={`levels-${field}`} label={copy[field]}
-                    value={levels[field]} min={min} max={max} step={1} disabled={pixelControlsDisabled}
-                    onPreview={value => handleSliderPreview("levels", nextLevels(field, value))}
+                    onDirectCommit={value => handleSliderDirectCommit("gamma", value)}
+                  />
+                  <EditorSlider
+                    id="brightness"
+                    label={copy.brightness}
+                    value={adjustments.brightness}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("brightness", value)}
                     onCommit={flushPendingGesture}
-                    onDirectCommit={value => commitDiscreteChange(prev => ({ ...prev, levels: nextLevels(field, value) }))} />
-                ))}
-              </section>
+                    onDirectCommit={value => handleSliderDirectCommit("brightness", value)}
+                  />
+                  <EditorSlider
+                    id="contrast"
+                    label={copy.contrast}
+                    value={adjustments.contrast}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("contrast", value)}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => handleSliderDirectCommit("contrast", value)}
+                  />
+                  <EditorSlider
+                    id="highlights"
+                    label={copy.highlights}
+                    value={adjustments.highlights}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("highlights", value)}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => handleSliderDirectCommit("highlights", value)}
+                  />
+                  <EditorSlider
+                    id="shadows"
+                    label={copy.shadows}
+                    value={adjustments.shadows}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("shadows", value)}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => handleSliderDirectCommit("shadows", value)}
+                  />
+                </section>
+
+                <section className="space-y-3 border-t border-[var(--studio-line)] pt-3.5" aria-label={copy.colorSection}>
+                  <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+                    {copy.colorSection}
+                  </h3>
+                  <EditorSlider
+                    id="saturation"
+                    label={copy.saturation}
+                    value={adjustments.saturation}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("saturation", value)}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => handleSliderDirectCommit("saturation", value)}
+                  />
+                  <EditorSlider
+                    id="hueDeg"
+                    label={copy.hue}
+                    value={adjustments.hueDeg}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    unit="°"
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("hueDeg", value)}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => handleSliderDirectCommit("hueDeg", value)}
+                  />
+                  <EditorSlider
+                    id="temperature"
+                    label={copy.temperature}
+                    value={adjustments.temperature}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("temperature", value)}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => handleSliderDirectCommit("temperature", value)}
+                  />
+                  <EditorSlider
+                    id="tint"
+                    label={copy.tint}
+                    value={adjustments.tint}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    disabled={pixelControlsDisabled}
+                    onPreview={value => handleSliderPreview("tint", value)}
+                    onCommit={flushPendingGesture}
+                    onDirectCommit={value => handleSliderDirectCommit("tint", value)}
+                  />
+                </section>
+
+                <section className="space-y-3 border-t border-[var(--studio-line)] pt-3.5" aria-label={copy.toolLevels}>
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-semibold text-[var(--studio-text)]">{copy.toolLevels}</h3>
+                    <p className="text-[11px] leading-relaxed text-[var(--studio-muted)]">{copy.levelsHint}</p>
+                  </div>
+                  {([
+                    { field: "inputBlack", min: 0, max: levels.inputWhite - 1 },
+                    { field: "inputWhite", min: levels.inputBlack + 1, max: 255 },
+                    { field: "outputBlack", min: 0, max: levels.outputWhite },
+                    { field: "outputWhite", min: levels.outputBlack, max: 255 },
+                  ] as const).map(({ field, min, max }) => (
+                    <EditorSlider
+                      key={field}
+                      id={`levels-${field}`}
+                      label={copy[field]}
+                      value={levels[field]}
+                      min={min}
+                      max={max}
+                      step={1}
+                      disabled={pixelControlsDisabled}
+                      onPreview={value => handleSliderPreview("levels", nextLevels(field, value))}
+                      onCommit={flushPendingGesture}
+                      onDirectCommit={value => commitDiscreteChange(prev => ({ ...prev, levels: nextLevels(field, value) }))}
+                    />
+                  ))}
+                </section>
+              </div>
             )}
 
             {activeTool === "curves" && (

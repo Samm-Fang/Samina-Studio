@@ -60,8 +60,10 @@ describe("P14 / A20 Three-View Image Editor & Top Nav Convergence", () => {
     expect(screen.getByTestId("image-editor-import-btn")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-object-sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("editor-tool-tab-geometry")).toBeInTheDocument();
-    expect(screen.getByTestId("editor-tool-tab-tone")).toBeInTheDocument();
-    expect(screen.getByTestId("editor-tool-tab-color")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-tool-tab-adjust")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-tool-tab-curves")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-tool-tab-brush")).toBeInTheDocument();
+    expect(screen.getByTestId("image-editor-universal-selection")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-view-tab-pixel")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-view-tab-color2d")).toBeInTheDocument();
     expect(screen.getByTestId("image-editor-view-tab-vectorizer")).toBeInTheDocument();
