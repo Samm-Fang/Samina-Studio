@@ -811,3 +811,25 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - **仍待完成的发布边界**：
   - 从桌面编辑器提交局部配方 → 重算 → 导出 3MF 的 Bambu Studio 实切复核；
   - `A01–A23` 完整终局门禁（`run_full_tests.py` + `log_quality_check.py --mode full`）及干净 Windows 机器上的 A24 双产物（NSIS + 便携 ZIP）冷启动与泄漏验收。
+
+## 2026-12-05 选择性整合 Lumina-Layers
+
+工作区为 `D:/CodePrograms/Samina`，分支为本地 `main`，原 HEAD 为 `3873f496`。实际抓取 `upstream/main` 至 `81bac6dc`，远程 Samina `main` 查询结果为 `42fb4263`。从共同祖先 `1308c06f` 核对了 79 项上游主线提交的范围，并复核所选补丁与 Samina 当前实现的接口差异。以下提交的 `Upstream-commit` 尾注逐一记录来源。
+
+| 本地提交 | 上游范围与落地行为 |
+| --- | --- |
+| `741e316e` | #322 的工作进程协调目录恢复及回归测试。 |
+| `bbe02569` | #303 的孤立像素清理与有界 RGB 计数、#320 的 RGB 打包和提前结束计数、#358 的分块量化和 3MF 封面复用、#361 的稀疏网格边拆分。保留 Samina 的 P06 颜色约束、掩码与物理 Z 逻辑。 |
+| `c9e30f15` | #362 的色卡显示网格、材料配方、重置基线和高度身份对齐，测试使用 Samina 的会话关闭接口及既有调色板协议。 |
+| `7f5305fc` | #298 的 3D 手势生命周期、#345 的 Vite 6.4.6、#355 的 LUT 异步竞态及缩放输入检查、#359 的浮雕垂直台阶和透明区域处理。 |
+| `ee2aae09` | #312 的 30%–180% 界面缩放档位和 125%/175% 迁移、#365 的设备缩略图透明边裁切。设备素材接口新增可选 `trim` 参数。 |
+
+已有实现继续沿用 Samina 的矢量化 0.3 双版本支持、SVG 裁剪旋转、耗材色域和多对象项目流程。#353 的桌面启动修复此前已由 `d56bd552` 引入。本轮暂缓上游便携项目结构、30 层耗材及库迁移、景泰蓝重构、正面朝上导出、FatCat/切片器模板换代、浮雕侧壁耗材着色和上游社区/发行改动。#361 的目录预热重试依赖上游独立 Hook，本轮仅取网格修复。矢量化 0.3 继续兼容旧运行时，未提高最低版本。
+
+- Python 3.12 定向 `pytest`（`--basetemp=.scratch/pytest-upstream-final`）497 通过、6 跳过，退出 0。跳过项需要 POSIX RSS 或可删除已打开的锁文件。测试覆盖栅格和原生 SVG、动态材料、工作进程、日志、色卡 API、3MF 读回、物理边界及关闭源会话后的下载。
+- 前端定向 `scripts/run_vitest.py run …` 11 个文件、236 项通过，报告 `.scratch/upstream-20261205-vitest.json`。变更文件 ESLint、固定版本 pnpm 冻结安装及 `corepack pnpm build` 均退出 0。
+- `scripts/run_smoke_tests.py` 使用临时 PATH 垫片调用固定的 pnpm 10.33.2，并以 UTF-8 捕获输出，完整门禁退出 0。后端 smoke 176 项通过，前端 smoke 与全局 ESLint 退出 0。全局 ESLint 为 0 错误、124 条警告，完整输出见 `.scratch/upstream-20261205-smoke-final.log`。
+- Electron `node --test electron/__tests__/*.test.cjs` 125 项通过，退出 0。使用本机回环环境运行健康探针用例。
+- `scripts/log_quality_check.py --mode fast --output .scratch/upstream-20261205-log-audit.json` 为 PASS，退出 0。
+- `git diff --check` 和各批次暂存区检查退出 0。
+- `profile_stage3.py` 因缺少历史样图 `TCT.jpg` 退出 1，历史性能差异未量化。新网格测试验证了稀疏路径的输出一致性和内存上界。本次未运行 Bambu/Orca 实切、实物打印或全量回归。文件占用已释放，提交仅在本地。
