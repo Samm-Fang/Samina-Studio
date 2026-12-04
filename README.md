@@ -111,6 +111,10 @@ These are physical prints made by Lumina users; colour counts follow the makers'
 
 The interface has Chinese and English, plus light and dark themes. Use the preview while editing, then check materials, process settings, and placement in your slicer before printing.
 
+In Samina Studio’s Image Editor, use the pixel tools for crops, tonal adjustments, brush strokes and erasing. Use **2D Color & Wand** to change a selected region’s target color or print recipe. SVGs keep their original vector source. To use pixel tools on an SVG, create a bitmap copy.
+
+In Color settings, choose **Detail / Hue-Coverage Priority** for small accents or **Gradient Priority** for tonal transitions. The recipe budget limits distinct output recipes. Quantization and the number of loaded filaments have their own settings. See [P05 and P06 in the implementation plan](plan.md).
+
 ## Your first print
 
 1. **Prepare material profiles.** Import profiles that match the filaments you will use, or print and photograph gradient cards, then extract and save profiles in Material Extraction.
@@ -229,6 +233,8 @@ pnpm --dir electron start
 ```
 
 The desktop window starts its own Python backend and frontend, so do not also run `start_all.py`. Confirming exit stops the processes it started.
+
+If you received the Windows x64 P05/P06 test installer, run it and open **Samina Studio Test** from the Start menu. The installer includes the desktop runtime and Python backend and uses a separate settings directory.
 
 ## One more look before printing
 

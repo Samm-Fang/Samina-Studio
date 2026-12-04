@@ -74,7 +74,9 @@ const {
 
 let backendEndpoint;
 const FRONTEND_PORT = 4174;
-const FRONTEND_URL = `http://127.0.0.1:${FRONTEND_PORT}`;
+function frontendUrl() {
+  return app.isPackaged ? backendEndpoint.origin : `http://127.0.0.1:${FRONTEND_PORT}`;
+}
 // Cold native dependency loading can exceed 30 seconds on a clean Windows guest.
 // Health and process ownership remain mandatory throughout this bounded wait.
 const HEALTH_TIMEOUT_MS = 180000;
@@ -90,7 +92,9 @@ const WORKSHOP_RUNTIME_HEADER_NAMES = [
   "x-content-type-options",
 ];
 
-const ROOT_DIR = path.join(__dirname, "..");
+const ROOT_DIR = app.isPackaged
+  ? path.join(process.resourcesPath, "backend")
+  : path.join(__dirname, "..");
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
 const workshopSessionToken = createWorkshopSessionToken();
@@ -335,6 +339,7 @@ function waitForPort(port, timeoutMs) {
 // ═══════════════════════════════════════════════════════════
 
 function findPython() {
+  if (app.isPackaged) return path.join(ROOT_DIR, "python", "python.exe");
   // Windows: venv 下的可执行文件叫 python.exe;mac/linux 在 bin/python。
   const candidates = IS_WIN
     ? [
@@ -384,6 +389,18 @@ function backendRuntimeEnv() {
     LUMINA_CLEAR_CACHE_ALLOWED_LOCAL_PORTS: [process.env.LUMINA_CLEAR_CACHE_ALLOWED_LOCAL_PORTS, backendEndpoint.port].filter(Boolean).join(","),
     LUMINA_MATERIAL_LIBRARY_ALLOWED_LOCAL_PORTS: [process.env.LUMINA_MATERIAL_LIBRARY_ALLOWED_LOCAL_PORTS, backendEndpoint.port].filter(Boolean).join(","),
   };
+  if (app.isPackaged) {
+    const dataDir = app.getPath("userData");
+    Object.assign(env, {
+      LUMINA_SERVE_FRONTEND_DIST: "1",
+      LUMINA_FRONTEND_DIST_DIR: path.join(ROOT_DIR, "frontend", "dist"),
+      SAMINA_SETTINGS_PATH: path.join(dataDir, "samina_settings.json"),
+      LUMINA_SETTINGS_PATH: path.join(dataDir, "user_settings.json"),
+      LUMINA_OUTPUT_DIR: path.join(dataDir, "output"),
+      LUMINA_LOG_PATH: path.join(app.getPath("logs"), "samina-backend.jsonl"),
+      LUMINA_FEEDBACK_DUMP_DIR: path.join(dataDir, "feedback"),
+    });
+  }
   return env;
 }
 
@@ -391,6 +408,14 @@ function backendRuntimeEnv() {
 //  Single instance lock
 // ═══════════════════════════════════════════════════════════
 
+if (app.isPackaged) {
+  app.setName("Samina Studio Test");
+  const userData = app.commandLine.getSwitchValue("user-data-dir") ||
+    path.join(app.getPath("appData"), "Samina Studio Test");
+  fs.mkdirSync(userData, { recursive: true });
+  app.setPath("userData", userData);
+  app.setAppLogsPath(path.join(userData, "logs"));
+}
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -739,8 +764,8 @@ function createWindow() {
     void confirmQuit();
   });
 
-  trustedMainFrameUrl = new URL(FRONTEND_URL).href;
-  const initialLoad = win.loadURL(FRONTEND_URL);
+  trustedMainFrameUrl = new URL(frontendUrl()).href;
+  const initialLoad = win.loadURL(frontendUrl());
   void initialLoad.catch(error => {
     logErr(`Main window load failed: ${error.code || error.name}`);
   });
@@ -765,7 +790,7 @@ function createWindow() {
       logErr("Frontend failed to load, retrying in 2s...");
       setTimeout(() => {
         if (win && !win.isDestroyed()) {
-          win.loadURL(FRONTEND_URL);
+          win.loadURL(frontendUrl());
         }
       }, 2000);
     },
@@ -777,7 +802,7 @@ function createWindow() {
 // ═══════════════════════════════════════════════════════════
 
 ipcMain.on("application-menu-state", (event, payload) => {
-  if (isTrustedMainFrameSender(event, win, `${FRONTEND_URL}/`)) applicationMenu?.update(payload);
+  if (isTrustedMainFrameSender(event, win, trustedMainFrameUrl)) applicationMenu?.update(payload);
 });
 
 // Window buttons per theme. "scrimmed" is the title bar color under the page's
@@ -789,7 +814,7 @@ const TITLE_BAR_OVERLAYS = {
 };
 
 ipcMain.on("set-titlebar-theme", (event, theme, scrimmed) => {
-  if (process.platform !== "win32" || !isTrustedMainFrameSender(event, win, `${FRONTEND_URL}/`)) return;
+  if (process.platform !== "win32" || !isTrustedMainFrameSender(event, win, trustedMainFrameUrl)) return;
   if (theme !== "light" && theme !== "dark") return;
   const overlay = TITLE_BAR_OVERLAYS[theme];
   win.setTitleBarOverlay(scrimmed === true
@@ -798,7 +823,7 @@ ipcMain.on("set-titlebar-theme", (event, theme, scrimmed) => {
 });
 
 ipcMain.handle("align-traffic-lights", (event, centerY, controlsHeight) => {
-  if (process.platform !== "darwin" || !isTrustedMainFrameSender(event, win, `${FRONTEND_URL}/`)) return null;
+  if (process.platform !== "darwin" || !isTrustedMainFrameSender(event, win, trustedMainFrameUrl)) return null;
   if (typeof centerY !== "number" || !Number.isFinite(centerY) || centerY < 0 || centerY > 200) return null;
   const zoom = win.webContents.getZoomFactor();
   if (trafficLightButtonHeight === null) {
@@ -1013,7 +1038,7 @@ app.whenReady().then(async () => {
   initLog();
   logSys("Lumina Studio Electron starting...");
   // 让 about 面板 / app.getName() / 部分 macOS 系统提示显示正确的名字。
-  app.setName("Lumina Studio 2");
+  if (!app.isPackaged) app.setName("Lumina Studio 2");
   if (IS_MAC) {
     app.setAboutPanelOptions({
       applicationName: "Lumina Studio 2",
@@ -1051,7 +1076,7 @@ app.whenReady().then(async () => {
       allowEphemeralFallback: true,
     });
     enableManagedDesktopHost(backendEndpoint.port);
-    await assertPortsAvailable([FRONTEND_PORT]);
+    if (!app.isPackaged) await assertPortsAvailable([FRONTEND_PORT]);
   } catch (error) {
     closeSplash();
     dialog.showErrorBox("Lumina Studio", currentLang === "zh"
@@ -1071,7 +1096,7 @@ app.whenReady().then(async () => {
     backendProc = await spawnChild(
       "Backend",
       python,
-      [apiServer],
+      app.isPackaged ? ["-B", apiServer] : [apiServer],
       ROOT_DIR,
       backendRuntimeEnv(),
     );
@@ -1106,30 +1131,23 @@ app.whenReady().then(async () => {
     return;
   }
 
-  // ── Start Vite dev server ──
-  const node = findNode();
-  const viteJs = path.join(
-    ROOT_DIR,
-    "frontend",
-    "node_modules",
-    "vite",
-    "bin",
-    "vite.js",
-  );
-  const frontendDir = path.join(ROOT_DIR, "frontend");
-  logSys(`Starting Vite: ${node} ${viteJs}`);
-  try {
-    await spawnChild("Frontend", node, [viteJs], frontendDir, { VITE_API_PROXY_TARGET: backendEndpoint.origin });
-  } catch (err) {
-    logErr(`Vite start failed: ${err.message}`);
-  }
-
-  logSys("Waiting for Vite dev server...");
-  try {
-    await waitForPort(FRONTEND_PORT, PORT_TIMEOUT_MS);
-    logOk("Vite dev server is ready");
-  } catch (err) {
-    logErr(`Vite port check failed: ${err.message}`);
+  if (!app.isPackaged) {
+    const node = findNode();
+    const frontendDir = path.join(ROOT_DIR, "frontend");
+    const viteJs = path.join(frontendDir, "node_modules", "vite", "bin", "vite.js");
+    logSys(`Starting Vite: ${node} ${viteJs}`);
+    try {
+      await spawnChild("Frontend", node, [viteJs], frontendDir, { VITE_API_PROXY_TARGET: backendEndpoint.origin });
+    } catch (err) {
+      logErr(`Vite start failed: ${err.message}`);
+    }
+    logSys("Waiting for Vite dev server...");
+    try {
+      await waitForPort(FRONTEND_PORT, PORT_TIMEOUT_MS);
+      logOk("Vite dev server is ready");
+    } catch (err) {
+      logErr(`Vite port check failed: ${err.message}`);
+    }
   }
 
   installWorkshopSessionSecurity();
