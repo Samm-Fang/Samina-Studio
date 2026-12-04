@@ -64,8 +64,9 @@
 
 | 执行者 | 当前任务 | 当前占用文件 | 状态与交接条件 |
 | --- | --- | --- | --- |
-| Codex / Topaz | 按 Samina Studio 当前源码重写中英文 README | `codex/p05-p06-test-build`，基线 `a4e4e2d2`，`README.md`、`README_CN.md`、`plan.md`、`docs/samina-refactor-progress.md` | 两版已重写。UTF-8、每版 16 个仓库内链接及资源、PowerShell 示例语法和 `git diff --check` 已核对，文件占用已释放。 |
-| Codex / Topaz | P05（R10/R11、A04/A05）、P06（R07/R11、A08）及 Windows 测试安装包 | `codex/p05-p06-test-build`，独立工作树，基线 `42fb4263`；P06 `07dbb4a9`、P05 `f3bcf21c`、安装包与 README `60c4af2e`，文件清单见对应提交 | 已交付测试分支，文件占用已释放。后端定向 210 + 附加 111、前端 98、Electron 124 项通过。Windows 安装包解出后已验证启动、画笔、撤销/重做、擦除和应用，详见实施记录。仍待原生 SVG 几何编辑与最终切片验收。 |
+| Antigravity Gemini (Neon) | 合流 `codex/p05-p06-test-build` 至 `main`（`05f290b9`）、补齐 P05 原生 SVG 裁剪/旋转/翻转（`d973b75a`）、清理废弃 `CreativeCustomPage` 与死路由（`bbf2b9c6`）及合流后前后端/Electron 回归验证 | `frontend/src/studio/{imageEditorProcessor.ts,ImageEditorWorkspacePage.tsx}`、`frontend/src/project/workspace.ts`、`frontend/src/__tests__/image-editor-svg-geometry.test.tsx`、`frontend/src/{App.tsx,components/widget/TabNavBar.tsx,stores/widgetStore.ts,types/widget.ts}`（移除 `CreativeCustomPage.tsx` 与 `studio-creative-page.test.tsx`）、`plan.md`、`docs/samina-refactor-progress.md` | 已分独立提交落库 `main`（未推送远程），文件占用全部释放。后端定向 100 passed + smoke 176 passed + 日志 fast PASS、Electron 124/124、前端 `tsc -b` + `vite build` + `eslint` 0 errors + 13 文件 Vitest（72 passed）。仍待桌面局部配方提交→3MF 实切复核、完整 `A01–A23` 门禁与干净 Windows A24 双产物验收。 |
+| Codex / Topaz | 按 Samina Studio 当前源码重写中英文 README | `codex/p05-p06-test-build`，基线 `a4e4e2d2`，`README.md`、`README_CN.md`、`plan.md`、`docs/samina-refactor-progress.md` | 已随 `codex/p05-p06-test-build` 合并至 `main`（`05f290b9`），文件占用已释放。 |
+| Codex / Topaz | P05（R10/R11、A04/A05）、P06（R07/R11、A08）及 Windows 测试安装包 | `codex/p05-p06-test-build`，独立工作树，基线 `42fb4263`；P06 `07dbb4a9`、P05 `f3bcf21c`、安装包与 README `60c4af2e`，文件清单见对应提交 | 已合并至 `main`（`05f290b9`），文件占用已释放。原生 SVG 几何编辑已由 `d973b75a` 补齐；仍待局部配方→3MF 实切复核与 A24 发布验收。 |
 | Topaz | P18/R24 后端专项 | `api/{app,errors,file_bridge,worker_pool}.py`、`api/routers/{health,vectorizer}.py`、`api/routers/converter/{async_glb,generate,preview,puzzle,replace}.py`、`api/schemas/responses.py`、`api/workers/vectorizer_workers.py`、`core/material_dynamic_replacement.py`、`core/single_stage/material_calibration.py`、`scripts/{profile_backend_cold_start,check_backend_leaks,build_windows_backend_bundle}.py`、`tests/{test_backend_leak_guard_unit,test_windows_bundle_manifest_unit}.py`、`plan.md`、`docs/samina-refactor-progress.md` | 后端三阶段门禁已验证，文件占用释放，待主控复审。额外矢量化断言失败已在 HEAD 基线复现，详见进度记录。 |
 | Codex / Topaz & Antigravity Gemini | P02/P10 整盘已确认输入快照、显式 `plate_z_boundaries_um` 全链路透传、整盘多对象独立会话生成与 `write_layout` 合包导出、工作台右栏第 5 页签「堆叠」/ 顶部「创意中心」下拉定制页 / 独立「图像编辑」板块 | `frontend/src/project/{editorBridge,store,workspace,plateExport}.ts`、`core/plate_z_plan.py`、`core/converter.py`、`core/pipeline/stages/s06_voxel_building.py`、`api/schemas/converter.py`、`api/routers/converter/{generation_params,generate}.py`、`api/workers/converter_workers.py`、`utils/{merged_bambu_3mf_writer,slicer_3mf_writer}.py`、`frontend/src/studio/{ObjectInspector,ObjectStackTab,CreativeCustomPage,imageEditorProcessor,ImageEditorWorkspacePage}.tsx`、`frontend/src/components/widget/TabNavBar.tsx`、`frontend/src/App.tsx` 及对应单测文件 | 已在分支 `Samm-Fang/feat/project-refactor-continuation` 分 4 个独立提交落库（`850ba888`、`3ff1e1ab`、`c14f8884`、`1d517f3f`）并完成后端 Pytest（169 passed）与前端 Vitest（52 passed）、`tsc -b`、`eslint` 验证；文件占用已释放 |
 | Codex / Topaz | 写入本轮共目录协作规则 | 根及仓库 `AGENTS.md`、`plan.md` | 已写入并核对，文档写入占用释放 |
@@ -925,7 +926,7 @@ SVG 小细节测试不能为性能让步被删除。若成本高，优化缓存/
 - [x] 首批图像工具真实运算、alpha/颜色空间与裁剪/旋转后遮罩映射事务。
 - [x] 草稿、应用、局部/项目历史和换页恢复。
 - [ ] 协作者合流：颜色魔棒/配方魔棒深度增强、稳定 mask 与局部约束收口。
-- [ ] SVG 原生裁剪、旋转和翻转。现有显式位图副本保留原 SVG，转换过程中切换对象或项目会取消导入。
+- [x] SVG 原生裁剪、旋转和翻转（`d973b75a`：`transformSvgGeometry` / `renderEditedSvgWithMetadata` 矢量直通 `<clipPath>` 与非零 `viewBox` 保留，支持交互裁剪、局部/项目撤销，同时继续拒绝向 SVG 静默写入像素/色阶/画笔改动）。现有显式位图副本保留原 SVG，转换过程中切换对象或项目会取消导入。
 - [x] 增强选区、画笔/擦除、色阶/曲线（Phase 2 高级工具）。画笔和擦除沿用工作图草稿、冻结选区与局部撤销链。
 
 ### P06：颜色分配两种模式（协作者开发中 — 保护红线）
@@ -990,10 +991,10 @@ SVG 小细节测试不能为性能让步被删除。若成本高，优化缓存/
 
 依赖协作者合流 P05 / P06 分支后统一执行，作为 P18 发布打包前的最终功能与质量门禁。
 
-- [ ] 合流 P05 / P06，将 P16 有效参数解析器平滑对接新版 P06 双模式求解器与 P05 Phase 2 编辑工作流。
+- [x] 合流 P05 / P06（`codex/p05-p06-test-build` 已合并至 `main` `05f290b9`），将 P16 有效参数解析器平滑对接新版 P06 双模式求解器与 P05 Phase 2 编辑工作流。
 - [ ] `A01–A23` 完整自动化 + 桌面端到端证据表（含 Bambu Studio 实切与 `run_full_tests.py` + `log_quality_check.py --mode full`）。
 - [ ] 两种主题、多桌面尺寸/Windows DPI 缩放（A15）、长内容和大图性能复核。
-- [ ] 清理已废弃旧 UI 与死分支：彻底移除废弃的 `CreativeCustomPage.tsx` 独立页路由与孤立草稿壳（仅保留右栏「高级设置」真实用到的参数与工具逻辑）。
+- [x] 清理已废弃旧 UI 与死分支：彻底移除废弃的 `CreativeCustomPage.tsx` 独立页路由与孤立草稿壳（`bbf2b9c6`，仅保留右栏「高级设置」真实用到的参数与工具逻辑）。
 - [ ] 更新 `README.md`、`AGENTS.md`、`CONTEXT-MAP.md` 与新增格式/算法说明。
 - [ ] 检查许可证、素材归属、敏感数据、缓存/日志误入库；明确标注实物打印验证边界。
 

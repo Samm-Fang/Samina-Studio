@@ -786,3 +786,28 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 - 中英文首页改以 Samina 的位图与 SVG 混排、对象编辑、颜色与分层检查、`.samina.json` 和整盘 3MF 为使用主线。源码安装指向 Samina 仓库，Windows 安装说明以本测试分支为范围。上游署名、许可和图片来源保留在末节。
 - 两版各核对 16 个已跟踪的本地链接或资源，核验 UTF-8、PowerShell 示例语法、双语安装命令一致性及包管理器版本。暂存差异空白检查通过。本轮仅修改文档。
+
+## 2026-12-04 · 合流 P05/P06 至 `main` 与收口推进（原生 SVG 几何编辑 + 清理废弃 `CreativeCustomPage`）
+
+- **主分支合并与既有改动保护**：
+  - 将 `main` 工作区既有未提交变更独立提交保护：`3063087c`（P18 后端冷启动/泄漏验证记录）与 `3b8007ee`（工作台对象预览卡片、文件替换与工具栏直接导入）。
+  - 执行 `git merge --no-ff codex/p05-p06-test-build` 合入 `main`（`05f290b9`），完整保留双边 `docs/samina-refactor-progress.md` 与 `frontend/src/i18n/translations.ts` 变更。
+- **P05 收口 — 原生 SVG 裁剪、旋转与翻转（`d973b75a`）**：
+  - 在 `frontend/src/studio/imageEditorProcessor.ts` 新增纯矢量变换 `transformSvgGeometry` 与 `renderEditedSvgWithMetadata`，按与位图一致的顺序（CW 90/180/270° 旋转 → 水平/垂直翻转 → 归一化裁剪）输出原生 SVG（保留非零 `viewBox`、原始矢量路径与孔洞，裁剪时生成无冲突 `<clipPath>`），并继续严格拒绝向 SVG 写入像素调色/曲线/画笔/选区修改。
+  - 在 `frontend/src/project/workspace.ts` 的 `applyImageEdit` 中接通原生 SVG 几何提交、物理尺寸（mm）按旋转与裁剪比例同步更新及项目级撤销/重做；若 SVG 已有局部编辑检查点则强制走 `confirm-clear` 确认策略。
+  - 在 `frontend/src/studio/ImageEditorWorkspacePage.tsx` 为 SVG 开放「裁剪与几何」工具、交互式裁剪框、实时矢量预览、前后对比、局部撤销/重做与应用，同时保持像素调色/曲线/色阶/画笔禁用及位图副本保护横幅。
+  - 新增 `frontend/src/__tests__/image-editor-svg-geometry.test.tsx` 覆盖纯矢量变换、像素编辑拒绝、UI 裁剪旋转翻转应用与项目撤销恢复。
+- **P13 收口 — 清理废弃 `CreativeCustomPage` 与死路由（`bbf2b9c6`）**：
+  - 删除 `frontend/src/studio/CreativeCustomPage.tsx` 与 `frontend/src/__tests__/studio-creative-page.test.tsx`，移除 `App.tsx`、`TabNavBar.tsx`、`widgetStore.ts`、`types/widget.ts` 中不可达的 `creative-puzzle`/`creative-relief`/`creative-cloisonne` 路由，保留右栏「高级设置」仍在使用的 `creativeDraftStore.ts`。
+- **实跑验证证据（基于最终代码 HEAD `bbf2b9c6`）**：
+  - 后端定向：`.\.venv\Scripts\python.exe -m pytest tests/test_color_allocation_modes_unit.py tests/test_editor_project_unit.py tests/test_svg_refactor_baseline.py tests/test_p08_km_secondary_v2_and_promotion_unit.py tests/test_backend_leak_guard_unit.py tests/test_windows_bundle_manifest_unit.py -q --basetemp=.scratch/pytest-postmerge-01` → **100 passed**（exit 0）。
+  - 后端 smoke：`.\.venv\Scripts\python.exe -m pytest tests -m smoke -q --basetemp=.scratch/pytest-postmerge-smoke` → **176 passed**（exit 0）。
+  - 已知既有基线说明：`tests/test_vectorizer_unit.py::TestWorkerVectorize::test_returns_expected_keys` 在 `42fb4263`（`neroued-vectorizer v0.3`）后仍复现 `assert 4 == 2`（其余 17 项通过），本次未改动其断言。
+  - 日志检查：`.\.venv\Scripts\python.exe scripts/log_quality_check.py --mode fast` → **RESULT: PASS**（exit 0）。
+  - Electron：`node --test electron/__tests__/*.test.cjs` → **124 passed, 0 failed**（exit 0）。
+  - 前端构建与检查：`tsc -b --pretty false` 退出 0；`vite build` 退出 0（2235 modules）；定向 `eslint` 0 errors（`ImageEditorWorkspacePage.tsx:2207` 存 1 条既有 warning）。
+  - 前端综合 Vitest（13 文件，报告 `.scratch/postmerge-vitest.json`）：`success=True`，**72/72 passed**（exit 0）。
+  - `git diff --check` 退出 0。
+- **仍待完成的发布边界**：
+  - 从桌面编辑器提交局部配方 → 重算 → 导出 3MF 的 Bambu Studio 实切复核；
+  - `A01–A23` 完整终局门禁（`run_full_tests.py` + `log_quality_check.py --mode full`）及干净 Windows 机器上的 A24 双产物（NSIS + 便携 ZIP）冷启动与泄漏验收。
