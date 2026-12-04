@@ -23,6 +23,7 @@ from config import (
     normalize_svg_pixels_per_mm,
 )
 from core.material_layer_fallback_policy import should_run_cross_n_fallback
+from core.pipeline.processing_ops.color_histogram import count_visible_rgb
 
 _log = get_logger(__name__)
 
@@ -261,11 +262,7 @@ def _run_material_archive_branch(ctx: dict) -> dict:
             "layer_count": layer_count,
             "layer_height_mm": layer_height_mm,
             "substrate": substrate,
-            "unique_color_count": int(
-                np.unique(quantized_image[mask_solid].reshape(-1, 3), axis=0).shape[0]
-            )
-            if np.any(mask_solid)
-            else 0,
+            "unique_color_count": count_visible_rgb(quantized_image, mask_solid)[0].shape[0],
         }
         ctx["mode_info"] = {
             "mode": ctx.get("modeling_mode"),
@@ -486,24 +483,16 @@ def _run_material_archive_branch(ctx: dict) -> dict:
             color_allocation_mode=color_allocation_mode,
         )
     elif modeling_mode_value == ModelingMode.PIXEL.value:
-        visible_rgb = rgb_arr[mask_solid].reshape(-1, 3)
-        if visible_rgb.size == 0:
+        unique_visible, _ = count_visible_rgb(rgb_arr, mask_solid)
+        if unique_visible.shape[0] <= quantize_colors_n:
             quantized_image = rgb_arr.copy()
         else:
-            unique_visible = np.unique(visible_rgb, axis=0)
-            if unique_visible.shape[0] <= quantize_colors_n:
-                quantized_image = rgb_arr.copy()
-            else:
-                # Pixel mode must not blur hard-edged source art. If the
-                # visible palette exceeds the requested budget, quantize the
-                # nearest-resized visible pixels directly. Transparent air is
-                # excluded from K-Means fitting so it cannot consume a color
-                # cluster or bias a visible cluster toward the substrate.
-                quantized_image = kmeans_quantize(
-                    rgb_arr,
-                    quantize_colors_n,
-                    mask=mask_solid,
-                )
+            # Fit only visible pixels and keep hard edges and air intact.
+            quantized_image = kmeans_quantize(
+                rgb_arr,
+                quantize_colors_n,
+                mask=mask_solid,
+            )
     else:
         rgb_processed = apply_bilateral_filter(rgb_arr, 10)
         rgb_processed = apply_median_filter(rgb_processed, 0)
@@ -523,10 +512,7 @@ def _run_material_archive_branch(ctx: dict) -> dict:
                 alpha_arr=alpha_arr,
                 mode=color_allocation_mode,
             )
-    if np.any(mask_solid):
-        unique_colors = np.unique(quantized_image[mask_solid].reshape(-1, 3), axis=0)
-    else:
-        unique_colors = np.zeros((0, 3), dtype=np.uint8)
+    unique_colors, pixel_counts = count_visible_rgb(quantized_image, mask_solid)
     _log.debug(
         "%d visible unique colors after quantization (svg=%s)",
         len(unique_colors),
@@ -551,21 +537,7 @@ def _run_material_archive_branch(ctx: dict) -> dict:
         backing_material_index = ctx.get("material_backing_material_index")
         if backing_material_index is None:
             backing_material_index = ctx.get("material_base_channel_idx")
-        if unique_colors.shape[0] > 0:
-            counted_colors, pixel_counts = np.unique(
-                quantized_image[mask_solid].reshape(-1, 3),
-                axis=0,
-                return_counts=True,
-            )
-        else:
-            pixel_counts = np.zeros((0,), dtype=np.int64)
         try:
-            if unique_colors.shape[0] > 0 and not np.array_equal(
-                counted_colors, unique_colors
-            ):
-                raise ValueError(
-                    "pixel-count color order does not match sorted unique colors"
-                )
             (
                 matched_rgb_unique,
                 recipes_unique,

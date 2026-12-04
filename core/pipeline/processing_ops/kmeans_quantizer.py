@@ -13,6 +13,7 @@ import time
 import numpy as np
 import cv2
 from scipy.spatial import KDTree
+from core.pipeline.processing_ops.color_histogram import RGB_LOOKUP_BLOCK_PIXELS, pack_rgb24
 
 _log = get_logger(__name__)
 
@@ -60,20 +61,21 @@ def _maybe_return_low_unique_input(
     if effective_n_colors <= 0:
         return None
     rgb_u8 = np.ascontiguousarray(rgb, dtype=np.uint8)
-    flat = rgb_u8.reshape(-1, 3).astype(np.uint32, copy=False)
-    packed = (
-        (flat[:, 0] << np.uint32(16))
-        | (flat[:, 1] << np.uint32(8))
-        | flat[:, 2]
-    )
-    unique_count = int(np.unique(packed).shape[0])
-    if unique_count > effective_n_colors:
-        return None
+    flat = rgb_u8.reshape(-1, 3)
+    keys = np.empty(0, dtype=np.uint32)
+    for start in range(0, len(flat), RGB_LOOKUP_BLOCK_PIXELS):
+        block = flat[start : start + RGB_LOOKUP_BLOCK_PIXELS]
+        block_keys = np.unique(pack_rgb24(block))
+        if block_keys.size > effective_n_colors:
+            return None
+        keys = np.union1d(keys, block_keys)
+        if keys.size > effective_n_colors:
+            return None
     _log.debug(
         "K-Means skipped because unique RGB count is within budget",
         extra={
             "event": "kmeans_low_unique_fast_path",
-            "unique_colors": unique_count,
+            "unique_colors": int(keys.size),
             "effective_n_colors": int(effective_n_colors),
         },
     )
@@ -293,6 +295,26 @@ def _rgb_to_lab_quantize(rgb_flat: np.ndarray) -> np.ndarray:
     return lab.reshape(-1, 3)
 
 
+def _map_to_rgb_centers(pixels: np.ndarray, centers: np.ndarray) -> np.ndarray:
+    """Query the same tree on bounded tiles, reusing exact RGB matches."""
+    tree = KDTree(centers)
+    palette = centers.astype(np.uint8)
+    result = np.empty((len(pixels), 3), dtype=np.uint8)
+    for start in range(0, len(pixels), RGB_LOOKUP_BLOCK_PIXELS):
+        block = pixels[start : start + RGB_LOOKUP_BLOCK_PIXELS]
+        if block.dtype == np.uint8:
+            _, first, inverse = np.unique(
+                pack_rgb24(block), return_index=True, return_inverse=True,
+            )
+            _, labels = tree.query(block[first])
+            result[start : start + len(block)] = palette[labels][inverse]
+        else:
+            # Preserve the historical float32 conversion for non-byte callers.
+            _, labels = tree.query(block.astype(np.float32))
+            result[start : start + len(block)] = palette[labels]
+    return result
+
+
 def quantize_colors(
     rgb: np.ndarray,
     n_colors: int,
@@ -457,21 +479,10 @@ def quantize_colors(
         # 用得到的 centers 直接映射原图（不再迭代，只做最近邻查找）
         t_map = time.time()
         _log.debug(f"Mapping centers to full image...")
-        centers = centers.astype(np.float32)
-        pixels_full = (
-            rgb.reshape(-1, 3).astype(np.float32)
-            if selected_rgb is None
-            else selected_rgb.astype(np.float32)
-        )
-
-        # 批量计算每个像素到所有 centers 的距离，找最近的
-        # 使用 KDTree 加速
-        centers_tree = KDTree(centers)
-        _, labels = centers_tree.query(pixels_full)
+        pixels_full = rgb.reshape(-1, 3) if selected_rgb is None else selected_rgb
+        quantized_pixels = _map_to_rgb_centers(pixels_full, centers.astype(np.float32))
         _log.debug(f"⏱️ KDTree query: {time.time() - t_map:.2f}s")
 
-        centers = centers.astype(np.uint8)
-        quantized_pixels = centers[labels]
         if mask_arr is None:
             quantized_image = quantized_pixels.reshape(h, w, 3)
         else:
