@@ -354,7 +354,7 @@ export function GlobalViewDisplaySection() {
       className="studio-scoped-section"
       aria-label={t("inspector_view_display_title")}
     >
-      <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+      <h3 className="studio-group-heading !mb-0">
         {t("inspector_view_display_title")}
       </h3>
 
@@ -490,7 +490,7 @@ export function ScopedInheritableCoreSection({ mode }: { mode: InspectorScope })
         mode === "global" ? "inspector_global_core_title" : "inspector_object_core_title",
       )}
     >
-      <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+      <h3 className="studio-group-heading !mb-0">
         {t(
           mode === "global" ? "inspector_global_core_title" : "inspector_object_core_title",
         )}
@@ -617,7 +617,7 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
         mode === "global" ? "inspector_global_color_title" : "inspector_object_color_title",
       )}
     >
-      <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+      <h3 className="studio-group-heading !mb-0">
         {t(
           mode === "global" ? "inspector_global_color_title" : "inspector_object_color_title",
         )}
@@ -861,7 +861,7 @@ export function GlobalPlateGeometryAndSizeSection() {
       className="studio-scoped-section"
       aria-label={lang === "en" ? "Structure, Size & Backing" : "结构、尺寸与底板"}
     >
-      <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+      <h3 className="studio-group-heading !mb-0">
         {lang === "en" ? "Structure, Size & Backing" : "结构、尺寸与底板"}
       </h3>
 
@@ -871,7 +871,7 @@ export function GlobalPlateGeometryAndSizeSection() {
           {t("basic_structure_mode")}
         </span>
         <div
-          className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--md-surface-container)] p-0.5"
+          className="grid grid-cols-2 gap-1 rounded-full bg-[var(--md-surface-container)] p-0.5"
           role="radiogroup"
           aria-label={t("basic_structure_mode")}
         >
@@ -894,9 +894,9 @@ export function GlobalPlateGeometryAndSizeSection() {
                 disabled={isDisabled}
                 onClick={() => void workspace.updateGlobalPlateGeometry({ structure_mode: opt.value })}
                 className={cx(
-                  "rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-45",
+                  "rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-45",
                   selected
-                    ? "bg-[var(--studio-panel)] text-[var(--studio-text)] shadow-sm ring-1 ring-[var(--studio-line)]"
+                    ? "bg-[var(--md-pink)] font-semibold text-[var(--md-on-pink)]"
                     : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
                 )}
               >
@@ -941,7 +941,7 @@ export function GlobalPlateGeometryAndSizeSection() {
             data-testid="global-apply-print_width-btn"
             disabled={!canApplyWidth}
             onClick={() => void workspace.applyGlobalPrintWidth(parsedWidth)}
-            className="h-8 shrink-0 rounded-lg border border-[var(--studio-line)] bg-[var(--md-surface-container)] px-2.5 text-[11px] font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)] disabled:opacity-45"
+            className="h-8 shrink-0 rounded-full bg-[var(--md-pink)] px-3 text-[11px] font-semibold text-[var(--md-on-pink)] transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {objectCount > 0
               ? (lang === "en" ? `Apply (${objectCount})` : `应用全部 (${objectCount})`)
@@ -1058,7 +1058,7 @@ export function GlobalBackingSeparationSection() {
       aria-label={t("inspector_global_backing_title")}
     >
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+        <h3 className="studio-group-heading !mb-0">
           {t("inspector_global_backing_title")}
         </h3>
         <ScopedSwitchControl
