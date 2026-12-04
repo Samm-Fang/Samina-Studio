@@ -26,9 +26,11 @@ import {
 import { tRuntime } from "../i18n/runtime";
 import {
   ModelingMode,
+  type BackingOutput,
   type ConvertGenerateRequest,
   type ExportMaterialSelection,
   type SavedMaterialLibraryItem,
+  type StructureMode,
 } from "../api/types";
 import {
   classifyImageEditMaskImpact,
@@ -67,6 +69,7 @@ import {
   buildSetObjectParameterOverrideCommand,
   buildSetPlateViewDisplayCommand,
   resolveEffectiveObjectParamsForObject,
+  resolvePlateGlobalDefaults,
 } from "./effectiveObjectParams";
 import { arrangeCommand, transformCommand } from "./layout";
 import { adoptStandaloneImageEditorDraft, hydrateImageEditorDrafts, imageEditorDraftCommands } from "./imageEditorDrafts";
@@ -2981,35 +2984,35 @@ export function createProjectWorkspace() {
         const activeObj = activeId
           ? updatedDoc.objects.find((item) => item.id === activeId) ?? null
           : null;
-        if (activeObj) {
-          const effective = resolveEffectiveObjectParamsForObject(activeObj, updatedDoc.plate).values;
-          internalPortLoadDepth += 1;
-          try {
-            useConverterStore.setState({
-              modeling_mode: effective.modeling_mode as ModelingMode,
-              quantize_colors: effective.quantize_colors,
-              quantize_colors_unlocked: effective.quantize_colors_unlocked,
-              color_allocation_mode: effective.color_allocation_mode,
-              color_budget: effective.color_budget,
-              enable_cleanup: effective.enable_cleanup,
-              hue_enable: effective.hue_enable,
-              use_lut_constrained: effective.use_lut_constrained,
-              auto_dynamic_range: effective.auto_dynamic_range,
-              high_precision_3d_preview: effective.high_precision_3d_preview,
-              chroma_gate: effective.chroma_gate,
-              svg_hole_compensation_enabled: effective.svg_hole_compensation_enabled,
-              svg_hole_max_area_mm2: effective.svg_hole_max_area_mm2,
-              svg_hole_max_width_mm: effective.svg_hole_max_width_mm,
-              enable_outline: effective.enable_outline,
-              outline_width: effective.outline_width,
-              downloadUrl: null,
-              threemfDiskPath: null,
-              generateWarnings: [],
-            });
-            lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
-          } finally {
-            internalPortLoadDepth -= 1;
-          }
+        const effective = activeObj
+          ? resolveEffectiveObjectParamsForObject(activeObj, updatedDoc.plate).values
+          : resolvePlateGlobalDefaults(updatedDoc.plate);
+        internalPortLoadDepth += 1;
+        try {
+          useConverterStore.setState({
+            modeling_mode: effective.modeling_mode as ModelingMode,
+            quantize_colors: effective.quantize_colors,
+            quantize_colors_unlocked: effective.quantize_colors_unlocked,
+            color_allocation_mode: effective.color_allocation_mode,
+            color_budget: effective.color_budget,
+            enable_cleanup: effective.enable_cleanup,
+            hue_enable: effective.hue_enable,
+            use_lut_constrained: effective.use_lut_constrained,
+            auto_dynamic_range: effective.auto_dynamic_range,
+            high_precision_3d_preview: effective.high_precision_3d_preview,
+            chroma_gate: effective.chroma_gate,
+            svg_hole_compensation_enabled: effective.svg_hole_compensation_enabled,
+            svg_hole_max_area_mm2: effective.svg_hole_max_area_mm2,
+            svg_hole_max_width_mm: effective.svg_hole_max_width_mm,
+            enable_outline: effective.enable_outline,
+            outline_width: effective.outline_width,
+            downloadUrl: null,
+            threemfDiskPath: null,
+            generateWarnings: [],
+          });
+          lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+        } finally {
+          internalPortLoadDepth -= 1;
         }
       });
     },
@@ -3120,6 +3123,111 @@ export function createProjectWorkspace() {
               internalPortLoadDepth -= 1;
             }
           }
+        }
+      });
+    },
+    updateGlobalPlateGeometry(patch: {
+      structure_mode?: StructureMode;
+      spacer_thick?: number;
+      backing_infill_density_percent?: number;
+      separate_backing?: boolean;
+      backing_output?: BackingOutput;
+    }): Promise<boolean> {
+      return perform(async () => {
+        if (bridge.activeObjectId !== null) {
+          await bridge.flush();
+        }
+        const currentDoc = project.getState().document;
+        const live = useConverterStore.getState();
+        const settingsState = useSettingsStore.getState();
+        const synced =
+          syncPlatePresetSettings(currentDoc.plate.converterSettings, settingsState, live) ??
+          splitConverterSettings(exportConverterRecipe(live, settingsState)).plate;
+        const nextGeometry = {
+          ...synced.geometry,
+          ...(patch.structure_mode !== undefined ? { structure_mode: patch.structure_mode } : {}),
+          ...(patch.spacer_thick !== undefined ? { spacer_thick: patch.spacer_thick } : {}),
+          ...(patch.backing_infill_density_percent !== undefined
+            ? { backing_infill_density_percent: Math.round(patch.backing_infill_density_percent) }
+            : {}),
+          ...(patch.separate_backing !== undefined ? { separate_backing: patch.separate_backing } : {}),
+          ...(patch.backing_output !== undefined ? { backing_output: patch.backing_output } : {}),
+        };
+        const nextPlate: PlatePlan = {
+          ...currentDoc.plate,
+          converterSettings: {
+            ...synced,
+            geometry: nextGeometry,
+          },
+        };
+        project.getState().execute({ type: "set-plate", plate: nextPlate });
+
+        localInvalidationRevision += 1;
+        if (ui.getState().plateExport) {
+          artifactExternallyInvalidated = true;
+          ui.setState({ plateExportStale: true });
+        }
+
+        internalPortLoadDepth += 1;
+        try {
+          useConverterStore.setState({
+            ...(patch.structure_mode !== undefined ? { structure_mode: patch.structure_mode } : {}),
+            ...(patch.spacer_thick !== undefined ? { spacer_thick: patch.spacer_thick } : {}),
+            ...(patch.backing_infill_density_percent !== undefined
+              ? { backing_infill_density_percent: Math.round(patch.backing_infill_density_percent) }
+              : {}),
+            ...(patch.separate_backing !== undefined ? { separate_backing: patch.separate_backing } : {}),
+            ...(patch.backing_output !== undefined ? { backingOutput: patch.backing_output } : {}),
+            downloadUrl: null,
+            threemfDiskPath: null,
+            generateWarnings: [],
+          });
+          lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+        } finally {
+          internalPortLoadDepth -= 1;
+        }
+      });
+    },
+    applyGlobalPrintWidth(widthMm: number): Promise<boolean> {
+      return perform(async () => {
+        if (!Number.isFinite(widthMm) || widthMm < 10 || widthMm > 500) {
+          throw new Error("Invalid print width");
+        }
+        if (bridge.activeObjectId !== null) {
+          await bridge.flush();
+        }
+        const rounded = Math.round(widthMm * 100) / 100;
+        const currentDoc = project.getState().document;
+        if (currentDoc.objects.length > 0) {
+          const commands: ProjectCommand[] = currentDoc.objects.map((object) =>
+            transformCommand(object, { widthMm: rounded }),
+          );
+          project.getState().execute({ type: "transaction", commands });
+        }
+
+        localInvalidationRevision += 1;
+        if (ui.getState().plateExport) {
+          artifactExternallyInvalidated = true;
+          ui.setState({ plateExportStale: true });
+        }
+
+        const updatedDoc = project.getState().document;
+        const activeId = bridge.activeObjectId ?? project.getState().selectedObjectId;
+        const activeObj = activeId
+          ? updatedDoc.objects.find((item) => item.id === activeId) ?? null
+          : null;
+        internalPortLoadDepth += 1;
+        try {
+          useConverterStore.setState({
+            target_width_mm: activeObj ? activeObj.transform.widthMm : rounded,
+            ...(activeObj ? { target_height_mm: activeObj.transform.heightMm } : {}),
+            downloadUrl: null,
+            threemfDiskPath: null,
+            generateWarnings: [],
+          });
+          lastPlatePresetKey = capturePlatePresetKey(useConverterStore.getState(), useSettingsStore.getState());
+        } finally {
+          internalPortLoadDepth -= 1;
         }
       });
     },

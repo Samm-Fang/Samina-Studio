@@ -443,4 +443,58 @@ describe("P16 R22/A22 right-inspector Global / Object dual scope", () => {
       resolveEffectiveObjectParams(workspace.project.getState().document, "obj-1").hasOverrides,
     ).toBe(false);
   });
+
+  it("controls structure mode, backing settings, and bulk print width for all objects in Global Settings", async () => {
+    const obj1 = makeObject("obj-1", "First.svg", 60, "a");
+    const obj2 = makeObject("obj-2", "Second.svg", 140, "b");
+    seedProject([obj1, obj2], "obj-1");
+    const workspace = getProjectWorkspace();
+
+    render(
+      <I18nProvider>
+        <ObjectInspector onObjectContainer={() => {}} />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("inspector-scope-global"));
+    expect(screen.getByTestId("global-plate-geometry-section")).toBeInTheDocument();
+
+    // Switch structure mode to Single-sided
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("global-structure-Single-sided"));
+    });
+    expect(
+      workspace.project.getState().document.plate.converterSettings?.geometry.structure_mode,
+    ).toBe("Single-sided");
+    expect(useConverterStore.getState().structure_mode).toBe("Single-sided");
+
+    // Update backing thickness & infill density
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("global-input-spacer_thick"), {
+        target: { value: "1.6" },
+      });
+    });
+    expect(
+      workspace.project.getState().document.plate.converterSettings?.geometry.spacer_thick,
+    ).toBe(1.6);
+
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("global-input-backing_infill_density_percent"), {
+        target: { value: "50" },
+      });
+    });
+    expect(
+      workspace.project.getState().document.plate.converterSettings?.geometry
+        .backing_infill_density_percent,
+    ).toBe(50);
+
+    // Apply unified print width 90mm to all objects in one undoable batch
+    const widthInput = screen.getByTestId("global-input-print_width");
+    fireEvent.change(widthInput, { target: { value: "90" } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("global-apply-print_width-btn"));
+    });
+    const resizedObjects = workspace.project.getState().document.objects;
+    expect(resizedObjects.every((obj) => obj.transform.widthMm === 90)).toBe(true);
+  });
 });

@@ -757,14 +757,230 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
 }
 
 /**
+ * Global-only plate structure mode (single/double-sided), bulk print size for
+ * all objects, and backing parameters (`spacer_thick`, `backing_infill_density_percent`,
+ * `separate_backing`, `backing_output`).
+ */
+export function GlobalPlateGeometryAndSizeSection() {
+  const { t, lang } = useI18n();
+  const workspace = getProjectWorkspace();
+  const plate = useStore(workspace.project, (s) => s.document.plate);
+  const objectCount = useStore(workspace.project, (s) => s.document.objects.length);
+  const busy = useStore(workspace.ui, (s) => s.busy);
+
+  const liveStructureMode = useConverterStore((s) => s.structure_mode);
+  const liveSpacerThick = useConverterStore((s) => s.spacer_thick);
+  const liveBackingInfill = useConverterStore((s) => s.backing_infill_density_percent);
+  const liveSeparateBacking = useConverterStore((s) => s.separate_backing);
+  const liveBackingOutput = useConverterStore((s) => s.backingOutput);
+  const liveTargetWidthMm = useConverterStore((s) => s.target_width_mm);
+  const colorMode = useConverterStore((s) => s.color_mode);
+  const modelSurfaceEnabled = useConverterStore((s) => s.modelSurfaceEnabled);
+  const enableRelief = useConverterStore((s) => s.enable_relief);
+  const batchMode = useConverterStore((s) => s.batchMode);
+  const puzzleEnabled = useConverterStore((s) => s.puzzleEnabled);
+  const largeFormatEnabled = useConverterStore((s) => s.largeFormatEnabled);
+
+  const sharedGeom = plate.converterSettings?.geometry;
+  const structureMode = (sharedGeom?.structure_mode ?? liveStructureMode) as StructureMode;
+  const spacerThick = sharedGeom?.spacer_thick ?? liveSpacerThick;
+  const backingInfill = sharedGeom?.backing_infill_density_percent ?? liveBackingInfill;
+  const separateBacking = sharedGeom?.separate_backing ?? liveSeparateBacking;
+  const backingOutput = (sharedGeom?.backing_output ?? liveBackingOutput) as BackingOutput;
+
+  const isFiveColorExt = colorMode === ColorMode.FIVE_COLOR_EXT;
+  const doubleSidedDisabled = isFiveColorExt || modelSurfaceEnabled;
+  const backingInfillDisabled = modelSurfaceEnabled || enableRelief;
+  const canSeparateProjects =
+    structureMode === StructureMode.SINGLE_SIDED &&
+    !enableRelief &&
+    !isFiveColorExt &&
+    !batchMode &&
+    !puzzleEnabled &&
+    !largeFormatEnabled &&
+    !modelSurfaceEnabled;
+
+  const [widthDraft, setWidthDraft] = useState<string>(() => String(Math.round(liveTargetWidthMm * 10) / 10));
+  useEffect(() => {
+    setWidthDraft(String(Math.round(liveTargetWidthMm * 10) / 10));
+  }, [liveTargetWidthMm]);
+
+  const parsedWidth = Number(widthDraft);
+  const canApplyWidth = !busy && widthDraft.trim() !== "" && Number.isFinite(parsedWidth) && parsedWidth >= 10 && parsedWidth <= 500;
+
+  return (
+    <section
+      data-testid="global-plate-geometry-section"
+      className="studio-scoped-section"
+      aria-label={lang === "en" ? "Structure, Size & Backing" : "结构、尺寸与底板"}
+    >
+      <h3 className="text-xs font-semibold text-[var(--studio-text)]">
+        {lang === "en" ? "Structure, Size & Backing" : "结构、尺寸与底板"}
+      </h3>
+
+      {/* Single / Double-sided Structure Mode */}
+      <div className="studio-scoped-row" data-testid="global-param-structure_mode">
+        <span className="text-xs font-medium text-[var(--studio-text)]">
+          {t("basic_structure_mode")}
+        </span>
+        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={t("basic_structure_mode")}>
+          {(
+            [
+              { value: StructureMode.SINGLE_SIDED, label: t("structure_single_sided") },
+              { value: StructureMode.DOUBLE_SIDED, label: t("structure_double_sided") },
+            ] as const
+          ).map((opt) => {
+            const selected = structureMode === opt.value;
+            const isDisabled =
+              busy || (opt.value === StructureMode.DOUBLE_SIDED && doubleSidedDisabled);
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-testid={`global-structure-${opt.value}`}
+                disabled={isDisabled}
+                onClick={() => void workspace.updateGlobalPlateGeometry({ structure_mode: opt.value })}
+                className={`rounded-lg border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-45 ${
+                  selected
+                    ? "border-[var(--md-pink-accent)] bg-[var(--studio-selected)] text-[var(--studio-selected-text)]"
+                    : "border-[var(--studio-line)] bg-[var(--studio-panel)] text-[var(--studio-muted)] hover:text-[var(--studio-text)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Unified Print Width for All Objects */}
+      <div className="studio-scoped-row" data-testid="global-param-print_width">
+        <span className="text-xs font-medium text-[var(--studio-text)]">
+          {lang === "en" ? "Print Width (All Objects)" : "打印宽度（全部对象）"}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="number"
+            data-testid="global-input-print_width"
+            aria-label={lang === "en" ? "Print Width (All Objects)" : "打印宽度（全部对象）"}
+            min={10}
+            max={500}
+            step={1}
+            value={widthDraft}
+            onChange={(event) => setWidthDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && canApplyWidth) {
+                event.preventDefault();
+                void workspace.applyGlobalPrintWidth(parsedWidth);
+              }
+            }}
+            className="min-w-0 flex-1 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)] tabular-nums"
+          />
+          <span className="shrink-0 text-[11px] text-[var(--studio-muted)]">mm</span>
+          <button
+            type="button"
+            data-testid="global-apply-print_width-btn"
+            disabled={!canApplyWidth}
+            onClick={() => void workspace.applyGlobalPrintWidth(parsedWidth)}
+            className="shrink-0 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1 text-[11px] font-medium text-[var(--studio-text)] transition-colors hover:bg-[var(--studio-selected)] disabled:opacity-45"
+          >
+            {objectCount > 0
+              ? (lang === "en" ? `Apply (${objectCount})` : `应用全部 (${objectCount})`)
+              : (lang === "en" ? "Set Default" : "设为默认")}
+          </button>
+        </div>
+      </div>
+
+      {/* Backing Thickness */}
+      <div className="studio-scoped-row" data-testid="global-param-spacer_thick">
+        <span className="text-xs font-medium text-[var(--studio-text)]">
+          {t("basic_thickness")}
+        </span>
+        <ScopedNumberInput
+          testId="global-input-spacer_thick"
+          ariaLabel={t("basic_thickness")}
+          value={spacerThick}
+          min={0.4}
+          max={5.0}
+          step={0.08}
+          unit="mm"
+          disabled={busy}
+          onCommit={(next) => {
+            const snapped = Math.round(next / 0.08) * 0.08;
+            void workspace.updateGlobalPlateGeometry({
+              spacer_thick: Number(snapped.toFixed(2)),
+            });
+          }}
+        />
+      </div>
+
+      {/* Backing Infill Density */}
+      <div className="studio-scoped-row" data-testid="global-param-backing_infill_density_percent">
+        <span className="text-xs font-medium text-[var(--studio-text)]">
+          {t("basic_backing_infill_density")}
+        </span>
+        <ScopedNumberInput
+          testId="global-input-backing_infill_density_percent"
+          ariaLabel={t("basic_backing_infill_density")}
+          value={backingInfill}
+          min={5}
+          max={100}
+          step={5}
+          unit="%"
+          disabled={busy || backingInfillDisabled}
+          onCommit={(next) =>
+            void workspace.updateGlobalPlateGeometry({
+              backing_infill_density_percent: Math.round(next),
+            })
+          }
+        />
+      </div>
+
+      {/* Separate Backing */}
+      <div className="studio-scoped-row" data-testid="global-param-separate_backing">
+        <span className="text-xs font-medium text-[var(--studio-text)]">
+          {t("adv_separate_backing")}
+        </span>
+        <ScopedCheckboxControl
+          testId="global-core-separate-backing-toggle"
+          ariaLabel={t("adv_separate_backing")}
+          checked={separateBacking}
+          disabled={busy}
+          onChange={(checked) => void workspace.updateGlobalPlateGeometry({ separate_backing: checked })}
+        />
+        {separateBacking && canSeparateProjects && (
+          <select
+            data-testid="global-core-backing-output-select"
+            aria-label={t("adv_backing_output")}
+            disabled={busy}
+            value={backingOutput}
+            onChange={(event) =>
+              void workspace.updateGlobalPlateGeometry({
+                backing_output: event.target.value as BackingOutput,
+              })
+            }
+            className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)]"
+          >
+            <option value="same_project">{t("adv_backing_output_same")}</option>
+            <option value="separate_project">{t("adv_backing_output_separate")}</option>
+          </select>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
  * Global-only backing separation option (`plate.separate_backing` & `plate.backing_output`).
  */
 export function GlobalBackingSeparationSection() {
   const { t } = useI18n();
+  const workspace = getProjectWorkspace();
+  const busy = useStore(workspace.ui, (s) => s.busy);
   const separateBacking = useConverterStore((s) => s.separate_backing);
   const backingOutput = useConverterStore((s) => s.backingOutput);
-  const setSeparateBacking = useConverterStore((s) => s.setSeparateBacking);
-  const setBackingOutput = useConverterStore((s) => s.setBackingOutput);
   const canSeparateProjects = useConverterStore(
     (s) =>
       s.structure_mode === StructureMode.SINGLE_SIDED &&
@@ -789,15 +1005,20 @@ export function GlobalBackingSeparationSection() {
         testId="global-separate-backing-toggle"
         ariaLabel={t("adv_separate_backing")}
         checked={separateBacking}
-        disabled={false}
-        onChange={setSeparateBacking}
+        disabled={busy}
+        onChange={(checked) => void workspace.updateGlobalPlateGeometry({ separate_backing: checked })}
       />
       {separateBacking && canSeparateProjects && (
         <select
           data-testid="global-backing-output-select"
           aria-label={t("adv_backing_output")}
+          disabled={busy}
           value={backingOutput}
-          onChange={(event) => setBackingOutput(event.target.value as BackingOutput)}
+          onChange={(event) =>
+            void workspace.updateGlobalPlateGeometry({
+              backing_output: event.target.value as BackingOutput,
+            })
+          }
           className="w-full rounded-lg border border-[var(--studio-line)] bg-[var(--studio-panel)] px-2 py-1 text-xs text-[var(--studio-text)]"
         >
           <option value="same_project">{t("adv_backing_output_same")}</option>
