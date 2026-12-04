@@ -197,4 +197,42 @@ describe("Native SVG geometry editing (crop, rotate, flip)", () => {
     expect(undoneObj.transform.widthMm).toBeCloseTo(initialWidthMm, 2);
     expect(undoneObj.transform.heightMm).toBeCloseTo(initialHeightMm, 2);
   });
+
+  it("keeps ModelingMode.VECTOR on imported SVG even when plate global default is high-fidelity", async () => {
+    const { resolveEffectiveObjectParamsForObject } = await import("../project/effectiveObjectParams");
+    const { ModelingMode } = await import("../api/types");
+
+    // Set explicit P16 plate global default to high-fidelity (bitmap mode)
+    const currentPlate = workspace.project.getState().document.plate;
+    workspace.project.getState().execute({
+      type: "set-plate",
+      plate: {
+        ...currentPlate,
+        globalObjectDefaults: {
+          modeling_mode: ModelingMode.HIGH_FIDELITY,
+          quantize_colors: 16,
+          quantize_colors_unlocked: false,
+          enable_cleanup: true,
+          hue_enable: false,
+          use_lut_constrained: false,
+          auto_dynamic_range: false,
+          high_precision_3d_preview: false,
+          chroma_gate: 0.1,
+          svg_pixels_per_mm: 20,
+          svg_hole_compensation_enabled: false,
+          svg_hole_max_area_mm2: 0.25,
+          svg_hole_max_width_mm: 0.4,
+          enable_outline: false,
+          outline_width: 1.5,
+        },
+      },
+    });
+
+    expect(await workspace.importFiles([makeSvgFile("vector-kept.svg")])).toBe(true);
+    const doc = workspace.project.getState().document;
+    const svgObj = doc.objects[0];
+    const resolved = resolveEffectiveObjectParamsForObject(svgObj, doc.plate);
+    expect(resolved.values.modeling_mode).toBe(ModelingMode.VECTOR);
+    expect(resolved.sources.modeling_mode).toBe("override");
+  });
 });

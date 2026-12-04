@@ -260,6 +260,7 @@ class LuminaImageProcessor:
             pixels_per_mm,
             crop_to_content=False,
             scale_to_target=True,
+            anti_alias=False,
         )
 
     def _extract_wireframe_mask(self, rgb_arr, target_w, pixel_scale, wire_width_mm=0.6):

@@ -305,6 +305,7 @@ def _run_material_archive_branch(ctx: dict) -> dict:
                     pixels_per_mm=PIXELS_PER_MM,
                     crop_to_content=False,
                     scale_to_target=True,
+                    anti_alias=False,
                 )
             )
         except ImportError:

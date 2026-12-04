@@ -4976,6 +4976,7 @@ def _rasterize_svg_fallback_tile(
             max(x1_mm - x0_mm, 1e-9),
             pixels_per_mm=float(pixels_per_mm),
             crop_to_content=False,
+            anti_alias=False,
             _min_quality_px=1,
             _cache_result=False,
         )
