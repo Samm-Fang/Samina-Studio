@@ -64,6 +64,7 @@
 
 | 执行者 | 当前任务 | 当前占用文件 | 状态与交接条件 |
 | --- | --- | --- | --- |
+| Codex / Topaz | P05（R10/R11、A04/A05）、P06（R07/R11、A08）及 Windows 测试安装包 | `codex/p05-p06-test-build`，独立工作树，基线 `42fb4263`；P06 `07dbb4a9`、P05 `f3bcf21c`、安装包与 README `60c4af2e`，文件清单见对应提交 | 已交付测试分支，文件占用已释放。后端定向 210 + 附加 111、前端 98、Electron 124 项通过。Windows 安装包解出后已验证启动、画笔、撤销/重做、擦除和应用，详见实施记录。仍待原生 SVG 几何编辑与最终切片验收。 |
 | Topaz | P18/R24 后端专项 | `api/{app,errors,file_bridge,worker_pool}.py`、`api/routers/{health,vectorizer}.py`、`api/routers/converter/{async_glb,generate,preview,puzzle,replace}.py`、`api/schemas/responses.py`、`api/workers/vectorizer_workers.py`、`core/material_dynamic_replacement.py`、`core/single_stage/material_calibration.py`、`scripts/{profile_backend_cold_start,check_backend_leaks,build_windows_backend_bundle}.py`、`tests/{test_backend_leak_guard_unit,test_windows_bundle_manifest_unit}.py`、`plan.md`、`docs/samina-refactor-progress.md` | 后端三阶段门禁已验证，文件占用释放，待主控复审。额外矢量化断言失败已在 HEAD 基线复现，详见进度记录。 |
 | Codex / Topaz & Antigravity Gemini | P02/P10 整盘已确认输入快照、显式 `plate_z_boundaries_um` 全链路透传、整盘多对象独立会话生成与 `write_layout` 合包导出、工作台右栏第 5 页签「堆叠」/ 顶部「创意中心」下拉定制页 / 独立「图像编辑」板块 | `frontend/src/project/{editorBridge,store,workspace,plateExport}.ts`、`core/plate_z_plan.py`、`core/converter.py`、`core/pipeline/stages/s06_voxel_building.py`、`api/schemas/converter.py`、`api/routers/converter/{generation_params,generate}.py`、`api/workers/converter_workers.py`、`utils/{merged_bambu_3mf_writer,slicer_3mf_writer}.py`、`frontend/src/studio/{ObjectInspector,ObjectStackTab,CreativeCustomPage,imageEditorProcessor,ImageEditorWorkspacePage}.tsx`、`frontend/src/components/widget/TabNavBar.tsx`、`frontend/src/App.tsx` 及对应单测文件 | 已在分支 `Samm-Fang/feat/project-refactor-continuation` 分 4 个独立提交落库（`850ba888`、`3ff1e1ab`、`c14f8884`、`1d517f3f`）并完成后端 Pytest（169 passed）与前端 Vitest（52 passed）、`tsc -b`、`eslint` 验证；文件占用已释放 |
 | Codex / Topaz | 写入本轮共目录协作规则 | 根及仓库 `AGENTS.md`、`plan.md` | 已写入并核对，文档写入占用释放 |
@@ -923,8 +924,8 @@ SVG 小细节测试不能为性能让步被删除。若成本高，优化缓存/
 - [x] 首批图像工具真实运算、alpha/颜色空间与裁剪/旋转后遮罩映射事务。
 - [x] 草稿、应用、局部/项目历史和换页恢复。
 - [ ] 协作者合流：颜色魔棒/配方魔棒深度增强、稳定 mask 与局部约束收口。
-- [ ] 协作者合流：SVG 原生操作与显式位图副本边界完善。
-- [ ] 协作者合流：增强选区、画笔/擦除、色阶/曲线（Phase 2 高级工具）。
+- [ ] SVG 原生裁剪、旋转和翻转。现有显式位图副本保留原 SVG，转换过程中切换对象或项目会取消导入。
+- [x] 增强选区、画笔/擦除、色阶/曲线（Phase 2 高级工具）。画笔和擦除沿用工作图草稿、冻结选区与局部撤销链。
 
 ### P06：颜色分配两种模式（协作者开发中 — 保护红线）
 
@@ -933,6 +934,8 @@ SVG 小细节测试不能为性能让步被删除。若成本高，优化缓存/
 - [ ] 协作者合流：区分量化数、配方预算、材料数和候选可实现色并对齐最终接口。
 - [ ] 协作者合流：细节/色相覆盖优先与渐变优先双模式最终验收（A08）。
 - [ ] 协作者合流：局部目标/配方约束优先级、预算冲突诊断与性能基线复核。
+
+测试分支已对两种模式重跑 A08 合成图集。局部蒙版与整色约束按应用顺序覆盖，配方预算按不同配方计数，越出当前层计划的指定配方会报错。合流后仍需从桌面编辑器提交局部配方，重算并核对 3MF。
 
 ### P07：矢量转换可靠性（已完成自动化与 Bambu 实切基线）
 

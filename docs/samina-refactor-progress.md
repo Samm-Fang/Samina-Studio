@@ -751,3 +751,14 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - **边界说明**：
   - 上述 Wave 1–3 改动已分 3 个独立提交落库（Wave 1 `f48aa27a`、Wave 2 `a95c840a`、Wave 3 及本进度记录提交，未推送远程）；
   - Wave 4（P13 终局验收、A01–A22 全链路与 Bambu Studio 实切发布门禁）按规划等待协作者完成 P05 / P06 合流后执行。
+
+## 2026-12-04 · P05 / P06 Windows 测试分支
+
+- 工作树 `.scratch/p05-p06`，分支 `codex/p05-p06-test-build`，基线 `42fb4263`。
+- P05 在像素编辑中加入画笔与擦除。笔画按工作图坐标记录，支持冻结选区、笔画级撤销/重做、草稿恢复和一次性应用到对象。应用使用直通 RGBA，保留未涂改像素的透明度与色值。创建 SVG 位图副本期间切换对象或项目会阻止跨对象导入。
+- P06 在两种模式中统一整色与蒙版约束的应用顺序，配方预算按实际不同配方计算。非法层数或不可用配方会报错。A08 合成基准使用同一脚本和候选，变更前后预算 4 的眼睛与头发 ΔE00 均为 36.672，灰阶预算 6 的渐变模式均为 0 次反转、阶调方差 1.85，原生 SVG 样例的眼睛与头发 ΔE00 均为 38.255。报告位于分支工作树的 `.scratch/p06-before.json` 和 `.scratch/p06-after.json`。
+- 后端定向 pytest 共 210 项通过，覆盖双模式、API、选区、动态匹配、配方优化和 P03 材料分层。Stage A、动态候选缓存、原生 SVG 选区及 Windows 运行时清单的附加检查共 111 项通过。Electron `node --test electron/__tests__/*.test.cjs` 共 124 项通过。需要本机回环的检查已在允许监听的环境重跑，最初受沙箱限制的后台测试进程已停止。
+- 前端 `scripts/run_vitest.py` 的 7 个指定测试文件共 98 项通过，详细报告见 `.scratch/p05-p06-release-vitest.json`。应用 TypeScript 检查和 pnpm/Vite 生产构建退出 0，构建仍有动态导入和大 chunk 提示。
+- `scripts/build_windows_test_installer.py` 使用 Electron 44.9.3、Python 3.12 和 NSIS，生成工作区根目录下的 `.scratch/p05-p06-release/Samina-Studio-2.0.1-P05-P06-Test-win-x64.exe`（456,311,944 字节）。独立复算 SHA-256 为 `3024f755543c69c1f8bbcc709f316a68c0c61f70361a5d97934fd1e9422b35e6`，与构建产物的校验文件一致，详见 `.scratch/installer-release.log`。
+- 用 7-Zip 解开交付安装包，以独立配置和仅含 Windows System32 的 PATH 启动其中的 Electron。工作台渲染就绪 **6.299 s**，`/api/health` 与 `/api/vectorize/defaults` 均为 200。通过 Playwright 导入 PNG，核对画笔、撤销、重做、擦成透明和应用后的实际 RGBA。测试 Electron 与后端已关闭，回环端口 8001 的健康检查已无法连接。记录见 `.scratch/desktop-from-installer.log`。
+- 实施范围仍待补足原生 SVG 裁剪、旋转和翻转，以及 P05/P06 合流后从实际局部配方提交到 3MF 的实切复核。本轮未做实体打印或完整 A24 发布验收。
