@@ -1970,12 +1970,14 @@ def reset_replacements(
             ):
                 cache.pop("material_solver_info", None)
             cache["color_palette"] = extract_color_palette(cache)
+            preview_bytes = _render_styled_preview_bytes(source_rgb, cache)
             persisted_cache = cache.commit(
                 _dirty_array_fields(
                     cache,
                     "matched_rgb",
                     "material_matrix",
                     "quantized_image",
+                    "preview_rgba",
                 ),
                 metadata_fields=_REPLACEMENT_CACHE_METADATA_FIELDS,
                 clear_fields=set(_RECIPE_OVERRIDE_BASE_FIELDS),
@@ -2023,7 +2025,6 @@ def reset_replacements(
             )
             # Register the committed preview before publishing the receipt so
             # a lost reset response can restore the same preview identity.
-            preview_bytes = _image_to_png_bytes(source_rgb)
             preview_id = registry.register_bytes(
                 request.session_id,
                 preview_bytes,

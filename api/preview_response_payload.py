@@ -162,10 +162,11 @@ def build_preview_response_palette(
     matched_to_recipe: dict[str, list[int]] = {}
 
     if quantized_image is not None and m_pixels.size > 0:
-        q_pixels = np.asarray(quantized_image, dtype=np.uint8)[solid_mask]
-        matched_to_quantized, matched_to_collapsed = _extract_dominant_hex_and_counts(
-            m_pixels, q_pixels
-        )
+        quantized_arr = np.asarray(quantized_image, dtype=np.uint8)
+        if quantized_arr.shape == np.shape(matched_rgb_arr):
+            matched_to_quantized, matched_to_collapsed = _extract_dominant_hex_and_counts(
+                m_pixels, quantized_arr[solid_mask]
+            )
 
     if original_quantized_image is not None and m_pixels.size > 0:
         orig_arr = np.asarray(original_quantized_image, dtype=np.uint8)
