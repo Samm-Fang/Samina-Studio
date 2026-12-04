@@ -568,6 +568,26 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     expect(imageEditorDraftStore.getState().drafts[key].current.levels).toBeUndefined();
   });
 
+  it("applies a brush stroke through the working-image transaction without rounding untouched alpha pixels", async () => {
+    const pixel = [47, 12, 180, 7] as const;
+    const original = new Uint8ClampedArray(Array.from({ length: 16 }, () => [...pixel]).flat());
+    vi.mocked(converterApi.decodeEditorRasterRgba).mockResolvedValueOnce({ width: 4, height: 4, data: original });
+    expect(await workspace.importFiles([makeRasterFile("brush-alpha.png")])).toBe(true);
+    const object = workspace.project.getState().document.objects[0];
+    const result = await workspace.applyImageEdit(object.id, {
+      adjustments: {
+        ...createDefaultImageEditAdjustments(),
+        brushStrokes: [{ mode: "paint", color: "#2645fe", diameter: 0.02, points: [[0.125, 0.125]] }],
+      },
+      unmappablePolicy: "reject",
+    });
+    expect(result).not.toBeNull();
+    const asset = workspace.assets.get(result!.workingAssetId);
+    const rgba = new Uint8Array(await asset.arrayBuffer());
+    expect(Array.from(rgba.slice(0, 4))).toEqual([38, 69, 254, 255]);
+    expect(Array.from(rgba.slice(4))).toEqual(Array.from(original.slice(4)));
+  });
+
   it("edits curves by pointer and precise input with coalesced local history and channel isolation", async () => {
     expect(await workspace.importFiles([makeRasterFile()])).toBe(true);
     const object = workspace.project.getState().document.objects[0];
@@ -665,10 +685,8 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
 
     await waitFor(() => expect(screen.getByTestId("image-editor-preview-canvas")).toBeInTheDocument());
 
-    // Remaining enhanced tools must be explicitly disabled with "下一阶段开放"
     expect(screen.getByTestId("editor-tool-tab-curves")).toBeEnabled();
-    expect(screen.getByTestId("tool-selection-brush-disabled")).toBeDisabled();
-    expect(screen.getByTestId("tool-selection-brush-disabled")).toHaveTextContent("下一阶段开放");
+    expect(screen.getByTestId("editor-tool-tab-brush")).toBeEnabled();
 
     const brightnessSlider = screen.getByTestId("slider-brightness") as HTMLInputElement;
 
