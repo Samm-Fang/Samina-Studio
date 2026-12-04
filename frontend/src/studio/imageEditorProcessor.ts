@@ -3,6 +3,7 @@ import { decodeEditorRasterRgba } from "../api/converter";
 import { isSvgImageFile } from "../utils/imageRotation";
 import { rememberDerivedImageSource, resolveSourceFile } from "../utils/sourceFileOrigins";
 import { encodeStraightRgbaPng } from "./straightRgbaPng";
+import { applyBrushStroke, normalizeBrushStrokes, type ImageEditBrushStroke } from "./imageEditorBrush";
 
 export type ImageEditRotationDeg = 0 | 90 | 180 | 270;
 
@@ -51,6 +52,7 @@ export interface ImageEditSelectionRef {
 export interface ImageEditAdjustments {
   /** Immutable packed mask in the untransformed source coordinate grid. */
   selection?: ImageEditSelectionRef;
+  brushStrokes?: ImageEditBrushStroke[];
   rotationDeg: ImageEditRotationDeg;
   flipHorizontal: boolean;
   flipVertical: boolean;
@@ -242,6 +244,7 @@ export function cloneImageEditAdjustments(adjustments: ImageEditAdjustments): Im
     crop: adjustments.crop ? { ...adjustments.crop } : null,
     ...(adjustments.levels ? { levels: { ...adjustments.levels } } : {}),
     ...(adjustments.curves ? { curves } : {}),
+    ...(adjustments.brushStrokes ? { brushStrokes: normalizeBrushStrokes(adjustments.brushStrokes) } : {}),
     ...(adjustments.selection ? { selection: normalizeImageEditSelectionRef(adjustments.selection) } : {}),
   };
 }
@@ -269,8 +272,10 @@ export function normalizeImageEditAdjustments(
   const levels = normalizeImageEditLevels(src.levels);
   const curves = normalizeImageEditCurves(src.curves);
   const selection = normalizeImageEditSelectionRef(src.selection);
+  const brushStrokes = normalizeBrushStrokes(src.brushStrokes);
   return {
     ...(selection ? { selection } : {}),
+    ...(brushStrokes ? { brushStrokes } : {}),
     rotationDeg: normalizeRotationDeg(src.rotationDeg),
     flipHorizontal: Boolean(src.flipHorizontal),
     flipVertical: Boolean(src.flipVertical),
@@ -311,6 +316,7 @@ export function areImageEditAdjustmentsEqual(
       a.crop.height === b.crop.height);
   return (
     cropEqual && levelsEqual && curvesEqual &&
+    JSON.stringify(a.brushStrokes) === JSON.stringify(b.brushStrokes) &&
     JSON.stringify(normalizeImageEditSelectionRef(a.selection)) === JSON.stringify(normalizeImageEditSelectionRef(b.selection)) &&
     a.rotationDeg === b.rotationDeg &&
     a.flipHorizontal === b.flipHorizontal &&
@@ -339,6 +345,7 @@ export function hasToneOrColorAdjustments(
     | "gamma"
     | "levels"
     | "curves"
+    | "brushStrokes"
     | "brightness"
     | "contrast"
     | "highlights"
@@ -351,6 +358,7 @@ export function hasToneOrColorAdjustments(
 ): boolean {
   const curves = normalizeImageEditCurves(adjustments.curves);
   return (
+    Boolean(adjustments.brushStrokes?.length) ||
     !isIdentityLevels(normalizeImageEditLevels(adjustments.levels)) ||
     (curves !== undefined && Object.values(curves).some(points => points.some(point => point.x !== point.y))) ||
     adjustments.gamma !== 1.0 ||
@@ -552,8 +560,12 @@ export function applyImageAdjustmentsToRgba(
   const { geomWidth, geomHeight, cropX, cropY, width: outWidth, height: outHeight } =
     resolveOutputDimensions(width, height, adj);
 
+  if (adj.brushStrokes) {
+    src = src.slice();
+    for (const stroke of adj.brushStrokes) applyBrushStroke(src, width, height, stroke, mask);
+  }
   const dst = new Uint8ClampedArray(outWidth * outHeight * 4);
-  const hasToneOrColor = hasToneOrColorAdjustments(adj);
+  const hasToneOrColor = hasToneOrColorAdjustments({ ...adj, brushStrokes: undefined });
   const levels = adj.levels;
   const curveTables = adj.curves ? buildCurveTables(adj.curves, levels) : undefined;
   const levelsInputBlack = (levels?.inputBlack ?? 0) / 255;
@@ -852,10 +864,13 @@ export async function renderEditedImageWithMetadata(
     throw new Error("SVG vector files must not be silently overwritten with pixel edits");
   }
   const normalized = normalizeImageEditAdjustments(adjustments);
-  const decoded = mask ? await decodeScopedImageFileToRgba(sourceFile) : await decodeImageFileToRgba(sourceFile);
+  const preserveStraightRgba = Boolean(mask || normalized.brushStrokes);
+  const decoded = preserveStraightRgba
+    ? await decodeScopedImageFileToRgba(sourceFile)
+    : await decodeImageFileToRgba(sourceFile);
   const resolved = resolveOutputDimensions(decoded.width, decoded.height, normalized);
   const processed = applyImageAdjustmentsToRgba(decoded.data, decoded.width, decoded.height, normalized, mask);
-  const encode = mask ? encodeStraightRgbaPng : encodeRgbaToPngBlob;
+  const encode = preserveStraightRgba ? encodeStraightRgbaPng : encodeRgbaToPngBlob;
   const blob = await encode(processed.data, processed.width, processed.height);
   const editedFile = new File([blob], buildEditedFilename(sourceFile.name), {
     type: "image/png",

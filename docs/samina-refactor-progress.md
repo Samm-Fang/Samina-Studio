@@ -770,3 +770,19 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 
 - 扩展检查 `-m pytest tests/test_worker_pool_unit.py tests/test_converter_generate_unit.py tests/test_health_lut_unit.py tests/test_vectorizer_unit.py tests/test_segmented_glb_unit.py -q` 为 **357 passed, 1 failed**（退出 1）。`TestWorkerVectorize::test_returns_expected_keys` 的形状数断言期望 2，实测 4。相同失败在 `f1ada5fc` 无改动源码快照复现。证据见 `.scratch/p18-verify-contracts.txt` 和 `.scratch/p18-verify-vectorizer-baseline.txt`。
 - 初次尝试保留运行目录时，Windows 拒绝重命名；一次重试因自动审批用量限制未执行。最终直接组装至新目录并从该目录执行隔离冒烟成功。完整 A24 仍需干净 Windows 上的 NSIS 和便携 ZIP、窗口首帧、5+ 对象及 2D/3D 资源检查。
+
+## 2026-12-04 · P05 / P06 Windows 测试分支
+
+- 工作树 `.scratch/p05-p06`，分支 `codex/p05-p06-test-build`，基线 `42fb4263`。
+- P05 在像素编辑中加入画笔与擦除。笔画按工作图坐标记录，支持冻结选区、笔画级撤销/重做、草稿恢复和一次性应用到对象。应用使用直通 RGBA，保留未涂改像素的透明度与色值。创建 SVG 位图副本期间切换对象或项目会阻止跨对象导入。
+- P06 在两种模式中统一整色与蒙版约束的应用顺序，配方预算按实际不同配方计算。非法层数或不可用配方会报错。A08 合成基准使用同一脚本和候选，变更前后预算 4 的眼睛与头发 ΔE00 均为 36.672，灰阶预算 6 的渐变模式均为 0 次反转、阶调方差 1.85，原生 SVG 样例的眼睛与头发 ΔE00 均为 38.255。报告位于分支工作树的 `.scratch/p06-before.json` 和 `.scratch/p06-after.json`。
+- 后端定向 pytest 共 210 项通过，覆盖双模式、API、选区、动态匹配、配方优化和 P03 材料分层。Stage A、动态候选缓存、原生 SVG 选区及 Windows 运行时清单的附加检查共 111 项通过。Electron `node --test electron/__tests__/*.test.cjs` 共 124 项通过。需要本机回环的检查已在允许监听的环境重跑，最初受沙箱限制的后台测试进程已停止。
+- 前端 `scripts/run_vitest.py` 的 7 个指定测试文件共 98 项通过，详细报告见 `.scratch/p05-p06-release-vitest.json`。应用 TypeScript 检查和 pnpm/Vite 生产构建退出 0，构建仍有动态导入和大 chunk 提示。
+- `scripts/build_windows_test_installer.py` 使用 Electron 44.9.3、Python 3.12 和 NSIS，生成工作区根目录下的 `.scratch/p05-p06-release/Samina-Studio-2.0.1-P05-P06-Test-win-x64.exe`（456,311,944 字节）。独立复算 SHA-256 为 `3024f755543c69c1f8bbcc709f316a68c0c61f70361a5d97934fd1e9422b35e6`，与构建产物的校验文件一致，详见 `.scratch/installer-release.log`。
+- 用 7-Zip 解开交付安装包，以独立配置和仅含 Windows System32 的 PATH 启动其中的 Electron。工作台渲染就绪 **6.299 s**，`/api/health` 与 `/api/vectorize/defaults` 均为 200。通过 Playwright 导入 PNG，核对画笔、撤销、重做、擦成透明和应用后的实际 RGBA。测试 Electron 与后端已关闭，回环端口 8001 的健康检查已无法连接。记录见 `.scratch/desktop-from-installer.log`。
+- 实施范围仍待补足原生 SVG 裁剪、旋转和翻转，以及 P05/P06 合流后从实际局部配方提交到 3MF 的实切复核。本轮未做实体打印或完整 A24 发布验收。
+
+### 项目 README 重写
+
+- 中英文首页改以 Samina 的位图与 SVG 混排、对象编辑、颜色与分层检查、`.samina.json` 和整盘 3MF 为使用主线。源码安装指向 Samina 仓库，Windows 安装说明以本测试分支为范围。上游署名、许可和图片来源保留在末节。
+- 两版各核对 16 个已跟踪的本地链接或资源，核验 UTF-8、PowerShell 示例语法、双语安装命令一致性及包管理器版本。暂存差异空白检查通过。本轮仅修改文档。

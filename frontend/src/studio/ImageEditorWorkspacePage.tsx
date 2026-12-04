@@ -16,11 +16,11 @@ import {
   LockOpenIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
-  PaintBrushIcon,
   PhotoIcon,
   PlusIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
+import ImageEditorBrushCanvas from "./ImageEditorBrushCanvas";
 import ImageEditorColor2DView from "./ImageEditorColor2DView";
 import ImageEditorCurvePanel from "./ImageEditorCurvePanel";
 import ImageEditorCropOverlay, { type CropGridMode } from "./ImageEditorCropOverlay";
@@ -37,6 +37,7 @@ import { translations } from "../i18n/translations";
 import { getProjectWorkspace, type ApplyImageEditResult } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
 import { isSvgImageFile } from "../utils/imageRotation";
+import { applyBrushStroke, MAX_BRUSH_STROKES, type ImageEditBrushStroke } from "./imageEditorBrush";
 import {
   applyImageAdjustmentsToRgba,
   areImageEditAdjustmentsEqual,
@@ -71,7 +72,7 @@ export interface ImageEditorWorkspacePageProps {
   initialView?: ImageEditorViewMode;
 }
 
-type ToolCategory = "geometry" | "tone" | "color" | "levels" | "curves";
+type ToolCategory = "geometry" | "tone" | "color" | "levels" | "curves" | "brush";
 type CropAspectPreset = "free" | "original" | "1:1" | "4:3" | "3:2" | "16:9" | "9:16";
 type CropUnitMode = "percent" | "px";
 
@@ -98,8 +99,6 @@ interface EditorCopy {
   inputWhite: string;
   outputBlack: string;
   outputWhite: string;
-  toolSelectionBrush: string;
-  nextPhaseBadge: string;
   zoomOut: string;
   zoomIn: string;
   zoomFit: string;
@@ -172,8 +171,6 @@ const ZH_COPY: EditorCopy = {
   inputWhite: "输入白场",
   outputBlack: "输出黑场",
   outputWhite: "输出白场",
-  toolSelectionBrush: "选区涂抹",
-  nextPhaseBadge: "下一阶段开放",
   zoomOut: "缩小",
   zoomIn: "放大",
   zoomFit: "适合窗口",
@@ -246,8 +243,6 @@ const EN_COPY: EditorCopy = {
   inputWhite: "Input white",
   outputBlack: "Output black",
   outputWhite: "Output white",
-  toolSelectionBrush: "Selection & Brush",
-  nextPhaseBadge: "Next Phase",
   zoomOut: "Zoom out",
   zoomIn: "Zoom in",
   zoomFit: "Fit",
@@ -517,6 +512,9 @@ export default function ImageEditorWorkspacePage({
   const hasChanges = hasImageEditAdjustments(adjustments);
 
   const [activeTool, setActiveTool] = useState<ToolCategory>("tone");
+  const [brush, setBrush] = useState<Omit<ImageEditBrushStroke, "points">>({
+    mode: "paint", color: "#e6442c", diameter: 0.02,
+  });
   const [cropAspectPreset, setCropAspectPreset] = useState<CropAspectPreset>("free");
   const [cropAspectLocked, setCropAspectLocked] = useState(false);
   const [cropAspectSwapped, setCropAspectSwapped] = useState(false);
@@ -956,9 +954,10 @@ export default function ImageEditorWorkspacePage({
     const impact = classifyImageEditMaskImpact(appliedAdjustments, hasLocalEdits);
     if (impact === "confirm-clear") {
       const reasons: string[] = [];
-      if (hasToneOrColorAdjustments(appliedAdjustments)) {
+      if (hasToneOrColorAdjustments({ ...appliedAdjustments, brushStrokes: undefined })) {
         reasons.push(tr("image_editor_unmappable_reason_tone_color"));
       }
+      if (appliedAdjustments.brushStrokes) reasons.push(t("image_editor_brush_title"));
       if (appliedAdjustments.flipHorizontal || appliedAdjustments.flipVertical) {
         reasons.push(tr("image_editor_unmappable_reason_flip"));
       }
@@ -1013,11 +1012,24 @@ export default function ImageEditorWorkspacePage({
 
   const handleCreateBitmapCopy = async () => {
     if (!workingFile || !isSvg) return;
+    const initial = workspace.project.getState();
+    const sourceRevision = activeObject?.workingImage.revision;
+    const sourceAssetId = activeObject?.workingImage.assetId;
     setCreatingCopy(true);
     setErrorMessage(null);
     setStatusMessage(null);
     try {
       const bitmapFile = await rasterizeSvgToPngFile(workingFile, bitmapLongEdge);
+      const current = workspace.project.getState();
+      const source = current.document.objects.find(object => object.id === activeObject?.id);
+      const sameSource = activeObject
+        ? source?.workingImage.revision === sourceRevision && source?.workingImage.assetId === sourceAssetId
+        : useConverterStore.getState().imageFile === workingFile;
+      if (current.projectEpoch !== initial.projectEpoch ||
+          current.selectedObjectId !== initial.selectedObjectId ||
+          !sameSource) {
+        return;
+      }
       const imported = await workspace.importFiles([bitmapFile]);
       if (!imported) {
         throw new Error(workspace.ui.getState().error ?? copy.bitmapCopyFailed);
@@ -1197,10 +1209,26 @@ export default function ImageEditorWorkspacePage({
 
   const controlsBusy = workspaceBusy || applying || creatingCopy || freezingSelection;
   const pixelControlsDisabled = !workingFile || isSvg || controlsBusy;
+  const brushCount = adjustments.brushStrokes?.length ?? 0;
+  const brushHasGeometry = Boolean(adjustments.crop || adjustments.rotationDeg ||
+    adjustments.flipHorizontal || adjustments.flipVertical);
+  const canDrawBrush = !pixelControlsDisabled && !selectionBlocked && !brushHasGeometry &&
+    brushCount < MAX_BRUSH_STROKES && Boolean(decodedBitmap);
   const canApply = hasImageEditAdjustments({ ...adjustments, selection: undefined }) &&
     !selectionBlocked && !preview.error && (!selection || Boolean(previewResult));
   const currentBlobUrl = fallbackBlobUrl?.file === workingFile ? fallbackBlobUrl.url : null;
   const cropRect = adjustments.crop ?? { x: 0, y: 0, width: 1, height: 1 };
+
+  const commitStroke = (stroke: ImageEditBrushStroke) => {
+    if (!canDrawBrush || !decodedBitmap) return;
+    const { width, height } = decodedBitmap;
+    const painted = decodedBitmap.data.slice();
+    for (const previous of adjustments.brushStrokes ?? []) {
+      applyBrushStroke(painted, width, height, previous, selectionMask ?? undefined);
+    }
+    if (!applyBrushStroke(painted, width, height, stroke, selectionMask ?? undefined)) return;
+    commitDiscreteChange(prev => ({ ...prev, brushStrokes: [...(prev.brushStrokes ?? []), stroke] }));
+  };
 
   const adjustZoom = (factor: number) => {
     setZoomMode("custom");
@@ -1737,6 +1765,15 @@ export default function ImageEditorWorkspacePage({
                       data-testid="image-editor-preview-canvas"
                       className="block max-h-[calc(100dvh-230px)] max-w-full object-contain"
                     />
+                    {activeTool === "brush" && canDrawBrush && (
+                      <ImageEditorBrushCanvas
+                        key={`${draftKey}:${baseAssetId ?? converterSessionId}`}
+                        width={previewResult.width}
+                        height={previewResult.height}
+                        brush={brush}
+                        onStroke={commitStroke}
+                      />
+                    )}
                     {isInteractiveCropActive && geomDims && (
                       <ImageEditorCropOverlay
                         crop={adjustments.crop}
@@ -1780,6 +1817,7 @@ export default function ImageEditorWorkspacePage({
                 { id: "color", label: copy.toolColor },
                 { id: "levels", label: copy.toolLevels },
                 { id: "curves", label: t("image_editor_curve_title") },
+                { id: "brush", label: t("image_editor_brush_tab") },
               ] as const
             ).map(item => {
               const selected = activeTool === item.id;
@@ -1814,16 +1852,44 @@ export default function ImageEditorWorkspacePage({
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" label={tr("image_editor_selection_freeze")}
                   data-testid="image-editor-freeze-selection" loading={freezingSelection}
-                  disabled={pixelControlsDisabled || !activeObject}
+                  disabled={pixelControlsDisabled || !activeObject || brushCount > 0}
                   onClick={() => void handleFreezeSelection()} />
                 {selection && <Button size="sm" label={tr("image_editor_selection_clear")}
-                  data-testid="image-editor-clear-selection-target" disabled={pixelControlsDisabled}
+                  data-testid="image-editor-clear-selection-target" disabled={pixelControlsDisabled || brushCount > 0}
                   onClick={() => commitDiscreteChange(prev => ({ ...prev, selection: undefined }))} />}
               </div>
               {(selectionError || preview.error) && <p role="alert" className="text-xs text-[var(--studio-text)]">
                 {selectionError ?? preview.error}
               </p>}
+              {brushCount > 0 && <p className="text-xs text-[var(--studio-muted)]">{t("image_editor_brush_selection_lock")}</p>}
             </section>
+            {activeTool === "brush" && (
+              <section className="space-y-3.5" aria-label={t("image_editor_brush_title")}>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" label={t("image_editor_brush_tab")} aria-pressed={brush.mode === "paint"}
+                    disabled={pixelControlsDisabled}
+                    onClick={() => setBrush(previous => ({ ...previous, mode: "paint" }))} />
+                  <Button size="sm" label={t("image_editor_eraser")} aria-pressed={brush.mode === "erase"}
+                    data-testid="image-editor-eraser" disabled={pixelControlsDisabled}
+                    onClick={() => setBrush(previous => ({ ...previous, mode: "erase" }))} />
+                </div>
+                {brush.mode === "paint" && (
+                  <label className="flex items-center justify-between text-xs">
+                    {t("image_editor_brush_color")}
+                    <input type="color" value={brush.color} disabled={pixelControlsDisabled}
+                      onChange={event => setBrush(previous => ({ ...previous, color: event.target.value }))} />
+                  </label>
+                )}
+                <label className="flex flex-col gap-1 text-xs">
+                  {t("image_editor_brush_diameter")} · {Math.round(brush.diameter * 1000) / 10}%
+                  <input type="range" min={0.2} max={12} step={0.1} value={brush.diameter * 100}
+                    disabled={pixelControlsDisabled}
+                    onChange={event => setBrush(previous => ({ ...previous, diameter: Number(event.target.value) / 100 }))} />
+                </label>
+                {brushHasGeometry && <p className="text-xs">{t("image_editor_brush_apply_geometry")}</p>}
+                {brushCount >= MAX_BRUSH_STROKES && <p role="status" className="text-xs">{t("image_editor_brush_limit")}</p>}
+              </section>
+            )}
             {activeTool === "geometry" && (
               <div className="space-y-4">
                 <section className="space-y-2.5">
@@ -2301,24 +2367,6 @@ export default function ImageEditorWorkspacePage({
             )}
           </div>
 
-          {/* Remaining enhanced tools are unavailable until implemented. */}
-          <div className="flex flex-none gap-1.5 border-t border-[var(--studio-line)] bg-[var(--studio-panel)] p-2">
-            <button
-              type="button"
-              disabled
-              aria-disabled="true"
-              data-testid="tool-selection-brush-disabled"
-              className="flex cursor-not-allowed flex-col gap-0.5 rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] px-2 py-1.5 text-left opacity-55"
-            >
-              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--studio-text)]">
-                <PaintBrushIcon className="size-3.5 shrink-0" />
-                <span className="truncate">{copy.toolSelectionBrush}</span>
-              </span>
-              <span className="text-[10px] text-[var(--studio-muted)]">
-                {copy.nextPhaseBadge}
-              </span>
-            </button>
-          </div>
         </aside>
       </div>
       )}

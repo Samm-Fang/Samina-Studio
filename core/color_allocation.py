@@ -689,10 +689,10 @@ def _normalize_local_constraints(
             tgt_hex = rgb_tuple_to_hex(hex_to_rgb_tuple(tgt_hex))
         else:
             tgt_hex = None
-        recipe = (
-            item.get("explicit_recipe_top_to_bottom")
-            or item.get("recipe_top_to_bottom")
-            or item.get("recipe")
+        recipe = next(
+            (value for key in ("explicit_recipe_top_to_bottom", "recipe_top_to_bottom", "recipe")
+             if isinstance(value := item.get(key), (list, tuple, np.ndarray)) and len(value) > 0),
+            None,
         )
         if isinstance(recipe, (list, tuple, np.ndarray)) and len(recipe) > 0:
             recipe = [int(v) for v in recipe]
@@ -747,19 +747,23 @@ def extract_raster_region_features(
     # Apply mask-based local constraints in application order (later overrides earlier on overlaps)
     effective_target_rgb = q_u8.copy()
     pixel_constraint_idx = np.full((h, w), -1, dtype=np.int32)
-    hex_constraint_map: dict[str, tuple[int, LocalColorConstraint]] = {}
-
     for c_idx, constraint in enumerate(constraints):
-        if constraint.mask is not None and constraint.mask.shape == (h, w):
+        if constraint.mask is not None:
+            if constraint.mask.shape != (h, w):
+                raise ValueError("Local color constraint mask does not match the working image grid")
             active_mask = solid & constraint.mask
-            if np.any(active_mask):
-                pixel_constraint_idx[active_mask] = c_idx
-                if constraint.target_hex is not None:
-                    effective_target_rgb[active_mask] = np.asarray(
-                        hex_to_rgb_tuple(constraint.target_hex), dtype=np.uint8
-                    )
         elif constraint.source_hex is not None:
-            hex_constraint_map[constraint.source_hex] = (c_idx, constraint)
+            source = np.asarray(hex_to_rgb_tuple(constraint.source_hex), dtype=np.uint8)
+            active_mask = solid & np.all(q_u8 == source, axis=-1)
+        else:
+            continue
+
+        pixel_constraint_idx[active_mask] = c_idx
+        if constraint.target_hex is None:
+            # A recipe-only edit replaces an earlier target on the same pixels.
+            effective_target_rgb[active_mask] = q_u8[active_mask]
+        else:
+            effective_target_rgb[active_mask] = hex_to_rgb_tuple(constraint.target_hex)
 
     solid_ys, solid_xs = np.nonzero(solid)
     total_solid_pixels = int(solid_ys.size)
@@ -869,17 +873,6 @@ def extract_raster_region_features(
             is_constrained = True
             constraint_order = c_obj.application_order
             explicit_recipe = c_obj.explicit_recipe_top_to_bottom
-        elif s_hex in hex_constraint_map:
-            c_idx_h, c_obj = hex_constraint_map[s_hex]
-            is_constrained = True
-            constraint_order = c_obj.application_order
-            explicit_recipe = c_obj.explicit_recipe_top_to_bottom
-            if c_obj.target_hex is not None:
-                t_hex = c_obj.target_hex
-                t_rgb = hex_to_rgb_tuple(t_hex)
-                target_rgbs[r_id] = np.asarray(t_rgb, dtype=np.uint8)
-                target_labs[r_id] = rgb_to_lab(target_rgbs[r_id : r_id + 1])[0]
-                target_lchs[r_id] = lab_to_lch(target_labs[r_id : r_id + 1])[0]
 
         lab_vec = target_labs[r_id]
         lch_vec = target_lchs[r_id]
@@ -1584,12 +1577,13 @@ def allocate_color_budget(
     ideal_u_per_region = np.empty(num_regions, dtype=np.int32)
     for i, reg in enumerate(regions):
         if reg.explicit_recipe_top_to_bottom is not None:
-            rkey = tuple(int(v) for v in reg.explicit_recipe_top_to_bottom[:layer_count])
-            if rkey in unique_recipe_map:
-                u_idx = unique_recipe_map[rkey]
-                ideal_u_per_region[i] = u_idx
-                cost_matrix[i, u_idx] = -1e6
-                continue
+            rkey = tuple(int(v) for v in reg.explicit_recipe_top_to_bottom)
+            u_idx = unique_recipe_map.get(rkey)
+            if u_idx is None:
+                raise ValueError("Local recipe is unavailable for the active materials and layer plan")
+            ideal_u_per_region[i] = u_idx
+            cost_matrix[i, u_idx] = -1e6
+            continue
         if pref_u_idx is not None:
             p_u = int(pref_u_idx[i])
             if preserve_preferred_when_unconstrained and color_budget is None and resolved_mode == ColorAllocationMode.DETAIL_HUE_PRIORITY:
@@ -1611,17 +1605,20 @@ def allocate_color_budget(
     if not salient_non_aa_ids:
         salient_non_aa_ids = [r.region_id for r in regions]
 
-    # Greedy clustering of salient targets at ΔE00 >= 6.0 to count required distinct regions
+    # Repeated local constraints sharing a recipe consume one slot. Unconstrained
+    # targets need a separate slot only if their target and recipe are distinct.
     distinct_target_reps: list[int] = []
+    counted_recipes: set[int] = set()
     for rid in sorted(
         salient_non_aa_ids,
         key=lambda idx: (-int(regions[idx].is_local_constrained), -regions[idx].non_aa_area),
     ):
-        if regions[rid].is_local_constrained:
-            distinct_target_reps.append(rid)
+        ideal_recipe = int(ideal_u_per_region[rid])
+        if ideal_recipe in counted_recipes:
             continue
-        if not distinct_target_reps:
+        if regions[rid].is_local_constrained or not distinct_target_reps:
             distinct_target_reps.append(rid)
+            counted_recipes.add(ideal_recipe)
             continue
         rep_labs = reg_labs[distinct_target_reps]
         min_de_rep = float(
@@ -1629,6 +1626,7 @@ def allocate_color_budget(
         )
         if min_de_rep >= 6.0:
             distinct_target_reps.append(rid)
+            counted_recipes.add(ideal_recipe)
     required_distinct_regions = len(distinct_target_reps)
 
     effective_budget = (
@@ -1993,8 +1991,10 @@ def allocate_color_budget(
 
             if rid in constraint_exceeded_rids:
                 reason = "constraint_exceeds_budget"
-            elif ideal_u == int(ideal_u_per_region[dom_rid]) or ideal_pred_contrast < 1.0:
+            elif ideal_u == u_val or ideal_u == int(ideal_u_per_region[dom_rid]) or ideal_pred_contrast < 1.0:
                 reason = "gamut_indistinguishable"
+            elif color_budget is None or len(distinct_assigned_u) < effective_budget:
+                continue
             else:
                 reason = "budget_exceeded"
 
@@ -2016,17 +2016,14 @@ def allocate_color_budget(
         item["reason"] in {"budget_exceeded", "constraint_exceeds_budget"}
         for item in budget_conflict_regions
     )
-    budget_shortage = bool(
-        (color_budget is not None and required_distinct_regions > int(color_budget))
-        or has_budget_exceeded
+    budget_shortage = color_budget is not None and (
+        required_distinct_regions > color_budget or has_budget_exceeded
     )
 
     remediation_hints: list[str] = []
     if budget_shortage:
-        remediation_hints.append(
-            f"Increase color_budget from {color_budget} to at least {required_distinct_regions} "
-            f"to preserve all {required_distinct_regions} salient regions without merging."
-        )
+        suggested_budget = max(color_budget + 1, required_distinct_regions)
+        remediation_hints.append(f"Try increasing color_budget from {color_budget} to {suggested_budget}.")
     if any(item["reason"] == "constraint_exceeds_budget" for item in budget_conflict_regions):
         remediation_hints.append(
             "Explicit local Magic Wand constraints exceed color_budget; increase color_budget "

@@ -409,6 +409,63 @@ def test_local_constraints_later_order_overrides_overlap_and_flags_overflow(
     )
 
 
+@pytest.mark.parametrize("mode", list(ColorAllocationMode))
+def test_shared_local_recipe_consumes_one_slot(mode: ColorAllocationMode) -> None:
+    rgb = np.full((8, 8, 3), (20, 80, 220), dtype=np.uint8)
+    first = np.zeros((8, 8), dtype=bool)
+    first[:, :3] = True
+    second = np.zeros((8, 8), dtype=bool)
+    second[:, 5:] = True
+    result = allocate_colors(
+        rgb, np.ones((8, 8), dtype=bool), np.array([[20, 80, 220]], dtype=np.uint8),
+        np.array([[20, 80, 220], [240, 120, 10]], dtype=np.uint8),
+        np.array([[0], [1]], dtype=np.int32),
+        mode=mode, color_budget=1,
+        local_constraints=[
+            LocalColorConstraint("a", 1, mask=first, target_hex="#1450DC"),
+            LocalColorConstraint("b", 2, mask=second, target_hex="#1450DC"),
+        ],
+    )
+    assert result.diagnostics.distinct_output_recipes == 1
+    assert result.diagnostics.required_distinct_regions == 1
+    assert result.diagnostics.budget_shortage is False
+
+
+@pytest.mark.parametrize("mode", list(ColorAllocationMode))
+def test_mask_and_color_constraints_share_the_same_application_order(mode: ColorAllocationMode) -> None:
+    rgb = np.full((8, 8, 3), (20, 80, 220), dtype=np.uint8)
+    mask = np.zeros((8, 8), dtype=bool)
+    mask[:4, :4] = True
+    gamut = np.array([[20, 80, 220], [220, 40, 30], [30, 180, 30]], dtype=np.uint8)
+    result = allocate_colors(
+        rgb, np.ones((8, 8), dtype=bool), gamut[:1], gamut, np.arange(3).reshape(-1, 1),
+        mode=mode, color_budget=2,
+        local_constraints=[
+            LocalColorConstraint("early", 1, mask=mask, target_hex="#DC281E"),
+            LocalColorConstraint("whole-color", 2, source_hex="#1450DC", target_hex="#1EB41E"),
+            LocalColorConstraint("recipe", 3, mask=mask, explicit_recipe_top_to_bottom=[0]),
+        ],
+    )
+    assert result.matched_rgb[1, 1].tolist() == [20, 80, 220]
+    assert result.matched_rgb[7, 7].tolist() == [30, 180, 30]
+    by_recipe = {tuple(entry["recipe_top_to_bottom"]): entry for entry in result.diagnostics.palette_entries}
+    assert by_recipe[(0,)]["target_hex"].upper() == "#1450DC"
+    assert by_recipe[(2,)]["target_hex"].upper() == "#1EB41E"
+
+
+def test_invalid_local_recipe_does_not_truncate_to_available_stack() -> None:
+    gamut = np.array([[20, 80, 220]], dtype=np.uint8)
+    rgb = np.full((8, 8, 3), tuple(gamut[0]), dtype=np.uint8)
+    with pytest.raises(ValueError, match="Local recipe is unavailable"):
+        allocate_colors(
+            rgb, np.ones((8, 8), dtype=bool), gamut, gamut, np.array([[0]]),
+            local_constraints=[{
+                "source_hex": "#1450DC",
+                "recipe_top_to_bottom": np.array([0, 0]),
+            }],
+        )
+
+
 # ---------------------------------------------------------------------------
 # Task 2: Preview Response Palette 4-Color Concept Enrichment
 # ---------------------------------------------------------------------------

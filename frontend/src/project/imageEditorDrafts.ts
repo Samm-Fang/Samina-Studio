@@ -32,7 +32,7 @@ function isRecord(value: JsonValue | undefined): value is Record<string, JsonVal
 }
 
 function writeAdjustment(adjustment: ImageEditAdjustments): JsonValue {
-  const { crop, levels, curves, selection, ...scalar } = adjustment;
+  const { crop, levels, curves, selection, brushStrokes, ...scalar } = adjustment;
   const curveValues: Record<string, JsonValue> = {};
   for (const [channel, points] of Object.entries(curves ?? {})) {
     curveValues[channel] = points.map(({ x, y }) => ({ x, y }));
@@ -42,6 +42,8 @@ function writeAdjustment(adjustment: ImageEditAdjustments): JsonValue {
     crop: crop && { ...crop },
     ...(levels && { levels: { ...levels } }),
     ...(curves && { curves: curveValues }),
+    ...(brushStrokes && { brushStrokes: brushStrokes.map(({ mode, color, diameter, points }) =>
+      ({ mode, color, diameter, points: points.map(([x, y]) => [x, y]) })) }),
     ...(selection && { selection: { ...normalizeImageEditSelectionRef(selection)! } }),
   };
 }
