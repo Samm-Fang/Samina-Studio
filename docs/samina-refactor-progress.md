@@ -833,3 +833,23 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - `scripts/log_quality_check.py --mode fast --output .scratch/upstream-20261205-log-audit.json` 为 PASS，退出 0。
 - `git diff --check` 和各批次暂存区检查退出 0。
 - `profile_stage3.py` 因缺少历史样图 `TCT.jpg` 退出 1，历史性能差异未量化。新网格测试验证了稀疏路径的输出一致性和内存上界。本次未运行 Bambu/Orca 实切、实物打印或全量回归。文件占用已释放，提交仅在本地。
+
+## 2026-12-05 正面朝上、耗材预览及对象编辑
+
+本地 `main` 自 `f20d62e6` 开始，代码提交为 `38a561d2`。上游来源为 #364（`3f25b8eb`）和 #360（`14f3e8a1`）。
+
+- 全局打印结构新增 `Single-sided face-up`。位图、原生 SVG、整盘物理 Z、耗材堆叠及切片层高沿用 Samina 的整数微米计划。朝上模式底板贴打印床，光学层反向铺在其上，正面图案在 XY 上保持可直接观看的方向。
+- 浮雕与快速 3D 预览使用已提交配方中的光学层和实际耗材色，并着色底板。侧壁请求由会话、编辑内容版本与底板槽确定；编辑切换期间显示原有预览，完整生成模型使用其导出材质。
+- 矢量化参数在项目内共享，结果仍按对象和工作图归属。调色、色阶、曲线和几何设置可继承到其他未编辑对象，笔画、选区和独立历史按对象保留。批量矢量化冻结参数、原位替换可安全转换的位图并保留当前选择，逐个处理成功结果，跳过已有待处理编辑的对象和原生 SVG。
+- SVG 可下载及平移缩放，有来源位图时可做分屏对照。回退优先恢复项目内保存的原位图，导入的原生 SVG 可直接栅格化为位图。量化可设置长边与色数上限。原位替换保持物理尺寸，位图源随项目归档保存。
+- 排版选中对象在当前画布最后绘制。虚线选框使用圆形控制点，边缘悬停、聚焦或操作时显示尺寸和角度，读数保持水平并留出与选框的间距。
+
+### 验证记录
+
+- Python 3.12 定向 pytest（`.scratch/pytest-dec05-face-up`）143 通过，退出 0，覆盖侧壁传输、真实位图与 SVG 网格、3MF 物理边界及层高范围。扩大回归中 5 项失败已用 `git archive f20d62e6` 的原始源码独立复现。
+- Vitest 编辑和预览主回归 161 通过，设置/配方/物理堆叠 110 通过，最终编辑器和选框相关 85 通过。报告为 `.scratch/dec05-editor-orientation-final-vitest.json`、`.scratch/dec05-settings-plan-vitest.json` 与 `.scratch/dec05-final-ui-vitest.json`，套件之间有重叠。
+- `corepack pnpm build`、`tsc -b`、`scripts/run_smoke_tests.py` 与 `git diff --check` 均退出 0。Smoke 后端 176 通过，完整 lint 0 错误、123 条警告。
+- Bambu Studio CLI 对 P1S 0.4 mm 的两份正面朝上样件切片均退出 0，位图与 SVG 的实际 G-code 层高顺序同为 `0.20 / 0.20 / 0.20 / 0.08 / 0.08 mm`。H2D 双喷头样件虽然生成了 G-code，但被切片器以禁印区域错误 `-102` 拒绝。记录在 `.scratch/dec05-face-up-slices/`。未进行实体打印。
+- Chrome DevTools 隔离上下文验证选中对象为最上绘制对象，悬停读取 `99 × 82.5 mm · 19°`，确认读数与虚线不相交。截图 `.scratch/dec05-layout-selection.png`。专用 Vite `127.0.0.1:4199` 已停止，浏览器验证页已关闭。
+
+文件占用已释放，提交仅在本地。

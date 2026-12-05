@@ -64,6 +64,7 @@
 
 | 执行者 | 当前任务 | 当前占用文件 | 状态与交接条件 |
 | --- | --- | --- | --- |
+| Codex / Topaz | 正面朝上导出、实际耗材预览、批量矢量化与排版选框（P05/P09/P10/P14） | `38a561d2` 的精确文件清单，及 `plan.md`、`docs/samina-refactor-progress.md` | 已落本地 `main`。位图与原生 SVG 的 P1S 实切、前后端测试及浏览器选框检查见实施记录，文件占用已释放。 |
 | Codex / Topaz | 在本地 `main` 选择性整合 Lumina-Layers，覆盖 P09/A17 预览和 A18 下载生命周期的相关回归 | `741e316e`、`bbe02569`、`c9e30f15`、`7f5305fc`、`ee2aae09` 的文件清单，及 `plan.md`、`docs/samina-refactor-progress.md` | 上游核对到 `81bac6dc`，五项代码提交已入本地 `main`。测试与未采纳项见实施记录，文件占用已释放。 |
 | Antigravity Gemini (Neon) | 合流 `codex/p05-p06-test-build` 至 `main`（`05f290b9`）、补齐 P05 原生 SVG 裁剪/旋转/翻转（`d973b75a`）、清理废弃 `CreativeCustomPage` 与死路由（`bbf2b9c6`）及合流后前后端/Electron 回归验证 | `frontend/src/studio/{imageEditorProcessor.ts,ImageEditorWorkspacePage.tsx}`、`frontend/src/project/workspace.ts`、`frontend/src/__tests__/image-editor-svg-geometry.test.tsx`、`frontend/src/{App.tsx,components/widget/TabNavBar.tsx,stores/widgetStore.ts,types/widget.ts}`（移除 `CreativeCustomPage.tsx` 与 `studio-creative-page.test.tsx`）、`plan.md`、`docs/samina-refactor-progress.md` | 已分独立提交落库 `main`（未推送远程），文件占用全部释放。后端定向 100 passed + smoke 176 passed + 日志 fast PASS、Electron 124/124、前端 `tsc -b` + `vite build` + `eslint` 0 errors + 13 文件 Vitest（72 passed）。仍待桌面局部配方提交→3MF 实切复核、完整 `A01–A23` 门禁与干净 Windows A24 双产物验收。 |
 | Codex / Topaz | 按 Samina Studio 当前源码重写中英文 README | `codex/p05-p06-test-build`，基线 `a4e4e2d2`，`README.md`、`README_CN.md`、`plan.md`、`docs/samina-refactor-progress.md` | 已随 `codex/p05-p06-test-build` 合并至 `main`（`05f290b9`），文件占用已释放。 |
