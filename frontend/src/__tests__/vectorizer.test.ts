@@ -667,7 +667,7 @@ describe("imageEditorVectorizerStore presets & defaults", () => {
 
     const key = "p1:obj1";
     useImageEditorVectorizerStore.getState().applyStylePreset(key, "flat");
-    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toMatchObject({
+    expect(useImageEditorVectorizerStore.getState().projectParams[key]).toMatchObject({
       color_mode: "auto",
       color_delta_e: 10,
       detail_level: 0.55,
@@ -678,7 +678,7 @@ describe("imageEditorVectorizerStore presets & defaults", () => {
     });
 
     useImageEditorVectorizerStore.getState().applyStylePreset(key, "detail");
-    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toMatchObject({
+    expect(useImageEditorVectorizerStore.getState().projectParams[key]).toMatchObject({
       color_mode: "auto",
       color_delta_e: 5,
       detail_level: 0.85,
@@ -689,7 +689,7 @@ describe("imageEditorVectorizerStore presets & defaults", () => {
     });
 
     useImageEditorVectorizerStore.getState().applyStylePreset(key, "gradient");
-    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toMatchObject({
+    expect(useImageEditorVectorizerStore.getState().projectParams[key]).toMatchObject({
       color_mode: "auto",
       color_delta_e: 6,
       detail_level: 0.7,
@@ -700,7 +700,7 @@ describe("imageEditorVectorizerStore presets & defaults", () => {
     });
 
     useImageEditorVectorizerStore.getState().resetParams(key);
-    expect(useImageEditorVectorizerStore.getState().drafts[key]?.params).toEqual(
+    expect(useImageEditorVectorizerStore.getState().projectParams[key]).toEqual(
       DEFAULT_VECTORIZER_PARAMS,
     );
     useImageEditorVectorizerStore.getState().clearDraft(key);

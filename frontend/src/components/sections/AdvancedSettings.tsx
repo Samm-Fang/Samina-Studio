@@ -16,7 +16,7 @@ export default function AdvancedSettings() {
   const separate_backing = useConverterStore((s) => s.separate_backing);
   const backingOutput = useConverterStore((s) => s.backingOutput);
   const setBackingOutput = useConverterStore((s) => s.setBackingOutput);
-  const canSeparateProjects = useConverterStore((s) => s.structure_mode === StructureMode.SINGLE_SIDED
+  const canSeparateProjects = useConverterStore((s) => s.structure_mode !== StructureMode.DOUBLE_SIDED
     && !s.enable_relief && s.color_mode !== ColorMode.FIVE_COLOR_EXT
     && !s.batchMode && !s.puzzleEnabled && !s.largeFormatEnabled && !s.modelSurfaceEnabled);
   const hue_enable = useConverterStore((s) => s.hue_enable);

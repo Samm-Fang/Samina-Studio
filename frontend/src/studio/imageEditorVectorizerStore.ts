@@ -10,7 +10,6 @@ import { vectorizeImage } from "../api/vectorizer";
 export type VectorizerStylePresetId = "flat" | "detail" | "gradient";
 
 export interface VectorizerDraftEntry {
-  params: VectorizeParams;
   isProcessing: boolean;
   error: string | null;
   result: VectorizeResponse | null;
@@ -71,7 +70,6 @@ export const VECTORIZER_STYLE_PRESETS: Record<
 
 export function createEmptyVectorizerDraft(): VectorizerDraftEntry {
   return {
-    params: { ...DEFAULT_VECTORIZER_PARAMS },
     isProcessing: false,
     error: null,
     result: null,
@@ -91,6 +89,7 @@ export function makeVectorizerDraftKey(
 
 interface ImageEditorVectorizerStoreState {
   drafts: Record<string, VectorizerDraftEntry>;
+  projectParams: Record<string, VectorizeParams>;
   setParam: <K extends keyof VectorizeParams>(
     key: string,
     paramKey: K,
@@ -102,7 +101,8 @@ interface ImageEditorVectorizerStoreState {
     key: string,
     file: File,
     sourceWorkingAssetId: string | null,
-  ) => Promise<void>;
+    params: VectorizeParams,
+  ) => Promise<boolean>;
   cancel: (key: string) => void;
   clearResult: (key: string) => void;
   clearDraft: (key: string) => void;
@@ -121,60 +121,39 @@ function revokeUrl(url: string | null): void {
 export const useImageEditorVectorizerStore =
   create<ImageEditorVectorizerStoreState>((set, get) => ({
     drafts: {},
+    projectParams: {},
 
-    setParam: (key, paramKey, value) => {
-      set((state) => {
-        const current = state.drafts[key] ?? createEmptyVectorizerDraft();
-        return {
-          drafts: {
-            ...state.drafts,
-            [key]: {
-              ...current,
-              params: { ...current.params, [paramKey]: value },
-            },
-          },
-        };
-      });
+    setParam: (projectId, paramKey, value) => {
+      set(({ projectParams }) => ({
+        projectParams: {
+          ...projectParams,
+          [projectId]: { ...(projectParams[projectId] ?? DEFAULT_VECTORIZER_PARAMS), [paramKey]: value },
+        },
+      }));
     },
 
-    applyStylePreset: (key, presetId) => {
-      const patch = VECTORIZER_STYLE_PRESETS[presetId];
-      set((state) => {
-        const current = state.drafts[key] ?? createEmptyVectorizerDraft();
-        return {
-          drafts: {
-            ...state.drafts,
-            [key]: {
-              ...current,
-              params: { ...DEFAULT_VECTORIZER_PARAMS, ...patch },
-            },
-          },
-        };
-      });
+    applyStylePreset: (projectId, presetId) => {
+      set(({ projectParams }) => ({
+        projectParams: {
+          ...projectParams,
+          [projectId]: { ...DEFAULT_VECTORIZER_PARAMS, ...VECTORIZER_STYLE_PRESETS[presetId] },
+        },
+      }));
     },
 
-    resetParams: (key) => {
-      set((state) => {
-        const current = state.drafts[key] ?? createEmptyVectorizerDraft();
-        return {
-          drafts: {
-            ...state.drafts,
-            [key]: {
-              ...current,
-              params: { ...DEFAULT_VECTORIZER_PARAMS },
-            },
-          },
-        };
-      });
+    resetParams: (projectId) => {
+      set(({ projectParams }) => ({
+        projectParams: { ...projectParams, [projectId]: { ...DEFAULT_VECTORIZER_PARAMS } },
+      }));
     },
 
-    submit: async (key, file, sourceWorkingAssetId) => {
+    submit: async (key, file, sourceWorkingAssetId, params) => {
       const existing = get().drafts[key] ?? createEmptyVectorizerDraft();
       if (existing.abortController) {
         existing.abortController.abort();
       }
       const controller = new AbortController();
-      const paramsSnapshot = { ...existing.params };
+      const paramsSnapshot = { ...params };
 
       set((state) => {
         const cur = state.drafts[key] ?? createEmptyVectorizerDraft();
@@ -193,10 +172,10 @@ export const useImageEditorVectorizerStore =
 
       try {
         const result = await vectorizeImage(file, paramsSnapshot, controller.signal);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
 
         const svgBlob = await downloadResourceBlob(buildApiResourceUrl(result.svg_url));
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
 
         const svgText = await svgBlob.text();
         const svgObjectUrl = URL.createObjectURL(
@@ -226,6 +205,7 @@ export const useImageEditorVectorizerStore =
             },
           };
         });
+        return get().drafts[key]?.svgObjectUrl === svgObjectUrl;
       } catch (err: unknown) {
         if (
           controller.signal.aborted ||
@@ -241,7 +221,7 @@ export const useImageEditorVectorizerStore =
               },
             };
           });
-          return;
+          return false;
         }
         const message = apiErrorToVisibleMessage(err);
         set((state) => {
@@ -259,6 +239,7 @@ export const useImageEditorVectorizerStore =
             },
           };
         });
+        return false;
       }
     },
 

@@ -57,6 +57,7 @@ from core.vector_printability import (
     format_vector_printability_warnings,
 )
 from core.preview_analysis_cache import preview_analysis_reuse_is_required
+from core.plate_z_plan import resolve_flat_print_face
 from core.vector_layer_geometry import (
     VectorLayerGeometryPolicy,
     build_vector_layered_volume,
@@ -899,7 +900,9 @@ def _apply_vector_outline_export_transform(
     color_mode_text = str(color_mode_source or "")
     is_single_sided = "单面" in structure_mode_text or "Single" in structure_mode_text
     is_5color = _is_effective_5color_extended(ctx, color_mode_text)
-    if is_single_sided and not is_5color:
+    if is_single_sided and not ctx.get("enable_relief") and resolve_flat_print_face(
+        structure_mode_text, five_color=is_5color,
+    ) == "down":
         mirror_x = np.eye(4)
         mirror_x[0, 0] = -1.0
         outline_mesh.apply_transform(mirror_x)
@@ -1056,17 +1059,9 @@ def _update_bambu_base_layer_ctx_for_vector(
             coating_layers = max(1, int(round(coating_height_mm / layer_h)))
     color_height_mm = (max(0, int(num_layers)) + coating_layers) * layer_h
 
-    structure_mode_text = str(structure_mode or "")
-    color_mode_text = str(color_mode or "")
-    is_double = "\u53cc\u9762" in structure_mode_text or "Double" in structure_mode_text
-    is_5color = _is_effective_5color_extended(ctx, color_mode_text)
-
-    if is_double:
-        face_orientation = "double"
-    elif is_5color or bool(ctx.get("enable_relief", False)):
-        face_orientation = "up"
-    else:
-        face_orientation = "down"
+    face_orientation = "up" if ctx.get("enable_relief") else resolve_flat_print_face(
+        structure_mode, five_color=_is_effective_5color_extended(ctx, color_mode),
+    )
 
     ctx["bambu_base_height_mm"] = float(base_height_mm)
     ctx["bambu_color_height_mm"] = float(color_height_mm)
@@ -2271,14 +2266,8 @@ def _run_vector_branch(ctx: dict) -> dict:
                 raise PlateZPlanError("Explicit plate Z plan does not yet support SVG wire, loops or separate backing.")
             if ctx.get("backing_output", "same_project") != "same_project":
                 raise PlateZPlanError("Explicit plate Z plan cannot split backing into another project.")
-            face = (
-                "up"
-                if _is_effective_5color_extended(ctx, vec_processor.color_mode)
-                else (
-                    "double"
-                    if "双面" in structure_mode or "Double" in structure_mode
-                    else "down"
-                )
+            face = resolve_flat_print_face(
+                structure_mode, five_color=_is_effective_5color_extended(ctx, vec_processor.color_mode),
             )
             ctx["resolved_plate_z_plan"] = resolve_flat_plate_z_plan(
                 ctx["plate_z_boundaries_um"], optical_layers=analysis.num_layers,
@@ -2603,13 +2592,11 @@ def _run_vector_branch(ctx: dict) -> dict:
             is_single_sided_vec = (
                 "\u5355\u9762" in structure_mode_val or "Single" in structure_mode_val
             )
-            is_5color_vec = (
-                str(ctx.get("material_source") or "lut") != "material_archive"
-                and "5-Color Extended" in str(vec_color_mode)
-            )
             x_mirrored_vec = (
                 is_single_sided_vec
-                and not is_5color_vec
+                and resolve_flat_print_face(
+                    structure_mode, five_color=_is_effective_5color_extended(ctx, vec_color_mode),
+                ) == "down"
                 and not bool(ctx.get("enable_relief", False))
             )
             export_transform_metadata.update(

@@ -6,7 +6,8 @@ export function resolvePlateZFace(options: {
   colorMode: string;
   structureMode: string;
 }): PlateZFace {
-  if (options.colorMode.includes("5-Color Extended") || options.colorMode === ColorMode.FIVE_COLOR_EXT) {
+  if (options.structureMode === StructureMode.SINGLE_SIDED_FACE_UP ||
+      options.colorMode.includes("5-Color Extended") || options.colorMode === ColorMode.FIVE_COLOR_EXT) {
     return "up";
   }
   if (

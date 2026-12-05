@@ -4,7 +4,6 @@ import { useShallow } from "zustand/react/shallow";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { captureConversionParameters, selectPresetParameters, presetMatchesCurrent, DEFAULT_PRESET_OPTIONS, type PresetOptions, type ConversionParameters } from "../../stores/conversionPreferences";
 import { useConverterStore } from "../../stores/converter";
-import { StructureMode } from "../../api/types";
 import { useI18n } from "../../i18n/context";
 import Dropdown from "../ui/Dropdown";
 import Button from "../ui/Button";
@@ -37,7 +36,7 @@ export default function ConversionPresets() {
   const dirty = !!active && !presetMatchesCurrent(active.parameters, current);
   const summary = (p: ConversionParameters) => [
     t(p.source_version === "material" ? "conversion_preset_material" : "conversion_preset_lut"),
-    t(p.structure_mode === StructureMode.SINGLE_SIDED ? "conversion_preset_single" : "conversion_preset_double"),
+    t(`structure_mode.${p.structure_mode}`),
     `${t("conversion_preset_long_edge")} ${p.size_mm} mm`,
     ...(p.source_version === "material" ? [`${t(p.materialDynamicLayerCountEnabled ? "conversion_preset_dynamic" : "conversion_preset_fixed")} ${p.materialDynamicLayerCountEnabled ? `${p.materialMinLayerCount}–${p.materialMaxLayerCount}` : p.materialLayerCount} ${t("conversion_preset_layers")}`] : []),
     ...(p.source_version === "material" ? [`${t("conversion_preset_layer_height")} ${p.materialLayerHeightMm} mm`] : []),

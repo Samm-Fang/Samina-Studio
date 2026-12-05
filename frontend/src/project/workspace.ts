@@ -505,6 +505,8 @@ export interface ReplaceObjectAssetWithSvgOptions {
   clearLocalEdits?: boolean;
   /** Optional custom display name (defaults to original stem + ".svg"). */
   svgFileName?: string;
+  expectedWorkingAssetId?: string;
+  keepSelection?: boolean;
 }
 
 export interface ReplaceObjectAssetWithSvgResult {
@@ -2052,6 +2054,9 @@ export function createProjectWorkspace() {
         const initialObject = initialDoc.objects.find(item => item.id === objectId);
         if (!initialObject) throw new Error("Object no longer exists");
         const oldSource = initialDoc.sources.find(item => item.id === initialObject.sourceId);
+        if (options.expectedWorkingAssetId && initialObject.workingImage.assetId !== options.expectedWorkingAssetId) {
+          throw new Error(tRuntime("image_editor_vec_result_stale"));
+        }
         if (!oldSource) throw new Error("Missing object source");
         const initialWorkingFile = assets.get(initialObject.workingImage.assetId);
         if (oldSource.kind === "svg" || isSvgImageFile(initialWorkingFile)) {
@@ -2139,6 +2144,9 @@ export function createProjectWorkspace() {
         const latestDoc = latestState.document;
         const latestObject = latestDoc.objects.find(item => item.id === objectId);
         if (!latestObject) throw new Error("Object no longer exists");
+        if (options.expectedWorkingAssetId && effectiveWorkingAssetId !== options.expectedWorkingAssetId) {
+          throw new Error(tRuntime("image_editor_vec_result_stale"));
+        }
 
         const nextSourceId = crypto.randomUUID();
         const nextSource: SourceAsset = {
@@ -2173,6 +2181,10 @@ export function createProjectWorkspace() {
             : nextParameterOverrides;
 
         const nextRevision = latestObject.workingImage.revision + 1;
+        const toolDrafts: ObjectDocument["toolDrafts"] = {
+          ...latestObject.toolDrafts, vectorizerBitmapAssetId: effectiveWorkingAssetId,
+        };
+        delete toolDrafts.imageEditorV1;
         const replaceCommand: ProjectCommand = {
           type: "replace-object-source",
           objectId,
@@ -2188,6 +2200,7 @@ export function createProjectWorkspace() {
             },
             outline: effectiveOutline,
             workingImage: { assetId: svgAssetId, revision: nextRevision },
+            toolDrafts,
             editorCheckpointAssetId: null,
             colorEdits: [],
             ...(resolvedSvgOverrides ? { parameterOverrides: resolvedSvgOverrides } : {}),
@@ -2250,7 +2263,7 @@ export function createProjectWorkspace() {
             }
             project.getState().execute(replaceCommand);
           },
-          objectId,
+          options.keepSelection ? latestState.selectedObjectId ?? undefined : objectId,
         );
         result = {
           objectId,
@@ -2263,7 +2276,11 @@ export function createProjectWorkspace() {
       });
       return success ? result : null;
     },
-    async replaceObjectFile(objectId: string, file: File): Promise<boolean> {
+    async replaceObjectFile(
+      objectId: string,
+      file: File,
+      options: { expectedWorkingAssetId?: string; preserveDimensions?: boolean } = {},
+    ): Promise<boolean> {
       return perform(async () => {
         if (useConverterStore.getState().contentCommitStatus === "unknown") {
           throw new Error(tRuntime("recipe_export_wait_edits"));
@@ -2273,6 +2290,9 @@ export function createProjectWorkspace() {
         const initialDoc = initialState.document;
         const initialObject = initialDoc.objects.find(item => item.id === objectId);
         if (!initialObject) throw new Error("Object no longer exists");
+        if (options.expectedWorkingAssetId && initialObject.workingImage.assetId !== options.expectedWorkingAssetId) {
+          throw new Error(tRuntime("image_editor_vec_result_stale"));
+        }
 
         const isSvg = isSvgImageFile(file);
         const dims = await readImageDimensions(file);
@@ -2288,7 +2308,7 @@ export function createProjectWorkspace() {
 
         const nextWidthMm = latestObject.transform.widthMm;
         const nextHeightMm =
-          latestObject.transform.lockAspectRatio && dims.width > 0 && dims.height > 0
+          !options.preserveDimensions && latestObject.transform.lockAspectRatio && dims.width > 0 && dims.height > 0
             ? Number(((nextWidthMm * dims.height) / dims.width).toFixed(3))
             : latestObject.transform.heightMm;
 
@@ -2331,18 +2351,22 @@ export function createProjectWorkspace() {
               modeling_mode: ModelingMode.VECTOR,
             };
           }
-        } else if (resolvedReplaceOverrides?.modeling_mode === ModelingMode.VECTOR) {
+        } else if (resolvedReplaceOverrides?.modeling_mode === ModelingMode.VECTOR ||
+                   (resolvedReplaceOverrides?.modeling_mode === undefined && replaceGlobalMode === ModelingMode.VECTOR)) {
           if (replaceGlobalMode === undefined || replaceGlobalMode === ModelingMode.VECTOR) {
             resolvedReplaceOverrides = {
               ...resolvedReplaceOverrides,
               modeling_mode: ModelingMode.HIGH_FIDELITY,
             };
           } else {
-            delete resolvedReplaceOverrides.modeling_mode;
+            delete resolvedReplaceOverrides?.modeling_mode;
           }
         }
 
         const nextRevision = latestObject.workingImage.revision + 1;
+        const toolDrafts = { ...latestObject.toolDrafts };
+        delete toolDrafts.imageEditorV1;
+        delete toolDrafts.vectorizerBitmapAssetId;
         const replaceCommand: ProjectCommand = {
           type: "replace-object-source",
           objectId,
@@ -2357,6 +2381,7 @@ export function createProjectWorkspace() {
             },
             outline: latestObject.outline,
             workingImage: { assetId: nextAssetId, revision: nextRevision },
+            toolDrafts,
             editorCheckpointAssetId: null,
             colorEdits: [],
             ...(resolvedReplaceOverrides ? { parameterOverrides: resolvedReplaceOverrides } : {}),

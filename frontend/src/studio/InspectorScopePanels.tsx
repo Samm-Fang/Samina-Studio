@@ -839,7 +839,7 @@ export function GlobalPlateGeometryAndSizeSection() {
   const doubleSidedDisabled = isFiveColorExt || modelSurfaceEnabled;
   const backingInfillDisabled = modelSurfaceEnabled || enableRelief;
   const canSeparateProjects =
-    structureMode === StructureMode.SINGLE_SIDED &&
+    structureMode !== StructureMode.DOUBLE_SIDED &&
     !enableRelief &&
     !isFiveColorExt &&
     !batchMode &&
@@ -871,19 +871,21 @@ export function GlobalPlateGeometryAndSizeSection() {
           {t("basic_structure_mode")}
         </span>
         <div
-          className="grid grid-cols-2 gap-1 rounded-full bg-[var(--md-surface-container)] p-0.5"
+          className="grid grid-cols-3 gap-1 rounded-full bg-[var(--md-surface-container)] p-0.5"
           role="radiogroup"
           aria-label={t("basic_structure_mode")}
         >
           {(
             [
-              { value: StructureMode.SINGLE_SIDED, label: t("conv_structure_single") },
+              { value: StructureMode.SINGLE_SIDED, label: t("structure_mode.Single-sided") },
+              { value: StructureMode.SINGLE_SIDED_FACE_UP, label: t("structure_mode.Single-sided face-up") },
               { value: StructureMode.DOUBLE_SIDED, label: t("conv_structure_double") },
             ] as const
           ).map((opt) => {
             const selected = structureMode === opt.value;
             const isDisabled =
-              busy || (opt.value === StructureMode.DOUBLE_SIDED && doubleSidedDisabled);
+              busy || (opt.value === StructureMode.DOUBLE_SIDED && doubleSidedDisabled) ||
+              (opt.value === StructureMode.SINGLE_SIDED_FACE_UP && modelSurfaceEnabled);
             return (
               <button
                 key={opt.value}
@@ -1042,7 +1044,7 @@ export function GlobalBackingSeparationSection() {
   const backingOutput = useConverterStore((s) => s.backingOutput);
   const canSeparateProjects = useConverterStore(
     (s) =>
-      s.structure_mode === StructureMode.SINGLE_SIDED &&
+      s.structure_mode !== StructureMode.DOUBLE_SIDED &&
       !s.enable_relief &&
       s.color_mode !== ColorMode.FIVE_COLOR_EXT &&
       !s.batchMode &&

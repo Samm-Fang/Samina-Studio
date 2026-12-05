@@ -122,7 +122,7 @@ export function resolveEffectivePhysicalFace(options: {
   ) {
     return "up";
   }
-  if (options.enableCloisonne || options.enableRelief) {
+  if (structureMode === StructureMode.SINGLE_SIDED_FACE_UP || options.enableCloisonne || options.enableRelief) {
     return "up";
   }
   if (

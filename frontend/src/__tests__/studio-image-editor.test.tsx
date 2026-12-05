@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { IDBFactory } from "fake-indexeddb";
 import * as converterApi from "../api/converter";
+import * as vectorizerApi from "../api/vectorizer";
+import * as apiClient from "../api/client";
+import { encodeProjectArchive, decodeProjectArchive } from "../project/archive";
 import * as straightPng from "../studio/straightRgbaPng";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
@@ -14,9 +17,13 @@ import {
   createDefaultImageEditAdjustments,
   imageEditorDraftStore,
   makeImageEditorDraftKey,
+  quantizeBitmapColors,
   type ImageEditAdjustments,
 } from "../studio/imageEditorProcessor";
 import ImageEditorWorkspacePage from "../studio/ImageEditorWorkspacePage";
+import ImageEditorVectorizerView from "../studio/ImageEditorVectorizerView";
+import ProjectLayoutCanvas from "../studio/ProjectLayoutCanvas";
+import { useImageEditorVectorizerStore } from "../studio/imageEditorVectorizerStore";
 
 vi.mock("../i18n/context", async () => {
   const { translations } = await import("../i18n/translations");
@@ -46,6 +53,17 @@ function pixelAt(buf: Uint8ClampedArray, width: number, x: number, y: number): [
 }
 
 describe("applyImageAdjustmentsToRgba pure pixel engine", () => {
+  it("limits visible PNG colors and keeps straight alpha and transparent pixels", () => {
+    const src = makePixelBuffer([
+      [0, 0, 0, 255], [4, 0, 8, 180], [245, 244, 250, 128], [255, 253, 255, 255],
+      [120, 90, 0, 0],
+    ]);
+    quantizeBitmapColors(src, 2);
+    const pixels = Array.from({ length: 5 }, (_, x) => pixelAt(src, 5, x, 0));
+    expect(pixels.map(pixel => pixel[3])).toEqual([255, 180, 128, 255, 0]);
+    expect(pixels[4]).toEqual([120, 90, 0, 0]);
+    expect(new Set(pixels.slice(0, 4).map(pixel => pixel.slice(0, 3).join(","))).size).toBe(2);
+  });
   it("preserves exact RGBA for identity adjustments and keeps alpha=0 pixels transparent", () => {
     const src = makePixelBuffer([
       [10, 20, 30, 0],
@@ -341,6 +359,7 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
     useConverterStore.setState({ ...DEFAULT_STATE });
     useSettingsStore.setState({ ...DEFAULT_SETTINGS });
     imageEditorDraftStore.getState()._resetAllForTests();
+    useImageEditorVectorizerStore.setState({ drafts: {}, projectParams: {} });
     workspace = createProjectWorkspace();
     vi.spyOn(workspaceModule, "getProjectWorkspace").mockReturnValue(workspace);
   });
@@ -348,6 +367,98 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("inherits portable adjustments on untouched objects and keeps each object's edits independent", async () => {
+    expect(await workspace.importFiles([makeRasterFile("left.png", "left"), makeRasterFile("right.png", "right")])).toBe(true);
+    const doc = workspace.project.getState().document;
+    const [left, right] = doc.objects;
+    const leftKey = makeImageEditorDraftKey(doc.id, left.id);
+    const rightKey = makeImageEditorDraftKey(doc.id, right.id);
+    const drafts = imageEditorDraftStore.getState();
+    drafts.ensureDraft(rightKey, right.workingImage.assetId);
+    drafts.ensureDraft(leftKey, left.workingImage.assetId);
+    drafts.commitAdjustment(leftKey, { ...createDefaultImageEditAdjustments(), brightness: 45, flipVertical: true });
+    await workspace.activate(left.id);
+    render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    await act(async () => { await workspace.activate(right.id); });
+    // Re-select an already visited, untouched object through the editor object controls.
+    await act(async () => {
+      drafts.ensureDraft(rightKey, right.workingImage.assetId, undefined, false, true);
+    });
+    expect((screen.getByTestId("slider-brightness") as HTMLInputElement).value).toBe("45");
+    drafts.commitAdjustment(rightKey, { ...createDefaultImageEditAdjustments(), brightness: 20 });
+    expect(imageEditorDraftStore.getState().drafts[leftKey]?.current.brightness).toBe(45);
+  });
+
+  it("converts every eligible bitmap, keeps selection and parameters, and restores the exact original asset", async () => {
+    const first = makeRasterFile("left.png", "left");
+    const second = makeRasterFile("right.png", "right");
+    expect(await workspace.importFiles([first, second, makeSvgFile()])).toBe(true);
+    const doc = workspace.project.getState().document;
+    const [left, right, native] = doc.objects;
+    await workspace.activate(left.id);
+    const vectorize = vi.spyOn(vectorizerApi, "vectorizeImage").mockImplementation(async (file) => ({
+      status: "success", message: "", svg_url: `/api/files/${file.name}.svg`,
+      width: 100, height: 50, num_shapes: 1, num_colors: 1, palette: ["#e6442c"],
+    }));
+    vi.spyOn(apiClient, "downloadResourceBlob").mockImplementation(async url =>
+      new Blob([`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><desc>${url}</desc><rect width="100" height="50"/></svg>`],
+        { type: "image/svg+xml" }));
+    const view = render(<ImageEditorWorkspacePage onBack={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("image-editor-view-tab-vectorizer"));
+    fireEvent.click(screen.getByTestId("vectorizer-preset-detail"));
+    fireEvent.click(screen.getByTestId("vectorizer-convert-all-btn"));
+
+    await waitFor(() => expect(workspace.project.getState().document.objects.map(o => o.name))
+      .toEqual(["left.svg", "right.svg", native.name]));
+    expect(workspace.project.getState().selectedObjectId).toBe(left.id);
+    expect(vectorize).toHaveBeenCalledTimes(2);
+    expect(vectorize).toHaveBeenNthCalledWith(2, second, expect.objectContaining({ detail_level: 0.85 }), expect.any(AbortSignal));
+    expect(useImageEditorVectorizerStore.getState().projectParams[doc.id]?.detail_level).toBe(0.85);
+    expect(screen.getByTestId("vectorizer-preview-stage")).toBeInTheDocument();
+    expect(screen.getByTestId("vectorizer-download-svg-btn")).toBeEnabled();
+    const edited = workspace.project.getState().document;
+    const reopened = await decodeProjectArchive(await encodeProjectArchive(edited, workspace.assets));
+    expect(await reopened.assets.get(right.workingImage.assetId).text()).toBe("right");
+
+    await waitFor(() => expect(screen.getByTestId("vectorizer-restore-bitmap-btn")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("vectorizer-restore-bitmap-btn"));
+    await waitFor(() => expect(workspace.project.getState().document.objects[0].workingImage.assetId).toBe(left.workingImage.assetId));
+    expect(workspace.project.getState().document.objects[0].transform).toEqual(left.transform);
+    view.unmount();
+  });
+
+  it("keeps native SVG preview tools available and quantizes in place without changing print dimensions", async () => {
+    const file = makeSvgFile("native.svg");
+    expect(await workspace.importFiles([file])).toBe(true);
+    const doc = workspace.project.getState().document;
+    const [object] = doc.objects;
+    render(<ImageEditorVectorizerView
+      projectId={doc.id} objectId={object.id} objectName={object.name}
+      workingAssetId={object.workingImage.assetId} workingFile={file} isSvg hasLocalEdits={false}
+      hasUnappliedPixelDraft={false} onApplyPixelDraftFirst={vi.fn()} onImportClick={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("img", { name: "native.svg SVG" })).toBeInTheDocument());
+    expect(screen.getByTestId("vectorizer-download-svg-btn")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("vectorizer-quantize-bitmap-btn"));
+    await waitFor(() => expect(workspace.project.getState().document.objects[0].name).toBe("native-bitmap.png"));
+    const updated = workspace.project.getState().document;
+    expect(updated.objects[0].id).toBe(object.id);
+    expect(updated.objects[0].transform).toEqual(object.transform);
+  });
+
+  it("paints the selected layout object last with circular handles and an upright measurement", async () => {
+    expect(await workspace.importFiles([makeRasterFile("left.png", "left"), makeRasterFile("right.png", "right")])).toBe(true);
+    const [left, right] = workspace.project.getState().document.objects;
+    await workspace.activate(left.id);
+    const { container } = render(<ProjectLayoutCanvas />);
+    const order = () => [...container.querySelectorAll("[data-object-id]")].map(node => node.getAttribute("data-object-id"));
+    expect(order()).toEqual([right.id, left.id]);
+    expect(container.querySelectorAll("circle.studio-layout-resize")).toHaveLength(8);
+    expect(screen.getByTestId("layout-selection-measurement")).toHaveTextContent("×");
+    expect(screen.getByTestId("layout-selection-measurement")).toHaveTextContent("0°");
+    await act(async () => { fireEvent.keyDown(screen.getByRole("button", { name: right.name }), { key: "Enter" }); });
+    await waitFor(() => expect(order()).toEqual([left.id, right.id]));
   });
 
   it("freezes selection independently, previews only selected pixels and clears only the draft target", async () => {
@@ -556,7 +667,7 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
       fireEvent.change(screen.getByTestId("image-editor-object-select"), { target: { value: other.id } });
     });
     await waitFor(() => expect(workspace.ui.getState().busy).toBe(false));
-    expect((screen.getByTestId("slider-levels-outputWhite") as HTMLInputElement).value).toBe("255");
+    expect((screen.getByTestId("slider-levels-outputWhite") as HTMLInputElement).value).toBe("200");
     await act(async () => {
       fireEvent.change(screen.getByTestId("image-editor-object-select"), { target: { value: object.id } });
     });
@@ -832,7 +943,7 @@ describe("ImageEditorWorkspacePage local undo/redo, draft persistence, apply, an
       target: { value: objB.id },
     });
     await waitFor(() => expect(workspace.project.getState().selectedObjectId).toBe(objB.id));
-    expect((screen.getByTestId("slider-brightness") as HTMLInputElement).value).toBe("0");
+    expect((screen.getByTestId("slider-brightness") as HTMLInputElement).value).toBe("30");
     expect(screen.getByTestId("image-editor-history-counts")).toHaveTextContent("可撤销 0 步");
 
     // Edit objB contrast -> -25

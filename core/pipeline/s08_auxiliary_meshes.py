@@ -606,7 +606,9 @@ def run(ctx: dict) -> dict:
         _s08_t_coating = time.perf_counter()
         try:
             coating_layers = max(1, int(round(coating_height_mm / effective_layer_h)))
-            _log.debug(f"Generating coating: height={coating_height_mm}mm ({coating_layers} layers), bottom side")
+            face_up = ctx.get("bambu_face_orientation") == "up"
+            _log.debug("Generating %s coating: %.3f mm (%s layers)", "top" if face_up else "bottom",
+                       coating_height_mm, coating_layers)
             coating_pad_px = 0
             if boundary_geometry is not None:
                 coating_mesh = _generate_boundary_fill_mesh(
@@ -652,10 +654,9 @@ def run(ctx: dict) -> dict:
                 coat_transform[2, 2] = effective_layer_h
                 coat_transform[0, 3] = -coating_pad_px * pixel_scale
                 coat_transform[1, 3] = -coating_pad_px * pixel_scale
-                # Shift down so coating sits below the model (Z < 0)
-                coat_transform[2, 3] = -coating_layers * effective_layer_h
+                coat_transform[2, 3] = (total_layers if face_up else -coating_layers) * effective_layer_h
                 coating_mesh.apply_transform(coat_transform)
-                if is_double_sided:
+                if is_double_sided and not face_up:
                     top_coating_mesh = coating_mesh.copy()
                     copy_mesh_export_part_ranges(
                         coating_mesh,

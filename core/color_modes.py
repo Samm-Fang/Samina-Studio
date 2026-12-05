@@ -378,6 +378,13 @@ def iter_modes() -> Iterator[ColorMode]:
 # ---------------------------------------------------------------------------
 
 
+def is_five_color_extended_mode(color_mode: object, material_source: object = "lut") -> bool:
+    if material_source == "material_archive":
+        return False
+    mode = ColorMode.from_name(str(getattr(color_mode, "value", color_mode) or ""))
+    return mode is not None and mode.legacy_color_system_attr == "FIVE_COLOR_EXTENDED"
+
+
 def lut_2468_should_be_merged() -> bool:
     """``LUMINA_LUT_2468_MODE=merged`` 环境覆盖（保留 ``core.lut_merger``
     既有特例）。Returns ``True`` when the legacy env override redirects

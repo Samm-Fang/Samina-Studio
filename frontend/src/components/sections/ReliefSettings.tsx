@@ -61,7 +61,7 @@ export default function ReliefSettings() {
   const isUnsupportedVectorRelief =
     modeling_mode === ModelingMode.VECTOR &&
     (color_mode === ColorMode.FIVE_COLOR_EXT ||
-      structure_mode !== StructureMode.SINGLE_SIDED);
+      structure_mode === StructureMode.DOUBLE_SIDED);
 
   const minimumReliefHeight = getMaterialArchiveReliefMinimumExtraHeight({
     source_version,

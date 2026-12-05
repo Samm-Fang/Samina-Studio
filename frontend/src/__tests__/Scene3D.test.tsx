@@ -1095,6 +1095,28 @@ beforeEach(() => {
   });
 
   describe("model source role wiring", () => {
+    it("passes the committed recipe owner only to the quick preview and clears it during replacement", () => {
+      useConverterStore.setState({
+        sessionId: "recipe-owner", previewGlbUrl: "/api/files/owner.glb", source_version: "material",
+        selectedMaterialDirNames: ["Copper", "Ivory"], materialBackingMaterialDirName: "Ivory",
+        contentCommitStatus: "committed",
+        selectionDocument: {
+          selection_revision: 2, content_revision: 7, editor_content_revision: 7, selected_pixel_count: 0,
+          selected_component_count: 0, selected_color_hexes: [], region_ids: [], components: [],
+          contours: [], can_undo: false, can_redo: false,
+        },
+      });
+      const { rerender } = render(<Scene3D />);
+      expect(capturedInteractiveViewerProps).toMatchObject({
+        sidewallSessionId: "recipe-owner", sidewallRevision: 7, sidewallBackingSlot: 1,
+      });
+      act(() => useConverterStore.setState({ contentCommitStatus: "pending" }));
+      expect(capturedInteractiveViewerProps?.sidewallSessionId).toBeNull();
+      rerender(<Scene3D modelUrl="/api/files/finished.glb" />);
+      expect(capturedInteractiveViewerProps?.sourceRole).toBe("generated");
+      expect(capturedInteractiveViewerProps?.sidewallSessionId).toBeUndefined();
+    });
+
     it("marks segmented GLB URLs as quick previews", () => {
       useConverterStore.setState({
         previewGlbUrl: "/api/files/quick-preview.glb",

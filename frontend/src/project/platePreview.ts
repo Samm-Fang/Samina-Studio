@@ -14,6 +14,7 @@ import { restoreConverterRecipe } from "../recipe/importRecipe";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { buildPreviewParams } from "../stores/converter/requests";
 import { buildConversionSourceParams } from "../stores/converter/sources";
+import { sidewallRevision } from "../stores/converter/useReliefWallLayers";
 import type { ConverterState } from "../stores/converter/types";
 import { useSettingsStore, type NozzleSize } from "../stores/settingsStore";
 import { colorRemapToReplacementRegions } from "../utils/colorUtils";
@@ -106,6 +107,7 @@ export interface PlateObjectPreviewEntry {
   status: "idle" | "previewing" | "ready" | "error";
   glbStatus: PlateObjectGlbStatus;
   sessionId: string | null;
+  editorContentRevision?: number;
   previewImageUrl: string | null;
   previewBaseImageUrl: string | null;
   originalPreviewUrl: string | null;
@@ -566,6 +568,7 @@ export function syncActiveObjectPreviewFromConverter(
         ? "error"
         : "building",
     sessionId: converterState.sessionId,
+    editorContentRevision: sidewallRevision(converterState),
     previewImageUrl: converterState.previewImageUrl,
     previewBaseImageUrl: converterState.previewBaseImageUrl,
     originalPreviewUrl: converterState.originalPreviewUrl,
@@ -853,6 +856,7 @@ async function previewIsolatedPlateObject(params: {
     ? normalizeResourceUrl(response.preview_glb_url)
     : null;
   const palette = normalizePreviewPalette(response.palette);
+  let editorContentRevision = response.editor_content_revision ?? 0;
 
   if (editorFile) {
     try {
@@ -869,6 +873,7 @@ async function previewIsolatedPlateObject(params: {
         normalizeResourceUrl(restoredCommit.result.preview_url) ?? restoredCommit.result.preview_url;
       previewBaseImageUrl = previewImageUrl;
       previewGlbUrl = normalizeResourceUrl(restoredCommit.result.preview_glb_url) ?? null;
+      editorContentRevision = restoredCommit.editor_content_revision ?? editorContentRevision;
     } catch (err) {
       void closeSession(sessionId).catch(() => {});
       throw err;
@@ -883,6 +888,7 @@ async function previewIsolatedPlateObject(params: {
     status: "ready",
     glbStatus: previewGlbUrl ? "ready" : "building",
     sessionId,
+    editorContentRevision,
     previewImageUrl,
     previewBaseImageUrl,
     originalPreviewUrl: sourcePreviewUrl,

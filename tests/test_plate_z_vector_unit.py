@@ -118,6 +118,18 @@ def _assert_closed(mesh: trimesh.Trimesh) -> None:
     assert get_mesh_export_part_ranges(mesh) == ()
 
 
+def test_selectable_face_up_keeps_svg_unmirrored_and_backing_on_bed(native_analysis):
+    processor = _processor("down")
+    scene = processor.build_mesh(
+        analysis=native_analysis, thickness_mm=0.60, structure_mode="Single-sided face-up",
+        backing_color_id=1, plate_z_boundaries_um=PLANS["up"],
+    )
+    np.testing.assert_allclose(scene.geometry["Board"].bounds[:, 2], [0.0, 0.60], atol=1e-8)
+    np.testing.assert_allclose(scene.geometry["Red"].bounds[:, 2], [0.68, 0.76], atol=1e-8)
+    expected_red = _output_xy(native_analysis.matched_shapes[0]["geometry"], "up")
+    assert _section(scene.geometry["Red"], 0.72).symmetric_difference(expected_red).area < 1e-7
+
+
 @pytest.mark.parametrize("face", PLANS)
 @pytest.mark.parametrize("boundary_type", [list, tuple])
 def test_native_plate_plan_keeps_exact_intervals_volumes_holes_and_orientation(

@@ -524,9 +524,9 @@ export default function ImageEditorWorkspacePage({
 
   useEffect(() => {
     if (draftKey) {
-      imageEditorDraftStore.getState().ensureDraft(draftKey, baseAssetId, standaloneFile);
+      imageEditorDraftStore.getState().ensureDraft(draftKey, baseAssetId, standaloneFile, isSvg);
     }
-  }, [draftKey, baseAssetId, standaloneFile]);
+  }, [draftKey, baseAssetId, standaloneFile, isSvg]);
 
   const draft = useStore(imageEditorDraftStore, state =>
     draftKey ? state.drafts[draftKey] : undefined,
@@ -1078,7 +1078,16 @@ export default function ImageEditorWorkspacePage({
     setErrorMessage(null);
     setStatusMessage(null);
     setPanOffset({ x: 0, y: 0 });
-    await workspace.activate(nextObjectId);
+    if (nextObjectId === activeObject?.id || !await workspace.activate(nextObjectId)) return;
+    const state = workspace.project.getState();
+    const target = state.document.objects.find((object) => object.id === nextObjectId);
+    if (state.document.id === projectId && state.selectedObjectId === nextObjectId && target &&
+        workspace.assets.has(target.workingImage.assetId)) {
+      imageEditorDraftStore.getState().ensureDraft(
+        makeImageEditorDraftKey(projectId, nextObjectId), target.workingImage.assetId, undefined,
+        isSvgImageFile(workspace.assets.get(target.workingImage.assetId)), true,
+      );
+    }
   };
 
   const isActiveInConverter = Boolean(
@@ -1811,11 +1820,8 @@ export default function ImageEditorWorkspacePage({
               workingAssetId={activeObject?.workingImage.assetId ?? null}
               workingFile={workingFile}
               isSvg={isSvg}
-              hasLocalEdits={Boolean(
-                activeObject?.editorCheckpointAssetId ||
-                  (activeObject?.colorEdits.length ?? 0) > 0,
-              )}
-              hasUnappliedPixelDraft={hasChanges && !isSvg}
+              hasLocalEdits={hasLocalEdits}
+              hasUnappliedPixelDraft={hasChanges}
               onApplyPixelDraftFirst={handleApplyToObject}
               onImportClick={triggerImportDialog}
             />

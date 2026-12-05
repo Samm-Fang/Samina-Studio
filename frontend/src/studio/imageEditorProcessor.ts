@@ -103,6 +103,7 @@ export interface ImageEditorDraftEntry {
   past: ImageEditAdjustments[];
   future: ImageEditAdjustments[];
   dirty: boolean;
+  inheritanceLocked?: boolean;
 }
 
 export const LOCAL_HISTORY_MAX_STEPS = 100;
@@ -1307,13 +1308,80 @@ export function parseSvgIntrinsicDimensions(svgText: string): { width: number; h
   return { width: 512, height: 512 };
 }
 
-/**
- * Rasterize an SVG file into a transparent PNG `File` copy at the chosen long-edge resolution.
- * Never mutates or overwrites the original SVG file.
- */
+/** Reduce visible RGB values with alpha-weighted median cuts, preserving every alpha byte. */
+export function quantizeBitmapColors(data: Uint8ClampedArray, maxColors: number): void {
+  const colorLimit = Number.isFinite(maxColors) ? Math.max(2, Math.min(64, Math.round(maxColors))) : 24;
+  const bins = new Map<number, [number, number, number, number]>();
+  const exact = new Set<number>();
+  const binKey = (r: number, g: number, b: number) => ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2], alpha = data[i + 3];
+    if (alpha === 0) continue;
+    if (exact.size <= colorLimit) exact.add((r << 16) | (g << 8) | b);
+    const key = binKey(r, g, b);
+    const sums = bins.get(key);
+    if (sums) {
+      sums[0] += r * alpha;
+      sums[1] += g * alpha;
+      sums[2] += b * alpha;
+      sums[3] += alpha;
+    } else {
+      bins.set(key, [r * alpha, g * alpha, b * alpha, alpha]);
+    }
+  }
+  if (exact.size <= colorLimit) return;
+  const cells = Array.from(bins, ([key, sums]) => ({
+    key, rgb: sums.slice(0, 3).map(value => value / sums[3]), weight: sums[3],
+  }));
+  const describe = (colors: typeof cells) => {
+    const low = [255, 255, 255];
+    const high = [0, 0, 0];
+    let weight = 0;
+    for (const cell of colors) {
+      weight += cell.weight;
+      for (let axis = 0; axis < 3; axis++) {
+        low[axis] = Math.min(low[axis], cell.rgb[axis]);
+        high[axis] = Math.max(high[axis], cell.rgb[axis]);
+      }
+    }
+    const spread = high.map((value, axis) => value - low[axis]);
+    const axis = spread.indexOf(Math.max(...spread));
+    return { colors, weight, axis, priority: colors.length > 1 ? weight * spread[axis] : 0 };
+  };
+  const boxes = [describe(cells)];
+  while (boxes.length < colorLimit) {
+    boxes.sort((a, b) => b.priority - a.priority);
+    const box = boxes[0];
+    if (box.priority === 0) break;
+    box.colors.sort((a, b) => a.rgb[box.axis] - b.rgb[box.axis] || a.key - b.key);
+    let split = 1;
+    let weight = box.colors[0].weight;
+    while (split < box.colors.length - 1 && weight < box.weight / 2) {
+      weight += box.colors[split++].weight;
+    }
+    boxes.splice(0, 1, describe(box.colors.slice(0, split)), describe(box.colors.slice(split)));
+  }
+  const palette = new Map<number, number[]>();
+  for (const box of boxes) {
+    const rgb = [0, 1, 2].map(axis => Math.round(
+      box.colors.reduce((sum, cell) => sum + cell.rgb[axis] * cell.weight, 0) / box.weight,
+    ));
+    for (const cell of box.colors) palette.set(cell.key, rgb);
+  }
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    const rgb = palette.get(binKey(data[i], data[i + 1], data[i + 2]))!;
+    data[i] = rgb[0];
+    data[i + 1] = rgb[1];
+    data[i + 2] = rgb[2];
+  }
+}
+
+/** Render SVG as a transparent PNG at the requested long-edge resolution. */
 export async function rasterizeSvgToPngFile(
   svgFile: File,
   longEdgePx = 1024,
+  maxColors?: number,
 ): Promise<File> {
   const safeLongEdge = Math.max(64, Math.min(4096, Math.round(longEdgePx)));
   const svgText = await svgFile.text();
@@ -1332,6 +1400,12 @@ export async function rasterizeSvgToPngFile(
   if (!ctx) throw new Error("Canvas 2D context is unavailable");
   ctx.clearRect(0, 0, targetWidth, targetHeight);
   ctx.drawImage(image, 0, 0, targetWidth, targetHeight);
+  if (maxColors !== undefined) {
+    const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+    quantizeBitmapColors(imageData.data, maxColors);
+    const png = await encodeStraightRgbaPng(imageData.data, targetWidth, targetHeight);
+    return new File([png], buildBitmapCopyFilename(svgFile.name), { type: "image/png" });
+  }
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(result => {
@@ -1374,10 +1448,24 @@ function createEmptyDraft(baseAssetId: string | null = null, standaloneFile?: Fi
   };
 }
 
+function reusableAdjustments(adjustments: ImageEditAdjustments, geometryOnly = false): ImageEditAdjustments {
+  const { selection: _selection, brushStrokes: _brushStrokes, ...portable } =
+    cloneImageEditAdjustments(adjustments);
+  if (!geometryOnly) return portable;
+  const { crop, rotationDeg, flipHorizontal, flipVertical } = portable;
+  return { ...createDefaultImageEditAdjustments(), crop, rotationDeg, flipHorizontal, flipVertical };
+}
+
+function editorProjectKey(key: string): string {
+  return key.slice(0, key.lastIndexOf(":"));
+}
+
 export interface ImageEditorDraftStoreState {
   drafts: Record<string, ImageEditorDraftEntry>;
+  lastAdjustments: Record<string, ImageEditAdjustments>;
   /** Keep the draft on the same working asset or standalone file. */
-  ensureDraft: (key: string, baseAssetId: string | null, standaloneFile?: File) => void;
+  ensureDraft: (key: string, baseAssetId: string | null, standaloneFile?: File, geometryOnly?: boolean,
+                inheritUntouched?: boolean) => void;
   /** Preview an adjustment change live without writing to local undo history (used during slider drag). */
   previewAdjustment: (key: string, next: ImageEditAdjustments, baseAssetId?: string | null) => void;
   /** Commit an adjustment relative to `baseline` into local undo history. No-op if equal to baseline. */
@@ -1403,12 +1491,22 @@ export interface ImageEditorDraftStoreState {
 
 export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((set, get) => ({
   drafts: {},
+  lastAdjustments: {},
 
-  ensureDraft(key, baseAssetId, standaloneFile) {
+  ensureDraft(key, baseAssetId, standaloneFile, geometryOnly, inheritUntouched) {
     const existing = get().drafts[key];
-    if (!existing || existing.baseAssetId !== baseAssetId || existing.standaloneFile !== standaloneFile) {
+    const sameSource = existing?.baseAssetId === baseAssetId && existing?.standaloneFile === standaloneFile;
+    const untouched = existing && !existing.dirty && !existing.past.length &&
+      !existing.future.length && !existing.inheritanceLocked;
+    if (!sameSource || (inheritUntouched && untouched)) {
+      const next = createEmptyDraft(baseAssetId, standaloneFile);
+      const prior = (!existing || sameSource) && get().lastAdjustments[editorProjectKey(key)];
+      if (prior) {
+        next.current = reusableAdjustments(prior, geometryOnly);
+        next.dirty = hasImageEditAdjustments(next.current);
+      }
       set(state => ({
-        drafts: { ...state.drafts, [key]: createEmptyDraft(baseAssetId, standaloneFile) },
+        drafts: { ...state.drafts, [key]: next },
       }));
     }
   },
@@ -1451,6 +1549,10 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     }
     const nextPast = [...existing.past, cloneImageEditAdjustments(prevState)].slice(-LOCAL_HISTORY_MAX_STEPS);
     set(state => ({
+      lastAdjustments: {
+        ...state.lastAdjustments,
+        [editorProjectKey(key)]: reusableAdjustments(normalizedNext),
+      },
       drafts: {
         ...state.drafts,
         [key]: {
@@ -1473,6 +1575,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     const nextPast = existing.past.slice(0, -1);
     const nextFuture = [...existing.future, cloneImageEditAdjustments(existing.previewBaseline ?? existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
     set(state => ({
+      lastAdjustments: { ...state.lastAdjustments, [editorProjectKey(key)]: reusableAdjustments(previous) },
       drafts: {
         ...state.drafts,
         [key]: {
@@ -1495,6 +1598,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     const nextFuture = existing.future.slice(0, -1);
     const nextPast = [...existing.past, cloneImageEditAdjustments(existing.previewBaseline ?? existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
     set(state => ({
+      lastAdjustments: { ...state.lastAdjustments, [editorProjectKey(key)]: reusableAdjustments(next) },
       drafts: {
         ...state.drafts,
         [key]: {
@@ -1518,6 +1622,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     }
     const nextPast = [...existing.past, cloneImageEditAdjustments(existing.previewBaseline ?? existing.current)].slice(-LOCAL_HISTORY_MAX_STEPS);
     set(state => ({
+      lastAdjustments: { ...state.lastAdjustments, [editorProjectKey(key)]: reusableAdjustments(defaults) },
       drafts: {
         ...state.drafts,
         [key]: {
@@ -1540,7 +1645,7 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
       return {
         drafts: {
           ...state.drafts,
-          [key]: createEmptyDraft(nextBase, existing?.standaloneFile),
+          [key]: { ...createEmptyDraft(nextBase, existing?.standaloneFile), inheritanceLocked: true },
         },
       };
     });
@@ -1550,12 +1655,12 @@ export const imageEditorDraftStore = createStore<ImageEditorDraftStoreState>((se
     set(state => ({
       drafts: {
         ...state.drafts,
-        [key]: createEmptyDraft(nextBaseAssetId),
+        [key]: { ...createEmptyDraft(nextBaseAssetId), inheritanceLocked: true },
       },
     }));
   },
 
   _resetAllForTests() {
-    set({ drafts: {} });
+    set({ drafts: {}, lastAdjustments: {} });
   },
 }));

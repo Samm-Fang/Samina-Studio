@@ -83,6 +83,7 @@ from core.errors import CachedPreviewAnalysisError, CoreValidationError, NativeM
 from .export_materials import require_material_selection
 from core.model_surface.types import ModelSurfaceError
 from core.naming import generate_preserved_upload_3mf_filename
+from core.plate_z_plan import resolve_flat_print_face
 from core.preview_analysis_cache import REQUIRED_PREVIEW_ANALYSIS_REUSE
 from core.wipe_tower_placement import WIPE_TOWER_MANUAL_WARNING_CODE
 from utils.merged_bambu_3mf_writer import (
@@ -2112,7 +2113,7 @@ def _validate_native_vector_relief_compatibility(
     if not request.enable_relief or request.modeling_mode != ModelingMode.VECTOR:
         return
     if (
-        request.structure_mode != StructureMode.SINGLE_SIDED
+        request.structure_mode == StructureMode.DOUBLE_SIDED
         or request.color_mode == ColorMode.FIVE_COLOR_EXT
     ):
         raise HTTPException(
@@ -3621,15 +3622,7 @@ def _validate_plate_locked_z_preflight(
                 session_material_source != "material_archive"
                 and "5-Color Extended" in req.color_mode.value
             )
-            face = (
-                "up"
-                if is_effective_5color
-                else (
-                    "double"
-                    if req.structure_mode == StructureMode.DOUBLE_SIDED
-                    else "down"
-                )
-            )
+            face = resolve_flat_print_face(req.structure_mode, five_color=is_effective_5color)
             if optical_layers is not None:
                 resolve_flat_plate_z_plan(
                     effective_z,
@@ -4196,7 +4189,9 @@ def _resolve_plate_object_content_center_offset_xy(
         )
         is_mirrored = (
             ("\u5355\u9762" in sm or "Single" in sm)
-            and (is_material_archive_obj or "5-Color Extended" not in cm)
+            and resolve_flat_print_face(
+                sm, five_color=not is_material_archive_obj and "5-Color Extended" in cm,
+            ) == "down"
             and not bool(getattr(placement.params, "enable_relief", False))
         )
 
@@ -6603,7 +6598,7 @@ async def convert_batch(
             )
         if enable_relief and resolved_modeling_mode == CoreModelingMode.VECTOR:
             if (
-                structure_mode != StructureMode.SINGLE_SIDED.value
+                resolve_flat_print_face(structure_mode) == "double"
                 or color_mode == ColorMode.FIVE_COLOR_EXT.value
             ):
                 raise HTTPException(

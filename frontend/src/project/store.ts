@@ -29,6 +29,10 @@ export function collectDocumentAssetIds(doc: ProjectDocument): string[] {
   for (const obj of doc.objects) {
     ids.push(...collectImageEditorDraftAssetIds(obj.toolDrafts));
     ids.push(obj.workingImage.assetId);
+    const vectorizerBitmap = obj.toolDrafts.vectorizerBitmapAssetId;
+    if (typeof vectorizerBitmap === "string" && /^[0-9a-f]{64}$/.test(vectorizerBitmap)) {
+      ids.push(vectorizerBitmap);
+    }
     if (obj.editorCheckpointAssetId) ids.push(obj.editorCheckpointAssetId);
     if (obj.converterSettings?.heightmapAssetId) ids.push(obj.converterSettings.heightmapAssetId);
     for (const edit of obj.colorEdits) {

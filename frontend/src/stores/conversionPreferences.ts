@@ -109,7 +109,7 @@ function normalizeParameters(value: unknown): ConversionParameters | null {
     typeof p[key] === "number" && Number.isFinite(p[key]) && p[key] >= min && p[key] <= max;
   const strings = (key: string) => Array.isArray(p[key]) && p[key].every(v => typeof v === "string");
   if (!(p.source_version === "material" || p.source_version === "legacy" || p.source_version === "native") ||
-      !(p.structure_mode === StructureMode.SINGLE_SIDED || p.structure_mode === StructureMode.DOUBLE_SIDED) ||
+      !Object.values(StructureMode).includes(p.structure_mode as StructureMode) ||
       !(p.size_axis === "long_edge" || p.size_axis === "width" || p.size_axis === "height") || !number("size_mm", 10) ||
       !number("base_spacer_thick", 0.2, 10) || !number("backing_infill_density_percent", 5, 100) ||
       !number("materialLayerCount", 1, 20) || !number("materialLayerHeightMm", 0.04, 0.2) ||

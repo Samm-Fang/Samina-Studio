@@ -25,6 +25,7 @@ from config import (
     SVG_PIXELS_PER_MM_MIN,
     normalize_svg_pixels_per_mm,
 )
+from core.plate_z_plan import SINGLE_SIDED_FACE_UP as FACE_UP_STRUCTURE_MODE
 
 MAX_BACKING_THICKNESS_MM = PrinterConfig.MAX_BACKING_THICKNESS_MM
 FRIDGE_MAGNET_SHELL_THICKNESS_MM = 0.4
@@ -132,6 +133,7 @@ class StructureMode(str, Enum):
 
     DOUBLE_SIDED = "Double-sided"
     SINGLE_SIDED = "Single-sided"
+    SINGLE_SIDED_FACE_UP = FACE_UP_STRUCTURE_MODE
 
 
 class AutoHeightMode(str, Enum):

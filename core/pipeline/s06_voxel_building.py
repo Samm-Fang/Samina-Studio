@@ -16,7 +16,9 @@ import time
 import numpy as np
 
 from config import PrinterConfig, get_source_kind
-from core.plate_z_plan import PlateZPlanError, resolve_flat_plate_z_plan, resolve_plate_optical_height
+from core.plate_z_plan import (
+    PlateZPlanError, resolve_flat_plate_z_plan, resolve_flat_print_face, resolve_plate_optical_height,
+)
 
 _log = get_logger(__name__)
 
@@ -94,19 +96,9 @@ def _update_bambu_base_layer_ctx_from_voxels(
             coating_layers = max(1, int(round(coating_height_mm / layer_h)))
     color_height_mm = (max(0, int(num_layers)) + coating_layers) * layer_h
 
-    structure_mode_text = str(structure_mode or "")
-    color_mode_text = str(color_mode or "")
-    is_double = "双面" in structure_mode_text or "Double" in structure_mode_text
-    is_5color = _is_effective_5color_extended(ctx, color_mode_text)
-
-    if face_orientation_override in {"up", "down", "double"}:
-        face_orientation = face_orientation_override
-    elif is_double:
-        face_orientation = "double"
-    elif is_5color:
-        face_orientation = "up"
-    else:
-        face_orientation = "down"
+    face_orientation = face_orientation_override or resolve_flat_print_face(
+        structure_mode, five_color=_is_effective_5color_extended(ctx, color_mode),
+    )
 
     ctx["bambu_base_height_mm"] = float(base_height_mm)
     ctx["bambu_color_height_mm"] = float(color_height_mm)
@@ -527,11 +519,11 @@ def _build_voxel_matrix_6layer(
 
 def _build_voxel_matrix_faceup(
     material_matrix, mask_solid, spacer_thick, backing_color_id=0, *, compact_backing: bool = False,
+    backing_mask: np.ndarray | None = None,
     backing_layer_count: int | None = None,
     layer_height_mm: float = PrinterConfig.LAYER_HEIGHT,
 ):
-    """Face-up voxel matrix for 5-Color Extended mode.
-    面朝上体素矩阵（5-Color Extended 模式）。
+    """Build a face-up voxel matrix with its backing against the bed.
 
     Orientation: backing at the bottom (print-bed side), viewing surface at the
     top.  The model is printed right-side-up -- no post-print flipping required.
@@ -573,7 +565,10 @@ def _build_voxel_matrix_faceup(
     full_matrix = np.full((stored_spacer_layers + optical_layers, target_h, target_w), -1, dtype=label_dtype)
 
     # Backing: solid block at the bottom
-    spacer = np.where(mask_solid, backing_color_id, -1).astype(int)
+    backing_mask_arr = _normalize_backing_mask(backing_mask, mask_solid)
+    if backing_mask_arr is None:
+        backing_mask_arr = mask_solid
+    spacer = np.where(backing_mask_arr, backing_color_id, -1).astype(int)
     full_matrix[:stored_spacer_layers] = spacer[np.newaxis, :, :]
 
     # Optical: reversed order so index 0 (viewing surface) -> highest Z
@@ -584,7 +579,7 @@ def _build_voxel_matrix_faceup(
 
     backing_z_range = (0, spacer_layers - 1)
     backing_z_min_map, backing_z_max_map = _build_uniform_backing_z_maps(
-        mask_solid,
+        backing_mask_arr,
         backing_z_range[0],
         backing_z_range[1],
     )
@@ -883,6 +878,8 @@ def run(ctx: dict) -> dict:
     enable_fridge_magnet = ctx.get("enable_fridge_magnet", False)
     fridge_magnets = ctx.get("fridge_magnets") or []
     lut_metadata = ctx.get("lut_metadata")
+    five_color = _is_effective_5color_extended(ctx, color_mode)
+    flat_face = resolve_flat_print_face(structure_mode, five_color=five_color)
     if ctx.get("plate_z_boundaries_um") is not None:
         effective_backing_color_id = (
             getattr(lut_metadata, "base_channel_idx", backing_color_id)
@@ -913,16 +910,10 @@ def run(ctx: dict) -> dict:
         optical_height = resolve_plate_optical_height(
             ctx.get("layer_height_mm"), getattr(lut_metadata, "layer_height_mm", None),
         )
-        is_double = "双面" in structure_mode or "Double" in structure_mode
-        face = (
-            "up"
-            if _is_effective_5color_extended(ctx, color_mode)
-            else ("double" if is_double else "down")
-        )
         explicit_plan = resolve_flat_plate_z_plan(
             ctx["plate_z_boundaries_um"], optical_layers=material_matrix.shape[2],
             optical_layer_height_mm=optical_height,
-            backing_thickness_mm=spacer_thick, face=face,
+            backing_thickness_mm=spacer_thick, face=flat_face,
         )
         ctx["resolved_plate_z_plan"] = explicit_plan
         ctx["plate_z_boundaries_um"] = explicit_plan.boundaries_um
@@ -948,7 +939,7 @@ def run(ctx: dict) -> dict:
 
     try:
         # ========== 5-Color Extended: force single-sided face-up ==========
-        if _is_effective_5color_extended(ctx, color_mode):
+        if five_color:
             _log.debug(f"5-Color Extended: forcing single-sided face-up")
             structure_mode = "单面"
             if enable_relief:
@@ -1064,19 +1055,23 @@ def run(ctx: dict) -> dict:
                     layer_height_mm=effective_layer_h,
                 )
             else:
-                # Original flat voxel matrix
                 flat_backing_mask = _resolve_flat_backing_mask(ctx, mask_solid)
-                full_matrix, backing_metadata = _build_voxel_matrix(
-                    material_matrix,
-                    mask_solid,
-                    spacer_thick,
-                    structure_mode,
-                    effective_backing_color_id,
+                flat_options = dict(
                     backing_mask=flat_backing_mask,
                     compact_backing=not enable_fridge_magnet,
                     layer_height_mm=effective_layer_h,
                     **backing_options,
                 )
+                if flat_face == "up":
+                    full_matrix, backing_metadata = _build_voxel_matrix_faceup(
+                        material_matrix, mask_solid, spacer_thick, effective_backing_color_id,
+                        **flat_options,
+                    )
+                else:
+                    full_matrix, backing_metadata = _build_voxel_matrix(
+                        material_matrix, mask_solid, spacer_thick, structure_mode, effective_backing_color_id,
+                        **flat_options,
+                    )
 
         if enable_fridge_magnet:
             full_matrix = _carve_fridge_magnet_cavities(

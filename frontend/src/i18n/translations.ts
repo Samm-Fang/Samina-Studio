@@ -122,6 +122,14 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   image_editor_vec_already_svg_title: { zh: "当前对象已是原生 SVG 矢量", en: "Current object is already a native SVG" },
   image_editor_vec_already_svg_body: { zh: "原生 SVG 无需重复矢量化；如需转换其他位图，可直接导入新位图对象。", en: "Native SVG objects do not need vectorization. Import a new bitmap object to vectorize." },
   image_editor_vec_import_new_bitmap: { zh: "导入新位图对象", en: "Import New Bitmap" },
+  image_editor_vec_convert_all: { zh: "转换所有对象", en: "Convert All Objects" },
+  image_editor_vec_batch_summary: { zh: "已转换 {done} 个，跳过 {skipped} 个，失败 {failed} 个", en: "Converted {done}, skipped {skipped}, failed {failed}" },
+  image_editor_vec_batch_progress: { zh: "正在转换 {done}/{total}", en: "Converting {done}/{total}" },
+  image_editor_vec_restore_bitmap: { zh: "回退到位图", en: "Revert to Bitmap" },
+  image_editor_vec_quantize_bitmap: { zh: "量化到位图", en: "Quantize to Bitmap" },
+  image_editor_vec_raster_size: { zh: "位图长边（px）", en: "Bitmap Long Edge (px)" },
+  image_editor_vec_raster_colors: { zh: "位图颜色数量上限", en: "Bitmap Color Limit" },
+  image_editor_vec_confirm_bitmap: { zh: "替换会清除当前对象的局部编辑。可使用项目撤销恢复。", en: "Replacing clears this object's local edits. Use project undo to restore them." },
   image_editor_vec_presets_heading: { zh: "矢量化风格预设", en: "Style Presets" },
   image_editor_vec_preset_flat: { zh: "动漫 / 扁平", en: "Anime / Flat" },
   image_editor_vec_preset_detail: { zh: "高保真细节", en: "High Detail" },
@@ -134,7 +142,7 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   image_editor_vec_mode_original: { zh: "原位图", en: "Original" },
   image_editor_vec_mode_svg: { zh: "矢量化结果", en: "SVG Result" },
   image_editor_vec_mode_split: { zh: "左右分屏", en: "Split" },
-  image_editor_vec_result_stale: { zh: "原图已更新，当前矢量化结果来自先前版本，建议重新转换。", en: "Source image changed; current SVG preview is from a previous version." },
+  image_editor_vec_result_stale: { zh: "工作图已更新，请重新转换。", en: "The working image changed. Convert it again." },
   image_editor_vec_reconvert_btn: { zh: "重新转换", en: "Re-convert" },
   image_editor_vec_replace_svg_btn: { zh: "替换为 SVG", en: "Replace with SVG" },
   image_editor_vec_save_new_btn: { zh: "另存为新对象", en: "Save as New" },
@@ -6746,6 +6754,7 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "单面",
     en: "Single-sided",
   },
+  "structure_mode.Single-sided face-up": { zh: "正面朝上", en: "Single-sided face up" },
 
   // ==================== Modeling Mode Options ====================
   "modeling_mode.high-fidelity": {

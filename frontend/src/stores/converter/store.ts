@@ -977,6 +977,15 @@ function rememberConfirmedEditorContentRevision(
   }
 }
 
+export function resolveConfirmedEditorContentRevision(
+  state: Pick<ConverterState, "sessionId" | "selectionDocument">,
+): number {
+  return newestEditorContentRevision(
+    state.sessionId ? confirmedSelectionRevisions.get(state.sessionId)?.editorContentRevision : undefined,
+    state.selectionDocument?.editor_content_revision,
+  ) ?? 0;
+}
+
 async function reconcileContentCommitStatus(
   current: PreviewCommitOwner,
   guard: PreviewCommitGuard,
@@ -1709,6 +1718,7 @@ function loadStructureMode(): StructureMode {
     const stored = localStorage.getItem(STRUCTURE_MODE_STORAGE_KEY);
     if (
       stored === StructureModeEnum.SINGLE_SIDED ||
+      stored === StructureModeEnum.SINGLE_SIDED_FACE_UP ||
       stored === StructureModeEnum.DOUBLE_SIDED
     ) {
       return stored;
@@ -3363,11 +3373,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         }
         return {
           structure_mode:
-            (state.enable_fridge_magnet ||
-              state.modelSurfaceEnabled ||
-              (state.enable_relief &&
-                state.modeling_mode === ModelingModeEnum.VECTOR)) &&
-            mode !== StructureModeEnum.SINGLE_SIDED
+            state.modelSurfaceEnabled ||
+            (mode === StructureModeEnum.DOUBLE_SIDED && (
+              state.enable_fridge_magnet ||
+              (state.enable_relief && state.modeling_mode === ModelingModeEnum.VECTOR)
+            ))
               ? StructureModeEnum.SINGLE_SIDED
               : mode,
           threemfDiskPath: null,
@@ -3404,7 +3414,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         enable_relief:
           mode === ModelingModeEnum.VECTOR &&
           (state.color_mode === ColorModeEnum.FIVE_COLOR_EXT ||
-            state.structure_mode !== StructureModeEnum.SINGLE_SIDED)
+            state.structure_mode === StructureModeEnum.DOUBLE_SIDED)
             ? false
             : state.enable_relief,
         threemfDiskPath: null,
@@ -3802,7 +3812,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           enabled &&
           state.modeling_mode === ModelingModeEnum.VECTOR &&
           (state.color_mode === ColorModeEnum.FIVE_COLOR_EXT ||
-            state.structure_mode !== StructureModeEnum.SINGLE_SIDED)
+            state.structure_mode === StructureModeEnum.DOUBLE_SIDED)
         ) {
           return state;
         }

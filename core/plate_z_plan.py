@@ -6,10 +6,22 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from numbers import Integral
 from collections.abc import Sequence
+from typing import Literal
 
 import numpy as np
 
 from core.errors import CoreValidationError
+
+SINGLE_SIDED_FACE_UP = "Single-sided face-up"
+
+
+def resolve_flat_print_face(
+    structure_mode: object, *, five_color: bool = False,
+) -> Literal["up", "down", "double"]:
+    mode = str(getattr(structure_mode, "value", structure_mode) or "")
+    if five_color or mode == SINGLE_SIDED_FACE_UP:
+        return "up"
+    return "double" if "双面" in mode or "Double" in mode else "down"
 
 
 class PlateZPlanError(CoreValidationError, ValueError):

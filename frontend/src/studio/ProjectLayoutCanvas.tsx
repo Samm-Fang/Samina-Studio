@@ -89,6 +89,12 @@ export default function ProjectLayoutCanvas() {
   const handleSize = Math.max(width, height) / (100 * view.zoom);
   const objects = document.objects.filter(object => object.placement === "plate").map(object =>
     draft?.objectId === object.id ? { ...object, transform: draft.transform } : object);
+  const visualSelection = draft?.objectId ?? selected;
+  const selectedObject = objects.find(object => object.id === visualSelection);
+  const paintedObjects = selectedObject
+    ? [...objects.filter(object => object.id !== visualSelection), selectedObject]
+    : objects;
+  const measurements = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
   const outOfBounds = objects.filter(object => !fitsPlate(object, document.plate));
   const overlapping = inspectLayout({ ...document, objects }).overlappingBounds;
 
@@ -158,6 +164,7 @@ export default function ProjectLayoutCanvas() {
     const activated = selected === object.id ? Promise.resolve(true) : workspace.activate(object.id);
     gesture.current = { pointerId: event.pointerId, objectId: object.id, projectId: document.id, epoch,
       start, original: object.transform, current: object.transform, mode, handle, activated };
+    setDraft({ objectId: object.id, transform: object.transform });
   };
   const beginPan = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 1 || panGesture.current || gesture.current) return;
@@ -285,12 +292,15 @@ export default function ProjectLayoutCanvas() {
       <text x="-2" y={height + 6} textAnchor="end" className="studio-layout-axis-label">0</text>
       <text x="16" y={height + 6} className="studio-layout-axis-label">{t("layout_x_direction")}</text>
       <text x="-3" y={height - 16} textAnchor="end" className="studio-layout-axis-label">{t("layout_y_direction")}</text>
-      {objects.map(object => {
+      {paintedObjects.map(object => {
         const transform = object.transform;
-        const isSelected = selected === object.id;
+        const isSelected = visualSelection === object.id;
         const outside = !fitsPlate(object, document.plate);
+        const angle = transform.rotationDeg * Math.PI / 180;
+        const frameBottom = (Math.abs(Math.sin(angle)) * transform.widthMm +
+          Math.abs(Math.cos(angle)) * transform.heightMm) / 2;
         return <g key={object.id} transform={`translate(${transform.xMm} ${height - transform.yMm}) rotate(${-transform.rotationDeg})`}
-          className="studio-layout-object" data-object-id={object.id} data-selected={isSelected} data-outside={outside}
+          className="studio-layout-object" data-object-id={object.id} data-selected={isSelected} data-outside={outside} data-transforming={draft?.objectId === object.id}
           role="button" tabIndex={busy ? -1 : 0} aria-label={object.name} aria-pressed={isSelected} aria-disabled={busy}
           onPointerDown={event => begin(event, object, "move")} onKeyDown={event => {
             if (!busy && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); void workspace.activate(object.id); }
@@ -300,12 +310,23 @@ export default function ProjectLayoutCanvas() {
           <rect x={-transform.widthMm / 2} y={-transform.heightMm / 2} width={transform.widthMm} height={transform.heightMm}
             fill="transparent" className="studio-layout-object-border" strokeWidth={isSelected ? .8 : .35} vectorEffect="non-scaling-stroke" />
           {isSelected && <g className="studio-layout-handles">
-            <path d={`M -${handleSize * 2} 0 H ${handleSize * 2} M 0 -${handleSize * 2} V ${handleSize * 2}`} className="studio-layout-centre" strokeWidth=".6" pointerEvents="none" />
-            <path d={`M 0 ${-transform.heightMm / 2} V ${-transform.heightMm / 2 - handleSize * 7}`} className="studio-layout-centre" strokeWidth=".4" pointerEvents="none" />
-            <circle cx="0" cy={-transform.heightMm / 2 - handleSize * 7} r={handleSize * 1.5} className="studio-layout-rotate" onPointerDown={event => begin(event, object, "rotate")} />
-            {RESIZE_HANDLES.map(([x, y]) => <rect key={`${x},${y}`} x={x * transform.widthMm / 2 - handleSize} y={y * transform.heightMm / 2 - handleSize}
-              width={handleSize * 2} height={handleSize * 2} className="studio-layout-resize" data-handle={`${x},${y}`}
-              onPointerDown={event => begin(event, object, "resize", [x, y])} />)}
+            <path d={`M 0 ${-transform.heightMm / 2} v ${-handleSize * 4.5}`} className="studio-layout-rotate-stem" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+            <rect x={-transform.widthMm / 2} y={-transform.heightMm / 2} width={transform.widthMm} height={transform.heightMm}
+              className="studio-layout-selection-track" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+            <rect x={-transform.widthMm / 2} y={-transform.heightMm / 2} width={transform.widthMm} height={transform.heightMm}
+              className="studio-layout-selection-dash" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+            <rect x={-transform.widthMm / 2} y={-transform.heightMm / 2} width={transform.widthMm} height={transform.heightMm}
+              className="studio-layout-selection-target" vectorEffect="non-scaling-stroke" pointerEvents="stroke" />
+            <circle cx="0" cy={-transform.heightMm / 2 - handleSize * 4.5} r={handleSize} className="studio-layout-rotate"
+              vectorEffect="non-scaling-stroke" onPointerDown={event => begin(event, object, "rotate")} />
+            {RESIZE_HANDLES.map(([x, y]) => <circle key={`${x},${y}`} cx={x * transform.widthMm / 2} cy={y * transform.heightMm / 2}
+              r={handleSize * .85} className="studio-layout-resize" data-handle={`${x},${y}`}
+              vectorEffect="non-scaling-stroke" onPointerDown={event => begin(event, object, "resize", [x, y])} />)}
+            <text className="studio-layout-measurement" textAnchor="middle" fontSize={handleSize * 2.4}
+              y={frameBottom + handleSize * 4} transform={`rotate(${transform.rotationDeg})`}
+              data-testid="layout-selection-measurement" pointerEvents="none">
+              {measurements.format(transform.widthMm)} × {measurements.format(transform.heightMm)} {t("layout_mm")} · {measurements.format(transform.rotationDeg)}°
+            </text>
           </g>}
         </g>;
       })}

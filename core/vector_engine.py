@@ -93,6 +93,8 @@ from api.structured_logging import get_logger
 from config import PrinterConfig, ColorSystem, VectorConfig
 from core import geos_buffer_fast
 from core import native_svg_adapter
+from core.color_modes import is_five_color_extended_mode
+from core.plate_z_plan import resolve_flat_print_face
 from core.svg_arc_geometry import parse_svg_document, parse_svg_path
 from core.svg_coordinate_domain import (
     PRINT_GRID_KEY,
@@ -5643,10 +5645,10 @@ class VectorProcessor:
             getattr(self, "_merge_backing_into_material", False)
         )
         structure_mode_value = str(getattr(structure_mode, "value", structure_mode))
-        is_double_sided = (
-            "双面" in structure_mode_value or "Double" in structure_mode_value
-        )
-        is_5color = "5-Color Extended" in self.color_mode
+        is_5color = is_five_color_extended_mode(self.color_mode, getattr(self, "material_source", "lut"))
+        flat_face = resolve_flat_print_face(structure_mode, five_color=is_5color)
+        is_double_sided = flat_face == "double"
+        face_up = flat_face == "up"
         is_single_sided = (
             "单面" in structure_mode_value or "Single" in structure_mode_value
         )
@@ -5668,7 +5670,7 @@ class VectorProcessor:
             explicit_plan = resolve_flat_plate_z_plan(
                 plate_z_boundaries_um, optical_layers=num_layers,
                 optical_layer_height_mm=layer_h, backing_thickness_mm=thickness_mm,
-                face="up" if is_5color else ("double" if is_double_sided else "down"),
+                face=flat_face,
             )
             if any(len(item["recipe"]) != num_layers for item in matched_shapes):
                 raise PlateZPlanError("SVG recipe length conflicts with the explicit plate Z plan.")
@@ -5813,7 +5815,7 @@ class VectorProcessor:
                 "Extended models."
             )
         mirror_transform = None
-        if is_single_sided and not is_5color and not enable_relief:
+        if is_single_sided and flat_face == "down" and not enable_relief:
             mirror_transform = np.array(
                 [
                     [-1.0, 0.0, 0.0, 0.0],
@@ -5849,7 +5851,7 @@ class VectorProcessor:
                 merge_backing_into_material=merge_backing_into_material,
                 geometry_policy=geometry_policy,
             )
-        elif is_5color:
+        elif face_up:
             meshes_by_slot = self._run_length_extrude(
                 matched_shapes=matched_shapes,
                 num_layers=num_layers,
@@ -5864,7 +5866,7 @@ class VectorProcessor:
             )
             deferred_vector_slabs = True
             _log.debug(
-                "5-Color face-up: %s optical layers above %.2fmm backing",
+                "Face-up: %s optical layers above %.2fmm backing",
                 num_layers,
                 backing_height,
             )
@@ -5893,7 +5895,7 @@ class VectorProcessor:
         # Extrusion and cavity helpers still consume SVG units.
         silhouette = structure.in_units(structure.body, scale_factor)
 
-        if is_5color:
+        if face_up:
             backing_z_start = 0
         else:
             backing_z_start = num_layers * layer_h
@@ -5907,8 +5909,8 @@ class VectorProcessor:
         ):
             _log.debug("Generating backing: %s layers (%smm)", backing_layer_count, thickness_mm)
             backing_sil = silhouette
-            gap_offset = BASE_COLOR_GAP_MM if not is_5color and explicit_plan is None else 0.0
-            outer_side = "low" if is_5color else "high"
+            gap_offset = BASE_COLOR_GAP_MM if not face_up and explicit_plan is None else 0.0
+            outer_side = "low" if face_up else "high"
             cavity_specs = []
             if enable_fridge_magnet:
                 cavity_specs = self._build_vector_fridge_cavity_specs(
@@ -5989,8 +5991,10 @@ class VectorProcessor:
             coating_layers = max(1, int(round(requested_coating_height / layer_h)))
             coating_height = coating_layers * layer_h
             coating_name = "Coating"
-            coating_z_offsets = [-coating_height]
-            if is_double_sided and not is_5color:
+            coating_z_offsets = [
+                backing_height + num_layers * layer_h if face_up else -coating_height,
+            ]
+            if is_double_sided:
                 coating_z_offsets.append(
                     (2 * num_layers + backing_layer_count) * layer_h
                 )

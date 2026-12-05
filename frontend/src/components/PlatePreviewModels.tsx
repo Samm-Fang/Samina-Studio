@@ -21,6 +21,8 @@ import {
 import type { ObjectDocument, PlatePlan } from "../project/types";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
+import { materialBackingSlot } from "../stores/converter/sources";
+import { sidewallRevision } from "../stores/converter/useReliefWallLayers";
 import { computeScaleFactor } from "../utils/scaleUtils";
 import { createPreviewSpace } from "../utils/previewSpace";
 import { resolveLargeFormatTotalHeightMm } from "../utils/largeFormatTileLayout";
@@ -365,6 +367,11 @@ const PlateObject3DItem = memo(function PlateObject3DItem({
   const liveHeightmapUploadSessionId = useConverterStore((s) => (isSelected ? s.heightmapUploadSessionId : null));
   const liveHeightmapMaxHeight = useConverterStore((s) => (isSelected ? s.heightmap_max_height : 3.0));
   const liveSessionId = useConverterStore((s) => (isSelected ? s.sessionId : null));
+  const liveWallRevision = useConverterStore((s) => isSelected ? sidewallRevision(s) : 0);
+  const liveWallBlocked = useConverterStore((s) => isSelected && (
+    s.contentCommitStatus === "pending" || s.contentCommitStatus === "unknown"
+  ));
+  const liveWallBackingSlot = useConverterStore((s) => isSelected && s.source_version === "material" ? materialBackingSlot(s) : undefined);
   const liveImagePreviewUrl = useConverterStore((s) => (isSelected ? s.imagePreviewUrl : null));
   const livePreviewBaseImageUrl = useConverterStore((s) => (isSelected ? s.previewBaseImageUrl : null));
   const liveStructureMode = useConverterStore((s) => (isSelected ? s.structure_mode : "Double-sided"));
@@ -781,6 +788,9 @@ const PlateObject3DItem = memo(function PlateObject3DItem({
               puzzleOverlayEnabled={isSelected && livePuzzleEnabled && Boolean(livePuzzleOverlayUrl)}
               puzzleOverlayUrl={isSelected ? livePuzzleOverlayUrl : null}
               colorLayerHeightMm={colorLayerHeightMm}
+              sidewallSessionId={isSelected ? (liveWallBlocked ? null : liveSessionId) : isStale ? null : entry?.sessionId}
+              sidewallRevision={isSelected ? liveWallRevision : entry?.editorContentRevision}
+              sidewallBackingSlot={liveWallBackingSlot}
               onPreviewCanvasBoundsChange={handleCanvasBounds}
               onModelBoundsChange={handleModelBoundsChange}
               syncBoundsToConverterStore={isSelected}

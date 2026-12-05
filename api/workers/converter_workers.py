@@ -2008,6 +2008,7 @@ def worker_generate_large_format_svg_native(
         from core.plate_z_plan import (
             PlateZPlanError,
             resolve_flat_plate_z_plan,
+            resolve_flat_print_face,
             resolve_plate_optical_height,
         )
 
@@ -2015,13 +2016,9 @@ def worker_generate_large_format_svg_native(
             raise PlateZPlanError("Explicit plate Z plan does not yet support SVG wire, loops or separate backing.")
         if params.get("backing_output", "same_project") != "same_project":
             raise PlateZPlanError("Explicit plate Z plan cannot split backing into another project.")
-        structure_mode_str = str(params["structure_mode"])
-        face = (
-            "up"
-            if "5-Color Extended" in vector_processor.color_mode
-            else "double"
-            if "双面" in structure_mode_str or "Double" in structure_mode_str
-            else "down"
+        face = resolve_flat_print_face(
+            params["structure_mode"],
+            five_color=material_source != "material_archive" and "5-Color Extended" in vector_processor.color_mode,
         )
         calibrated_layer_height_mm = (
             getattr(lut_metadata, "layer_height_mm", None)

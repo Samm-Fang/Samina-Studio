@@ -27,6 +27,7 @@ export enum ModelingMode {
 export enum StructureMode {
   DOUBLE_SIDED = "Double-sided",
   SINGLE_SIDED = "Single-sided",
+  SINGLE_SIDED_FACE_UP = "Single-sided face-up",
 }
 
 export type FridgeMagnetShape = "round" | "rect";
