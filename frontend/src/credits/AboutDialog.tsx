@@ -93,7 +93,7 @@ export default function AboutDialog({ page, onNavigate, onClose }: {
           <div className="flex max-w-lg flex-col items-center gap-5 text-center">
             <img src="/samina-logo.png" alt="" draggable={false} className="h-20 w-20 object-contain brightness-0 opacity-85 dark:brightness-100 dark:opacity-100" />
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight">{t("about_name")}</h1>
+              <h1 className="brand-serif-title text-2xl">{t("about_name")}</h1>
               <p className="mt-2 text-sm text-[var(--surface-text-muted)]">{t("about_version").replace("{version}", () => version)}</p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3">

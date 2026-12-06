@@ -22,33 +22,68 @@ def quote(value: str | Path) -> str:
     return '"' + text + '"'
 
 
-def installer_script(payload: Path, installer: Path, *, product: str = PRODUCT) -> str:
+def installer_script(payload: Path, installer: Path, *, product: str = PRODUCT, version_text: str = "2.0.1") -> str:
     app_exe = f"{product}.exe"
     reg_key = re.sub(r"[^A-Za-z0-9]", "", product) or "SaminaStudio"
+    icon_path = payload / "resources" / "backend" / "icon.ico"
     files = sorted(path for path in payload.rglob("*") if path.is_file())
     folders = sorted({parent for path in files for parent in path.relative_to(payload).parents},
                      key=lambda path: (-len(path.parts), str(path)))
     lines = [
         "Unicode true",
+        '!include "MUI2.nsh"',
         f'Name "{product}"',
         f"OutFile {quote(installer)}",
         f'InstallDir "$LOCALAPPDATA\\Programs\\{product}"',
+        f'InstallDirRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "InstallLocation"',
         "RequestExecutionLevel user",
         "SetCompressor /SOLID zlib",
-        "Page instfiles",
-        "UninstPage uninstConfirm",
-        "UninstPage instfiles",
-        'Section "Install"',
-        '  SetShellVarContext current',
+        "",
+        "!define MUI_ABORTWARNING",
+        f"!define MUI_ICON {quote(icon_path)}",
+        f"!define MUI_UNICON {quote(icon_path)}",
+        f'!define MUI_FINISHPAGE_RUN "$INSTDIR\\{app_exe}"',
+        f'!define MUI_FINISHPAGE_RUN_TEXT "立即运行 {product}"',
+        "",
+        "!insertmacro MUI_PAGE_WELCOME",
+        "!insertmacro MUI_PAGE_COMPONENTS",
+        "!insertmacro MUI_PAGE_DIRECTORY",
+        "!insertmacro MUI_PAGE_INSTFILES",
+        "!insertmacro MUI_PAGE_FINISH",
+        "",
+        "!insertmacro MUI_UNPAGE_CONFIRM",
+        "!insertmacro MUI_UNPAGE_INSTFILES",
+        "",
+        '!insertmacro MUI_LANGUAGE "SimpChinese"',
+        '!insertmacro MUI_LANGUAGE "English"',
+        "",
+        f'Section "{product}（主程序，必选）" SecMain',
+        "  SectionIn RO",
+        "  SetShellVarContext current",
         '  SetOutPath "$INSTDIR"',
         f'  File /r {quote(str(payload) + "\\*")}',
         '  WriteUninstaller "$INSTDIR\\Uninstall.exe"',
-        f'  CreateShortcut "$SMPROGRAMS\\{product}.lnk" "$INSTDIR\\{app_exe}" "" "$INSTDIR\\resources\\backend\\icon.ico"',
         f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "DisplayName" "{product}"',
+        f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "DisplayVersion" "{version_text}"',
+        f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "Publisher" "Samina Studio"',
+        f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "InstallLocation" "$INSTDIR"',
+        f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "DisplayIcon" "$INSTDIR\\resources\\backend\\icon.ico"',
         f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "UninstallString" \'"$INSTDIR\\Uninstall.exe"\'',
         "SectionEnd",
+        "",
+        'Section "创建桌面快捷方式" SecDesktopShortcut',
+        "  SetShellVarContext current",
+        f'  CreateShortcut "$DESKTOP\\{product}.lnk" "$INSTDIR\\{app_exe}" "" "$INSTDIR\\resources\\backend\\icon.ico"',
+        "SectionEnd",
+        "",
+        'Section "创建开始菜单快捷方式" SecStartMenuShortcut',
+        "  SetShellVarContext current",
+        f'  CreateShortcut "$SMPROGRAMS\\{product}.lnk" "$INSTDIR\\{app_exe}" "" "$INSTDIR\\resources\\backend\\icon.ico"',
+        "SectionEnd",
+        "",
         'Section "Uninstall"',
-        '  SetShellVarContext current',
+        "  SetShellVarContext current",
+        f'  Delete "$DESKTOP\\{product}.lnk"',
         f'  Delete "$SMPROGRAMS\\{product}.lnk"',
         f'  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}"',
     ]
@@ -124,7 +159,10 @@ def main() -> None:
     installer_filename = args.installer_name or f"Samina-Studio-{package['version']}-P05-P06-Test-win-x64.exe"
     location = output / installer_filename
     script = output / "install.nsi"
-    script.write_text(installer_script(payload, location, product=product_name), encoding="utf-8-sig")
+    script.write_text(
+        installer_script(payload, location, product=product_name, version_text=package["version"] + args.version_suffix),
+        encoding="utf-8-sig",
+    )
     subprocess.run([str(args.makensis.resolve()), "/V2", str(script)], check=True)
     with location.open("rb") as executable:
         digest = hashlib.file_digest(executable, "sha256").hexdigest()

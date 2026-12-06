@@ -290,7 +290,7 @@ test("source desktop opens on the shared layout room and only its page may chang
   assert.equal(window.options.webPreferences.zoomFactor, 1.25);
   assert.equal(window.options.minWidth, 1200);
   assert.equal(window.options.minHeight, 775);
-  assert.equal(window.maximized, true);
+  assert.equal(Boolean(window.maximized), false);
   assert.equal(window.visible, true);
 
   const page = { sender: window.webContents, senderFrame: window.webContents.mainFrame };

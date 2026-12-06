@@ -176,19 +176,19 @@ test("saved legacy scale preferences round up to the nearest supported step", t 
   assert.equal(readInterfaceScalePreference(stateFile), "180");
 });
 
-test("the first window is the old 1440x900 scaled by the zoom, maximized when that is too big", () => {
+test("the first window is the old 1440x900 scaled by the zoom, clamped within 90% in windowed mode", () => {
   const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
   assert.deepEqual(resolveInitialWindowPlacement(workArea, 1), {
     maximize: false,
     bounds: { x: 240, y: 66, width: 1440, height: 900 },
   });
   assert.deepEqual(resolveInitialWindowPlacement(workArea, 1.25), {
-    maximize: true,
+    maximize: false,
     bounds: { x: 96, y: 52, width: 1728, height: 928 },
   });
   const laptop = { x: 492, y: 1080, width: 1280, height: 752 };
   const placement = resolveInitialWindowPlacement(laptop, 0.8);
-  assert.equal(placement.maximize, true);
+  assert.equal(placement.maximize, false);
   assert.deepEqual(placement.bounds, { x: 556, y: 1118, width: 1152, height: 676 });
 });
 
@@ -297,7 +297,7 @@ test("the controller applies, saves and announces a new preference", t => {
   assert.deepEqual(controller.initialPlacement(), {
     zoomFactor: 1.25,
     minimumSize: { width: 1200, height: 775 },
-    maximize: true,
+    maximize: false,
     bounds: { x: 96, y: 52, width: 1728, height: 928 },
   });
 

@@ -1,4 +1,5 @@
 import { LibraryIdentity, LibraryFields } from "./ui/LibraryDetails";
+import CalibrationThumbnail from "./ui/CalibrationThumbnail";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { motion } from "framer-motion";
@@ -591,8 +592,8 @@ export default function MaterialLibraryPanel() {
     setKeys((previous) => previous.includes(groupKey) ? previous.filter((key) => key !== groupKey) : [...previous, groupKey]);
   };
 
-  const handleExportSelected = useCallback(async () => {
-    if (selectedDirectoryNames.length === 0) {
+  const handleExportDirectories = useCallback(async (directoryNames: string[]) => {
+    if (directoryNames.length === 0) {
       setError(t("mat_gradient_library_export_requires_selection"));
       return;
     }
@@ -600,7 +601,7 @@ export default function MaterialLibraryPanel() {
     setError(null);
     setSuccess(null);
     try {
-      const response = await exportGradientCardMaterials(selectedDirectoryNames);
+      const response = await exportGradientCardMaterials(directoryNames);
       const downloadUrl = normalizeResourceUrl(response.download_url) ?? response.download_url;
       triggerDownload(downloadUrl, response.filename);
       setSuccess(response.message || t("mat_gradient_library_export_success"));
@@ -609,7 +610,14 @@ export default function MaterialLibraryPanel() {
     } finally {
       setIsExporting(false);
     }
-  }, [selectedDirectoryNames, t]);
+  }, [t]);
+
+  const handleExportSelected = useCallback(async () => {
+    const targets = selectionMode
+      ? selectedDirectoryNames
+      : visibleMaterials.map((item) => item.directory_name);
+    await handleExportDirectories(targets);
+  }, [handleExportDirectories, selectionMode, selectedDirectoryNames, visibleMaterials]);
 
   const handleImportClick = useCallback(() => {
     setError(null);
@@ -654,18 +662,29 @@ export default function MaterialLibraryPanel() {
     const sortedVersions = [...itemVersions].sort((a, b) => b.version_number - a.version_number);
     return (
       <div className="grid min-w-0 gap-5">
-        <LibraryIdentity name={item.material_name} subtitle={`${getMaterialBrand(item) ?? t("mat_gradient_library_brand_unassigned")} · ${item.material_type?.trim() || t("mat_gradient_library_type_missing")}`} color={rgb ? toRgbCss(rgb) : undefined}>
-          {item.sync_official && <span data-testid="material-library-official-badge" className="mt-2 block text-xs text-slate-500">{t("mat_sync_official_badge")}</span>}
-          {item.active_version_id && (
-            <span
-              data-testid="material-library-active-version-badge"
-              className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-            >
-              {item.active_version_id}
-              {item.has_secondary_calibration ? ` · ${t("mat_versions_secondary_badge")}` : ""}
-            </span>
-          )}
-        </LibraryIdentity>
+        <div className="flex items-start gap-4" data-calibration-hover="">
+          <CalibrationThumbnail
+            kind="materials"
+            rgb={rgb}
+            name={item.material_name}
+            size="lg"
+            resourceKey={item.directory_name}
+          />
+          <div className="min-w-0 flex-1">
+            <LibraryIdentity name={item.material_name} subtitle={`${getMaterialBrand(item) ?? t("mat_gradient_library_brand_unassigned")} · ${item.material_type?.trim() || t("mat_gradient_library_type_missing")}`}>
+              {item.sync_official && <span data-testid="material-library-official-badge" className="mt-2 block text-xs text-slate-500">{t("mat_sync_official_badge")}</span>}
+              {item.active_version_id && (
+                <span
+                  data-testid="material-library-active-version-badge"
+                  className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  {item.active_version_id}
+                  {item.has_secondary_calibration ? ` · ${t("mat_versions_secondary_badge")}` : ""}
+                </span>
+              )}
+            </LibraryIdentity>
+          </div>
+        </div>
         {item.virtual_material && (
           <div
             data-testid="material-library-virtual-hint"
@@ -703,6 +722,14 @@ export default function MaterialLibraryPanel() {
         <div className="grid grid-cols-2 gap-2">
           <Button label={t("mat_gradient_library_edit_btn")} variant="secondary" onClick={() => handleOpenEditDialog(item)} disabled={busy} />
           <Button
+            data-testid="material-library-export-single-btn"
+            label={t("mat_gradient_library_export_btn")}
+            variant="secondary"
+            onClick={() => void handleExportDirectories([item.directory_name])}
+            disabled={busy || isExporting || isImporting}
+            loading={isExporting}
+          />
+          <Button
             data-testid="material-secondary-calibration-btn"
             label={t("mat_secondary_cal_btn")}
             variant="secondary"
@@ -710,7 +737,7 @@ export default function MaterialLibraryPanel() {
             disabled={busy}
           />
           <Button label={t("mat_gradient_library_reverify_btn")} variant="secondary" onClick={() => handleStartVerification(item)} disabled={busy} />
-          <Button label={t("mat_gradient_library_show_history_btn")} variant="secondary" onClick={() => handleOpenHistoryDialog(item)} disabled={busy} />
+          <Button label={t("mat_gradient_library_show_history_btn")} variant="secondary" onClick={() => handleOpenHistoryDialog(item)} disabled={busy} className="col-span-2" />
           <Button label={t("mat_gradient_library_delete_btn")} variant="secondary" tone="danger" onClick={() => void handleDeleteMaterial(item)} disabled={busy} loading={pendingDeleteDirectoryName === item.directory_name} className="col-span-2" />
         </div>
 
@@ -870,13 +897,13 @@ export default function MaterialLibraryPanel() {
             disabled={isLoading || isExporting || pendingDeleteDirectoryName !== null}
             loading={isImporting}
           />
-          {selectionMode && <Button
+          <Button
             label={t("mat_gradient_library_export_btn")}
             variant="secondary"
             onClick={() => void handleExportSelected()}
-            disabled={selectedCount === 0 || isLoading || isImporting || pendingDeleteDirectoryName !== null}
+            disabled={(selectionMode ? selectedCount === 0 : visibleMaterials.length === 0) || isLoading || isImporting || pendingDeleteDirectoryName !== null}
             loading={isExporting}
-          />}
+          />
           <Button
             label={t("mat_gradient_library_refresh_btn")}
             variant="secondary"
@@ -1187,7 +1214,13 @@ export default function MaterialLibraryPanel() {
                       className={`${cardPadClass} material-library-card relative flex min-w-0 items-center gap-4 text-left transition-colors`}
                     >
                       {selectionMode && <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs ${selected ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)]" : "border-slate-300 dark:border-slate-600"}`}>{selected && <CheckIcon className="h-3.5 w-3.5" />}</span>}
-                      <span aria-hidden="true" className="h-14 w-14 shrink-0 rounded-xl border border-black/10 bg-slate-100 dark:border-white/15 dark:bg-slate-800" style={rgb ? { backgroundColor: toRgbCss(rgb) } : undefined} />
+                      <CalibrationThumbnail
+                        kind="materials"
+                        rgb={rgb}
+                        name={item.material_name}
+                        size="md"
+                        resourceKey={item.directory_name}
+                      />
                       <span className="min-w-0 flex-1">
                         <span className="material-library-card-name block break-words text-sm font-semibold">{item.material_name}</span>
                         <span className="material-library-card-meta mt-2 block text-xs">

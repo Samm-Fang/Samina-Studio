@@ -103,7 +103,7 @@ describe("MaterialLibraryPanel", () => {
     expect(screen.getAllByTestId("material-library-item")).toHaveLength(1);
     expect(screen.getByText("PETG")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /编辑信息|edit details/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /导出所选耗材|export selected/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /导出所选耗材|export selected/i })).toBeEnabled();
     fireEvent.click(screen.getAllByTestId("material-library-item")[0]);
     expect(screen.getByTestId("material-library-official-badge")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();

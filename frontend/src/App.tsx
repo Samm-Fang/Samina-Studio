@@ -491,7 +491,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           >
             <h1
               ref={headerBrandTitleRef}
-              className={`w-max whitespace-nowrap pl-3 font-semibold tracking-tight ${workspace.isCompact ? "hidden text-lg md:block" : "hidden text-xl sm:block"}`}
+              className={`brand-serif-title w-max whitespace-nowrap pl-3 ${workspace.isCompact ? "hidden text-lg md:block" : "hidden text-xl sm:block"}`}
             >
               {t("app_header_title")}
             </h1>

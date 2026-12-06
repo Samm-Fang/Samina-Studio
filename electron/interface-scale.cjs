@@ -141,9 +141,8 @@ function writeInterfaceScalePreference(stateFile, preference) {
 }
 
 /**
- * The historical 1440×900 default scaled by the zoom. Windows that would take
- * more than 90% of the work area start maximized; the centered bounds are
- * what un-maximizing restores.
+ * The historical 1440×900 default scaled by the zoom, clamped within 90% of
+ * the work area and centered so the app always launches cleanly in windowed mode.
  */
 function resolveInitialWindowPlacement(workArea, zoomFactor) {
   const wantedWidth = Math.round(DEFAULT_WINDOW_SIZE.width * zoomFactor);
@@ -153,7 +152,7 @@ function resolveInitialWindowPlacement(workArea, zoomFactor) {
   const width = Math.min(wantedWidth, maxWidth);
   const height = Math.min(wantedHeight, maxHeight);
   return {
-    maximize: wantedWidth > maxWidth || wantedHeight > maxHeight,
+    maximize: false,
     bounds: {
       x: workArea.x + Math.round((workArea.width - width) / 2),
       y: workArea.y + Math.round((workArea.height - height) / 2),

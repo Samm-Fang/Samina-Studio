@@ -83,6 +83,12 @@
   -webkit-app-region: no-drag;
 }
 
+.brand-serif-title {
+  font-family: "Anthropic Serif", "华文中宋", "STZhongsong", Georgia, "Times New Roman", serif;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
 :root {
   /* MD3 High-Density Restrained Tonal System · Whisper-Warm Gray + Dusty Rose (#c96f78) + Crimson (#c73320) */
   --md-surface: #f8f7f7;
