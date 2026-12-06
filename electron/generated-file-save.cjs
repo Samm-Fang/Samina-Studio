@@ -53,18 +53,27 @@ async function detectExternalModification(fileSystem, filePath, expectedMtimeMs,
 
 function resolveDialogFilter(purpose) {
   if (purpose === 'project') {
-    return { name: 'Samina / Lumina JSON', extensions: ['json'], requiredSuffix: '.json' };
+    return { name: 'Samina / Lumina JSON', extensions: ['json'], requiredSuffix: '.json', defaultAppendSuffix: '.samina.json' };
   }
   if (purpose === 'compat-report') {
-    return { name: 'JSON', extensions: ['json'], requiredSuffix: '.json' };
+    return { name: 'JSON', extensions: ['json'], requiredSuffix: '.json', defaultAppendSuffix: '.json' };
   }
   if (purpose === 'compat-zip') {
-    return { name: 'ZIP', extensions: ['zip'], requiredSuffix: '.zip' };
+    return { name: 'ZIP', extensions: ['zip'], requiredSuffix: '.zip', defaultAppendSuffix: '.zip' };
   }
-  return { name: 'PNG', extensions: ['png'], requiredSuffix: '.png' };
+  return { name: 'PNG', extensions: ['png'], requiredSuffix: '.png', defaultAppendSuffix: '.png' };
 }
 
-async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveDialog, defaultDirectory = '', fileSystem = fs }) {
+async function saveGeneratedFile({
+  event,
+  window,
+  trustedUrl,
+  payload,
+  showSaveDialog,
+  defaultDirectory = '',
+  onDirectoryUsed = null,
+  fileSystem = fs,
+}) {
   const frame = event?.senderFrame;
   if (!window?.webContents || event.sender !== window.webContents || !frame ||
       frame !== window.webContents.mainFrame || typeof trustedUrl !== 'string' || frame.url !== trustedUrl) {
@@ -78,6 +87,7 @@ async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveD
     expectedMtimeMs,
     expectedSha256,
     forceOverwrite = false,
+    saveInPlace = false,
     returnMetadata = false,
   } = payload ?? {};
   const extensions = typeof purpose === 'string' && Object.hasOwn(allowedExtensions, purpose) ? allowedExtensions[purpose] : null;
@@ -102,54 +112,66 @@ async function saveGeneratedFile({ event, window, trustedUrl, payload, showSaveD
   let temporaryPath;
   try {
     const filter = resolveDialogFilter(purpose);
-    const defaultPath =
-      forceOverwrite &&
+    const hasValidExpectedPath =
       typeof expectedFilePath === 'string' &&
-      expectedFilePath.toLowerCase().endsWith(filter.requiredSuffix)
-        ? expectedFilePath
-        : resolveDefaultSavePath(defaultDirectory, filename);
-    const choice = await showSaveDialog(window, {
-      defaultPath,
-      filters: [{ name: filter.name, extensions: filter.extensions }],
-    });
-    if (choice.canceled || !choice.filePath) return { status: 'canceled' };
-    if (!choice.filePath.toLowerCase().endsWith(filter.requiredSuffix)) return { status: 'error', code: 'invalid' };
+      path.isAbsolute(expectedFilePath) &&
+      expectedFilePath.toLowerCase().endsWith(filter.requiredSuffix);
+    let targetPath = null;
+    if (saveInPlace && hasValidExpectedPath) {
+      targetPath = expectedFilePath;
+    } else {
+      const defaultPath =
+        hasValidExpectedPath && (forceOverwrite || purpose === 'project')
+          ? expectedFilePath
+          : resolveDefaultSavePath(defaultDirectory, filename);
+      const choice = await showSaveDialog(window, {
+        defaultPath,
+        filters: [{ name: filter.name, extensions: filter.extensions }],
+      });
+      if (choice.canceled || !choice.filePath) return { status: 'canceled' };
+      targetPath = choice.filePath.toLowerCase().endsWith(filter.requiredSuffix)
+        ? choice.filePath
+        : `${choice.filePath}${filter.defaultAppendSuffix}`;
+    }
     const normalizeComparePath = (p) =>
       process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
     if (
       !forceOverwrite &&
       typeof fileSystem.stat === 'function' &&
       typeof fileSystem.readFile === 'function' &&
-      (!expectedFilePath || normalizeComparePath(choice.filePath) === normalizeComparePath(expectedFilePath))
+      (!expectedFilePath || normalizeComparePath(targetPath) === normalizeComparePath(expectedFilePath))
     ) {
       const conflict = await detectExternalModification(
         fileSystem,
-        choice.filePath,
+        targetPath,
         expectedMtimeMs,
         expectedSha256,
       );
       if (conflict) return conflict;
     }
-    const candidatePath = path.join(path.dirname(choice.filePath), `.lumina-save-${randomUUID()}.tmp`);
+    const candidatePath = path.join(path.dirname(targetPath), `.lumina-save-${randomUUID()}.tmp`);
     const handle = await fileSystem.open(candidatePath, 'wx', 0o600);
     temporaryPath = candidatePath;
     try {
       await handle.writeFile(bytes);
       await handle.sync();
     } finally { await handle.close(); }
-    await fileSystem.rename(temporaryPath, choice.filePath);
+    await fileSystem.rename(temporaryPath, targetPath);
     temporaryPath = undefined;
+    if (typeof onDirectoryUsed === 'function') {
+      try { onDirectoryUsed(path.dirname(targetPath)); } catch (_) {}
+    }
     if (returnMetadata || expectedFilePath || expectedMtimeMs !== undefined || expectedSha256) {
       let savedMtimeMs = null;
       if (typeof fileSystem.stat === 'function') {
         try {
-          const st = await fileSystem.stat(choice.filePath);
+          const st = await fileSystem.stat(targetPath);
           if (typeof st?.mtimeMs === 'number') savedMtimeMs = st.mtimeMs;
         } catch (_) {}
       }
       return {
         status: 'saved',
-        filePath: choice.filePath,
+        filePath: targetPath,
         mtimeMs: savedMtimeMs,
         sha256: computeSha256(bytes),
       };

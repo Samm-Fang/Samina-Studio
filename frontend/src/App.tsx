@@ -455,8 +455,8 @@ function AppContent({ connected }: { connected: boolean | null }) {
         style={electronAPI?.platform === "darwin" ? {
           paddingLeft: "calc(env(titlebar-area-x, 80px) + 12px)",
         } : electronAPI?.platform === "win32" ? {
-          paddingRight: "calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100% - 180px)) + 12px)",
-          minHeight: "max(3rem, env(titlebar-area-height, 40px))",
+          paddingRight: "calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100% - 148px)) + 12px)",
+          minHeight: "max(3rem, env(titlebar-area-height, 48px))",
         } : undefined}
         className={`${mergedTitlebar ? "desktop-titlebar min-h-12" : ""} relative z-50 grid items-center gap-x-6 gap-y-2 border-b panel-divider bg-[var(--md-surface-container-low)] ${headerPaddingXClass} ${
           workspace.isCompact ? "py-1.5" : "py-2"
@@ -514,18 +514,20 @@ function AppContent({ connected }: { connected: boolean | null }) {
 
         {/* Primary tabs: same row as brand and tools when they fit */}
         <div className={primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}>
-          <AlignedNavStrip
-            alignment={headerNavAlignment}
-            centerShift={primaryTabsCellShift(headerNavFit)}
-          >
-            <TabNavBar
-              navRef={primaryTabsRef}
-              activeTab={activeTab}
-              onTabChange={handleTabChange}
-              onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
-              compact={workspace.isCompact}
-            />
-          </AlignedNavStrip>
+          <div className="desktop-titlebar-controls flex min-w-0 items-center">
+            <AlignedNavStrip
+              alignment={headerNavAlignment}
+              centerShift={primaryTabsCellShift(headerNavFit)}
+            >
+              <TabNavBar
+                navRef={primaryTabsRef}
+                activeTab={activeTab}
+                onTabChange={handleTabChange}
+                onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
+                compact={workspace.isCompact}
+              />
+            </AlignedNavStrip>
+          </div>
           {headerNavFit.singleRow && headerNavAlignment === "left" && (
             <div
               aria-hidden="true"

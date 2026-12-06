@@ -631,7 +631,7 @@ function createWindow() {
     ...(process.platform === "win32" ? {
       titleBarStyle: "hidden",
       autoHideMenuBar: true,
-      titleBarOverlay: { color: "#e2e8f0", symbolColor: "#334155", height: 40 },
+      titleBarOverlay: { color: "#f2f0f0", symbolColor: "#1e1b1b", height: 48 },
     } : {}),
     icon: fs.existsSync(ICON_PATH) ? ICON_PATH : undefined,
     webPreferences: {
@@ -694,12 +694,27 @@ function createWindow() {
       return;
     }
     const filename = item.getFilename();
+    const ext = path.extname(filename).toLowerCase();
+    const downloadFilters =
+      ext === ".3mf"
+        ? [{ name: "3MF Model", extensions: ["3mf"] }, { name: "All Files", extensions: ["*"] }]
+        : ext === ".zip"
+          ? [{ name: "ZIP Archive", extensions: ["zip"] }, { name: "All Files", extensions: ["*"] }]
+          : ext === ".svg"
+            ? [{ name: "SVG Vector", extensions: ["svg"] }, { name: "All Files", extensions: ["*"] }]
+            : ext === ".png"
+              ? [{ name: "PNG Image", extensions: ["png"] }, { name: "All Files", extensions: ["*"] }]
+              : ext === ".json"
+                ? [{ name: "JSON File", extensions: ["json"] }, { name: "All Files", extensions: ["*"] }]
+                : [{ name: "All Files", extensions: ["*"] }];
     const savePath = dialog.showSaveDialogSync(win, {
       defaultPath: resolveDefaultSavePath(generatedFileDirectory.get(), filename),
-      filters: [{ name: "All Files", extensions: ["*"] }],
+      filters: downloadFilters,
     });
     if (savePath) {
-      item.setSavePath(savePath);
+      const finalSavePath = ext && !savePath.toLowerCase().endsWith(ext) ? `${savePath}${ext}` : savePath;
+      item.setSavePath(finalSavePath);
+      generatedFileDirectory.set(path.dirname(finalSavePath));
     } else {
       event.preventDefault();
     }
@@ -819,8 +834,8 @@ ipcMain.on("application-menu-state", (event, payload) => {
 // modal scrim (--surface-scrim over the bar). Keep symbols visible at lower
 // contrast because native hover and click behavior remains available.
 const TITLE_BAR_OVERLAYS = {
-  light: { color: "#e2e8f0", symbolColor: "#334155", scrimmed: "#6c7381", scrimmedSymbolColor: "#0f172a" },
-  dark: { color: "#020617", symbolColor: "#cbd5e1", scrimmed: "#020617", scrimmedSymbolColor: "#64748b" },
+  light: { color: "#f2f0f0", symbolColor: "#1e1b1b", scrimmed: "#6d6a6a", scrimmedSymbolColor: "#1e1b1b" },
+  dark: { color: "#1c1a1a", symbolColor: "#efecec", scrimmed: "#0f0e0e", scrimmedSymbolColor: "#8a8585" },
 };
 
 ipcMain.on("set-titlebar-theme", (event, theme, scrimmed) => {
@@ -899,6 +914,7 @@ ipcMain.handle("save-generated-file", (event, payload) => saveGeneratedFile({
   payload,
   showSaveDialog: (owner, options) => dialog.showSaveDialog(owner, options),
   defaultDirectory: generatedFileDirectory.get(),
+  onDirectoryUsed: (dir) => generatedFileDirectory.set(dir),
 }));
 
 const {

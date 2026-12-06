@@ -2580,7 +2580,8 @@ export function createProjectWorkspace() {
       unsubscribePresets();
       unsubscribeProject();
     },
-    save() {
+    save(options?: { saveAs?: boolean }) {
+      const saveAs = Boolean(options?.saveAs);
       return perform(async () => {
         await adoptCurrentEditor();
         await bridge.flush();
@@ -2594,8 +2595,9 @@ export function createProjectWorkspace() {
         try {
           outcome = await saveGeneratedFileWithMeta(blob, filename, "project", {
             returnMetadata: true,
-            ...(lastSavedFileMeta
+            ...(!saveAs && lastSavedFileMeta
               ? {
+                  saveInPlace: true,
                   expectedFilePath: lastSavedFileMeta.filePath,
                   expectedMtimeMs: lastSavedFileMeta.mtimeMs,
                   expectedSha256: lastSavedFileMeta.sha256,
@@ -2642,6 +2644,9 @@ export function createProjectWorkspace() {
           ui.setState({ saved: false });
         }
       });
+    },
+    saveAs() {
+      return this.save({ saveAs: true });
     },
     resolveSaveConflict(action: "overwrite" | "save-as" | "cancel") {
       return perform(async () => {

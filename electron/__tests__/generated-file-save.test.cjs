@@ -167,3 +167,46 @@ test('detects external file modification conflict via mtime/sha256 unless forceO
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('saveInPlace writes directly without reopening dialog and auto-appends missing suffix in Save As', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'samina-inplace-test-'));
+  const rememberedDirs = [];
+  try {
+    // Missing suffix in Save As auto-appends .samina.json
+    const initial = await saveGeneratedFile(setup({
+      payload: {
+        purpose: 'project',
+        filename: 'artwork.samina.json',
+        bytes: new TextEncoder().encode('{"v":1}'),
+        returnMetadata: true,
+      },
+      showSaveDialog: async () => ({ canceled: false, filePath: path.join(dir, 'artwork') }),
+      onDirectoryUsed: (d) => rememberedDirs.push(d),
+    }));
+    assert.equal(initial.status, 'saved');
+    assert.equal(initial.filePath, path.join(dir, 'artwork.samina.json'));
+    assert.equal(await fs.readFile(initial.filePath, 'utf8'), '{"v":1}');
+    assert.equal(rememberedDirs.at(-1), dir);
+
+    // Subsequent saveInPlace writes directly without invoking showSaveDialog
+    const inPlace = await saveGeneratedFile(setup({
+      payload: {
+        purpose: 'project',
+        filename: 'artwork.samina.json',
+        bytes: new TextEncoder().encode('{"v":2}'),
+        expectedFilePath: initial.filePath,
+        expectedMtimeMs: initial.mtimeMs,
+        expectedSha256: initial.sha256,
+        saveInPlace: true,
+        returnMetadata: true,
+      },
+      showSaveDialog: async () => { throw new Error('saveInPlace must not open save dialog'); },
+      onDirectoryUsed: (d) => rememberedDirs.push(d),
+    }));
+    assert.equal(inPlace.status, 'saved');
+    assert.equal(inPlace.filePath, initial.filePath);
+    assert.equal(await fs.readFile(initial.filePath, 'utf8'), '{"v":2}');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

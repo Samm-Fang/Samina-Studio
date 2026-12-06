@@ -124,6 +124,42 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
 
   const viewDisplay = normalizePlateViewDisplay(plate.viewDisplay);
 
+  // Desktop keyboard shortcuts for project undo/redo and Save / Save As
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "s") {
+        event.preventDefault();
+        if (workspace.ui.getState().busy) return;
+        if (event.shiftKey) {
+          void workspace.saveAs();
+        } else {
+          void workspace.save();
+        }
+        return;
+      }
+      const target = event.target;
+      const isTextInput =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLInputElement && target.type !== "range") ||
+        (target instanceof HTMLElement && target.isContentEditable);
+      if (isTextInput) return;
+      if (key === "z" && !event.shiftKey) {
+        if (workspace.ui.getState().busy || workspace.project.getState().past.length === 0) return;
+        event.preventDefault();
+        void workspace.undo();
+      } else if (key === "y" || (key === "z" && event.shiftKey)) {
+        if (workspace.ui.getState().busy || workspace.project.getState().future.length === 0) return;
+        event.preventDefault();
+        void workspace.redo();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [workspace]);
+
   return (
     <div className="studio-workspace" data-testid="studio-workspace">
       <input

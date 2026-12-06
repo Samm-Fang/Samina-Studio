@@ -8,6 +8,7 @@ export interface SaveGeneratedFileOptions {
   expectedMtimeMs?: number | null;
   expectedSha256?: string | null;
   forceOverwrite?: boolean;
+  saveInPlace?: boolean;
   returnMetadata?: boolean;
 }
 
@@ -38,6 +39,7 @@ export async function saveGeneratedFileWithMeta(
         expectedMtimeMs?: number;
         expectedSha256?: string;
         forceOverwrite?: boolean;
+        saveInPlace?: boolean;
         returnMetadata?: boolean;
       }) => Promise<{
         status: string;
@@ -62,6 +64,7 @@ export async function saveGeneratedFileWithMeta(
         ...(typeof options.expectedMtimeMs === 'number' ? { expectedMtimeMs: options.expectedMtimeMs } : {}),
         ...(options.expectedSha256 ? { expectedSha256: options.expectedSha256 } : {}),
         ...(options.forceOverwrite ? { forceOverwrite: true } : {}),
+        ...(options.saveInPlace ? { saveInPlace: true } : {}),
         ...(options.returnMetadata ? { returnMetadata: true } : {}),
       });
       if (result.status === 'saved') {

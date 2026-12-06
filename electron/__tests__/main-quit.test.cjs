@@ -218,10 +218,10 @@ test("win32 window buttons stay visible but subdued while a modal is open", asyn
   f.ipcMain.emit("set-titlebar-theme", page, "sepia", true);
   // main.cjs runs in its own context, so compare plain data rather than prototypes.
   assert.deepEqual(JSON.parse(JSON.stringify(window.overlays)), [
-    { color: "#6c7381", symbolColor: "#0f172a" },
-    { color: "#e2e8f0", symbolColor: "#334155" },
-    { color: "#020617", symbolColor: "#64748b" },
-    { color: "#020617", symbolColor: "#cbd5e1" },
+    { color: "#6d6a6a", symbolColor: "#1e1b1b" },
+    { color: "#f2f0f0", symbolColor: "#1e1b1b" },
+    { color: "#0f0e0e", symbolColor: "#8a8585" },
+    { color: "#1c1a1a", symbolColor: "#efecec" },
   ]);
 });
 

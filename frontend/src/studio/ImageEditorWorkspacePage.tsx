@@ -1051,24 +1051,57 @@ export default function ImageEditorWorkspacePage({
           return;
         }
       }
-      if (!(event.ctrlKey || event.metaKey)) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "s") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (workspace.ui.getState().busy) return;
+        if (event.shiftKey) {
+          void workspace.saveAs();
+        } else {
+          void workspace.save();
+        }
+        return;
+      }
       if (isTextInput) {
         return;
       }
-      const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
-        handleLocalUndo();
+        if (activeView === "pixel") {
+          handleLocalUndo();
+        } else if (activeView === "color2d") {
+          const converter = useConverterStore.getState();
+          if (converter.canUndoAdjustments()) {
+            void converter.undoColorRemap();
+          }
+        } else if (activeView === "vectorizer") {
+          if (!workspace.ui.getState().busy && workspace.project.getState().past.length > 0) {
+            void workspace.undo();
+          }
+        }
       } else if (key === "y" || (key === "z" && event.shiftKey)) {
         event.preventDefault();
         event.stopPropagation();
-        handleLocalRedo();
+        if (activeView === "pixel") {
+          handleLocalRedo();
+        } else if (activeView === "color2d") {
+          const converter = useConverterStore.getState();
+          if (converter.canRedoAdjustments()) {
+            void converter.redoColorRemap();
+          }
+        } else if (activeView === "vectorizer") {
+          if (!workspace.ui.getState().busy && workspace.project.getState().future.length > 0) {
+            void workspace.redo();
+          }
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [handleLocalUndo, handleLocalRedo, pendingConfirmApply, selectionDrawTool, activeView, activeTool]);
+  }, [handleLocalUndo, handleLocalRedo, pendingConfirmApply, selectionDrawTool, activeView, activeTool, workspace]);
 
   const handleObjectSwitch = async (nextObjectId: string) => {
     if (!nextObjectId) return;
