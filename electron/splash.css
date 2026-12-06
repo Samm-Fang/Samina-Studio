@@ -1,11 +1,242 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; width: 100%; height: 100%; }
-body { background: #e2e8f0; color: #0f172a; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; -webkit-app-region: drag; }
-main { height: 100%; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 32px; }
-#art { position: relative; width: 210px; height: 290px; margin-bottom: 28px; }
-canvas { position: absolute; }
-h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -.02em; }
-p { margin: 8px 0 0; color: #64748b; font-size: 13px; line-height: 20px; }
-progress { appearance: none; width: 260px; height: 4px; border: 0; border-radius: 2px; overflow: hidden; margin-top: 32px; }
-progress::-webkit-progress-bar { background: #cbd5e1; }
-progress::-webkit-progress-value { background: #64748b; transition: width 240ms; }
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+}
+
+body {
+  background: #141213;
+  color: #f6f3f2;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  -webkit-app-region: drag;
+  -webkit-font-smoothing: antialiased;
+}
+
+.splash-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  background:
+    radial-gradient(circle at 12% 14%, rgba(199, 51, 32, 0.16), transparent 46%),
+    linear-gradient(135deg, #171415 0%, #121011 58%, #1d1416 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Left editorial / studio info column (PS / Affinity style) */
+.splash-info {
+  position: relative;
+  z-index: 2;
+  width: 300px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 28px 26px 24px 28px;
+  background: linear-gradient(180deg, rgba(26, 22, 23, 0.92) 0%, rgba(18, 15, 16, 0.96) 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.brand-head {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.brand-badge {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, #a64a46 0%, #6f2927 100%);
+  box-shadow:
+    0 10px 24px rgba(111, 41, 39, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.brand-badge img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.brand-copy h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: #faf7f6;
+}
+
+.brand-meta {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #f3c8cd;
+  background: rgba(201, 111, 120, 0.16);
+  border: 1px solid rgba(201, 111, 120, 0.34);
+}
+
+.brand-tagline {
+  font-size: 11.5px;
+  color: #9e9697;
+  letter-spacing: 0.01em;
+}
+
+.layer-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  margin-bottom: 22px;
+}
+
+.swatch {
+  height: 4px;
+  border-radius: 2px;
+}
+
+.swatch.s1 { width: 28px; background: #c73320; }
+.swatch.s2 { width: 20px; background: #c96f78; }
+.swatch.s3 { width: 14px; background: #e3c2b8; }
+.swatch.s4 { width: 10px; background: #585051; }
+
+.splash-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 18px;
+}
+
+#status {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: #d6cecf;
+  letter-spacing: 0.01em;
+}
+
+progress {
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+progress::-webkit-progress-bar {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+}
+
+progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #c96f78 0%, #c73320 100%);
+  border-radius: 999px;
+  transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.legal {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  color: #746d6e;
+  letter-spacing: 0.01em;
+}
+
+/* Right artwork showcase column */
+.splash-artwork {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 72% 24%, rgba(199, 51, 32, 0.34), transparent 58%),
+    radial-gradient(circle at 26% 84%, rgba(201, 111, 120, 0.22), transparent 56%),
+    linear-gradient(150deg, #241618 0%, #171213 55%, #2b181a 100%);
+}
+
+.art-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+  mask-image: radial-gradient(circle at 55% 50%, #000 35%, transparent 90%);
+  -webkit-mask-image: radial-gradient(circle at 55% 50%, #000 35%, transparent 90%);
+}
+
+.art-glow {
+  position: absolute;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(201, 111, 120, 0.24) 0%, transparent 70%);
+  filter: blur(18px);
+}
+
+.art-decal {
+  position: absolute;
+  top: 14px;
+  right: -8px;
+  height: 54px;
+  width: auto;
+  opacity: 0.42;
+  pointer-events: none;
+  mask-image: linear-gradient(to right, transparent 0%, #000 22%, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 22%, #000 92%, transparent 100%);
+}
+
+.art-frame {
+  position: relative;
+  z-index: 1;
+  padding: 18px 22px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#art {
+  position: relative;
+  width: 210px;
+  height: 290px;
+}
+
+canvas {
+  position: absolute;
+}

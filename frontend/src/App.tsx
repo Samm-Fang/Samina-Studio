@@ -55,6 +55,8 @@ import {
   HEADER_MENU_PANEL_CLASS,
 } from "./components/ui/headerControls";
 
+declare const __LUMINA_VERSION__: string | undefined;
+
 const HEALTH_RECHECK_MS = 5_000;
 const HEALTH_STARTUP_INITIAL_MS = 250;
 const HEALTH_STARTUP_MAX_MS = 1_000;
@@ -764,12 +766,101 @@ function AppReadiness() {
   // Later disconnects preserve the workspace and its ordinary error handling.
   if (hasConnected) return <AppContent connected={connected} />;
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[var(--surface-panel-strong)] p-6">
-      <section className="max-w-md space-y-4 text-center" role="status" aria-live="polite">
-        <img src="/samina-logo.png" alt={t("app_logo_alt")} className="mx-auto h-12 w-12 object-contain brightness-0 opacity-85 dark:brightness-100 dark:opacity-100" />
-        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">{t("app_starting")}</h1>
-        <p className="text-sm leading-6 text-[var(--surface-text-muted)]">{t("app_starting_detail")}</p>
-        <div className="flex justify-center gap-2"><LanguageToggle /><ThemeToggle /></div>
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#141213] p-6 text-[#f6f3f2]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(circle at 20% 22%, rgba(199, 51, 32, 0.16), transparent 46%), radial-gradient(circle at 80% 78%, rgba(201, 111, 120, 0.14), transparent 52%)",
+        }}
+      />
+      <section
+        role="status"
+        aria-live="polite"
+        className="relative z-10 flex w-full max-w-[680px] min-h-[380px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#171415] shadow-[0_28px_72px_rgba(0,0,0,0.58)] sm:flex-row"
+      >
+        <div className="flex flex-col justify-between border-b border-white/10 bg-gradient-to-b from-[#1b1718] to-[#131011] p-7 sm:w-[300px] sm:shrink-0 sm:border-b-0 sm:border-r">
+          <div className="space-y-4">
+            <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-[#a64a46] to-[#6f2927] shadow-[0_10px_24px_rgba(111,41,39,0.42),inset_0_1px_0_rgba(255,255,255,0.24)]">
+              <img
+                src="/samina-logo.png"
+                alt={t("app_logo_alt")}
+                draggable={false}
+                className="h-8 w-8 object-contain"
+              />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-[#faf7f6]">
+                {t("app_starting")}
+              </h1>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center rounded-md border border-[#c96f78]/35 bg-[#c96f78]/15 px-2 py-0.5 text-[11px] font-semibold text-[#f3c8cd]">
+                  v{typeof __LUMINA_VERSION__ === "string" ? __LUMINA_VERSION__ : "2.0.1"}
+                </span>
+                <span className="text-xs text-[#9e9697]">Multi-Material Color Studio</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-8 space-y-3">
+            <div className="flex items-center gap-1.5" aria-hidden="true">
+              <span className="h-1 w-7 rounded-full bg-[#c73320]" />
+              <span className="h-1 w-5 rounded-full bg-[#c96f78]" />
+              <span className="h-1 w-3.5 rounded-full bg-[#e3c2b8]" />
+              <span className="h-1 w-2.5 rounded-full bg-[#585051]" />
+            </div>
+            <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-[#c96f78] to-[#c73320]" />
+            </div>
+            <p className="text-xs leading-5 text-[#9e9697]">{t("app_starting_detail")}</p>
+            <div className="flex items-center gap-2 pt-1">
+              <LanguageToggle />
+              <ThemeToggle />
+            </div>
+          </div>
+        </div>
+
+        <div
+          aria-hidden="true"
+          className="relative hidden flex-1 items-center justify-center overflow-hidden sm:flex"
+          style={{
+            background:
+              "radial-gradient(circle at 72% 24%, rgba(199, 51, 32, 0.34), transparent 58%), radial-gradient(circle at 26% 84%, rgba(201, 111, 120, 0.22), transparent 56%), linear-gradient(150deg, #241618 0%, #171213 55%, #2b181a 100%)",
+          }}
+        >
+          <div
+            className="absolute inset-0"
+            style={{
+              backgroundImage:
+                "linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px)",
+              backgroundSize: "24px 24px",
+              maskImage: "radial-gradient(circle at 55% 50%, #000 35%, transparent 90%)",
+              WebkitMaskImage: "radial-gradient(circle at 55% 50%, #000 35%, transparent 90%)",
+            }}
+          />
+          <img
+            src="/samina-header-decal.png"
+            alt=""
+            draggable={false}
+            className="pointer-events-none absolute right-0 top-5 h-16 w-auto max-w-none opacity-65"
+            style={{
+              maskImage: "linear-gradient(to right, transparent 0%, #000 22%, #000 94%, transparent 100%)",
+              WebkitMaskImage: "linear-gradient(to right, transparent 0%, #000 22%, #000 94%, transparent 100%)",
+            }}
+          />
+          <div className="relative z-10 flex flex-col items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.035] px-10 py-10 shadow-[0_20px_44px_rgba(0,0,0,0.42)]">
+            <img
+              src="/samina-logo.png"
+              alt=""
+              draggable={false}
+              className="h-24 w-24 object-contain opacity-95 drop-shadow-[0_12px_28px_rgba(199,51,32,0.4)]"
+            />
+            <span className="text-[11px] font-medium tracking-[0.22em] text-[#d6b7bb] uppercase">
+              Samina Layers
+            </span>
+          </div>
+        </div>
       </section>
     </main>
   );

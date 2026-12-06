@@ -11,8 +11,8 @@ function createSplashController({ BrowserWindow, ipcMain, app, language = 'zh', 
   try { history = JSON.parse(fs.readFileSync(historyPath, 'utf8')); } catch {}
   let checkpoint = 0, ready = false, finished = false, resolveFinish, fallback;
   const completion = new Promise(resolve => { resolveFinish = resolve; });
-  const window = new BrowserWindow({ width: 480, height: 620, frame: false, resizable: false,
-    center: true, show: false, backgroundColor: '#e2e8f0',
+  const window = new BrowserWindow({ width: 680, height: 400, frame: false, resizable: false,
+    center: true, show: false, backgroundColor: '#141213',
     webPreferences: { preload: path.join(__dirname, 'splash-preload.cjs'), contextIsolation: true,
       nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const snapshot = () => ({ checkpoint, ready, elapsedMs: Date.now() - started, history,

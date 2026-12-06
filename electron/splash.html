@@ -8,12 +8,45 @@
   <link rel="stylesheet" href="./splash.css">
 </head>
 <body>
-  <main>
-    <div id="art"><canvas aria-label="Samina Studio"></canvas></div>
-    <h1>Samina Studio</h1>
-    <p id="version"></p>
-    <progress max="10" value="0"></progress>
-    <p id="status" role="status"></p>
+  <main class="splash-shell">
+    <section class="splash-info">
+      <div class="brand-head">
+        <div class="brand-badge">
+          <img src="./assets/samina-logo.png" alt="Samina Studio" draggable="false">
+        </div>
+        <div class="brand-copy">
+          <h1>Samina Studio</h1>
+          <div class="brand-meta">
+            <span class="version-pill">v<span id="version">2.0.1</span></span>
+            <span class="brand-tagline">Multi-Material Color Studio</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer-swatches" aria-hidden="true">
+        <span class="swatch s1"></span>
+        <span class="swatch s2"></span>
+        <span class="swatch s3"></span>
+        <span class="swatch s4"></span>
+      </div>
+
+      <div class="splash-footer">
+        <div class="progress-row">
+          <p id="status" role="status">正在启动</p>
+        </div>
+        <progress max="10" value="0"></progress>
+        <p class="legal">AGPL-3.0 · Precision Multi-Material FDM Workflow</p>
+      </div>
+    </section>
+
+    <section class="splash-artwork" aria-hidden="true">
+      <div class="art-grid"></div>
+      <div class="art-glow"></div>
+      <img class="art-decal" src="./assets/samina-header-decal.png" alt="" draggable="false">
+      <div class="art-frame">
+        <div id="art"><canvas aria-label="Samina Studio"></canvas></div>
+      </div>
+    </section>
   </main>
   <script type="module" src="./splash-renderer.mjs"></script>
 </body>
