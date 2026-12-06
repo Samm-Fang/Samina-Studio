@@ -63,8 +63,8 @@ describe("App Widget Toggles", () => {
   it("defers only converter re-entry until the indicator finishes and keeps the page shell visible", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
-    expect(screen.getByTestId("scene3d-mock")).toHaveAttribute("data-deferred", "false");
-    fireEvent.click(screen.getByTestId("tab-vectorizer"));
+    expect(await screen.findByTestId("scene3d-mock")).toHaveAttribute("data-deferred", "false");
+    fireEvent.click(screen.getByTestId("tab-image-editor"));
     expect(screen.queryByTestId("scene3d-mock")).toBeNull();
     fireEvent.click(screen.getByTestId("tab-converter"));
     expect(screen.getByTestId("scene3d-mock")).toHaveAttribute("data-deferred", "true");
@@ -78,10 +78,11 @@ describe("App Widget Toggles", () => {
   it("ignores completion from a converter entry interrupted by another tab", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
-    fireEvent.click(screen.getByTestId("tab-vectorizer"));
+    await screen.findByTestId("scene3d-mock");
+    fireEvent.click(screen.getByTestId("tab-image-editor"));
     fireEvent.click(screen.getByTestId("tab-converter"));
     const previousCompletion = indicatorCompletions.at(-1)!;
-    fireEvent.click(screen.getByTestId("tab-vectorizer"));
+    fireEvent.click(screen.getByTestId("tab-image-editor"));
     expect(screen.queryByTestId("scene3d-mock")).toBeNull();
     fireEvent.click(screen.getByTestId("tab-converter"));
     const currentCompletion = indicatorCompletions.at(-1)!;
@@ -94,9 +95,10 @@ describe("App Widget Toggles", () => {
   it("clears a pending initialization when navigation is changed outside the header", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
-    fireEvent.click(screen.getByTestId("tab-vectorizer"));
+    await screen.findByTestId("scene3d-mock");
+    fireEvent.click(screen.getByTestId("tab-image-editor"));
     fireEvent.click(screen.getByTestId("tab-converter"));
-    act(() => useWidgetStore.getState().setActiveTab("vectorizer"));
+    act(() => useWidgetStore.getState().setActiveTab("image-editor"));
     expect(screen.queryByTestId("scene3d-mock")).toBeNull();
     act(() => useWidgetStore.getState().setActiveTab("converter"));
     expect(screen.getByTestId("scene3d-mock")).toHaveAttribute("data-deferred", "false");

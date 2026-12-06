@@ -77,7 +77,7 @@ vi.mock("../integrations/applicationMenu", () => ({
 }));
 vi.mock("../credits/AboutDialog", () => ({ default: ({ page, onNavigate, onClose }: {
   page: "about" | "credits"; onNavigate: (page: "about" | "credits") => void; onClose: () => void;
-}) => <div role="dialog" aria-label={page === "about" ? "关于 Lumina Studio" : "致谢"}>
+}) => <div role="dialog" aria-label={page === "about" ? "关于 Samina Studio" : "致谢"}>
   {page === "about" && <button onClick={() => onNavigate("credits")}>致谢</button>}
   <button onClick={page === "credits" ? () => onNavigate("about") : onClose}>{page === "credits" ? "返回关于" : "Close about"}</button>
 </div> }));
@@ -129,7 +129,7 @@ describe("App component", () => {
 
   it("offers a ticket after a server error and pre-fills the bug report", async () => {
     render(<App />);
-    await screen.findByText("Lumina Studio 2");
+    await screen.findByText("Samina Studio");
 
     act(() => {
       useErrorTicketPromptStore.getState().reportApiError({
@@ -180,7 +180,7 @@ describe("App component", () => {
       expect(apiClient.get).toHaveBeenCalled();
     });
     expect(screen.getByRole("status")).toHaveTextContent(translations.app_starting.zh);
-    expect(screen.queryByText("Lumina Studio 2")).not.toBeInTheDocument();
+    expect(screen.queryByText("Samina Studio")).not.toBeInTheDocument();
     expect(apiClient.get).toHaveBeenCalledWith("/health", {
       suppressClientLog: true,
       timeout: 4_000,
@@ -210,7 +210,7 @@ describe("App component", () => {
         await Promise.resolve();
       });
       expect(screen.getByRole("status")).toHaveTextContent(translations.app_starting.zh);
-      expect(screen.queryByText("Lumina Studio 2")).not.toBeInTheDocument();
+      expect(screen.queryByText("Samina Studio")).not.toBeInTheDocument();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5_000);
@@ -231,33 +231,33 @@ describe("App component", () => {
       openHeaderMenu();
       expect(screen.getByTestId("health-badge-ok")).toBeInTheDocument();
       expect(screen.queryByTestId("health-badge-fail")).not.toBeInTheDocument();
-      const workspaceHeader = screen.getByText("Lumina Studio 2");
+      const workspaceHeader = screen.getByText("Samina Studio");
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5_000);
       });
       expect(screen.getByTestId("health-badge-fail")).toBeInTheDocument();
-      expect(screen.getByText("Lumina Studio 2")).toBe(workspaceHeader);
+      expect(screen.getByText("Samina Studio")).toBe(workspaceHeader);
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5_000);
       });
       expect(screen.getByTestId("health-badge-ok")).toBeInTheDocument();
-      expect(screen.getByText("Lumina Studio 2")).toBe(workspaceHeader);
+      expect(screen.getByText("Samina Studio")).toBe(workspaceHeader);
       expect(health).toHaveBeenCalledTimes(4);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('renders header with "Lumina Studio 2"', async () => {
+  it('renders header with "Samina Studio"', async () => {
     vi.mocked(apiClient.get).mockResolvedValueOnce({
       data: { status: "ok", version: "2.0", uptime_seconds: 100 },
     });
 
     render(<App />);
 
-    expect(await screen.findByText("Lumina Studio 2")).toBeInTheDocument();
+    expect(await screen.findByText("Samina Studio")).toBeInTheDocument();
   });
 
   it("preserves the active workspace and its draft while credits opens and closes", async () => {
@@ -266,8 +266,8 @@ describe("App component", () => {
     const draft = await screen.findByLabelText("Vector draft");
     fireEvent.change(draft, { target: { value: "unsaved artwork" } });
     openHeaderMenu();
-    fireEvent.click(screen.getByRole("button", { name: "关于 Lumina Studio" }));
-    await screen.findByRole("dialog", { name: "关于 Lumina Studio" });
+    fireEvent.click(screen.getByRole("button", { name: "关于 Samina Studio" }));
+    await screen.findByRole("dialog", { name: "关于 Samina Studio" });
     fireEvent.click(screen.getByRole("button", { name: "致谢" }));
     expect(screen.getByLabelText("Vector draft")).toBe(draft);
     expect(draft.closest("main")).toHaveAttribute("inert");
@@ -282,8 +282,8 @@ describe("App component", () => {
     render(<App />);
     const scene = await screen.findByTestId("scene-stub");
     openHeaderMenu();
-    fireEvent.click(screen.getByRole("button", { name: "关于 Lumina Studio" }));
-    await screen.findByRole("dialog", { name: "关于 Lumina Studio" });
+    fireEvent.click(screen.getByRole("button", { name: "关于 Samina Studio" }));
+    await screen.findByRole("dialog", { name: "关于 Samina Studio" });
     expect(screen.getByTestId("scene-stub")).toBe(scene);
     expect(scene).toHaveAttribute("data-suspended", "true");
     document.body.setAttribute("tabindex", "-1");
@@ -299,12 +299,12 @@ describe("App component", () => {
 
   it("routes the native About command to the same page even while viewing credits", async () => {
     render(<App />);
-    await screen.findByText("Lumina Studio 2");
+    await screen.findByText("Samina Studio");
     act(() => menuCommands.get("about")!());
-    await screen.findByRole("dialog", { name: "关于 Lumina Studio" });
+    await screen.findByRole("dialog", { name: "关于 Samina Studio" });
     fireEvent.click(screen.getByRole("button", { name: "致谢" }));
     expect(screen.getByRole("dialog", { name: "致谢" })).toBeInTheDocument();
     act(() => menuCommands.get("about")!());
-    expect(screen.getByRole("dialog", { name: "关于 Lumina Studio" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "关于 Samina Studio" })).toBeInTheDocument();
   });
 });

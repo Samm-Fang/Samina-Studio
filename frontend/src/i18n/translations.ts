@@ -228,13 +228,13 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   cloud_library_update: { zh: "更新", en: "Update" },
   cloud_library_results: { zh: "匹配结果", en: "Matching results" },
   cloud_library_loading_index: { zh: "正在加载完整目录，搜索结果尚不完整…", en: "Loading the full catalog; search results are not complete yet…" },
-  desktop_menu_about: { zh: "关于 Lumina Studio", en: "About Lumina Studio" },
+  desktop_menu_about: { zh: "关于 Samina Studio", en: "About Samina Studio" },
   desktop_menu_settings: { zh: "设置…", en: "Settings…" },
   desktop_menu_services: { zh: "服务", en: "Services" },
-  desktop_menu_hide: { zh: "隐藏 Lumina Studio", en: "Hide Lumina Studio" },
+  desktop_menu_hide: { zh: "隐藏 Samina Studio", en: "Hide Samina Studio" },
   desktop_menu_hideOthers: { zh: "隐藏其他", en: "Hide Others" },
   desktop_menu_unhide: { zh: "显示全部", en: "Show All" },
-  desktop_menu_quit: { zh: "退出 Lumina Studio", en: "Quit Lumina Studio" },
+  desktop_menu_quit: { zh: "退出 Samina Studio", en: "Quit Samina Studio" },
   desktop_menu_file: { zh: "文件", en: "File" },
   desktop_menu_import: { zh: "导入图片 / SVG / 分享卡…", en: "Import image / SVG / share card…" },
   desktop_menu_export: { zh: "保存已生成文件…", en: "Save generated file…" },
@@ -377,7 +377,7 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   credits_title: { zh: "致谢", en: "Credits" },
   credits_close: { zh: "返回关于", en: "Back to About" },
   about_close: { zh: "返回工作区", en: "Back to workspace" },
-  about_name: { zh: "Lumina Studio 2", en: "Lumina Studio 2" },
+  about_name: { zh: "Samina Studio", en: "Samina Studio" },
   about_version: { zh: "版本 {version}", en: "Version {version}" },
   about_website: { zh: "官网", en: "Website" },
   about_github: { zh: "GitHub", en: "GitHub" },
@@ -4302,8 +4302,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
 
   // ==================== App Header ====================
   app_header_title: {
-    zh: "Lumina Studio 2",
-    en: "Lumina Studio 2",
+    zh: "Samina Studio",
+    en: "Samina Studio",
   },
   app_checking_backend: {
     zh: "正在检查后端…",
@@ -4354,8 +4354,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Quit Confirmation",
   },
   app_quit_confirm_message: {
-    zh: "确定要退出 Lumina Studio 吗？",
-    en: "Are you sure you want to quit Lumina Studio?",
+    zh: "确定要退出 Samina Studio 吗？",
+    en: "Are you sure you want to quit Samina Studio?",
   },
   app_quit_quit: {
     zh: "退出",
@@ -7332,7 +7332,7 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   },
   loading_witty_40: {
     zh: "Lumina 工作室正在为您打印一个好心情...",
-    en: "Lumina Studio is printing a good mood for you...",
+    en: "Samina Studio is printing a good mood for you...",
   },
   action_layers_title: {
     zh: "分层预览",
@@ -8816,8 +8816,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   },
 
   app_logo_alt: {
-    zh: "Lumina Studio 标志",
-    en: "Lumina Studio logo",
+    zh: "Samina Studio 标志",
+    en: "Samina Studio logo",
   },
   common_preview_alt: {
     zh: "预览图片",
@@ -9330,8 +9330,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Module failed to load",
   },
   "workshop.manager.eyebrow": {
-    zh: "Lumina Studio",
-    en: "Lumina Studio",
+    zh: "Samina Studio",
+    en: "Samina Studio",
   },
   "workshop.manager.description": {
     zh: "安装、管理并在隔离环境中运行图像创作模块。",
@@ -11557,12 +11557,12 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   },
   // ==================== Beginner Tutorial ====================
   tutorial_welcome_title: {
-    zh: "欢迎使用 Lumina Studio",
-    en: "Welcome to Lumina Studio",
+    zh: "欢迎使用 Samina Studio",
+    en: "Welcome to Samina Studio",
   },
   tutorial_welcome_body: {
-    zh: "Lumina Studio 可以把一张普通图片转换成多色 3D 打印文件（3MF）：用几种耗材一层层叠着打印，叠出丰富的颜色。\n\n这份新手引导按第一次打印的顺序，带你一步步设置好打印机、耗材和参数，大约需要 3 分钟。",
-    en: "Lumina Studio turns an ordinary picture into a multi-color 3D print file (3MF) by stacking a few materials layer by layer to mix rich colors.\n\nThis tour follows the order of a first print and walks you through setting up your printer, materials and settings. It takes about 3 minutes.",
+    zh: "Samina Studio 可以把一张普通图片转换成多色 3D 打印文件（3MF）：用几种耗材一层层叠着打印，叠出丰富的颜色。\n\n这份新手引导按第一次打印的顺序，带你一步步设置好打印机、耗材和参数，大约需要 3 分钟。",
+    en: "Samina Studio turns an ordinary picture into a multi-color 3D print file (3MF) by stacking a few materials layer by layer to mix rich colors.\n\nThis tour follows the order of a first print and walks you through setting up your printer, materials and settings. It takes about 3 minutes.",
   },
   tutorial_welcome_note: {
     zh: "每一步都可以直接在高亮区域里完成设置，也可以只看说明、点「下一步」继续。之后可以随时打开右上角的菜单（三条横线图标），选择“新手引导”重新查看。",

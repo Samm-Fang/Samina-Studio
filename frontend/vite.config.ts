@@ -62,6 +62,41 @@ export default defineConfig({
   // 将 Vite 预打包缓存固定在项目本地目录；配合上方显式 optimizeDeps 列表，
   // 使本地重启稳定，避免旧模块 hash 触发白屏。
   cacheDir: "node_modules/.vite",
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (
+            id.includes("/three/") ||
+            id.includes("\\three\\") ||
+            id.includes("@react-three/") ||
+            id.includes("three-stdlib") ||
+            id.includes("troika-")
+          ) {
+            return "vendor-three";
+          }
+          if (id.includes("framer-motion")) {
+            return "vendor-motion";
+          }
+          if (id.includes("cropperjs") || id.includes("react-cropper")) {
+            return "vendor-cropper";
+          }
+          if (
+            id.includes("/react/") ||
+            id.includes("\\react\\") ||
+            id.includes("/react-dom/") ||
+            id.includes("\\react-dom\\") ||
+            id.includes("/scheduler/") ||
+            id.includes("\\scheduler\\")
+          ) {
+            return "vendor-react";
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     ...resolveDevServerConfig(process.env),
     proxy: {

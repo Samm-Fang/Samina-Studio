@@ -221,15 +221,15 @@ class TestOpenAPIJSON:
             assert service_path in paths
 
     def test_openapi_json_has_correct_title(self, client: TestClient) -> None:
-        """OpenAPI JSON should have title 'Lumina Studio API'.
-        OpenAPI JSON 的 title 应为 'Lumina Studio API'。
+        """OpenAPI JSON should have title 'Samina Studio API'.
+        OpenAPI JSON 的 title 应为 'Samina Studio API'。
 
         _Requirements: 9.1_
         """
         resp = client.get("/openapi.json")
         openapi: dict = resp.json()
         info = openapi.get("info", {})
-        assert info.get("title") == "Lumina Studio API"
+        assert info.get("title") == "Samina Studio API"
 
     def test_openapi_json_has_correct_version(self, client: TestClient) -> None:
         """OpenAPI JSON should have version '2.0'.

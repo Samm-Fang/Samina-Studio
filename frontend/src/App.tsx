@@ -19,13 +19,8 @@ import { useDocumentThemeClass } from "./hooks/useDocumentThemeClass";
 import { useOutsideInteraction } from "./hooks/useOutsideInteraction";
 import { useSharedSettingsPersistence } from "./hooks/useSharedSettingsPersistence";
 import { useConversionPreferences } from "./hooks/useConversionPreferences";
-import Scene3D from "./components/Scene3D";
-import ExtractorCanvas from "./components/ExtractorCanvas";
 import LoadingSpinner from "./components/LoadingSpinner";
-import AnnouncementDialog from "./components/ui/AnnouncementDialog";
-import NativeMaterialSelectionDialog from "./components/ui/NativeMaterialSelectionDialog";
 import { I18nProvider, useI18n } from "./i18n/context";
-import { BugReportModal } from "./components/BugReportModal";
 import { ErrorTicketPrompt } from "./components/ErrorTicketPrompt";
 import { buildErrorTicketDescription } from "./utils/errorTicketDescription";
 import { useErrorTicketPromptCapture } from "./hooks/useErrorTicketPromptCapture";
@@ -34,9 +29,7 @@ import { HeaderMenu } from "./components/HeaderMenu";
 import { LanguageToggle } from "./components/LanguageToggle";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { TutorialHost } from "./components/tutorial/TutorialHost";
-import { WidgetWorkspace } from "./components/widget/WidgetWorkspace";
 import StudioWorkspacePage from "./studio/StudioWorkspacePage";
-import ImageEditorWorkspacePage from "./studio/ImageEditorWorkspacePage";
 import { useWidgetStore, WIDGET_REGISTRY, TAB_WIDGET_MAP, CONVERTER_SUB_TAB_WIDGET_MAP } from "./stores/widgetStore";
 import TabNavBar, { hasSubTabs } from "./components/widget/TabNavBar";
 import SubTabBar from "./components/widget/SubTabBar";
@@ -49,20 +42,6 @@ import {
   subTabsCenterShift,
 } from "./components/widget/headerNavLayout";
 import { useSettingsStore } from "./stores/settingsStore";
-import CalibrationPanel from "./components/CalibrationPanel";
-import ExtractorPanel from "./components/ExtractorPanel";
-import ColorcheckerConfirmDialogExtractor from "./components/ColorcheckerConfirmDialog";
-import GradientCardGeneratePanel from "./components/GradientCardGeneratePanel";
-import MaterialCloudSyncPanel from "./components/MaterialCloudSyncPanel";
-import MaterialLibraryPanel from "./components/MaterialLibraryPanel";
-import { MaterialEntryViews, MaterialRecipeViews } from "./components/MaterialToolsViews";
-import LutCloudSyncPanel from "./components/LutCloudSyncPanel";
-import LutLibraryPanel from "./components/LutLibraryPanel";
-import LutComparePanel from "./components/LutComparePanel";
-import LutManagerPanel from "./components/LutManagerPanel";
-import FiveColorQueryPanel from "./components/FiveColorQueryPanel";
-import SettingsPanel from "./components/SettingsPanel";
-import WorkshopPanel from "./workshop/WorkshopPanel";
 import { useSingleStageStore } from "./stores/singleStageStore";
 import { useExtractorStore } from "./stores/extractorStore";
 import { collectConverterKeepFileIds, useConverterStore } from "./stores/converter";
@@ -76,11 +55,42 @@ import {
   HEADER_MENU_PANEL_CLASS,
 } from "./components/ui/headerControls";
 
-import LutDetailsPanel from "./components/LutDetailsPanel";
-
 const HEALTH_RECHECK_MS = 5_000;
-const AboutDialog = lazy(() => import("./credits/AboutDialog"));
+const HEALTH_STARTUP_INITIAL_MS = 250;
+const HEALTH_STARTUP_MAX_MS = 1_000;
+const Scene3D = lazy(() => import("./components/Scene3D"));
+const WidgetWorkspace = lazy(() =>
+  import("./components/widget/WidgetWorkspace").then((m) => ({ default: m.WidgetWorkspace })),
+);
+const ImageEditorWorkspacePage = lazy(() => import("./studio/ImageEditorWorkspacePage"));
 const ModelTextureWorkspacePage = lazy(() => import("./studio/ModelTextureWorkspacePage"));
+const CalibrationPanel = lazy(() => import("./components/CalibrationPanel"));
+const ExtractorPanel = lazy(() => import("./components/ExtractorPanel"));
+const ExtractorCanvas = lazy(() => import("./components/ExtractorCanvas"));
+const GradientCardGeneratePanel = lazy(() => import("./components/GradientCardGeneratePanel"));
+const MaterialCloudSyncPanel = lazy(() => import("./components/MaterialCloudSyncPanel"));
+const MaterialLibraryPanel = lazy(() => import("./components/MaterialLibraryPanel"));
+const MaterialEntryViews = lazy(() =>
+  import("./components/MaterialToolsViews").then((m) => ({ default: m.MaterialEntryViews })),
+);
+const MaterialRecipeViews = lazy(() =>
+  import("./components/MaterialToolsViews").then((m) => ({ default: m.MaterialRecipeViews })),
+);
+const LutCloudSyncPanel = lazy(() => import("./components/LutCloudSyncPanel"));
+const LutLibraryPanel = lazy(() => import("./components/LutLibraryPanel"));
+const LutComparePanel = lazy(() => import("./components/LutComparePanel"));
+const LutManagerPanel = lazy(() => import("./components/LutManagerPanel"));
+const LutDetailsPanel = lazy(() => import("./components/LutDetailsPanel"));
+const FiveColorQueryPanel = lazy(() => import("./components/FiveColorQueryPanel"));
+const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
+const WorkshopPanel = lazy(() => import("./workshop/WorkshopPanel"));
+const AboutDialog = lazy(() => import("./credits/AboutDialog"));
+const AnnouncementDialog = lazy(() => import("./components/ui/AnnouncementDialog"));
+const BugReportModal = lazy(() =>
+  import("./components/BugReportModal").then((m) => ({ default: m.BugReportModal })),
+);
+const ColorcheckerConfirmDialogExtractor = lazy(() => import("./components/ColorcheckerConfirmDialog"));
+const NativeMaterialSelectionDialog = lazy(() => import("./components/ui/NativeMaterialSelectionDialog"));
 
 /* ---------- Error Boundary ---------- */
 
@@ -466,10 +476,10 @@ function AppContent({ connected }: { connected: boolean | null }) {
         <div className="col-start-1 row-start-1 flex w-max items-center justify-self-start">
           <img
             ref={headerBrandLogoRef}
-            src="/favicon.ico"
+            src="/samina-logo.png"
             alt={t("app_logo_alt")}
             draggable={false}
-            className="h-8 w-8 shrink-0 rounded"
+            className="h-8 w-8 shrink-0 object-contain brightness-0 opacity-85 dark:brightness-100 dark:opacity-100"
           />
           {/* Collapses to zero width when the tabs need the room; the title
               keeps its natural width inside so it can still be measured. */}
@@ -514,6 +524,26 @@ function AppContent({ connected }: { connected: boolean | null }) {
               compact={workspace.isCompact}
             />
           </AlignedNavStrip>
+          {headerNavFit.singleRow && headerNavAlignment === "left" && (
+            <div
+              aria-hidden="true"
+              data-testid="header-brand-decal"
+              className="pointer-events-none relative -my-2 ml-4 hidden min-w-0 flex-1 select-none self-stretch overflow-hidden md:block"
+              style={{
+                maskImage:
+                  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.95) 18%, #000 94%, transparent 100%)",
+                WebkitMaskImage:
+                  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.95) 18%, #000 94%, transparent 100%)",
+              }}
+            >
+              <img
+                src="/samina-header-decal.png"
+                alt=""
+                draggable={false}
+                className="absolute right-0 top-1/2 h-[145%] w-auto max-w-none -translate-y-1/2 opacity-90"
+              />
+            </div>
+          )}
         </div>
       </header>
 
@@ -547,19 +577,21 @@ function AppContent({ connected }: { connected: boolean | null }) {
         {/* Converter: WidgetWorkspace + Scene3D */}
         {activeTab === 'converter' && (
           <div className="h-full min-h-0">
-            <ConverterWorkspace>
-              <SceneErrorBoundary
-                fallback={
-                  <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-                    <p className="text-red-400 text-sm">{t("app_3d_scene_error")}</p>
-                  </div>
-                }
-              >
-                <Suspense fallback={<LoadingSpinner />}>
-                  <Scene3D deferInitialization={deferredConverterEntry !== null} suspended={infoOpen} />
-                </Suspense>
-              </SceneErrorBoundary>
-            </ConverterWorkspace>
+            <Suspense fallback={<LoadingSpinner />}>
+              <ConverterWorkspace>
+                <SceneErrorBoundary
+                  fallback={
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
+                      <p className="text-red-400 text-sm">{t("app_3d_scene_error")}</p>
+                    </div>
+                  }
+                >
+                  <Suspense fallback={<LoadingSpinner />}>
+                    <Scene3D deferInitialization={deferredConverterEntry !== null} suspended={infoOpen} />
+                  </Suspense>
+                </SceneErrorBoundary>
+              </ConverterWorkspace>
+            </Suspense>
           </div>
         )}
 
@@ -575,56 +607,68 @@ function AppContent({ connected }: { connected: boolean | null }) {
 
         {(activeTab === 'image-editor' || activeTab === 'vectorizer') && (
           <div className="h-full min-h-0">
-            <ImageEditorWorkspacePage
-              initialView={activeTab === 'vectorizer' ? 'vectorizer' : undefined}
-              onBack={() => handleTabChange('converter')}
-            />
+            <Suspense fallback={<LoadingSpinner />}>
+              <ImageEditorWorkspacePage
+                initialView={activeTab === 'vectorizer' ? 'vectorizer' : undefined}
+                onBack={() => handleTabChange('converter')}
+              />
+            </Suspense>
           </div>
         )}
 
-        {activeTab === 'calibration' && <CalibrationPanel />}
-        {activeTab === 'gradient-card-generate' && <GradientCardGeneratePanel />}
-        {activeTab === 'gradient-card-extract' && <MaterialEntryViews />}
-        {activeTab === 'material-library' && <MaterialLibraryPanel />}
-        {activeTab === 'material-cloud-sync' && <MaterialCloudSyncPanel />}
-        {activeTab === 'material-recipe' && <MaterialRecipeViews />}
+        <Suspense fallback={<LoadingSpinner />}>
+          {activeTab === 'calibration' && <CalibrationPanel />}
+          {activeTab === 'gradient-card-generate' && <GradientCardGeneratePanel />}
+          {activeTab === 'gradient-card-extract' && <MaterialEntryViews />}
+          {activeTab === 'material-library' && <MaterialLibraryPanel />}
+          {activeTab === 'material-cloud-sync' && <MaterialCloudSyncPanel />}
+          {activeTab === 'material-recipe' && <MaterialRecipeViews />}
 
-        {activeTab === 'extractor' && (
-          <div className="flex h-full min-h-0 flex-col xl:flex-row">
-            <ExtractorPanel />
-            <div className="relative min-h-[min(54vh,40rem)] flex-1 overflow-hidden border-t border-slate-200/70 dark:border-slate-800/80 xl:min-h-0 xl:border-l xl:border-t-0">
-              <ExtractorCanvas />
+          {activeTab === 'extractor' && (
+            <div className="flex h-full min-h-0 flex-col xl:flex-row">
+              <ExtractorPanel />
+              <div className="relative min-h-[min(54vh,40rem)] flex-1 overflow-hidden border-t border-slate-200/70 dark:border-slate-800/80 xl:min-h-0 xl:border-l xl:border-t-0">
+                <ExtractorCanvas />
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {activeTab === 'lut-library' && <LutLibraryPanel />}
-        {activeTab === 'lut-manager' && <LutManagerPanel />}
-        {activeTab === 'lut-cloud-sync' && <LutCloudSyncPanel />}
-        {activeTab === 'lut-details' && <LutDetailsPanel />}
-        {activeTab === 'lut-compare' && <LutComparePanel />}
-        {activeTab === 'five-color' && (
-          <div className="flex h-full min-h-0">
-            <FiveColorQueryPanel />
-          </div>
-        )}
-        {activeTab === 'workshop' && <WorkshopPanel />}
-        {activeTab === 'settings' && <SettingsPanel />}
+          {activeTab === 'lut-library' && <LutLibraryPanel />}
+          {activeTab === 'lut-manager' && <LutManagerPanel />}
+          {activeTab === 'lut-cloud-sync' && <LutCloudSyncPanel />}
+          {activeTab === 'lut-details' && <LutDetailsPanel />}
+          {activeTab === 'lut-compare' && <LutComparePanel />}
+          {activeTab === 'five-color' && (
+            <div className="flex h-full min-h-0">
+              <FiveColorQueryPanel />
+            </div>
+          )}
+          {activeTab === 'workshop' && <WorkshopPanel />}
+          {activeTab === 'settings' && <SettingsPanel />}
+        </Suspense>
         </div>
       </main>
       {infoPage && <Suspense fallback={<LoadingSpinner />}><AboutDialog page={infoPage} onNavigate={setInfoPage} onClose={closeAbout} /></Suspense>}
-      <AnnouncementDialog
-        open={!infoOpen && announcementReady && announcement.visible}
-        entries={announcement.entries}
-        entry={announcement.entry}
-        onClose={announcement.close}
-        onDismissVersion={announcement.dismissThisVersion}
-      />
-      <BugReportModal
-        open={bugReportOpen}
-        onClose={closeBugReport}
-        presetDescription={bugReportPreset}
-      />
+      {!infoOpen && announcementReady && announcement.visible && (
+        <Suspense fallback={null}>
+          <AnnouncementDialog
+            open={true}
+            entries={announcement.entries}
+            entry={announcement.entry}
+            onClose={announcement.close}
+            onDismissVersion={announcement.dismissThisVersion}
+          />
+        </Suspense>
+      )}
+      {bugReportOpen && (
+        <Suspense fallback={null}>
+          <BugReportModal
+            open={bugReportOpen}
+            onClose={closeBugReport}
+            presetDescription={bugReportPreset}
+          />
+        </Suspense>
+      )}
       {/* Ask whether to file a ticket after an unexpected error; hidden while
           the report form is open and during bug-report reproduction runs. */}
       <ErrorTicketPrompt
@@ -649,8 +693,10 @@ function AppContent({ connected }: { connected: boolean | null }) {
       {/* 提取器 ColorChecker 校色弹窗：挂载在应用根部，无论提取器是以整页标签
           还是可停靠 widget 形式打开都能弹出；其显隐由提取器 store 的
           colorchecker 阶段自行控制。 */}
-      <ColorcheckerConfirmDialogExtractor />
-      <NativeMaterialSelectionDialog />
+      <Suspense fallback={null}>
+        <ColorcheckerConfirmDialogExtractor />
+        <NativeMaterialSelectionDialog />
+      </Suspense>
     </div>
   );
 }
@@ -665,9 +711,25 @@ function AppReadiness() {
   useEffect(() => {
     let cancelled = false;
     let checking = false;
+    let everConnected = false;
+    let startupDelayMs = HEALTH_STARTUP_INITIAL_MS;
+    let timerId: number | null = null;
     const controller = new AbortController();
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delay = everConnected ? HEALTH_RECHECK_MS : startupDelayMs;
+      if (!everConnected) {
+        startupDelayMs = Math.min(HEALTH_STARTUP_MAX_MS, Math.round(startupDelayMs * 1.5));
+      }
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        void checkHealth();
+      }, delay);
+    };
+
     const checkHealth = async () => {
-      if (checking) return;
+      if (checking || cancelled) return;
       checking = true;
       try {
         const response = await apiClient.get<HealthResponse>("/health", {
@@ -678,20 +740,23 @@ function AppReadiness() {
         if (!cancelled) {
           const ready = response.data.status === "ok";
           setConnected(ready);
-          if (ready) setHasConnected(true);
+          if (ready) {
+            everConnected = true;
+            setHasConnected(true);
+          }
         }
       } catch {
         if (!cancelled) setConnected(false);
       } finally {
         checking = false;
+        scheduleNext();
       }
     };
     void checkHealth();
-    const intervalId = window.setInterval(() => void checkHealth(), HEALTH_RECHECK_MS);
     return () => {
       cancelled = true;
       controller.abort();
-      window.clearInterval(intervalId);
+      if (timerId !== null) window.clearTimeout(timerId);
     };
   }, []);
 
@@ -701,7 +766,7 @@ function AppReadiness() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[var(--surface-panel-strong)] p-6">
       <section className="max-w-md space-y-4 text-center" role="status" aria-live="polite">
-        <img src="/favicon.ico" alt={t("app_logo_alt")} className="mx-auto h-12 w-12 rounded" />
+        <img src="/samina-logo.png" alt={t("app_logo_alt")} className="mx-auto h-12 w-12 object-contain brightness-0 opacity-85 dark:brightness-100 dark:opacity-100" />
         <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">{t("app_starting")}</h1>
         <p className="text-sm leading-6 text-[var(--surface-text-muted)]">{t("app_starting_detail")}</p>
         <div className="flex justify-center gap-2"><LanguageToggle /><ThemeToggle /></div>

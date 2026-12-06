@@ -178,6 +178,7 @@ interface PlatePreviewStoreState {
 }
 
 const releasedSessionListeners = new Set<(sessionId: string) => void>();
+const releasedGlbUrlListeners = new Set<(glbUrl: string) => void>();
 const PEER_GLB_POLL_INTERVAL_MS = 600;
 const MAX_PEER_GLB_POLL_ATTEMPTS = 180;
 const MAX_PEER_GLB_IDLE_ATTEMPTS = 6;
@@ -313,6 +314,15 @@ export function registerReleasedPlateSessionListener(
   };
 }
 
+export function registerReleasedPlateGlbListener(
+  listener: (glbUrl: string) => void,
+): () => void {
+  releasedGlbUrlListeners.add(listener);
+  return () => {
+    releasedGlbUrlListeners.delete(listener);
+  };
+}
+
 function notifyReleasedSession(sessionId: string | null | undefined, keepStillReferenced: () => boolean): void {
   if (!sessionId) return;
   if (keepStillReferenced()) return;
@@ -323,6 +333,26 @@ function notifyReleasedSession(sessionId: string | null | undefined, keepStillRe
   void closeSession(sessionId).catch(() => {
     // Best-effort cleanup for superseded background preview sessions.
   });
+}
+
+function isGlbUrlReferencedInEntries(
+  entries: Record<string, PlateObjectPreviewEntry>,
+  glbUrl: string,
+): boolean {
+  for (const entry of Object.values(entries)) {
+    if (entry.previewGlbUrl === glbUrl) return true;
+  }
+  return false;
+}
+
+function notifyReleasedGlbUrl(glbUrl: string | null | undefined, keepStillReferenced: () => boolean): void {
+  if (!glbUrl) return;
+  if (keepStillReferenced()) return;
+  const live = useConverterStore.getState();
+  if (live.previewGlbUrl === glbUrl || live.modelUrl === glbUrl) return;
+  for (const listener of releasedGlbUrlListeners) {
+    listener(glbUrl);
+  }
 }
 
 function isSessionReferencedInEntries(
@@ -363,6 +393,13 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
           .filter((sid): sid is string => Boolean(sid)),
       ),
     );
+    const oldGlbUrls = Array.from(
+      new Set(
+        Object.values(current.entries)
+          .map((e) => e.previewGlbUrl)
+          .filter((url): url is string => Boolean(url)),
+      ),
+    );
     set({
       projectId,
       projectEpoch,
@@ -374,6 +411,9 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
     for (const sid of oldSessions) {
       notifyReleasedSession(sid, () => isSessionReferencedInEntries(get().entries, sid));
     }
+    for (const url of oldGlbUrls) {
+      notifyReleasedGlbUrl(url, () => isGlbUrlReferencedInEntries(get().entries, url));
+    }
   },
 
   upsertEntry: (entry) => {
@@ -381,6 +421,8 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
     const prev = current.entries[entry.objectId];
     const supersededSession =
       prev?.sessionId && prev.sessionId !== entry.sessionId ? prev.sessionId : null;
+    const supersededGlbUrl =
+      prev?.previewGlbUrl && prev.previewGlbUrl !== entry.previewGlbUrl ? prev.previewGlbUrl : null;
     if (supersededSession) {
       cancelPeerGlbPoll(entry.objectId);
     }
@@ -397,6 +439,11 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
         isSessionReferencedInEntries(get().entries, supersededSession),
       );
     }
+    if (supersededGlbUrl) {
+      notifyReleasedGlbUrl(supersededGlbUrl, () =>
+        isGlbUrlReferencedInEntries(get().entries, supersededGlbUrl),
+      );
+    }
   },
 
   patchEntry: (objectId, patch) => {
@@ -410,6 +457,8 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
     };
     const supersededSession =
       prev.sessionId && next.sessionId !== prev.sessionId ? prev.sessionId : null;
+    const supersededGlbUrl =
+      prev.previewGlbUrl && next.previewGlbUrl !== prev.previewGlbUrl ? prev.previewGlbUrl : null;
     if (supersededSession) {
       cancelPeerGlbPoll(objectId);
     }
@@ -422,6 +471,11 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
     if (supersededSession) {
       notifyReleasedSession(supersededSession, () =>
         isSessionReferencedInEntries(get().entries, supersededSession),
+      );
+    }
+    if (supersededGlbUrl) {
+      notifyReleasedGlbUrl(supersededGlbUrl, () =>
+        isGlbUrlReferencedInEntries(get().entries, supersededGlbUrl),
       );
     }
   },
@@ -439,6 +493,11 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
         isSessionReferencedInEntries(get().entries, prev.sessionId!),
       );
     }
+    if (prev.previewGlbUrl) {
+      notifyReleasedGlbUrl(prev.previewGlbUrl, () =>
+        isGlbUrlReferencedInEntries(get().entries, prev.previewGlbUrl!),
+      );
+    }
   },
 
   pruneToObjects: (projectId, projectEpoch, validObjectIds) => {
@@ -448,6 +507,7 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
       return;
     }
     const removedSessions: string[] = [];
+    const removedGlbUrls: string[] = [];
     let changed = false;
     const nextEntries: Record<string, PlateObjectPreviewEntry> = {};
     for (const [id, entry] of Object.entries(current.entries)) {
@@ -457,12 +517,16 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
         changed = true;
         cancelPeerGlbPoll(id);
         if (entry.sessionId) removedSessions.push(entry.sessionId);
+        if (entry.previewGlbUrl) removedGlbUrls.push(entry.previewGlbUrl);
       }
     }
     if (!changed) return;
     set({ entries: nextEntries });
     for (const sid of removedSessions) {
       notifyReleasedSession(sid, () => isSessionReferencedInEntries(get().entries, sid));
+    }
+    for (const url of removedGlbUrls) {
+      notifyReleasedGlbUrl(url, () => isGlbUrlReferencedInEntries(get().entries, url));
     }
   },
 
@@ -477,6 +541,13 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
           .filter((sid): sid is string => Boolean(sid)),
       ),
     );
+    const oldGlbUrls = Array.from(
+      new Set(
+        Object.values(get().entries)
+          .map((e) => e.previewGlbUrl)
+          .filter((url): url is string => Boolean(url)),
+      ),
+    );
     set({
       projectId: null,
       projectEpoch: 0,
@@ -487,6 +558,9 @@ export const usePlatePreviewStore = create<PlatePreviewStoreState>((set, get) =>
     });
     for (const sid of oldSessions) {
       notifyReleasedSession(sid, () => false);
+    }
+    for (const url of oldGlbUrls) {
+      notifyReleasedGlbUrl(url, () => false);
     }
   },
 }));

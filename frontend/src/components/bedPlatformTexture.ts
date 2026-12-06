@@ -12,7 +12,7 @@ const BED_CORNER_BRANDING_BOTTOM_INSET_MM = 24;
 
 export const BED_SURFACE_MARGIN_PX = 4;
 export const BED_OUTER_RADIUS_MM = 8;
-export const LUMINA_BED_MARK_URL = "./favicon.ico";
+export const LUMINA_BED_MARK_URL = "./samina-logo.png";
 
 const LUMINA_MARK_ASPECT_RATIO = 310 / 424;
 const BED_SURFACE_BORDER_WIDTH_PX = 2;

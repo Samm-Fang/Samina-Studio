@@ -29,6 +29,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -422,25 +423,28 @@ async def _background_services() -> AsyncIterator[None]:
         yield
         return
 
-    # Feedback startup cleanup: best-effort; never blocks app boot.
-    # 反馈启动清理：尽力而为，绝不阻塞应用启动。
-    try:
-        from pathlib import Path as _Path
-        from api.feedback_assembler import run_startup_cleanup
+    # Feedback startup cleanup: best-effort in background thread so it never blocks app boot.
+    # 反馈启动清理：在后台线程中尽力执行，绝不阻塞应用冷启动。
+    async def _run_feedback_cleanup_background() -> None:
+        try:
+            from pathlib import Path as _Path
+            from api.feedback_assembler import run_startup_cleanup
 
-        override = os.environ.get("LUMINA_FEEDBACK_DUMP_DIR")
-        repo_root = _Path(__file__).resolve().parent.parent
-        feedback_root = _Path(override).resolve() if override else (repo_root / "feedback").resolve()
-        run_startup_cleanup(feedback_root)
-    except Exception as exc:  # noqa: BLE001 — cleanup must never crash startup.
-        log.error(
-            "Feedback startup cleanup raised.",
-            extra={
-                "event": "feedback_ticket_assembled_failed",
-                "error_type": type(exc).__name__,
-                "error_message": str(exc),
-            },
-        )
+            override = os.environ.get("LUMINA_FEEDBACK_DUMP_DIR")
+            repo_root = _Path(__file__).resolve().parent.parent
+            feedback_root = _Path(override).resolve() if override else (repo_root / "feedback").resolve()
+            await asyncio.to_thread(run_startup_cleanup, feedback_root)
+        except Exception as exc:  # noqa: BLE001 — cleanup must never crash startup.
+            log.error(
+                "Feedback startup cleanup raised.",
+                extra={
+                    "event": "feedback_ticket_assembled_failed",
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc),
+                },
+            )
+
+    feedback_cleanup_task = asyncio.create_task(_run_feedback_cleanup_background())
 
     try:
         from api.material_seed import install_material_seed_if_needed
@@ -528,8 +532,9 @@ async def _background_services() -> AsyncIterator[None]:
         finally:
             await cancel_material_sync_auto_refresh_tasks(material_sync_refresh_tasks)
     finally:
+        feedback_cleanup_task.cancel()
         cleanup_task.cancel()
-        await asyncio.gather(cleanup_task, return_exceptions=True)
+        await asyncio.gather(feedback_cleanup_task, cleanup_task, return_exceptions=True)
 
 
 def create_app() -> FastAPI:
@@ -542,9 +547,13 @@ def create_app() -> FastAPI:
             配置完整的应用实例，已注册 CORS 中间件、生命周期管理器和所有领域路由。
     """
     start_marker = time.perf_counter()
-    app = FastAPI(title="Lumina Studio API", version="2.0", lifespan=lifespan)
+    app = FastAPI(title="Samina Studio API", version="2.0", lifespan=lifespan)
 
     app.state.start_marker = start_marker
+
+    # Compress large JSON/SVG payloads (e.g. color contours, gamut clouds, libraries).
+    # Automatically skips responses that already set Content-Encoding (e.g. streamed gzip GLBs).
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
 
     # Long requests -> pollable jobs, so reverse proxies do not time out (504).
     # Added before CORS so job responses still carry CORS headers.

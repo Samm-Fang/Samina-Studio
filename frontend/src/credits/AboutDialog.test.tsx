@@ -35,12 +35,12 @@ describe("AboutDialog", () => {
   it("opens About first and loads credits only after choosing Credits", async () => {
     vi.mocked(loadCreditsCatalog).mockResolvedValue(catalog);
     render(<PageHost initialPage="about" onClose={vi.fn()} />);
-    expect(screen.getByRole("dialog", { name: "关于 Lumina Studio" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "关于 Samina Studio" })).toBeInTheDocument();
     expect(loadCreditsCatalog).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "致谢" }));
     expect(await screen.findByText("真实昵称")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "返回关于" }));
-    expect(screen.getByRole("dialog", { name: "关于 Lumina Studio" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "关于 Samina Studio" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "致谢" })).toHaveFocus();
     expect(loadCreditsCatalog).toHaveBeenCalledTimes(1);
   });
@@ -107,7 +107,7 @@ describe("AboutDialog", () => {
     fireEvent.click(launch);
     expect(await screen.findByText("真实昵称")).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByRole("dialog", { name: "关于 Lumina Studio" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "关于 Samina Studio" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "致谢" })).toHaveFocus();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

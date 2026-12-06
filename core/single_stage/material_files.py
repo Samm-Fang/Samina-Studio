@@ -52,6 +52,12 @@ def _unique_material_dir(
 
 
 def _json_clone(payload: Any) -> Any:
+    if payload is None or isinstance(payload, (str, int, float, bool)):
+        return payload
+    if isinstance(payload, list):
+        return [_json_clone(item) for item in payload]
+    if isinstance(payload, dict):
+        return {str(k): _json_clone(v) for k, v in payload.items()}
     return json.loads(json.dumps(payload, ensure_ascii=False))
 
 

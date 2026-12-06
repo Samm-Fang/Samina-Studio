@@ -22,15 +22,17 @@ def quote(value: str | Path) -> str:
     return '"' + text + '"'
 
 
-def installer_script(payload: Path, installer: Path) -> str:
+def installer_script(payload: Path, installer: Path, *, product: str = PRODUCT) -> str:
+    app_exe = f"{product}.exe"
+    reg_key = re.sub(r"[^A-Za-z0-9]", "", product) or "SaminaStudio"
     files = sorted(path for path in payload.rglob("*") if path.is_file())
     folders = sorted({parent for path in files for parent in path.relative_to(payload).parents},
                      key=lambda path: (-len(path.parts), str(path)))
     lines = [
         "Unicode true",
-        f'Name "{PRODUCT}"',
+        f'Name "{product}"',
         f"OutFile {quote(installer)}",
-        'InstallDir "$LOCALAPPDATA\\Programs\\Samina Studio Test"',
+        f'InstallDir "$LOCALAPPDATA\\Programs\\{product}"',
         "RequestExecutionLevel user",
         "SetCompressor /SOLID zlib",
         "Page instfiles",
@@ -41,14 +43,14 @@ def installer_script(payload: Path, installer: Path) -> str:
         '  SetOutPath "$INSTDIR"',
         f'  File /r {quote(str(payload) + "\\*")}',
         '  WriteUninstaller "$INSTDIR\\Uninstall.exe"',
-        f'  CreateShortcut "$SMPROGRAMS\\{PRODUCT}.lnk" "$INSTDIR\\{APP}" "" "$INSTDIR\\resources\\backend\\icon.ico"',
-        '  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SaminaStudioTest" "DisplayName" "Samina Studio Test"',
-        '  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SaminaStudioTest" "UninstallString" \'"$INSTDIR\\Uninstall.exe"\'',
+        f'  CreateShortcut "$SMPROGRAMS\\{product}.lnk" "$INSTDIR\\{app_exe}" "" "$INSTDIR\\resources\\backend\\icon.ico"',
+        f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "DisplayName" "{product}"',
+        f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "UninstallString" \'"$INSTDIR\\Uninstall.exe"\'',
         "SectionEnd",
         'Section "Uninstall"',
         '  SetShellVarContext current',
-        f'  Delete "$SMPROGRAMS\\{PRODUCT}.lnk"',
-        '  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SaminaStudioTest"',
+        f'  Delete "$SMPROGRAMS\\{product}.lnk"',
+        f'  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}"',
     ]
     for path in files:
         target = str(path.relative_to(payload)).replace("$", "$$")
@@ -67,9 +69,15 @@ def main() -> None:
     parser.add_argument("--electron-shasums", type=Path, required=True)
     parser.add_argument("--makensis", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True, help="Must be a new directory")
+    parser.add_argument("--product-name", type=str, default=PRODUCT)
+    parser.add_argument("--package-name", type=str, default="samina-studio-test")
+    parser.add_argument("--version-suffix", type=str, default="-p05-p06.test")
+    parser.add_argument("--installer-name", type=str, default=None)
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("This build requires Windows")
+    product_name = args.product_name.strip() or PRODUCT
+    app_exe = f"{product_name}.exe"
     output = args.output_dir.resolve()
     package = json.loads((ROOT / "electron/package.json").read_text(encoding="utf-8"))
     lock = (ROOT / "electron/pnpm-lock.yaml").read_text(encoding="utf-8")
@@ -89,7 +97,7 @@ def main() -> None:
     payload = output / "app"
     with zipfile.ZipFile(args.electron_zip) as archive:
         archive.extractall(payload)
-    (payload / "electron.exe").rename(payload / APP)
+    (payload / "electron.exe").rename(payload / app_exe)
     resources = payload / "resources"
     (resources / "default_app.asar").unlink(missing_ok=True)
     desktop = resources / "app"
@@ -102,8 +110,8 @@ def main() -> None:
     if (ROOT / "electron/assets").exists():
         shutil.copytree(ROOT / "electron/assets", desktop / "assets")
     (desktop / "package.json").write_text(json.dumps({
-        "name": "samina-studio-test", "productName": PRODUCT,
-        "version": package["version"] + "-p05-p06.test", "main": package["main"],
+        "name": args.package_name, "productName": product_name,
+        "version": package["version"] + args.version_suffix, "main": package["main"],
     }), encoding="utf-8")
     shutil.copy2(ROOT / "LICENSE", payload / "Samina-LICENSE.txt")
 
@@ -113,9 +121,10 @@ def main() -> None:
         "--smoke-isolated", "--output-dir", str(backend),
     ], cwd=ROOT, check=True)
     shutil.copy2(ROOT / "icon.ico", backend)
-    location = output / f"Samina-Studio-{package['version']}-P05-P06-Test-win-x64.exe"
+    installer_filename = args.installer_name or f"Samina-Studio-{package['version']}-P05-P06-Test-win-x64.exe"
+    location = output / installer_filename
     script = output / "install.nsi"
-    script.write_text(installer_script(payload, location), encoding="utf-8-sig")
+    script.write_text(installer_script(payload, location, product=product_name), encoding="utf-8-sig")
     subprocess.run([str(args.makensis.resolve()), "/V2", str(script)], check=True)
     with location.open("rb") as executable:
         digest = hashlib.file_digest(executable, "sha256").hexdigest()

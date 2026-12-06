@@ -2,8 +2,8 @@ const { stepInterfaceScalePreference } = require('./interface-scale.cjs');
 
 const COMMANDS = ['about', 'settings', 'import', 'export', 'report'];
 const DEFAULT_LABELS = {
-  about: 'About Lumina Studio', settings: 'Settings…', services: 'Services',
-  hide: 'Hide Lumina Studio', hideOthers: 'Hide Others', unhide: 'Show All', quit: 'Quit Lumina Studio',
+  about: 'About Samina Studio', settings: 'Settings…', services: 'Services',
+  hide: 'Hide Samina Studio', hideOthers: 'Hide Others', unhide: 'Show All', quit: 'Quit Samina Studio',
   file: 'File', import: 'Import image / SVG / share card…', export: 'Save generated file…', close: 'Close Window',
   edit: 'Edit', undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select All',
   view: 'View', zoomIn: 'Zoom In', zoomOut: 'Zoom Out', resetZoom: 'Actual Size', togglefullscreen: 'Toggle Full Screen',
@@ -41,7 +41,7 @@ function createApplicationMenu({ Menu, app, getWindow, getScale, openDocs, onErr
       },
     });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
-      { label: 'Lumina Studio', submenu: [
+      { label: 'Samina Studio', submenu: [
         { label: labels.about, click: () => {
           const window = getWindow();
           if (enabled.about && window && !window.isDestroyed()) window.webContents.send('application-menu-command', 'about');

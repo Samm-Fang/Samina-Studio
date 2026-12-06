@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { ArrowPathIcon } from "@heroicons/react/24/outline";
 import { useStore } from "zustand";
@@ -10,11 +10,19 @@ import { inspectLayout } from "../project/layout";
 import type { ObjectDocument, ObjectTransform } from "../project/types";
 import { getProjectWorkspace } from "../project/workspace";
 
-function Artwork({ object }: { object: ObjectDocument }) {
+const Artwork = memo(function Artwork({
+  assetId,
+  widthMm: width,
+  heightMm: height,
+}: {
+  assetId: string;
+  widthMm: number;
+  heightMm: number;
+}) {
   const { t } = useI18n();
   const workspace = getProjectWorkspace();
   let file: File | null = null;
-  try { file = workspace.assets.get(object.workingImage.assetId); } catch { /* Show the missing artwork in place. */ }
+  try { file = workspace.assets.get(assetId); } catch { /* Show the missing artwork in place. */ }
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -24,14 +32,13 @@ function Artwork({ object }: { object: ObjectDocument }) {
     setFailed(false);
     return () => URL.revokeObjectURL(next);
   }, [file]);
-  const { widthMm: width, heightMm: height } = object.transform;
   return <>
     <rect x={-width / 2} y={-height / 2} width={width} height={height} className="studio-artwork-background" />
     {url && !failed ? <image href={url} x={-width / 2} y={-height / 2} width={width} height={height}
       preserveAspectRatio="none" onError={() => setFailed(true)} pointerEvents="none" />
       : <text className="studio-artwork-unavailable" textAnchor="middle" dominantBaseline="middle" fontSize={Math.min(width / 9, height / 5, 5)}>{t("layout_image_unavailable")}</text>}
   </>;
-}
+});
 
 type Gesture = {
   pointerId: number; objectId: string; projectId: string; epoch: number;
@@ -68,7 +75,69 @@ export default function ProjectLayoutCanvas() {
   const svg = useRef<SVGSVGElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const panGesture = useRef<PanGesture | null>(null);
+  const draftRafRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<{ objectId: string; transform: ObjectTransform } | null>(null);
+  const panRafRef = useRef<number | null>(null);
+  const pendingPanRef = useRef<{ panX: number; panY: number } | null>(null);
   const gridId = useId().replaceAll(":", "");
+
+  useEffect(() => {
+    return () => {
+      if (draftRafRef.current !== null) {
+        window.cancelAnimationFrame(draftRafRef.current);
+        draftRafRef.current = null;
+      }
+      if (panRafRef.current !== null) {
+        window.cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleDraft = useCallback((nextDraft: { objectId: string; transform: ObjectTransform }) => {
+    pendingDraftRef.current = nextDraft;
+    if (draftRafRef.current !== null) return;
+    draftRafRef.current = window.requestAnimationFrame(() => {
+      draftRafRef.current = null;
+      const latest = pendingDraftRef.current;
+      pendingDraftRef.current = null;
+      if (latest) setDraft(latest);
+    });
+  }, []);
+
+  const cancelPendingDraftRaf = useCallback(() => {
+    if (draftRafRef.current !== null) {
+      window.cancelAnimationFrame(draftRafRef.current);
+      draftRafRef.current = null;
+    }
+    pendingDraftRef.current = null;
+  }, []);
+
+  const schedulePan = useCallback((panX: number, panY: number) => {
+    pendingPanRef.current = { panX, panY };
+    if (panRafRef.current !== null) return;
+    panRafRef.current = window.requestAnimationFrame(() => {
+      panRafRef.current = null;
+      const latest = pendingPanRef.current;
+      pendingPanRef.current = null;
+      if (latest) {
+        setView(prev => ({ ...prev, panX: latest.panX, panY: latest.panY }));
+      }
+    });
+  }, []);
+
+  const flushPendingPanRaf = useCallback(() => {
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    const latest = pendingPanRef.current;
+    pendingPanRef.current = null;
+    if (latest) {
+      setView(prev => ({ ...prev, panX: latest.panX, panY: latest.panY }));
+    }
+  }, []);
+
   const { widthMm: width, heightMm: height } = document.plate;
   const margin = Math.max(width, height) * .075;
   const baseX = -margin;
@@ -87,16 +156,32 @@ export default function ProjectLayoutCanvas() {
     setView({ zoom: 1, panX: 0, panY: 0 });
   }, []);
   const handleSize = Math.max(width, height) / (100 * view.zoom);
-  const objects = document.objects.filter(object => object.placement === "plate").map(object =>
-    draft?.objectId === object.id ? { ...object, transform: draft.transform } : object);
+  const objects = useMemo(
+    () =>
+      document.objects
+        .filter(object => object.placement === "plate")
+        .map(object => (draft?.objectId === object.id ? { ...object, transform: draft.transform } : object)),
+    [document.objects, draft],
+  );
   const visualSelection = draft?.objectId ?? selected;
-  const selectedObject = objects.find(object => object.id === visualSelection);
-  const paintedObjects = selectedObject
-    ? [...objects.filter(object => object.id !== visualSelection), selectedObject]
-    : objects;
-  const measurements = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
-  const outOfBounds = objects.filter(object => !fitsPlate(object, document.plate));
-  const overlapping = inspectLayout({ ...document, objects }).overlappingBounds;
+  const paintedObjects = useMemo(() => {
+    const selectedObject = objects.find(object => object.id === visualSelection);
+    return selectedObject
+      ? [...objects.filter(object => object.id !== visualSelection), selectedObject]
+      : objects;
+  }, [objects, visualSelection]);
+  const measurements = useMemo(
+    () => new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }),
+    [lang],
+  );
+  const outOfBounds = useMemo(
+    () => objects.filter(object => !fitsPlate(object, document.plate)),
+    [objects, document.plate],
+  );
+  const overlapping = useMemo(
+    () => inspectLayout({ ...document, objects }).overlappingBounds,
+    [document, objects],
+  );
 
   useEffect(() => {
     const el = svg.current;
@@ -195,11 +280,10 @@ export default function ProjectLayoutCanvas() {
       event.preventDefault();
       const dxPx = event.clientX - pan.startClientX;
       const dyPx = event.clientY - pan.startClientY;
-      setView(prev => ({
-        ...prev,
-        panX: pan.startPanX - dxPx * pan.mmPerPxX,
-        panY: pan.startPanY - dyPx * pan.mmPerPxY,
-      }));
+      schedulePan(
+        pan.startPanX - dxPx * pan.mmPerPxX,
+        pan.startPanY - dyPx * pan.mmPerPxY,
+      );
       return;
     }
     const active = gesture.current;
@@ -232,12 +316,13 @@ export default function ProjectLayoutCanvas() {
       } else next = { ...next, widthMm: w, heightMm: h };
     }
     active.current = next;
-    setDraft({ objectId: active.objectId, transform: next });
+    scheduleDraft({ objectId: active.objectId, transform: next });
   };
   const finish = async (event: ReactPointerEvent, cancel = false) => {
     const pan = panGesture.current;
     if (pan && pan.pointerId === event.pointerId) {
       panGesture.current = null;
+      flushPendingPanRaf();
       setIsPanning(false);
       if (svg.current?.hasPointerCapture(event.pointerId)) {
         svg.current.releasePointerCapture(event.pointerId);
@@ -247,6 +332,7 @@ export default function ProjectLayoutCanvas() {
     const active = gesture.current;
     if (!active || active.pointerId !== event.pointerId) return;
     gesture.current = null;
+    cancelPendingDraftRaf();
     if (svg.current?.hasPointerCapture(event.pointerId)) svg.current.releasePointerCapture(event.pointerId);
     if (!cancel && await active.activated) {
       const state = workspace.project.getState();
@@ -306,7 +392,7 @@ export default function ProjectLayoutCanvas() {
             if (!busy && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); void workspace.activate(object.id); }
           }}>
           <title>{object.name}{outside ? ` · ${t("layout_out_of_bounds")}` : ""}</title>
-          <Artwork object={object} />
+          <Artwork assetId={object.workingImage.assetId} widthMm={transform.widthMm} heightMm={transform.heightMm} />
           <rect x={-transform.widthMm / 2} y={-transform.heightMm / 2} width={transform.widthMm} height={transform.heightMm}
             fill="transparent" className="studio-layout-object-border" strokeWidth={isSelected ? .8 : .35} vectorEffect="non-scaling-stroke" />
           {isSelected && <g className="studio-layout-handles">

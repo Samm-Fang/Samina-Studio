@@ -39,7 +39,7 @@ function hexToRgb(hex: string): { red: number; green: number; blue: number } {
 
 describe("virtual build plate texture", () => {
   it("uses a file-relative Lumina mark", () => {
-    expect(bedPlatformTextureModule.LUMINA_BED_MARK_URL).toBe("./favicon.ico");
+    expect(bedPlatformTextureModule.LUMINA_BED_MARK_URL).toBe("./samina-logo.png");
   });
 
   it("keeps the current renderable bed texture until a theme replacement is ready", async () => {

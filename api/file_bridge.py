@@ -1,6 +1,8 @@
+import importlib.util
 import io
 import os
 import tempfile
+import threading
 import zlib
 from contextlib import suppress
 from typing import Optional
@@ -15,31 +17,37 @@ from api.structured_logging import get_logger
 
 log = get_logger(__name__)
 
-# HEIC/HEIF support (optional dependency)
-try:
-    from pillow_heif import register_heif_opener
+# Lazy optional dependency probing: avoid importing libheif / LibRaw C extensions
+# during FastAPI cold start unless a HEIC/HEIF or RAW image is actually decoded.
+HAS_HEIF: bool = importlib.util.find_spec("pillow_heif") is not None
+HAS_RAW: bool = importlib.util.find_spec("rawpy") is not None
+_HEIF_LOCK = threading.Lock()
+_HEIF_REGISTERED = False
 
-    register_heif_opener()
-    HAS_HEIF: bool = True
-except ImportError:
-    HAS_HEIF: bool = False
-    log.warning(
-        "pillow-heif not installed. HEIC/HEIF support disabled.",
-        extra={"event": "optional_dependency_missing", "dependency": "pillow_heif"},
-    )
 
-# RAW support (optional dependency)
-try:
-    import rawpy
+def _ensure_heif_registered() -> bool:
+    """Register pillow-heif opener on first HEIC/HEIF decode."""
+    global _HEIF_REGISTERED, HAS_HEIF
+    if not HAS_HEIF:
+        return False
+    if _HEIF_REGISTERED:
+        return True
+    with _HEIF_LOCK:
+        if _HEIF_REGISTERED:
+            return True
+        try:
+            from pillow_heif import register_heif_opener  # noqa: PLC0415
 
-    HAS_RAW: bool = True
-except ImportError:
-    rawpy = None
-    HAS_RAW: bool = False
-    log.warning(
-        "rawpy not installed. Camera RAW support disabled.",
-        extra={"event": "optional_dependency_missing", "dependency": "rawpy"},
-    )
+            register_heif_opener()
+            _HEIF_REGISTERED = True
+            return True
+        except ImportError:
+            HAS_HEIF = False
+            log.warning(
+                "pillow-heif not installed. HEIC/HEIF support disabled.",
+                extra={"event": "optional_dependency_missing", "dependency": "pillow_heif"},
+            )
+            return False
 
 HEIC_EXTENSIONS: set[str] = {".heic", ".heif"}
 RAW_EXTENSIONS: set[str] = {
@@ -102,8 +110,6 @@ RAW_DECODE_ERRORS: tuple[type[BaseException], ...] = (
     ValueError,
     RuntimeError,
 )
-if rawpy is not None and hasattr(rawpy, "LibRawError"):
-    RAW_DECODE_ERRORS = RAW_DECODE_ERRORS + (rawpy.LibRawError,)
 
 
 class UploadTooLargeError(ValueError):
@@ -138,10 +144,15 @@ def _decode_raw_to_pil(data: bytes) -> Image.Image:
         raise ValueError(_RAW_UNSUPPORTED_DETAIL)
     import rawpy  # noqa: PLC0415
 
+    decode_errors = RAW_DECODE_ERRORS
+    libraw_err = getattr(rawpy, "LibRawError", None)
+    if isinstance(libraw_err, type) and issubclass(libraw_err, BaseException):
+        decode_errors = decode_errors + (libraw_err,)
+
     try:
         with rawpy.imread(io.BytesIO(data)) as raw:
             rgb = raw.postprocess(use_camera_wb=True, output_bps=8)
-    except RAW_DECODE_ERRORS as exc:
+    except decode_errors as exc:
         raise ValueError(_RAW_UNREADABLE_DETAIL) from exc
     return Image.fromarray(rgb)
 
@@ -170,6 +181,8 @@ async def upload_to_ndarray(file: UploadFile) -> np.ndarray:
     if ext in RAW_EXTENSIONS:
         img = _decode_raw_to_pil(contents)
         return np.array(img, dtype=np.uint8)
+    if ext in HEIC_EXTENSIONS:
+        _ensure_heif_registered()
     try:
         img = Image.open(io.BytesIO(contents))
         img = _normalize_pil_orientation(img)
@@ -276,6 +289,8 @@ async def ensure_png_tempfile(file: UploadFile) -> str:
                 data = f.read()
             img = _decode_raw_to_pil(data)
         else:
+            if not _ensure_heif_registered():
+                raise HTTPException(status_code=422, detail=_HEIC_UNSUPPORTED_DETAIL)
             img = Image.open(raw_path)
         img = _normalize_pil_orientation(img)
         if img.mode != "RGB":
@@ -413,7 +428,7 @@ def _accepts_gzip(accept_encoding: str | None) -> bool:
 
 def _iter_gzip_file(path: str):
     compressor = zlib.compressobj(
-        level=6,
+        level=3,
         method=zlib.DEFLATED,
         wbits=16 + zlib.MAX_WBITS,
     )
@@ -437,31 +452,34 @@ def _content_disposition(filename: str) -> str:
     return f'attachment; filename="{filename}"'
 
 
+_MEDIA_TYPE_MAP: dict[str, str] = {
+    ".3mf": "application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
+    ".glb": "model/gltf-binary",
+    ".zip": "application/zip",
+    ".npy": "application/octet-stream",
+    ".npz": "application/octet-stream",
+    ".json": "application/json",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jfif": "image/jpeg",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".svg": "image/svg+xml",
+    ".dng": "image/x-adobe-dng",
+    ".cr2": "image/x-canon-cr2",
+    ".cr3": "image/x-canon-cr3",
+    ".nef": "image/x-nikon-nef",
+    ".arw": "image/x-sony-arw",
+    ".orf": "image/x-olympus-orf",
+    ".rw2": "image/x-panasonic-rw2",
+    ".raf": "image/x-fuji-raf",
+    ".pef": "image/x-pentax-pef",
+    ".srw": "image/x-samsung-srw",
+    ".raw": "image/x-raw",
+}
+
+
 def _guess_media_type(path: str) -> str:
     """根据文件扩展名推断 MIME 类型。"""
     ext = os.path.splitext(path)[1].lower()
-    return {
-        ".3mf": "application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
-        ".glb": "model/gltf-binary",
-        ".zip": "application/zip",
-        ".npy": "application/octet-stream",
-        ".npz": "application/octet-stream",
-        ".json": "application/json",
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jfif": "image/jpeg",
-        ".heic": "image/heic",
-        ".heif": "image/heif",
-        ".svg": "image/svg+xml",
-        ".dng": "image/x-adobe-dng",
-        ".cr2": "image/x-canon-cr2",
-        ".cr3": "image/x-canon-cr3",
-        ".nef": "image/x-nikon-nef",
-        ".arw": "image/x-sony-arw",
-        ".orf": "image/x-olympus-orf",
-        ".rw2": "image/x-panasonic-rw2",
-        ".raf": "image/x-fuji-raf",
-        ".pef": "image/x-pentax-pef",
-        ".srw": "image/x-samsung-srw",
-        ".raw": "image/x-raw",
-    }.get(ext, "application/octet-stream")
+    return _MEDIA_TYPE_MAP.get(ext, "application/octet-stream")

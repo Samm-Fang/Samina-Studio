@@ -40,10 +40,10 @@ describe("Widget Workspace Layout", () => {
     useSettingsStore.setState({ headerNavAlignment: "center" });
   });
 
-  it('preserves "Lumina Studio 2" header', async () => {
+  it('preserves "Samina Studio" header', async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
-    expect(screen.getByText("Lumina Studio 2")).toBeInTheDocument();
+    expect(screen.getByText("Samina Studio")).toBeInTheDocument();
   });
 
   it("renders widget workspace with Scene3D", async () => {
@@ -173,7 +173,7 @@ describe("Widget Workspace Layout", () => {
     await screen.findByTestId("tab-converter");
 
     const title = screen.getByTestId("header-brand-title");
-    expect(title).toHaveTextContent("Lumina Studio 2");
+    expect(title).toHaveTextContent("Samina Studio");
     expect(title).not.toHaveClass("max-w-0");
   });
 

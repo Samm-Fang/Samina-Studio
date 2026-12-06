@@ -72,7 +72,7 @@ export default function TutorialWelcomeDialog({
       >
         <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-5">
           <div className="flex min-w-0 items-center gap-3">
-            <img src="/favicon.ico" alt="" className="h-9 w-9 shrink-0 rounded" />
+            <img src="/samina-logo.png" alt="" className="h-9 w-9 shrink-0 object-contain brightness-0 opacity-85 dark:brightness-100 dark:opacity-100" />
             <h2
               id="tutorial-welcome-title"
               className="text-lg font-semibold text-slate-800 dark:text-slate-100"

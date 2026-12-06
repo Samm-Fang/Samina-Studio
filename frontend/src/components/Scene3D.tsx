@@ -1034,6 +1034,14 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   const isStudioHidden =
     activeConverterSubTab !== "advanced" && studioViewportView !== "preview";
   const effectiveSuspended = suspended || isStudioHidden;
+  // Defer WebGL Canvas creation until the 3D preview is actually activated at least once.
+  // Once activated, keep Canvas mounted and suspended when hidden so switching back is instant.
+  const [hasActivatedPreview, setHasActivatedPreview] = useState(!isStudioHidden);
+  useEffect(() => {
+    if (!isStudioHidden && !hasActivatedPreview) {
+      setHasActivatedPreview(true);
+    }
+  }, [isStudioHidden, hasActivatedPreview]);
 
   // Witty Loading Messages (Req 1.4 & Enhancements)
   const isLoading = useConverterStore((s) => s.isLoading);
@@ -1615,7 +1623,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
 
       {/* Loading indicator is now 3D-anchored inside Canvas */}
 
-      {!deferInitialization && <SceneErrorBoundary
+      {!deferInitialization && hasActivatedPreview && <SceneErrorBoundary
         key={sceneAttempt}
         onError={handleSceneError}
         fallback={(

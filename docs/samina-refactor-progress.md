@@ -853,3 +853,50 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
 - Chrome DevTools 隔离上下文验证选中对象为最上绘制对象，悬停读取 `99 × 82.5 mm · 19°`，确认读数与虚线不相交。截图 `.scratch/dec05-layout-selection.png`。专用 Vite `127.0.0.1:4199` 已停止，浏览器验证页已关闭。
 
 文件占用已释放，提交仅在本地。
+
+## 2026-12-06 · P18 / R24 前端冷启动、2D/3D 交互渲染与零资源泄漏性能优化
+
+本轮在本地 `main`（基线 `3998855d`）围绕 P18 / R24 / A24 的前端与 Electron 性能瓶颈实施针对性优化，改动保留在工作树未提交、未推送。
+
+### 核心优化项
+
+1. **前端代码分割与首屏冷启动瘦身**：
+   - `frontend/src/App.tsx`：将非首屏必需的重型板块与弹窗全部改为 `React.lazy` + `<Suspense>`（含 `Scene3D`、`WidgetWorkspace`、`ImageEditorWorkspacePage`、`CalibrationPanel`、`ExtractorPanel`、`ExtractorCanvas`、`GradientCardGeneratePanel`、`MaterialLibraryPanel`、`MaterialCloudSyncPanel`、`MaterialEntryViews`、`MaterialRecipeViews`、`LutLibraryPanel`、`LutManagerPanel`、`LutCloudSyncPanel`、`LutDetailsPanel`、`LutComparePanel`、`FiveColorQueryPanel`、`SettingsPanel`、`WorkshopPanel`、`BugReportModal`、`AnnouncementDialog`、`ColorcheckerConfirmDialogExtractor`、`NativeMaterialSelectionDialog`）。
+   - `frontend/src/components/LutDetailsPanel.tsx`：将 `LabPointCloud3D` 改为 `React.lazy`，消除 Vite 静态+动态导入冲突警告。
+   - `frontend/vite.config.ts`：配置 `build.rollupOptions.output.manualChunks`（拆出 `vendor-react`、`vendor-three`、`vendor-motion`、`vendor-cropper`），无循环 chunk 警告。
+   - **实测产物瘦身**：主入口 `dist/assets/index-*.js` 从 **4,424.55 kB（gzip 1,265.33 kB）** 降至 **1,857.17 kB（gzip 543.77 kB）**，首屏主包体积缩减 **58.0%**（Three.js `1,072.18 kB`、图像编辑器 `131.36 kB`、`Scene3D` `122.69 kB` 等均独立按需分包）。
+   - `frontend/src/components/Scene3D.tsx`：增加 `hasActivatedPreview` 延迟挂载，默认处于 2D 排版视图时不创建 WebGL `<Canvas>`，首次切入 3D 预览后才挂载并在切回 2D 时以 `frameloop="never"` 挂起复用。
+   - `frontend/src/App.tsx`（`AppReadiness`）：首次连接后端前采用 250ms 起步、最高 1000ms 的快速退避探测，连接成功后恢复 5000ms 后台心跳。
+2. **Electron 冷启动探测优化**：
+   - `electron/main.cjs`：`waitForHealth` 与 `waitForPort` 由固定 500ms 轮询升级为自适应快速起步（前 2s 为 100ms、2–5s 为 200ms、之后 500ms），减少后端就绪后的无效等待。
+3. **2D 排版画布高频交互优化（5+ 对象 / 大画幅）**：
+   - `frontend/src/studio/ProjectLayoutCanvas.tsx`：`Artwork` 以 `React.memo` 隔离（仅依赖 `assetId` / `widthMm` / `heightMm`），拖拽移动其他对象或缩放画布时不触发图片重渲染与 Blob URL 重建；`Intl.NumberFormat`、`objects`、`paintedObjects`、`outOfBounds` 与 `inspectLayout` 全部 `useMemo` 拆依赖，缩放/平移时零碰撞重算；对象拖拽与中键平移 `pointermove` 接入 `requestAnimationFrame` 合帧并在 `pointerup`/`pointercancel`/卸载时准确 flush 或取消。
+4. **3D 整盘预览 GLB 缓存淘汰与零资源泄漏硬化**：
+   - `frontend/src/project/platePreview.ts`：新增 `registerReleasedPlateGlbListener`，在 `setProjectScope`、`upsertEntry`、`patchEntry`、`removeEntry`、`pruneToObjects`、`resetAll` 六条路径中精确通知已淘汰且不再被 `entries` 或 `converterStore` 引用的 `previewGlbUrl`。
+   - `frontend/src/components/PlatePreviewModels.tsx`：注册 `registerReleasedPlateGlbListener((url) => useGLTF.clear(url))`，并在 `useSlabTextures` 卸载清理时同步置空 `img.src`，防止连续切换项目或刷新预览导致 Three.js GLTF 缓存持续累积。
+
+### 验证记录
+
+- 前端生产构建（`node node_modules/vite/bin/vite.js build`）：退出 **0**（2241 modules，0 circular chunk warnings，主包 `4,424.55 kB → 1,857.17 kB`）。
+- TypeScript 与 ESLint（`tsc -b --pretty false` + 变更 8 文件 `eslint`）：`tsc=0`、`lint=0`（0 errors，仅 `LutDetailsPanel.tsx` 存 6 条既有 `react-refresh` warning）。
+- 前端 Vitest 定向回归（含新增 `perf-leak-regression.test.tsx` 10 轮×6 对象项目切换零 Blob URL/GLB/Session 泄漏与 20 次高频缩放零重建回归，报告 `.scratch/p18-perf-vitest-final.json`）：`success=True`，**71 passed、0 failed、16/16 suites**。
+- Electron 全量单测（`node --test electron/__tests__/*.test.cjs`）：退出 **0**，**125 passed、0 failed**。
+- `git diff --check`：退出 **0**。
+- **未运行项说明**：当前沙箱内 `.venv` 指向工作区外部 Python 运行时，本轮未在沙箱重跑后端 `pytest`（本轮零 Python 代码改动）；干净 Windows 环境下的 NSIS + 便携 ZIP 双产物构建与整机实测冷启动/内存曲线仍为 A24 最终发布门禁待执行项。
+
+### 2026-12-06 追加 · 后端零风险性能优化与 Samina Studio 品牌视觉/贴花落地
+
+1. **后端零算法变动性能优化**：
+   - `api/file_bridge.py`：以 `importlib.util.find_spec` 延迟加载 `pillow_heif` 与 `rawpy`（仅在真实解码 HEIC/RAW 时加载 C 扩展，保留 `HAS_HEIF` / `HAS_RAW` / `RAW_DECODE_ERRORS` 契约）；本地回环流式 GLB gzip 压缩级别由 `6` 降至 `3`；`_guess_media_type` 映射表提为模块级常量 `_MEDIA_TYPE_MAP`。
+   - `api/app.py`：注册 `GZipMiddleware(minimum_size=1024, compresslevel=4)` 压缩大 JSON/SVG 响应（自动跳过已有 `Content-Encoding` 的流式 GLB）；将 `run_startup_cleanup(feedback_root)` 移入后台 `asyncio.to_thread` 任务，不阻塞冷启动；FastAPI title 更新为 `Samina Studio API`。
+   - `core/single_stage/material_files.py`：`_json_clone` 改为针对 JSON 基础类型的递归容器拷贝，避免耗材库缓存命中时重复 `json.loads(json.dumps(...))`。
+2. **应用图标、页面 Logo、顶栏贴花与品牌更名**：
+   - 应用图标（图二）：替换 `electron/assets/icon.png` 并生成标准 256×256 RGBA ICO 覆盖 `icon.ico` 与 `frontend/public/favicon.ico`。
+   - 页面内 Logo（图一）：写入 `frontend/public/samina-logo.png` 与根目录 `logo.png`，替换 `App.tsx`（左上角导航栏与启动等待页）、`AboutDialog.tsx`、`TutorialWelcomeDialog.tsx` 与 `bedPlatformTexture.ts`，并在浅色主题自动反色为炭黑、深色主题保持纯白。
+   - 顶部导航栏贴花（图三）：写入 `frontend/public/samina-header-decal.png`，以 `pointer-events-none select-none` 弹性放置在 `<header>` 单行左对齐模式下主导航右侧与右侧工具按钮之间的空白区域（不干扰 `useHeaderNavFit` 宽度测量与窗口拖拽）。
+   - 品牌更名：将 `frontend/index.html`、`frontend/src/i18n/translations.ts`、`electron/main.cjs`、`electron/application-menu.cjs`、`electron/splash.html` 及对应测试中的用户可见 `Lumina Studio / Lumina Studio 2` 统一更新为 `Samina Studio`，保留指向原 Lumina Studio 文档与官方问题收集服务的引用。
+3. **验证结果**：
+   - 前端：`tsc -b --pretty false` 退出 `0`、`vite build` 退出 `0`（2241 modules，主包 `1,857.75 kB`）；Vitest 定向套件（`App.test.tsx`、`layout.test.tsx`、`AboutDialog.test.tsx`、`perf-leak-regression.test.tsx`、`app-tabs.test.tsx`、`health-status.property.test.tsx` + 复跑 `bedPlatformTexture.test.ts`）全部通过（0 failed）。
+   - Electron：`node --test electron/__tests__/*.test.cjs` **125 passed, 0 failed**（退出 `0`）。
+   - 后端：定向 `pytest`（6 文件）**295 passed**；`pytest -m smoke` 175 passed + 更新 `tests/test_api_app_unit.py` title 断言后 `test_api_app_unit.py` **18 passed**；`scripts/log_quality_check.py --mode fast` **RESULT: PASS**；`scripts/profile_backend_cold_start.py` 中位数 **1.795 s**（`.scratch/cold_start_p18_opt2.json`）。
+   - `git diff --check` 退出 `0`。

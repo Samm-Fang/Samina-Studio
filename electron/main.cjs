@@ -81,7 +81,15 @@ function frontendUrl() {
 // Health and process ownership remain mandatory throughout this bounded wait.
 const HEALTH_TIMEOUT_MS = 180000;
 const PORT_TIMEOUT_MS = 30000;
+const POLL_INTERVAL_INITIAL_MS = 100;
+const POLL_INTERVAL_WARM_MS = 200;
 const POLL_INTERVAL_MS = 500;
+
+function resolveAdaptivePollDelayMs(elapsedMs) {
+  if (elapsedMs < 2000) return POLL_INTERVAL_INITIAL_MS;
+  if (elapsedMs < 5000) return POLL_INTERVAL_WARM_MS;
+  return POLL_INTERVAL_MS;
+}
 const WORKSHOP_SCHEME = "lumina-workshop";
 const WORKSHOP_RUNTIME_HEADER_NAMES = [
   "cache-control",
@@ -127,14 +135,14 @@ const ICON_PATH = (() => {
 const QUIT_DIALOG = {
   zh: {
     title: "\u9000\u51FA\u786E\u8BA4",
-    message: "\u786E\u5B9A\u8981\u9000\u51FA Lumina Studio \u5417\uFF1F",
+    message: "\u786E\u5B9A\u8981\u9000\u51FA Samina Studio \u5417\uFF1F",
     detail: "\u9000\u51FA\u540E\u6240\u6709\u672A\u4FDD\u5B58\u7684\u64CD\u4F5C\u5C06\u4E22\u5931\u3002",
     quit: "\u9000\u51FA",
     cancel: "\u53D6\u6D88",
   },
   en: {
     title: "Quit Confirmation",
-    message: "Are you sure you want to quit Lumina Studio?",
+    message: "Are you sure you want to quit Samina Studio?",
     detail: "All unsaved changes will be lost.",
     quit: "Quit",
     cancel: "Cancel",
@@ -263,6 +271,7 @@ function killAllChildren() {
 
 function waitForHealth(url, timeoutMs, ownedChild = null) {
   return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
     let settled = false;
     let request = null;
     let retry = null;
@@ -280,7 +289,8 @@ function waitForHealth(url, timeoutMs, ownedChild = null) {
     function exited() { finish(new Error("startup_backend_exited")); }
     function schedule() {
       if (settled || retry !== null) return;
-      retry = setTimeout(() => { retry = null; probe(); }, POLL_INTERVAL_MS);
+      const delay = resolveAdaptivePollDelayMs(Date.now() - startedAt);
+      retry = setTimeout(() => { retry = null; probe(); }, delay);
     }
     function probe() {
       if (settled) return;
@@ -323,11 +333,11 @@ function waitForPort(port, timeoutMs) {
       });
       sock.on("error", () => {
         sock.destroy();
-        setTimeout(probe, POLL_INTERVAL_MS);
+        setTimeout(probe, resolveAdaptivePollDelayMs(Date.now() - start));
       });
       sock.setTimeout(2000, () => {
         sock.destroy();
-        setTimeout(probe, POLL_INTERVAL_MS);
+        setTimeout(probe, resolveAdaptivePollDelayMs(Date.now() - start));
       });
     }
     probe();
@@ -610,7 +620,7 @@ function createWindow() {
     ...placement.bounds,
     minWidth: placement.minimumSize.width,
     minHeight: placement.minimumSize.height,
-    title: "Lumina Studio 2",
+    title: "Samina Studio",
     // Keep macOS traffic lights while the renderer paints the title bar.
     ...(process.platform === "darwin" ? {
       titleBarStyle: "hidden",
@@ -1036,14 +1046,14 @@ app.on("window-all-closed", () => {
 app.whenReady().then(async () => {
   if (!gotLock) return;
   initLog();
-  logSys("Lumina Studio Electron starting...");
+  logSys("Samina Studio Electron starting...");
   // 让 about 面板 / app.getName() / 部分 macOS 系统提示显示正确的名字。
-  if (!app.isPackaged) app.setName("Lumina Studio 2");
+  if (!app.isPackaged) app.setName("Samina Studio");
   if (IS_MAC) {
     app.setAboutPanelOptions({
-      applicationName: "Lumina Studio 2",
+      applicationName: "Samina Studio",
       applicationVersion: app.getVersion(),
-      copyright: "© Lumina Studio",
+      copyright: "© Samina Studio",
       iconPath: ICON_PATH,
     });
   }
@@ -1079,7 +1089,7 @@ app.whenReady().then(async () => {
     if (!app.isPackaged) await assertPortsAvailable([FRONTEND_PORT]);
   } catch (error) {
     closeSplash();
-    dialog.showErrorBox("Lumina Studio", currentLang === "zh"
+    dialog.showErrorBox("Samina Studio", currentLang === "zh"
       ? "没有可用的本地启动端口。请关闭多余的本地服务后重试；启动器不会终止其它进程。"
       : "No local startup port is available. Close unused local services and retry. Other processes will not be terminated.");
     app.quit();

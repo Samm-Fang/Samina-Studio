@@ -2,7 +2,7 @@ import "./LutDetailsPanel.css";
 import HelpDot from "./ui/HelpDot";
 import CloseButton from "./ui/CloseButton";
 import DisclosureSummary from "./ui/DisclosureSummary";
-import { memo, startTransition, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, startTransition, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useI18n } from "../i18n/context";
 import { useWorkspaceMode } from "../hooks/useWorkspaceMode";
@@ -13,7 +13,7 @@ import {
   LutScatterChart,
   formatNumberRange,
 } from "./lutDetails/LutScatterChart";
-import LabPointCloud3D from "./lutDetails/LabPointCloud3D";
+const LabPointCloud3D = lazy(() => import("./lutDetails/LabPointCloud3D"));
 import type { LutDetailsCatalogItem, LutDetailsResponse } from "../api/types";
 import type { LutScatterPoint } from "./lutDetails/LutScatterChart";
 import { buildReferenceGridImageHref, buildReferenceImageHref } from "./lutDetails/referenceImage";
@@ -882,19 +882,21 @@ export const LutColorDistributionCharts = memo(function LutColorDistributionChar
             </div>
             {labChartViewToggle}
           </div>
-          <LabPointCloud3D
-            dataTestId="lut-details-lab-chart-3d"
-            points={labPoints3D}
-            emptyMessage={t("lut_details_no_chart_points")}
-            loadingHullMessage={t("lut_details_lab_3d_loading_hull")}
-            hullErrorMessage={t("lut_details_lab_3d_error_hull")}
-            axisXLabel={t("lut_details_lab_3d_axis_x")}
-            axisYLabel={t("lut_details_lab_3d_axis_y")}
-            axisZLabel={t("lut_details_lab_3d_axis_z")}
-            referenceSliceToggleLabel={t("lut_details_lab_3d_reference_toggle")}
-            referenceSliceStatusTemplate={t("lut_details_lab_3d_reference_status")}
-            referenceSliceSliderLabel={t("lut_details_lab_3d_reference_slider")}
-          />
+          <Suspense fallback={<div className="h-[420px] flex items-center justify-center text-xs text-slate-400">{t("lut_details_lab_3d_loading_hull")}</div>}>
+            <LabPointCloud3D
+              dataTestId="lut-details-lab-chart-3d"
+              points={labPoints3D}
+              emptyMessage={t("lut_details_no_chart_points")}
+              loadingHullMessage={t("lut_details_lab_3d_loading_hull")}
+              hullErrorMessage={t("lut_details_lab_3d_error_hull")}
+              axisXLabel={t("lut_details_lab_3d_axis_x")}
+              axisYLabel={t("lut_details_lab_3d_axis_y")}
+              axisZLabel={t("lut_details_lab_3d_axis_z")}
+              referenceSliceToggleLabel={t("lut_details_lab_3d_reference_toggle")}
+              referenceSliceStatusTemplate={t("lut_details_lab_3d_reference_status")}
+              referenceSliceSliderLabel={t("lut_details_lab_3d_reference_slider")}
+            />
+          </Suspense>
           <div className="mt-3 text-sm text-slate-500 dark:text-slate-400">{labChartFooter}</div>
         </section>
       )}

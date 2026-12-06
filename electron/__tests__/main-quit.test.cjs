@@ -165,7 +165,7 @@ async function fixture(t, platform, mode = "healthy", prepareUserData = () => {}
   if (platform === "darwin") {
     assert.equal(keychainProbes, 0, "macOS startup must never probe safeStorage before Studio opens");
   }
-  const mainWindow = () => windows.find(w => w.options.title === "Lumina Studio 2");
+  const mainWindow = () => windows.find(w => w.options.title === "Samina Studio");
   return { app, children, dialogs, errors, commands, signals, ipcMain, ipcHandlers, mainWindow, externalUrls,
     menu: () => applicationMenu,
     portStatePath: path.join(root, "backend-port.json"),

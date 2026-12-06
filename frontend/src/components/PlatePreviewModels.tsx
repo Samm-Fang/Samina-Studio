@@ -15,6 +15,7 @@ import type { FridgeMagnetItem } from "../api/types";
 import {
   computeObjectPreviewSignature,
   computePlateObjectWorldPose,
+  registerReleasedPlateGlbListener,
   usePlatePreviewStore,
   type PlateObjectPreviewEntry,
 } from "../project/platePreview";
@@ -119,6 +120,7 @@ function useSlabTextures(sourceUrl: string | null): LoadedSlabTextures | null {
       active = false;
       img.removeEventListener("load", handleLoad);
       img.removeEventListener("error", handleError);
+      img.src = "";
       owned?.colorTexture.dispose();
       owned?.backingTexture?.dispose();
     };
@@ -943,6 +945,14 @@ export default memo(function PlatePreviewModels({
     onReadyChange?.(true);
     return () => onReadyChange?.(false);
   }, [onReadyChange]);
+
+  // Evict superseded or removed plate GLBs from drei's global useGLTF cache
+  // so repeated project switches and preview refreshes never leak GPU/JS memory.
+  useEffect(() => {
+    return registerReleasedPlateGlbListener((glbUrl) => {
+      useGLTF.clear(glbUrl);
+    });
+  }, []);
 
   useEffect(() => {
     if (previewActive) {

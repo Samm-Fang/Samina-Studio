@@ -81,7 +81,7 @@ export default function AboutDialog({ page, onNavigate, onClose }: {
         } : undefined}
         className={`${mergedTitlebar ? "desktop-titlebar" : ""} relative z-10 flex min-h-16 shrink-0 items-center justify-between gap-4 border-b panel-divider bg-[var(--surface-card)] px-4 lg:px-6`}>
         <div className="flex min-w-0 items-center gap-3">
-          <img src="/favicon.ico" alt={t("app_logo_alt")} draggable={false} className="h-8 w-8 shrink-0 rounded" />
+          <img src="/samina-logo.png" alt={t("app_logo_alt")} draggable={false} className="h-8 w-8 shrink-0 object-contain brightness-0 opacity-85 dark:brightness-100 dark:opacity-100" />
           <h2 className="text-base font-semibold tracking-tight">{t(page === "credits" ? "credits_title" : "desktop_menu_about")}</h2>
         </div>
         <div className="desktop-titlebar-controls">
@@ -91,7 +91,7 @@ export default function AboutDialog({ page, onNavigate, onClose }: {
       {page === "credits" ? <CreditsPage /> : (
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto overscroll-y-contain p-6">
           <div className="flex max-w-lg flex-col items-center gap-5 text-center">
-            <img src="/favicon.ico" alt="" draggable={false} className="h-20 w-20" />
+            <img src="/samina-logo.png" alt="" draggable={false} className="h-20 w-20 object-contain brightness-0 opacity-85 dark:brightness-100 dark:opacity-100" />
             <div>
               <h1 className="text-2xl font-semibold tracking-tight">{t("about_name")}</h1>
               <p className="mt-2 text-sm text-[var(--surface-text-muted)]">{t("about_version").replace("{version}", () => version)}</p>
