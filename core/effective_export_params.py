@@ -73,10 +73,13 @@ BUILTIN_PROCESS_PRESETS: tuple[BuiltinProcessPreset, ...] = (
             "top_surface_speed": "120",
             "travel_speed": "500",
             "initial_layer_flow_ratio": "1.1",
+            "top_solid_infill_flow_ratio": "0.955",
             "wall_generator": "arachne",
             "min_bead_width": "65%",
             "min_feature_size": "15%",
             "elefant_foot_compensation": "0",
+            "sparse_infill_density": "100%",
+            "top_shell_layers": "1",
         },
     ),
     BuiltinProcessPreset(
@@ -97,10 +100,13 @@ BUILTIN_PROCESS_PRESETS: tuple[BuiltinProcessPreset, ...] = (
             "top_surface_speed": "100",
             "travel_speed": "500",
             "initial_layer_flow_ratio": "1.1",
+            "top_solid_infill_flow_ratio": "0.955",
             "wall_generator": "arachne",
             "min_bead_width": "65%",
             "min_feature_size": "15%",
             "elefant_foot_compensation": "0",
+            "sparse_infill_density": "100%",
+            "top_shell_layers": "1",
         },
     ),
     BuiltinProcessPreset(
@@ -121,10 +127,13 @@ BUILTIN_PROCESS_PRESETS: tuple[BuiltinProcessPreset, ...] = (
             "top_surface_speed": "200",
             "travel_speed": "500",
             "initial_layer_flow_ratio": "1.1",
+            "top_solid_infill_flow_ratio": "0.955",
             "wall_generator": "arachne",
             "min_bead_width": "75%",
             "min_feature_size": "25%",
             "elefant_foot_compensation": "0",
+            "sparse_infill_density": "100%",
+            "top_shell_layers": "1",
         },
     ),
 )
@@ -144,16 +153,20 @@ _LUMINA_TUNABLE_DEFAULTS: dict[str, str] = {
     "top_surface_speed": "120",
     "travel_speed": "500",
     "initial_layer_flow_ratio": "1.1",
+    "top_solid_infill_flow_ratio": "0.955",
     "wall_generator": "arachne",
     "min_bead_width": "65%",
     "min_feature_size": "15%",
     "elefant_foot_compensation": "0",
+    "sparse_infill_density": "100%",
+    "top_shell_layers": "1",
 }
 
 _PRUSA_UNSUPPORTED_PROCESS_KEYS: frozenset[str] = frozenset(
     {
         "initial_layer_infill_speed",
         "initial_layer_flow_ratio",
+        "top_solid_infill_flow_ratio",
         "internal_solid_infill_pattern",
         "detect_narrow_internal_solid_infill",
     }
@@ -198,6 +211,7 @@ SUPPORTED_PROCESS_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "sparse_infill_line_width",
         "internal_solid_infill_line_width",
         "initial_layer_flow_ratio",
+        "top_solid_infill_flow_ratio",
         "wall_generator",
         "min_bead_width",
         "min_feature_size",
@@ -253,6 +267,7 @@ _FIELD_UNITS: dict[str, str] = {
     "sparse_infill_line_width": "mm",
     "internal_solid_infill_line_width": "mm",
     "initial_layer_flow_ratio": "",
+    "top_solid_infill_flow_ratio": "",
     "min_bead_width": "%",
     "min_feature_size": "%",
     "elefant_foot_compensation": "mm",
@@ -282,6 +297,7 @@ _ORDERED_DISPLAY_KEYS: tuple[str, ...] = (
     "sparse_infill_line_width",
     "internal_solid_infill_line_width",
     "initial_layer_flow_ratio",
+    "top_solid_infill_flow_ratio",
     "wall_generator",
     "min_bead_width",
     "min_feature_size",
@@ -492,10 +508,10 @@ def _validate_and_normalize_field(
             return None, f"'{key}' must be between {int(min_s)} and {int(max_s)} mm/s (got '{text}')."
         return _format_float(val), None
 
-    if key == "initial_layer_flow_ratio":
+    if key in ("initial_layer_flow_ratio", "top_solid_infill_flow_ratio"):
         val = _parse_positive_float(text)
         if val is None or val < 0.5 or val > 1.5:
-            return None, f"'initial_layer_flow_ratio' must be between 0.5 and 1.5 (got '{text}')."
+            return None, f"'{key}' must be between 0.5 and 1.5 (got '{text}')."
         return _format_float(val), None
 
     if key in ("min_bead_width", "min_feature_size"):
@@ -565,7 +581,7 @@ def resolve_effective_export_params(
     calibrated_layer_height_mm: float | None = None,
     plate_z_boundaries_um: Sequence[int] | None = None,
     enable_relief: bool = False,
-    backing_infill_density_percent: int = 100,
+    backing_infill_density_percent: int = PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT,
     strict: bool = False,
 ) -> EffectiveExportParamsResult:
     """Resolve effective export parameters and per-field provenance.
@@ -793,26 +809,19 @@ def resolve_effective_export_params(
                     )
             _apply(z_key, z_val, "project_z_plan", "Locked plate Z plan", record_override=True)
 
-    # 6.5 Dedicated backing infill density (< 100%) owns sparse_infill_density and requires >= 1 top shell
-    if backing_infill_density_percent < 100:
-        _apply(
-            "sparse_infill_density",
-            f"{int(backing_infill_density_percent)}%",
-            "user_override",
-            "Backing infill density",
-            record_override=True,
-        )
+    # 6.5 Backing infill density is applied to each object's 0.2mm coarse backing
+    # height-range modifier rather than overriding global sparse_infill_density (100%).
     try:
         resolved_infill_num: int | None = int(
             round(float(values.get("sparse_infill_density", "100%").strip().rstrip("%")))
         )
     except (TypeError, ValueError):
         resolved_infill_num = None
-    if resolved_infill_num is not None and resolved_infill_num < 100:
+    if (resolved_infill_num is not None and resolved_infill_num < 100) or backing_infill_density_percent < 100:
         try:
-            cur_top = int(values.get("top_shell_layers", "0"))
+            cur_top = int(values.get("top_shell_layers", "1"))
         except ValueError:
-            cur_top = 0
+            cur_top = 1
         if cur_top < 1:
             _apply(
                 "top_shell_layers",

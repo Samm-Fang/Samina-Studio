@@ -41,7 +41,7 @@ const VIRTUAL_MAT: SavedMaterialLibraryItem = {
   virtual_material: {
     hex_color: "#DC302A",
     td_mm: 4.0,
-    model: "kubelka_munk_td_v2",
+    model: "saunderson_km_td_v3",
     scattering_s: 5.04,
   },
 };
@@ -107,7 +107,7 @@ describe("Virtual materials, unified entry switch, read-only TD comparison, and 
     expect(sent[0]).toMatchObject({
       brand: "Bambu Lab",
       material_type: "PLA Basic",
-      model: "kubelka_munk_td_v2",
+      model: "saunderson_km_td_v3",
     });
     expect(await screen.findByTestId("virtual-material-saved-summary")).toBeInTheDocument();
   });
@@ -143,7 +143,7 @@ describe("Virtual materials, unified entry switch, read-only TD comparison, and 
       directory_name: REAL_MAT.directory_name,
       material_name: REAL_MAT.material_name,
       is_virtual: false,
-      model: "kubelka_munk_td_v2",
+      model: "saunderson_km_td_v3",
       layer_height_mm: 0.08,
       max_layers: 10,
       real_equilibrium_rgb: [254, 61, 54],

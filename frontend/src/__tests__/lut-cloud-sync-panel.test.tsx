@@ -196,4 +196,83 @@ describe("LutCloudSyncPanel", () => {
     expect(screen.queryByText("Official/Test/Readable LUT.json")).not.toBeInTheDocument();
     expect(installCloudLut).not.toHaveBeenCalled();
   });
+
+  it("toggles the collapsible left filter sidebar and filters cloud LUTs by color mode", async () => {
+    render(<LutCloudSyncPanel />);
+    expect(await screen.findByText("Official CMYW LUT")).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+
+    expect(screen.queryByTestId("lut-cloud-filter-sidebar")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("lut-cloud-filter-toggle"));
+    const sidebar = screen.getByTestId("lut-cloud-filter-sidebar");
+    expect(sidebar).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /BW \(Black & White\)/ }));
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText("BW LUT")).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /重置|Reset/ }));
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /收起筛选栏|Collapse filters/ }));
+    expect(screen.queryByTestId("lut-cloud-filter-sidebar")).not.toBeInTheDocument();
+  });
+
+  it("auto-loads remaining pages when opening the filter sidebar so filters cover the full cloud LUT table", async () => {
+    const page1Item = {
+      lut_id: "lut_page1",
+      revision_id: "rev_1",
+      content_hash: "sha256:p1",
+      package_url: "/v1/luts/p1.zip",
+      package_sha256: "a".repeat(64),
+      package_bytes: 1024,
+      local_path: "Official/P1.json",
+      local_state: "not_installed" as const,
+      local_exists: false,
+      channel: "official",
+      visibility: "official",
+      display: { name: "Page 1 LUT", manufacturer: "MakerA" },
+      compatibility: { color_mode: "4-Color (CMYW)" },
+    };
+    const page2Item = {
+      lut_id: "lut_page2",
+      revision_id: "rev_2",
+      content_hash: "sha256:p2",
+      package_url: "/v1/luts/p2.zip",
+      package_sha256: "b".repeat(64),
+      package_bytes: 1024,
+      local_path: "Official/P2.json",
+      local_state: "not_installed" as const,
+      local_exists: false,
+      channel: "official",
+      visibility: "official",
+      display: { name: "Page 2 Rare LUT", manufacturer: "MakerZ" },
+      compatibility: { color_mode: "6-Color" },
+    };
+    vi.mocked(fetchCloudLutRegistryCatalog)
+      .mockResolvedValueOnce({
+        configured: true,
+        channels: ["official"],
+        total: 2,
+        items: [page1Item],
+      })
+      .mockResolvedValueOnce({
+        configured: true,
+        channels: ["official"],
+        total: 2,
+        items: [page2Item],
+      });
+
+    render(<LutCloudSyncPanel />);
+    expect(await screen.findByText("Page 1 LUT")).toBeInTheDocument();
+    expect(screen.queryByText("Page 2 Rare LUT")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("lut-cloud-filter-toggle"));
+    const sidebar = screen.getByTestId("lut-cloud-filter-sidebar");
+    const makerZButton = await within(sidebar).findByRole("button", { name: /MakerZ/ });
+    fireEvent.click(makerZButton);
+
+    expect(await screen.findByText("Page 2 Rare LUT")).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+  });
 });

@@ -484,7 +484,7 @@ def generate_recipe_swatch(
                 "layer_height": str(layer_h),
                 "initial_layer_height": str(layer_h),
                 "wall_loops": "1",
-                "top_shell_layers": "0",
+                "top_shell_layers": "1",
                 "bottom_shell_layers": "1",
                 "bottom_surface_pattern": "monotonicline",
                 "elefant_foot_compensation": "0",

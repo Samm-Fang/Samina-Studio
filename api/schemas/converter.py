@@ -768,10 +768,13 @@ class ConvertGenerateRequest(LutSourceSelection, SvgHoleCompensationOptions):
         ):
             raise ValueError("Independent backing projects require a single-sided model with separated backing and no relief or 5-color extended structure")
         if self.enable_relief and self.backing_infill_density_percent < 100:
-            raise ValueError(
-                "Sparse backing infill is not supported with relief mode; "
-                "use 100% backing infill."
-            )
+            if "backing_infill_density_percent" not in self.model_fields_set:
+                self.backing_infill_density_percent = 100
+            else:
+                raise ValueError(
+                    "Sparse backing infill is not supported with relief mode; "
+                    "use 100% backing infill."
+                )
         if self.enable_fridge_magnet and self.fridge_magnets:
             deepest_cavity_mm = max(
                 magnet.thickness_mm for magnet in self.fridge_magnets

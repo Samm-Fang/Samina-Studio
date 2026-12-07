@@ -493,7 +493,7 @@ def generate_single_stage_kit(
                 "layer_height": f"{spec.layer_height_mm:.2f}",
                 "initial_layer_height": f"{spec.layer_height_mm:.2f}",
                 "wall_loops": "1",
-                "top_shell_layers": "0",
+                "top_shell_layers": "1",
                 "bottom_shell_layers": "1",
                 "bottom_surface_pattern": "monotonicline",
                 "elefant_foot_compensation": "0",

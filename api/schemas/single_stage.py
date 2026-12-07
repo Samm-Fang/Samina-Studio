@@ -216,7 +216,7 @@ class VirtualMaterialInput(BaseModel):
     material_type: str | None = Field(default=None, max_length=64)
     notes: str | None = Field(default=None, max_length=500)
     layer_height_mm: float = Field(default=0.08, gt=0.0, le=1.0)
-    model: Literal["kubelka_munk_td_v2", "neutral_attenuation_v1"] = "kubelka_munk_td_v2"
+    model: Literal["saunderson_km_td_v3", "kubelka_munk_td_v2", "neutral_attenuation_v1"] = "saunderson_km_td_v3"
 
     @field_validator("brand", "material_type", "notes")
     @classmethod
@@ -257,7 +257,7 @@ class MaterialTdFitCompareRequest(BaseModel):
     td_mm: float = Field(gt=0, le=100.0, allow_inf_nan=False)
     layer_height_mm: float | None = Field(default=None, gt=0.0, le=1.0)
     max_layers: int = Field(default=10, ge=1, le=20)
-    model: Literal["kubelka_munk_td_v2", "neutral_attenuation_v1"] = "kubelka_munk_td_v2"
+    model: Literal["saunderson_km_td_v3", "kubelka_munk_td_v2", "neutral_attenuation_v1"] = "saunderson_km_td_v3"
 
     @field_validator("td_mm", mode="before")
     @classmethod

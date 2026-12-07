@@ -79,12 +79,20 @@
   -webkit-app-region: drag;
 }
 
-.desktop-titlebar .desktop-titlebar-controls {
+.desktop-titlebar .desktop-titlebar-controls,
+.desktop-titlebar nav,
+.desktop-titlebar button,
+.desktop-titlebar a {
   -webkit-app-region: no-drag;
 }
 
+.desktop-titlebar nav {
+  position: relative;
+  z-index: 20;
+}
+
 .brand-serif-title {
-  font-family: "Anthropic Serif", "华文中宋", "STZhongsong", Georgia, "Times New Roman", serif;
+  font-family: "Times New Roman", "华文中宋", "STZhongsong", Georgia, serif;
   font-weight: 800;
   letter-spacing: -0.015em;
 }
@@ -555,69 +563,69 @@ body.lumina-canvas-orbiting [data-widget-id] {
   box-shadow: none;
 }
 
-/* Material browsing uses tonal separation instead of elevated white cards. */
+/* Material browsing uses MD3 tonal separation instead of elevated white cards. */
 .material-library-workspace,
 .lut-library-workspace {
-  background: var(--color-slate-50);
+  background: var(--md-surface);
   box-shadow: none;
 }
 
 .dark .material-library-workspace,
 .dark .lut-library-workspace {
-  background: var(--color-slate-950);
+  background: var(--md-surface);
 }
 
 .material-library-workspace .panel-card,
 .lut-library-workspace .panel-card {
-  background: var(--color-slate-100);
-  border-color: var(--color-slate-200);
-  border-radius: 10px;
+  background: var(--md-surface-container-low);
+  border-color: var(--md-outline-variant);
+  border-radius: 12px;
   box-shadow: none;
 }
 
 .dark .material-library-workspace .panel-card,
 .dark .lut-library-workspace .panel-card {
-  background: var(--color-slate-800);
-  border-color: var(--color-slate-700);
+  background: var(--md-surface-container-low);
+  border-color: var(--md-outline-variant);
 }
 
 .material-library-group:hover,
 .material-library-card:hover {
-  background: var(--color-slate-200);
+  background: var(--md-surface-container);
 }
 
 .dark .material-library-group:hover,
 .dark .material-library-workspace .material-library-card:hover,
 .dark .lut-library-workspace .material-library-card:hover {
-  background: var(--color-slate-700);
+  background: var(--md-surface-container);
 }
 
 .material-library-card-name {
-  color: var(--color-slate-900);
+  color: var(--md-on-surface);
 }
 
 .material-library-card-meta {
-  color: var(--color-slate-600);
+  color: var(--md-on-surface-variant);
 }
 
 .dark .material-library-card-name {
-  color: var(--color-slate-50);
+  color: var(--md-on-surface);
 }
 
 .dark .material-library-card-meta {
-  color: var(--color-slate-400);
+  color: var(--md-on-surface-variant);
 }
 
 .material-library-workspace .material-library-card:is([aria-expanded="true"], [aria-pressed="true"]),
 .lut-library-workspace .material-library-card[aria-expanded="true"] {
-  background: var(--color-slate-200);
-  border-color: var(--color-slate-300);
+  background: var(--md-primary-container);
+  border-color: color-mix(in srgb, var(--md-primary) 35%, var(--md-outline-variant));
 }
 
 .dark .material-library-workspace .material-library-card:is([aria-expanded="true"], [aria-pressed="true"]),
 .dark .lut-library-workspace .material-library-card[aria-expanded="true"] {
-  background: var(--color-slate-700);
-  border-color: var(--color-slate-500);
+  background: var(--md-primary-container);
+  border-color: color-mix(in srgb, var(--md-primary) 42%, var(--md-outline-variant));
 }
 
 .material-library-card:focus-visible,

@@ -18,6 +18,8 @@ from core.single_stage.material_library import (
 from core.single_stage.virtual_material_optics import (
     VIRTUAL_OPTICS_MODEL_KM_V2,
     VIRTUAL_OPTICS_MODEL_NEUTRAL_V1,
+    VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3,
+    compare_material_with_td_reference,
     derive_virtual_material_optics,
 )
 
@@ -101,7 +103,7 @@ def test_virtual_archive_full_metadata_parity_edit_and_zip_round_trip(material_c
     assert first["notes"] == "Warm crimson test"
     assert first["virtual_material"]["hex_color"] == "#C14317"
     assert first["virtual_material"]["td_mm"] == 0.42
-    assert first["virtual_material"]["model"] == VIRTUAL_OPTICS_MODEL_KM_V2
+    assert first["virtual_material"]["model"] == VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3
     assert first["virtual_material"]["scattering_s"] > 0
     assert first["verification_count"] == 0
     assert first["verification_history"] == []
@@ -157,9 +159,45 @@ def test_kubelka_munk_virtual_optics_physics_invariants():
     pure_black = derive_virtual_material_optics("#000000", 0.6)
     assert all(np.isfinite(pure_white.k)) and all(v > 0 for v in pure_white.k)
     assert all(np.isfinite(pure_black.k)) and all(v > 0 for v in pure_black.k)
-    # Legacy neutral_attenuation_v1 remains selectable when requested.
+    # Legacy kubelka_munk_td_v2 and neutral_attenuation_v1 remain selectable when requested.
+    km_v2 = derive_virtual_material_optics("#FE3D36", 4.0, model=VIRTUAL_OPTICS_MODEL_KM_V2)
+    assert km_v2.model == VIRTUAL_OPTICS_MODEL_KM_V2
+    assert km_v2.k[1] > km_v2.k[0] * 3.0
     neutral = derive_virtual_material_optics("#FE3D36", 4.0, model=VIRTUAL_OPTICS_MODEL_NEUTRAL_V1)
     assert neutral.k[0] == neutral.k[1] == neutral.k[2]
+
+    # Saunderson-KM v3 prevents severe under-opacity on dark/chromatic filaments
+    # compared with legacy bare KM v2 (calibrated against real Bambu PLA Basic archives).
+    blue_v3 = derive_virtual_material_optics("#0A2989", 4.0)
+    blue_v2 = derive_virtual_material_optics("#0A2989", 4.0, model=VIRTUAL_OPTICS_MODEL_KM_V2)
+    black_v3 = derive_virtual_material_optics("#000000", 0.6)
+    black_v2 = derive_virtual_material_optics("#000000", 0.6, model=VIRTUAL_OPTICS_MODEL_KM_V2)
+    assert blue_v3.k[2] > blue_v2.k[2] * 2.0
+    assert black_v3.k[0] > black_v2.k[0] * 2.0
+    red_cmp_v3 = compare_material_with_td_reference(
+        E_real=[0.9919, 0.0467, 0.0375],
+        k_real=[2.316, 19.656, 29.46],
+        reference_hex="#C12E1F",
+        reference_td_mm=4.0,
+    )
+    red_cmp_v2 = compare_material_with_td_reference(
+        E_real=[0.9919, 0.0467, 0.0375],
+        k_real=[2.316, 19.656, 29.46],
+        reference_hex="#C12E1F",
+        reference_td_mm=4.0,
+        model=VIRTUAL_OPTICS_MODEL_KM_V2,
+    )
+    assert red_cmp_v3["mean_delta_e00"] < red_cmp_v2["mean_delta_e00"]
+    # Polychromatic passband soft saturation prevents fluorescent/overexposed L1 over white.
+    green_cmp_v3 = compare_material_with_td_reference(
+        E_real=[0.0049, 0.4071, 0.1026],
+        k_real=[14.234, 3.126, 18.305],
+        reference_hex="#0FAB5A",
+        reference_td_mm=4.0,
+    )
+    assert green_cmp_v3["white_layers"][0]["delta_e00"] < 4.5
+    cyan_v3 = derive_virtual_material_optics("#0086D6", 1.3)
+    assert cyan_v3.k[0] < 35.0
 
 
 def test_read_only_td_fit_comparison_never_modifies_real_archive(material_client):

@@ -20,10 +20,49 @@ import {
   hasLocalMaterialFiles,
   matchesCatalogFilter,
   materialLocalSignatureKey,
+  resolveCatalogChannel,
+  resolveCatalogDisplay,
   resolveInstallState,
   resolveRollbackRevisions,
 } from "./catalogModel";
 import type { CatalogFilter } from "./catalogModel";
+
+export interface MaterialCloudSidebarFilters {
+  brands: string[];
+  types: string[];
+  channels: string[];
+}
+
+export interface UseMaterialCloudCatalogOptions {
+  requireFullCatalog?: boolean;
+  sidebarFilters?: MaterialCloudSidebarFilters;
+}
+
+const matchesSidebarFilters = (
+  entry: MaterialRegistryCatalogEntry,
+  filters: MaterialCloudSidebarFilters | undefined,
+): boolean => {
+  if (!filters) return true;
+  const { brands, types, channels } = filters;
+  if (brands.length === 0 && types.length === 0 && channels.length === 0) {
+    return true;
+  }
+  const display = resolveCatalogDisplay(entry);
+  if (brands.length > 0) {
+    const brandKey = display.brand?.trim() || "__unassigned__";
+    if (!brands.includes(brandKey)) return false;
+  }
+  if (types.length > 0) {
+    const typeKey = display.materialType?.trim() || "__missing__";
+    if (!types.includes(typeKey)) return false;
+  }
+  if (channels.length > 0) {
+    const channelKind = resolveCatalogChannel(entry);
+    const channelKey = channelKind === "other" ? entry.channel : channelKind;
+    if (!channels.includes(channelKey)) return false;
+  }
+  return true;
+};
 
 export const MATERIAL_CATALOG_PAGE_SIZE = 24;
 export const MATERIAL_CATALOG_SEARCH_DEBOUNCE_MS = 400;
@@ -145,7 +184,8 @@ const fetchCatalogPageClamped = async (
  * 云端耗材目录的分页状态与操作。首屏只取一页；若本地已安装云端耗材，
  * 会在后台拉取当前搜索的完整目录，使“可更新”计数和状态筛选准确，之后本地翻页。
  */
-export function useMaterialCloudCatalog() {
+export function useMaterialCloudCatalog(options: UseMaterialCloudCatalogOptions = {}) {
+  const { requireFullCatalog = false, sidebarFilters } = options;
   const { t } = useI18n();
   const [status, setStatus] = useState<MaterialSyncStatusResponse | null>(null);
   const [serverPage, setServerPage] = useState<ServerCatalogPage | null>(null);
@@ -276,13 +316,27 @@ export function useMaterialCloudCatalog() {
     () => (status?.installed ?? []).some(hasLocalMaterialFiles),
     [status],
   );
+  const hasSidebarFilter = Boolean(
+    sidebarFilters
+    && (sidebarFilters.brands.length > 0 || sidebarFilters.types.length > 0 || sidebarFilters.channels.length > 0),
+  );
+  const needsFullCatalog = hasLocalInstalled || requireFullCatalog || hasSidebarFilter;
+  const serverTotal = serverPage ? catalogResponseTotal(serverPage.response) : 0;
+  const serverPageHasAllEntries = Boolean(
+    !hasLocalInstalled
+    && serverPage
+    && serverPage.query === catalogQuery
+    && serverPage.page === 1
+    && serverPage.response.materials.length >= serverTotal,
+  );
 
-  // Background full-catalog fetch; only needed when local install state matters.
+  // Background full-catalog fetch when install state or sidebar filters need the complete table.
   useEffect(() => {
     if (
       availability !== "ready"
       || isLoading
-      || !hasLocalInstalled
+      || !needsFullCatalog
+      || serverPageHasAllEntries
       || isFullCatalogLoading
       || fullCatalog?.query === catalogQuery
       || fullCatalogFailedQuery === catalogQuery
@@ -313,9 +367,10 @@ export function useMaterialCloudCatalog() {
     catalogQuery,
     fullCatalog,
     fullCatalogFailedQuery,
-    hasLocalInstalled,
     isFullCatalogLoading,
     isLoading,
+    needsFullCatalog,
+    serverPageHasAllEntries,
   ]);
 
   const installedByMaterialId = useMemo(() => {
@@ -351,9 +406,23 @@ export function useMaterialCloudCatalog() {
     [resolveCatalogInstalledEntry],
   );
 
-  const localCatalog = fullCatalog?.query === catalogQuery ? fullCatalog.materials : null;
-  const serverTotal = serverPage ? catalogResponseTotal(serverPage.response) : 0;
+  const localCatalog = fullCatalog?.query === catalogQuery
+    ? fullCatalog.materials
+    : (serverPageHasAllEntries && serverPage ? serverPage.response.materials : null);
   const catalogTotalCount = localCatalog?.length ?? serverTotal;
+
+  const statusFilteredCatalog = useMemo(() => {
+    if (!localCatalog) return null;
+    return localCatalog.filter(
+      (entry) => matchesCatalogFilter(resolveEntryInstallState(entry), activeFilter),
+    );
+  }, [activeFilter, localCatalog, resolveEntryInstallState]);
+
+  /** Full-table entries available for building sidebar filter facets and counts. */
+  const facetEntries = useMemo(
+    () => statusFilteredCatalog ?? serverPage?.response.materials ?? [],
+    [serverPage, statusFilteredCatalog],
+  );
 
   const filterCounts = useMemo<CatalogFilterCounts>(() => {
     if (localCatalog) {
@@ -384,10 +453,10 @@ export function useMaterialCloudCatalog() {
   const updateCount = filterCounts.updates ?? null;
 
   const view = useMemo<MaterialCatalogView>(() => {
-    if (localCatalog) {
-      const filtered = localCatalog.filter(
-        (entry) => matchesCatalogFilter(resolveEntryInstallState(entry), activeFilter),
-      );
+    if (statusFilteredCatalog) {
+      const filtered = hasSidebarFilter
+        ? statusFilteredCatalog.filter((entry) => matchesSidebarFilters(entry, sidebarFilters))
+        : statusFilteredCatalog;
       const pageCount = resolvePageCount(filtered.length, MATERIAL_CATALOG_PAGE_SIZE);
       const currentPage = clampPage(page, pageCount);
       const start = (currentPage - 1) * MATERIAL_CATALOG_PAGE_SIZE;
@@ -404,8 +473,10 @@ export function useMaterialCloudCatalog() {
         ? { kind: "loading" }
         : { kind: "entries", entries: [], total: 0, page: 1, pageCount: 1 };
     }
-    const serverServesFilter = activeFilter === "all"
-      || (activeFilter === "not_installed" && !hasLocalInstalled);
+    const serverServesFilter = !hasSidebarFilter && (
+      activeFilter === "all"
+      || (activeFilter === "not_installed" && !hasLocalInstalled)
+    );
     if (serverServesFilter) {
       return {
         kind: "entries",
@@ -415,7 +486,7 @@ export function useMaterialCloudCatalog() {
         pageCount: resolvePageCount(serverTotal, MATERIAL_CATALOG_PAGE_SIZE),
       };
     }
-    if (!hasLocalInstalled || availability !== "ready") {
+    if ((!hasLocalInstalled && !hasSidebarFilter) || availability !== "ready") {
       return { kind: "entries", entries: [], total: 0, page: 1, pageCount: 1 };
     }
     if (fullCatalogFailedQuery === catalogQuery) {
@@ -428,12 +499,13 @@ export function useMaterialCloudCatalog() {
     catalogQuery,
     fullCatalogFailedQuery,
     hasLocalInstalled,
+    hasSidebarFilter,
     isLoading,
-    localCatalog,
     page,
-    resolveEntryInstallState,
     serverPage,
     serverTotal,
+    sidebarFilters,
+    statusFilteredCatalog,
   ]);
 
   const goToPage = useCallback(async (target: number) => {
@@ -544,6 +616,7 @@ export function useMaterialCloudCatalog() {
   return {
     status,
     view,
+    facetEntries,
     activeFilter,
     filterCounts,
     updateCount,

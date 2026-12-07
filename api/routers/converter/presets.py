@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.errors import to_http_exception
+from config import PrinterConfig
 from core.effective_export_params import (
     EffectiveExportParamsError,
     list_builtin_process_presets,
@@ -32,7 +33,7 @@ class EffectiveExportParamsRequest(BaseModel):
     calibrated_layer_height_mm: float | None = Field(default=None)
     plate_z_boundaries_um: list[int] | None = Field(default=None)
     enable_relief: bool = Field(default=False)
-    backing_infill_density_percent: int = Field(default=100)
+    backing_infill_density_percent: int = Field(default=PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)
 
 
 @router.get("/process-presets")

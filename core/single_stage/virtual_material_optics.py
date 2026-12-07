@@ -54,12 +54,26 @@ def _parse_hex_srgb(raw_hex: str) -> tuple[str, tuple[int, int, int]]:
     rgb = (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
     return f"#{cleaned}", rgb
 
+VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3 = "saunderson_km_td_v3"
 VIRTUAL_OPTICS_MODEL_KM_V2 = "kubelka_munk_td_v2"
 VIRTUAL_OPTICS_MODEL_NEUTRAL_V1 = "neutral_attenuation_v1"
 
 KM_REFLECTANCE_MIN = 0.03
 KM_REFLECTANCE_MAX = 0.94
 KM_TD_TRANSMITTANCE_THRESHOLD = 0.01
+
+# Saunderson polymer-air interface constants for PLA (n ~ 1.46):
+# r_e ~ 0.04 (Fresnel external specular reflectance),
+# r_i = 1 - (1 - r_e) / n^2 ~ 0.596 (diffuse internal total reflection).
+SAUNDERSON_EXTERNAL_REFLECTANCE = 0.04
+SAUNDERSON_INTERNAL_REFLECTANCE = 0.596
+SAUNDERSON_TWO_PASS_TD_SCALE = 2.08
+SAUNDERSON_KM_REFLECTANCE_MIN = 0.10
+SAUNDERSON_KM_REFLECTANCE_MAX = 0.863
+SAUNDERSON_CHROMATIC_K_SATURATION = 25.0
+SAUNDERSON_SUBSTRATE_WHITE_INT = 0.96
+SAUNDERSON_SUBSTRATE_BLACK_INT = 0.01
+
 MAX_VIRTUAL_TD_MM = 100.0
 MIN_K_ATTENUATION = 0.02
 MAX_K_ATTENUATION = 160.0
@@ -113,6 +127,149 @@ def _km_transmittance(E_km: np.ndarray, S: float, thickness_mm: float) -> np.nda
     num = (1.0 - E_km * E_km) * emx
     den = np.maximum(1.0 - E_km * E_km * em2x, 1e-12)
     return np.clip(num / den, 0.0, 1.0)
+
+
+def _saunderson_forward(
+    R_km: np.ndarray,
+    r_e: float = SAUNDERSON_EXTERNAL_REFLECTANCE,
+    r_i: float = SAUNDERSON_INTERNAL_REFLECTANCE,
+) -> np.ndarray:
+    """Map internal Kubelka-Munk reflectance to external measured reflectance."""
+    return r_e + (1.0 - r_e) * (1.0 - r_i) * R_km / np.maximum(1.0 - r_i * R_km, 1e-12)
+
+
+def _saunderson_inverse(
+    R_meas: np.ndarray,
+    r_e: float = SAUNDERSON_EXTERNAL_REFLECTANCE,
+    r_i: float = SAUNDERSON_INTERNAL_REFLECTANCE,
+) -> np.ndarray:
+    """Invert Saunderson surface reflection from measured reflectance to internal bulk reflectance."""
+    R_m = np.clip(np.asarray(R_meas, dtype=np.float64), r_e + 1e-4, 0.995)
+    num = R_m - r_e
+    den = (1.0 - r_e) * (1.0 - r_i) + r_i * num
+    return np.clip(num / np.maximum(den, 1e-12), 0.01, 0.995)
+
+
+def _saunderson_km_transmittance(
+    E_int: np.ndarray,
+    S: float,
+    thickness_mm: float,
+    *,
+    r_e: float = SAUNDERSON_EXTERNAL_REFLECTANCE,
+    r_i: float = SAUNDERSON_INTERNAL_REFLECTANCE,
+) -> np.ndarray:
+    """Two-interface Saunderson-corrected Kubelka-Munk transmittance T_ext(t)."""
+    T_km = _km_transmittance(E_int, S, thickness_mm)
+    R0_km = _km_reflectance(E_int, S, np.array([thickness_mm], dtype=np.float64), 0.0)[:, 0]
+    num = (1.0 - r_e) * (1.0 - r_i) * T_km
+    den = np.maximum((1.0 - r_i * R0_km) ** 2 - (r_i * T_km) ** 2, 1e-12)
+    return np.clip(num / den, 0.0, 1.0)
+
+
+def solve_saunderson_km_scattering_from_td(
+    E_linear: np.ndarray,
+    td_mm: float,
+    *,
+    threshold: float = KM_TD_TRANSMITTANCE_THRESHOLD,
+) -> float:
+    """Solve scalar Saunderson-KM scattering S (1/mm) so T_ext_luma(td_eff; S) == threshold."""
+    if not math.isfinite(td_mm) or td_mm <= 0.0 or td_mm > MAX_VIRTUAL_TD_MM:
+        raise ValueError(
+            f"TD must be a finite number in (0, {MAX_VIRTUAL_TD_MM:g}] mm, got {td_mm!r}"
+        )
+    E_int = np.clip(
+        _saunderson_inverse(np.asarray(E_linear, dtype=np.float64).reshape(3)),
+        SAUNDERSON_KM_REFLECTANCE_MIN,
+        SAUNDERSON_KM_REFLECTANCE_MAX,
+    )
+    eff_td = float(td_mm) / SAUNDERSON_TWO_PASS_TD_SCALE
+    lo, hi = 1e-4, 500.0
+    while float(np.dot(_LUMA_WEIGHTS, _saunderson_km_transmittance(E_int, hi, eff_td))) > threshold and hi < 1e6:
+        hi *= 4.0
+    for _ in range(52):
+        mid = 0.5 * (lo + hi)
+        t_luma = float(np.dot(_LUMA_WEIGHTS, _saunderson_km_transmittance(E_int, mid, eff_td)))
+        if t_luma > threshold:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def solve_saunderson_km_td_from_scattering(
+    E_linear: np.ndarray,
+    scattering_s: float,
+    *,
+    threshold: float = KM_TD_TRANSMITTANCE_THRESHOLD,
+) -> float:
+    """Solve nominal TD (mm) corresponding to Saunderson-KM scattering S."""
+    E_int = np.clip(
+        _saunderson_inverse(np.asarray(E_linear, dtype=np.float64).reshape(3)),
+        SAUNDERSON_KM_REFLECTANCE_MIN,
+        SAUNDERSON_KM_REFLECTANCE_MAX,
+    )
+    lo, hi = 1e-4, MAX_VIRTUAL_TD_MM * 2.0
+    for _ in range(52):
+        mid = 0.5 * (lo + hi)
+        eff_mid = mid / SAUNDERSON_TWO_PASS_TD_SCALE
+        t_luma = float(np.dot(_LUMA_WEIGHTS, _saunderson_km_transmittance(E_int, scattering_s, eff_mid)))
+        if t_luma > threshold:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def project_saunderson_km_to_beer_lambert_k(
+    E_linear: np.ndarray,
+    scattering_s: float,
+    *,
+    layer_height_mm: float = 0.08,
+    reference_layers: int = 10,
+) -> np.ndarray:
+    """Project Saunderson-KM (E, S) curves over white/black substrates onto per-channel Beer-Lambert k."""
+    E_int = np.clip(
+        _saunderson_inverse(np.asarray(E_linear, dtype=np.float64).reshape(3)),
+        SAUNDERSON_KM_REFLECTANCE_MIN,
+        SAUNDERSON_KM_REFLECTANCE_MAX,
+    )
+    t = np.arange(1, reference_layers + 1, dtype=np.float64) * float(layer_height_mm)
+    rw_ext = _saunderson_forward(_km_reflectance(E_int, scattering_s, t, SAUNDERSON_SUBSTRATE_WHITE_INT))
+    rb_ext = _saunderson_forward(_km_reflectance(E_int, scattering_s, t, SAUNDERSON_SUBSTRATE_BLACK_INT))
+    E_ext = _saunderson_forward(E_int)
+    c0_w = _saunderson_forward(np.full(3, SAUNDERSON_SUBSTRATE_WHITE_INT, dtype=np.float64))
+    c0_b = _saunderson_forward(np.full(3, SAUNDERSON_SUBSTRATE_BLACK_INT, dtype=np.float64))
+    ex_coarse = np.exp(-_COARSE_K_GRID[:, None] * t[None, :])
+
+    k_out = np.zeros(3, dtype=np.float64)
+    for ch in range(3):
+        ec = float(E_ext[ch])
+        err = np.sum(
+            (ec + (float(c0_w[ch]) - ec) * ex_coarse - rw_ext[ch][None, :]) ** 2
+            + (ec + (float(c0_b[ch]) - ec) * ex_coarse - rb_ext[ch][None, :]) ** 2,
+            axis=1,
+        )
+        best_idx = int(np.argmin(err))
+        lo_k = _COARSE_K_GRID[max(0, best_idx - 1)]
+        hi_k = _COARSE_K_GRID[min(len(_COARSE_K_GRID) - 1, best_idx + 1)]
+        fine_grid = np.linspace(lo_k, hi_k, 40, dtype=np.float64)
+        ex_fine = np.exp(-fine_grid[:, None] * t[None, :])
+        err_fine = np.sum(
+            (ec + (float(c0_w[ch]) - ec) * ex_fine - rw_ext[ch][None, :]) ** 2
+            + (ec + (float(c0_b[ch]) - ec) * ex_fine - rb_ext[ch][None, :]) ** 2,
+            axis=1,
+        )
+        k_out[ch] = float(fine_grid[int(np.argmin(err_fine))])
+
+    # Polychromatic RGB passband soft saturation on chromatic absorption excess:
+    # prevents thin white-substrate layers (L1-L3) from clipping absorbed channels to 0
+    # ("fluorescent/overexposed" artifact) while leaving neutral black/white untouched
+    # and preserving strict 1/TD monotonicity across all channels.
+    k_min = float(np.min(k_out))
+    delta_k = np.maximum(k_out - k_min, 0.0)
+    k_sat = SAUNDERSON_CHROMATIC_K_SATURATION + 1.5 * k_min
+    k_out = k_min + delta_k / (1.0 + delta_k / k_sat)
+    return np.clip(k_out, MIN_K_ATTENUATION, MAX_K_ATTENUATION)
 
 
 def solve_km_scattering_from_td(
@@ -193,6 +350,15 @@ def project_km_to_beer_lambert_k(
             axis=1,
         )
         k_out[ch] = float(fine_grid[int(np.argmin(err_fine))])
+
+    # Polychromatic RGB passband soft saturation on chromatic absorption excess:
+    # prevents thin white-substrate layers (L1-L3) from clipping absorbed channels to 0
+    # ("fluorescent/overexposed" artifact) while leaving neutral black/white untouched
+    # and preserving strict 1/TD monotonicity across all channels.
+    k_min = float(np.min(k_out))
+    delta_k = np.maximum(k_out - k_min, 0.0)
+    k_sat = SAUNDERSON_CHROMATIC_K_SATURATION + 1.5 * k_min
+    k_out = k_min + delta_k / (1.0 + delta_k / k_sat)
     return np.clip(k_out, MIN_K_ATTENUATION, MAX_K_ATTENUATION)
 
 
@@ -201,7 +367,7 @@ def derive_virtual_material_optics(
     td_mm: float,
     *,
     layer_height_mm: float = 0.08,
-    model: str = VIRTUAL_OPTICS_MODEL_KM_V2,
+    model: str = VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3,
 ) -> VirtualOpticsResult:
     """Derive canonical Stage A (E, k) parameters from equilibrium sRGB hex and TD (mm)."""
     if isinstance(td_mm, bool) or not isinstance(td_mm, (int, float)):
@@ -226,6 +392,16 @@ def derive_virtual_material_optics(
     elif model == VIRTUAL_OPTICS_MODEL_KM_V2:
         scattering_s = solve_km_scattering_from_td(E_linear, td_val)
         k_vec = project_km_to_beer_lambert_k(
+            E_linear,
+            scattering_s,
+            layer_height_mm=float(layer_height_mm),
+            reference_layers=10,
+        )
+        k_vec = np.round(k_vec, 6)
+        scattering_s = round(float(scattering_s), 6)
+    elif model == VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3:
+        scattering_s = solve_saunderson_km_scattering_from_td(E_linear, td_val)
+        k_vec = project_saunderson_km_to_beer_lambert_k(
             E_linear,
             scattering_s,
             layer_height_mm=float(layer_height_mm),
@@ -278,6 +454,7 @@ def estimate_effective_km_td_mm(
     C0_black: np.ndarray | None = None,
     layer_height_mm: float = 0.08,
     max_layers: int = 10,
+    model: str = VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3,
 ) -> tuple[float, float, float]:
     """Invert Kubelka-Munk to estimate the effective TD (mm) of a real fitted material.
 
@@ -292,11 +469,15 @@ def estimate_effective_km_td_mm(
     real_b = _simulate_beer_lambert_layers(E_arr, k_arr, c0_b, layer_height_mm=layer_height_mm, max_layers=max_layers)
     real_lab = _rgb255_to_lab(np.vstack([real_w, real_b]))
 
+    use_saunderson = model == VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3
+    project_fn = project_saunderson_km_to_beer_lambert_k if use_saunderson else project_km_to_beer_lambert_k
+    solve_td_fn = solve_saunderson_km_td_from_scattering if use_saunderson else solve_km_td_from_scattering
+
     s_coarse = np.geomspace(0.08, 80.0, 72, dtype=np.float64)
     best_de = float("inf")
     best_s = 2.0
     for cand_s in s_coarse:
-        k_cand = project_km_to_beer_lambert_k(
+        k_cand = project_fn(
             E_arr,
             float(cand_s),
             layer_height_mm=layer_height_mm,
@@ -313,7 +494,7 @@ def estimate_effective_km_td_mm(
     lo_s = max(0.02, best_s / 1.35)
     hi_s = best_s * 1.35
     for cand_s in np.linspace(lo_s, hi_s, 21, dtype=np.float64):
-        k_cand = project_km_to_beer_lambert_k(
+        k_cand = project_fn(
             E_arr,
             float(cand_s),
             layer_height_mm=layer_height_mm,
@@ -326,7 +507,7 @@ def estimate_effective_km_td_mm(
             best_de = de
             best_s = float(cand_s)
 
-    estimated_td = solve_km_td_from_scattering(E_arr, best_s)
+    estimated_td = solve_td_fn(E_arr, best_s)
     return round(float(estimated_td), 3), round(float(best_s), 4), round(float(best_de), 3)
 
 
@@ -350,7 +531,7 @@ def compare_material_with_td_reference(
     C0_black: Sequence[float] | None = None,
     layer_height_mm: float = 0.08,
     max_layers: int = 10,
-    model: str = VIRTUAL_OPTICS_MODEL_KM_V2,
+    model: str = VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3,
 ) -> dict[str, Any]:
     """Read-only comparison between a real fitted material and a reference (Hex, TD).
 
@@ -423,6 +604,7 @@ def compare_material_with_td_reference(
         C0_black=c0_b,
         layer_height_mm=lh,
         max_layers=layers,
+        model=model,
     )
 
     mean_de00 = float(np.mean(de_all))

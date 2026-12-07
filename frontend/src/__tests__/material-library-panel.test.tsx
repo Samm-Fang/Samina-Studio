@@ -958,10 +958,66 @@ describe("MaterialLibraryPanel", () => {
     expandAllMaterialLibraryGroups();
 
     await waitFor(() => {
-      expect(screen.getByText("PLA Basic")).toBeInTheDocument();
+      expect(within(screen.getByTestId("material-library-scroll-content")).getByText("PLA Basic")).toBeInTheDocument();
     });
+    expect(within(screen.getByTestId("material-library-bulk-inspector")).getByText("PLA Basic")).toBeInTheDocument();
     expect(screen.getByTestId("material-library-success")).toBeInTheDocument();
     expect(screen.getByTestId("material-library-item")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("toggles the collapsible left filter sidebar and filters materials by brand and type", async () => {
+    vi.mocked(listGradientCardMaterials).mockResolvedValue({
+      status: "ok",
+      message: "Loaded 2 saved materials",
+      materials: [
+        {
+          material_name: "PLA Red",
+          material_type: "PLA",
+          directory_name: "brand-a-red",
+          brand: "Brand A",
+          created_at: "2026-04-16T10:00:00Z",
+          updated_at: "2026-04-16T11:00:00Z",
+          material_file_url: "/api/files/a",
+          stage_a_params_url: "/api/files/sa",
+          estimated_rgb: [200, 30, 40],
+          layer_height_mm: 0.04,
+          mean_delta_e: 1.1,
+          verification_count: 1,
+        },
+        {
+          material_name: "PETG Blue",
+          material_type: "PETG",
+          directory_name: "brand-b-blue",
+          brand: "Brand B",
+          created_at: "2026-04-16T10:00:00Z",
+          updated_at: "2026-04-16T11:00:00Z",
+          material_file_url: "/api/files/b",
+          stage_a_params_url: "/api/files/sb",
+          estimated_rgb: [30, 80, 200],
+          layer_height_mm: 0.04,
+          mean_delta_e: 1.4,
+          verification_count: 1,
+        },
+      ],
+    });
+
+    render(<MaterialLibraryPanel />);
+    await waitFor(() => expect(screen.getAllByTestId("material-library-brand-group")).toHaveLength(2));
+
+    expect(screen.queryByTestId("material-library-filter-sidebar")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("material-library-filter-toggle"));
+    const sidebar = screen.getByTestId("material-library-filter-sidebar");
+    expect(sidebar).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /PETG/ }));
+    expect(screen.getAllByTestId("material-library-item")).toHaveLength(1);
+    expect(within(screen.getByTestId("material-library-scroll-content")).getByText("PETG Blue")).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /重置|Reset/ }));
+    expect(screen.getAllByTestId("material-library-brand-group")).toHaveLength(2);
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /收起筛选栏|Collapse filters/ }));
+    expect(screen.queryByTestId("material-library-filter-sidebar")).not.toBeInTheDocument();
   });
 
 });

@@ -170,7 +170,7 @@ export default function VirtualMaterialEntryPanel({
         material_type: (row.materialType.trim() || defaultType.trim()) || null,
         notes: row.notes.trim() || null,
         layer_height_mm: row.layerHeightMm,
-        model: "kubelka_munk_td_v2",
+        model: "saunderson_km_td_v3",
       });
     }
     setSaving(true);

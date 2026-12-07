@@ -140,4 +140,24 @@ describe("LutLibraryPanel", () => {
       expect(fetchLutDetailsCatalog).toHaveBeenCalledTimes(2);
     });
   });
+
+  it("toggles the collapsible left filter sidebar and filters LUTs by color mode", async () => {
+    render(<LutLibraryPanel />);
+    await screen.findByText("2个 LUT · 2个品牌");
+
+    expect(screen.queryByTestId("lut-library-filter-sidebar")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("lut-library-filter-toggle"));
+    const sidebar = screen.getByTestId("lut-library-filter-sidebar");
+    expect(sidebar).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /6-Color/ }));
+    expect(screen.getAllByTestId("lut-library-card")).toHaveLength(1);
+    expect(within(screen.getByTestId("lut-library-card")).getByText("Custom - uploaded_lut")).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /重置|Reset/ }));
+    expect(screen.getByText("2个 LUT · 2个品牌")).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /收起筛选栏|Collapse filters/ }));
+    expect(screen.queryByTestId("lut-library-filter-sidebar")).not.toBeInTheDocument();
+  });
 });

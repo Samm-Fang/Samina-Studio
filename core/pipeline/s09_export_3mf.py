@@ -199,7 +199,7 @@ def run(ctx: dict) -> dict:
         calibrated_layer_height_mm=_resolve_export_layer_height_mm(ctx),
         plate_z_boundaries_um=ctx.get("plate_z_boundaries_um"),
         enable_relief=bool(ctx.get("enable_relief", False)),
-        backing_infill_density_percent=int(ctx.get("backing_infill_density_percent", 100)),
+        backing_infill_density_percent=int(ctx.get("backing_infill_density_percent", PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)),
         strict=True,
     )
     has_explicit_process = bool(
@@ -280,7 +280,7 @@ def run(ctx: dict) -> dict:
             color_height_mm=float(ctx.get("bambu_color_height_mm", 0.0)),
             face_orientation=str(ctx.get("bambu_face_orientation", "down")),
             backing_infill_density_percent=int(
-                ctx.get("backing_infill_density_percent", 100)
+                ctx.get("backing_infill_density_percent", PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)
             ),
             cover_source=ctx.get("cover_source_path") or ctx.get("image_path"),
             device_profile_id=ctx.get("device_profile_id") or None,

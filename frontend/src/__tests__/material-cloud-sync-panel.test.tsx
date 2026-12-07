@@ -844,4 +844,48 @@ describe("MaterialCloudSyncPanel", () => {
     });
     expect(await screen.findByTestId("material-cloud-sync-success")).toHaveTextContent(/耗材版本已回滚|Material revision rolled back/i);
   });
+
+  it("toggles the collapsible left filter sidebar and filters cloud materials by brand and channel", async () => {
+    render(<MaterialCloudSyncPanel />);
+    expect(await screen.findByText("Silk PETG")).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+
+    expect(screen.queryByTestId("material-cloud-filter-sidebar")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("material-cloud-filter-toggle"));
+    const sidebar = screen.getByTestId("material-cloud-filter-sidebar");
+    expect(sidebar).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /BrandB/ }));
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByText("Silk PETG")).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /重置|Reset/ }));
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /收起筛选栏|Collapse filters/ }));
+    expect(screen.queryByTestId("material-cloud-filter-sidebar")).not.toBeInTheDocument();
+  });
+
+  it("loads the full catalog when opening the filter sidebar so filters match entries on later pages", async () => {
+    const entries = [
+      ...manyEntries(PAGE_SIZE),
+      makeEntry("mat_page2_special", "Page 2 Special Filament", {
+        display: { brand: "BrandZ", material_name: "Page 2 Special Filament", material_type: "TPU" },
+      }),
+    ];
+    vi.mocked(fetchMaterialSyncStatus).mockResolvedValue(statusWith([]));
+    vi.mocked(fetchMaterialRegistryCatalog).mockImplementation(serveCatalog(entries));
+
+    render(<MaterialCloudSyncPanel />);
+    expect(await screen.findByText("Item 00 PLA")).toBeInTheDocument();
+    expect(screen.queryByText("Page 2 Special Filament")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("material-cloud-filter-toggle"));
+    const sidebar = screen.getByTestId("material-cloud-filter-sidebar");
+    const brandZButton = await within(sidebar).findByRole("button", { name: /BrandZ/ });
+    fireEvent.click(brandZButton);
+
+    expect(await screen.findByText("Page 2 Special Filament")).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+  });
 });

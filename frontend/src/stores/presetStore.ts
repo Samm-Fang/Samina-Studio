@@ -97,6 +97,18 @@ function createPresetId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function withDefaultProcessSettings(settings: Record<string, string>): Record<string, string> {
+  return {
+    sparse_infill_density: "100%",
+    top_shell_layers: "1",
+    top_solid_infill_flow_ratio: "0.955",
+    ...settings,
+    ...(settings.sparse_infill_density?.trim() ? {} : { sparse_infill_density: "100%" }),
+    ...(settings.top_shell_layers?.trim() ? {} : { top_shell_layers: "1" }),
+    ...(settings.top_solid_infill_flow_ratio?.trim() ? {} : { top_solid_infill_flow_ratio: "0.955" }),
+  };
+}
+
 function normalizeOverrides(overrides: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(overrides)) {
@@ -181,10 +193,10 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
           return { error: "duplicate_name" };
         }
         const active = get().getActiveProcessPreset();
-        const mergedSettings = {
+        const mergedSettings = withDefaultProcessSettings({
           ...active.settings,
           ...normalizeOverrides(get().activeProcessOverrides),
-        };
+        });
         const created: ProcessPresetDefinition = {
           id: createPresetId("user-process"),
           version: 1,
@@ -205,10 +217,10 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
         if (!target || target.readonly) {
           return { error: "readonly_or_missing" };
         }
-        const mergedSettings = {
+        const mergedSettings = withDefaultProcessSettings({
           ...target.settings,
           ...normalizeOverrides(get().activeProcessOverrides),
-        };
+        });
         set((state) => ({
           userProcessPresets: state.userProcessPresets.map((p) =>
             p.id === presetId
@@ -338,6 +350,20 @@ export const usePresetStore = create<PresetStoreState & PresetStoreActions>()(
     {
       name: SAMINA_PRESETS_STORAGE_KEY,
       version: 1,
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<PresetStoreState>;
+        const normalizedUserPresets = Array.isArray(persisted.userProcessPresets)
+          ? persisted.userProcessPresets.map((preset) => ({
+              ...preset,
+              settings: withDefaultProcessSettings(preset.settings ?? {}),
+            }))
+          : currentState.userProcessPresets;
+        return {
+          ...currentState,
+          ...persisted,
+          userProcessPresets: normalizedUserPresets,
+        };
+      },
     },
   ),
 );

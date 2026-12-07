@@ -111,7 +111,7 @@ function normalizeParameters(value: unknown): ConversionParameters | null {
   if (!(p.source_version === "material" || p.source_version === "legacy" || p.source_version === "native") ||
       !Object.values(StructureMode).includes(p.structure_mode as StructureMode) ||
       !(p.size_axis === "long_edge" || p.size_axis === "width" || p.size_axis === "height") || !number("size_mm", 10) ||
-      !number("base_spacer_thick", 0.2, 10) || !number("backing_infill_density_percent", 5, 100) ||
+      !number("base_spacer_thick", 0.2, 10) || (p.backing_infill_density_percent !== undefined && !number("backing_infill_density_percent", 5, 100)) ||
       !number("materialLayerCount", 1, 20) || !number("materialLayerHeightMm", 0.04, 0.2) ||
       !number("materialMinLayerCount", 1, 20) || !number("materialMaxLayerCount", 1, 20) ||
       ![p.materialLayerCount, p.materialMinLayerCount, p.materialMaxLayerCount].every(Number.isInteger) ||
@@ -140,6 +140,7 @@ function normalizeParameters(value: unknown): ConversionParameters | null {
     ...PRESET_OPTION_KEYS.advanced, ...PRESET_OPTION_KEYS.outline];
   // Older records contain only one dimension, so retain its value as the long edge.
   return { ...Object.fromEntries(keys.filter(key => p[key] !== undefined).map(key => [key, Array.isArray(p[key]) ? [...p[key]] : p[key]])),
+    backing_infill_density_percent: p.backing_infill_density_percent !== undefined ? Number(p.backing_infill_density_percent) : 96,
     size_axis: "long_edge" } as ConversionParameters;
 }
 

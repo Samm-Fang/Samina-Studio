@@ -34,7 +34,7 @@ from .material_versions import (
     list_material_versions,
 )
 from .virtual_material_optics import (
-    VIRTUAL_OPTICS_MODEL_KM_V2,
+    VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3,
     compare_material_with_td_reference,
     derive_virtual_material_optics,
 )
@@ -51,7 +51,7 @@ class VirtualMaterialEntrySpec:
     material_type: str | None = None
     notes: str | None = None
     layer_height_mm: float = 0.08
-    model: str = VIRTUAL_OPTICS_MODEL_KM_V2
+    model: str = VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3
 
 
 @dataclass(frozen=True)
@@ -1184,7 +1184,7 @@ def compare_saved_material_with_td_reference(
     td_mm: float,
     layer_height_mm: float | None = None,
     max_layers: int = 10,
-    model: str = VIRTUAL_OPTICS_MODEL_KM_V2,
+    model: str = VIRTUAL_OPTICS_MODEL_SAUNDERSON_KM_V3,
     materials_dir: str | None = None,
 ) -> dict[str, Any]:
     """Read-only comparison of a saved material's fitted optics against a reference (Hex, TD).

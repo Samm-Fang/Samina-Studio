@@ -19,7 +19,7 @@ PROTECTED_LUMINA_PROCESS_SETTINGS: dict[str, Any] = {
     "skirt_distance": "2",
     "skirt_height": "1",
     "draft_shield": "disabled",
-    "top_shell_layers": "0",
+    "top_shell_layers": "1",
     "bottom_shell_layers": "1",
     "top_surface_pattern": "monotonicline",
     "bottom_surface_pattern": "monotonicline",
@@ -41,6 +41,7 @@ POST_COMPOSE_NATIVE_PROCESS_DEFAULTS: dict[str, str] = {
     "resolution": "0.0",
     "slice_closing_radius": "0.04",
     "initial_layer_flow_ratio": "1.1",
+    "top_solid_infill_flow_ratio": "0.955",
     "min_bead_width": "65%",
     "min_feature_size": "15%",
 }

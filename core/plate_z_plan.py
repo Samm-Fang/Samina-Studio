@@ -137,12 +137,14 @@ def plate_z_process_settings(boundaries_um: Sequence[int]) -> dict[str, str]:
 def plate_z_layer_ranges(
     boundaries_um: Sequence[int], *, min_layer_height_mm: float | None = None,
     max_layer_height_mm: float | None = None, object_id: int = 1,
+    backing_infill_density_percent: int = 100,
 ) -> dict:
     """Supply public FatCat range inputs; never modify a completed ZIP."""
     edges = validate_plate_z_boundaries(boundaries_um)
+    heights_mm = [(right - left) / 1000 for left, right in zip(edges, edges[1:])]
+    min_height_mm = min(heights_mm)
     ranges: list[dict] = []
-    for left, right in zip(edges, edges[1:]):
-        height_mm = (right - left) / 1000
+    for (left, right), height_mm in zip(zip(edges, edges[1:]), heights_mm):
         if min_layer_height_mm is not None and height_mm < min_layer_height_mm - 1e-9:
             raise PlateZPlanError("Plate Z layer height is below the selected device minimum.")
         if max_layer_height_mm is not None and height_mm > max_layer_height_mm + 1e-9:
@@ -150,6 +152,13 @@ def plate_z_layer_ranges(
         if ranges and ranges[-1]["layer_height_mm"] == height_mm:
             ranges[-1]["max_z"] = right / 1000
         else:
-            ranges.append({"min_z": left / 1000, "max_z": right / 1000,
-                           "layer_height_mm": height_mm, "use_default_extruder": True})
+            entry: dict = {
+                "min_z": left / 1000,
+                "max_z": right / 1000,
+                "layer_height_mm": height_mm,
+                "use_default_extruder": True,
+            }
+            if backing_infill_density_percent < 100 and height_mm > min_height_mm + 1e-6:
+                entry["infill_density_percent"] = int(backing_infill_density_percent)
+            ranges.append(entry)
     return {"model_index": object_id, "ranges": ranges}

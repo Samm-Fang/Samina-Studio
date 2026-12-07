@@ -475,7 +475,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           aria-hidden="true"
           className="pointer-events-none col-span-full row-start-1 h-0 self-start"
         />
-        <div className="col-start-1 row-start-1 flex w-max items-center justify-self-start">
+        <div className="relative z-20 col-start-1 row-start-1 flex w-max items-center justify-self-start">
           <img
             ref={headerBrandLogoRef}
             src="/samina-logo.png"
@@ -491,7 +491,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           >
             <h1
               ref={headerBrandTitleRef}
-              className={`brand-serif-title w-max whitespace-nowrap pl-3 ${workspace.isCompact ? "hidden text-lg md:block" : "hidden text-xl sm:block"}`}
+              className={`brand-serif-title w-max whitespace-nowrap pl-3 leading-none ${workspace.isCompact ? "hidden text-[1.40625rem] md:block" : "hidden text-[1.5625rem] sm:block"}`}
             >
               {t("app_header_title")}
             </h1>
@@ -501,7 +501,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
         {/* Right Side: Controls */}
         <div
           ref={headerToolsRef}
-          className="desktop-titlebar-controls col-start-3 row-start-1 flex w-max items-center gap-2 justify-self-end"
+          className="desktop-titlebar-controls relative z-20 col-start-3 row-start-1 flex w-max items-center gap-2 justify-self-end"
         >
           {!modelTextureActive && (activeTab !== "converter" || activeConverterSubTab === "advanced") && <WidgetToggles />}
           <HeaderMenu
@@ -513,26 +513,24 @@ function AppContent({ connected }: { connected: boolean | null }) {
         </div>
 
         {/* Primary tabs: same row as brand and tools when they fit */}
-        <div className={primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}>
-          <div className="desktop-titlebar-controls flex min-w-0 items-center">
-            <AlignedNavStrip
-              alignment={headerNavAlignment}
-              centerShift={primaryTabsCellShift(headerNavFit)}
-            >
-              <TabNavBar
-                navRef={primaryTabsRef}
-                activeTab={activeTab}
-                onTabChange={handleTabChange}
-                onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
-                compact={workspace.isCompact}
-              />
-            </AlignedNavStrip>
-          </div>
+        <div className={`relative ${primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}`}>
+          <AlignedNavStrip
+            alignment={headerNavAlignment}
+            centerShift={primaryTabsCellShift(headerNavFit)}
+          >
+            <TabNavBar
+              navRef={primaryTabsRef}
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
+              compact={workspace.isCompact}
+            />
+          </AlignedNavStrip>
           {headerNavFit.singleRow && headerNavAlignment === "left" && (
             <div
               aria-hidden="true"
               data-testid="header-brand-decal"
-              className="pointer-events-none relative -my-2 ml-4 hidden min-w-0 flex-1 select-none self-stretch overflow-hidden md:block"
+              className="pointer-events-none relative z-0 -my-2 ml-4 hidden min-w-0 flex-1 select-none self-stretch overflow-hidden md:block"
               style={{
                 maskImage:
                   "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.95) 18%, #000 94%, transparent 100%)",
@@ -544,7 +542,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
                 src="/samina-header-decal.png"
                 alt=""
                 draggable={false}
-                className="absolute right-0 top-1/2 h-[145%] w-auto max-w-none -translate-y-1/2 opacity-90"
+                className="pointer-events-none absolute right-0 top-1/2 h-[145%] w-auto max-w-none -translate-y-1/2 opacity-90"
               />
             </div>
           )}

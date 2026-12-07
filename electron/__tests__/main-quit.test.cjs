@@ -179,8 +179,7 @@ async function fixture(t, platform, mode = "healthy", prepareUserData = () => {}
       await until(mainWindow);
       mainWindow().emit("ready-to-show");
       const splash = windows.find(w => w.options.webPreferences?.preload?.endsWith('splash-preload.cjs'));
-      assert.equal(mainWindow().visible, undefined, 'main stays hidden until Studio finishes its own animation');
-      ipcMain.emit('studio-splash-finished', { sender: splash.webContents, senderFrame: splash.webContents.mainFrame });
+      assert.equal(splash, undefined, 'startup splash popup should not be created');
       await until(() => mainWindow().visible);
     },
   };

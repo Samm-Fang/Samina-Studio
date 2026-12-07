@@ -3275,15 +3275,6 @@ def _validate_plate_shared_request_contract(body: PlateGenerateRequest) -> tuple
                         + ", ".join(unsupported)
                     ),
                 )
-            if int(params.backing_infill_density_percent) != 100:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"Object '{item.name}' uses sparse backing infill "
-                        f"({params.backing_infill_density_percent}%), which is incompatible with a locked plate Z plan; "
-                        "explicit plate Z export requires 100% solid backing."
-                    ),
-                )
         for key in shared_keys:
             item_val = getattr(params, key)
             first_val = getattr(first, key)

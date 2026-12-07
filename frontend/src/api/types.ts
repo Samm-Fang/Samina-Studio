@@ -1514,7 +1514,7 @@ export interface VirtualMaterialInput {
   material_type?: string | null;
   notes?: string | null;
   layer_height_mm?: number;
-  model?: "kubelka_munk_td_v2" | "neutral_attenuation_v1";
+  model?: "saunderson_km_td_v3" | "kubelka_munk_td_v2" | "neutral_attenuation_v1";
 }
 
 export interface MaterialGamutRequest extends MaterialRecipePreviewRequest {
@@ -1576,7 +1576,7 @@ export interface MaterialTdFitCompareRequest {
   td_mm: number;
   layer_height_mm?: number | null;
   max_layers?: number;
-  model?: "kubelka_munk_td_v2" | "neutral_attenuation_v1";
+  model?: "saunderson_km_td_v3" | "kubelka_munk_td_v2" | "neutral_attenuation_v1";
 }
 
 export interface RawMaterialTdFitCompareRequest extends MaterialTdFitCompareRequest {

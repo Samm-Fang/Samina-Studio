@@ -16,7 +16,7 @@ Design rules:
 
 import logging
 
-from config import SVG_PIXELS_PER_MM_DEFAULT
+from config import PrinterConfig, SVG_PIXELS_PER_MM_DEFAULT
 
 _HIGH_FIDELITY_PIXELS_PER_MM = 10.0
 
@@ -918,7 +918,7 @@ def worker_batch_convert_item(
     high_precision_3d_preview: bool = False,
     device_profile_id: str | None = None,
     build_plate_id: str | None = None,
-    backing_infill_density_percent: int = 100,
+    backing_infill_density_percent: int = PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT,
     material_dynamic_layer_count_enabled: bool = False,
     material_min_layer_count: int = 5,
     material_max_layer_count: int = 10,
@@ -1456,7 +1456,7 @@ def worker_generate_model_surface_overlay(
         raise PlateZPlanError(
             "Explicit plate Z plan is not supported for model surface overlay generation."
         )
-    if int(converter_params.get("backing_infill_density_percent", 100)) < 100:
+    if int(converter_params.get("backing_infill_density_percent", PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)) < 100:
         raise ValueError(
             "Sparse backing infill is not supported for model surface generation."
         )
@@ -1527,7 +1527,7 @@ def worker_generate_model_surface_overlay(
             plate_z_boundaries_um=None,
             enable_relief=False,
             backing_infill_density_percent=int(
-                converter_params.get("backing_infill_density_percent", 100)
+                converter_params.get("backing_infill_density_percent", PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)
             ),
             strict=True,
         )
@@ -2298,7 +2298,7 @@ def worker_generate_large_format_svg_native(
                 plate_z_boundaries_um=explicit_plate_z_boundaries_um,
                 enable_relief=bool(worker_ctx.get("enable_relief", False)),
                 backing_infill_density_percent=int(
-                    params.get("backing_infill_density_percent", 100)
+                    params.get("backing_infill_density_percent", PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)
                 ),
                 strict=True,
             )
@@ -2345,7 +2345,7 @@ def worker_generate_large_format_svg_native(
                     worker_ctx.get("bambu_face_orientation", "down")
                 ),
                 backing_infill_density_percent=int(
-                    params.get("backing_infill_density_percent", 100)
+                    params.get("backing_infill_density_percent", PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)
                 ),
                 cover_source=tile_cover,
                 **explicit_tile_z_options,

@@ -347,17 +347,10 @@ def test_layer_range_business_result_is_structured_and_legacy_xml_is_derived_fro
     coarse_range = result["ranges"][0]
     assert coarse_range["use_default_extruder"] is True
     assert coarse_range["layer_height_mm"] == pytest.approx(0.2)
+    assert coarse_range["infill_density_percent"] == 60
     assert "options" not in coarse_range
-    protected_result = writer_module.build_layer_config_ranges_data(
-        **{**inputs, "solid_depth_mm": 0.1}
-    )
-    assert protected_result is not None
-    protected_ranges = [
-        item for item in protected_result["ranges"]
-        if item.get("infill_density_percent") is not None
-    ]
-    assert protected_ranges
-    assert all(item["infill_density_percent"] == 100 for item in protected_ranges)
+    assert legacy_xml is not None
+    assert "60%" in legacy_xml.decode("utf-8")
     assert all("options" not in item for item in result["ranges"])
     assert legacy_xml is not None
     legacy_root = ET.fromstring(legacy_xml)

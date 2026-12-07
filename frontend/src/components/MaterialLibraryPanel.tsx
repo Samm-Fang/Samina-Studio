@@ -39,6 +39,7 @@ import { useWidgetStore } from "../stores/widgetStore";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import Button from "./ui/Button";
 import CloseButton from "./ui/CloseButton";
+import LibraryFilterSidebar, { type LibraryFilterSection } from "./ui/LibraryFilterSidebar";
 import MaterialTdFitCompareCard from "./MaterialTdFitCompareCard";
 import { LibraryBrandHeader as MaterialBrandHeader, SortableLibraryBrand as SortableMaterialBrand } from "./ui/LibraryBrandGroup";
 import {
@@ -91,6 +92,7 @@ const parseHexColor = (hex: string): [number, number, number] | null => {
 };
 
 const DEFAULT_EDIT_COLOR: [number, number, number] = [128, 128, 128];
+const MD3_EMPHASIZED = [0.2, 0, 0, 1] as const;
 
 const formatNumericValue = (value: number | null | undefined, digits = 3) =>
   typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "-";
@@ -187,7 +189,13 @@ export default function MaterialLibraryPanel() {
   const [materials, setMaterials] = useState<SavedMaterialLibraryItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchCollapsedBrands, setSearchCollapsedBrands] = useState<string[]>([]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterBrands, setFilterBrands] = useState<string[]>([]);
+  const [filterTypes, setFilterTypes] = useState<string[]>([]);
+  const [filterAttrs, setFilterAttrs] = useState<string[]>([]);
   const searchTerm = searchQuery.trim().toLocaleLowerCase();
+  const activeFilterCount = filterBrands.length + filterTypes.length + filterAttrs.length;
+  const hasActiveFilterOrSearch = Boolean(searchTerm) || activeFilterCount > 0;
   const [selectionMode, setSelectionMode] = useState(false);
   const [detailDirectory, setDetailDirectory] = useState<string | null>(null);
   const detailCloseRef = useRef<HTMLButtonElement | null>(null);
@@ -325,14 +333,107 @@ export default function MaterialLibraryPanel() {
       - (positions.get(getMaterialBrandGroupKey(b.brand)) ?? brandOrder.length));
   }, [materials, brandOrder]);
 
-  const visibleGroups = useMemo(() => groupedMaterials.map((group) => ({
-    ...group,
-    items: group.items.filter((item) => !searchTerm || [item.material_name, group.brand ?? t("mat_gradient_library_brand_unassigned"), item.material_type]
-      .some((value) => value?.toLocaleLowerCase().includes(searchTerm))),
-  })).filter((group) => group.items.length > 0), [groupedMaterials, searchTerm, t]);
+  const toggleFilterValue = useCallback((setter: React.Dispatch<React.SetStateAction<string[]>>, value: string) => {
+    setter((prev) => (prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]));
+    setSearchCollapsedBrands([]);
+  }, []);
+
+  const resetAllFilters = useCallback(() => {
+    setFilterBrands([]);
+    setFilterTypes([]);
+    setFilterAttrs([]);
+    setSearchCollapsedBrands([]);
+  }, []);
+
+  const filterSections = useMemo<LibraryFilterSection[]>(() => {
+    const brandOptions = groupedMaterials.map(({ brand, items }) => ({
+      value: getMaterialBrandGroupKey(brand),
+      label: brand ?? t("mat_gradient_library_brand_unassigned"),
+      count: items.length,
+    }));
+
+    const typeCounts = new Map<string, number>();
+    let officialCount = 0;
+    let virtualCount = 0;
+    let secondaryCalCount = 0;
+    for (const item of materials) {
+      const typeVal = item.material_type?.trim() || "__missing__";
+      typeCounts.set(typeVal, (typeCounts.get(typeVal) ?? 0) + 1);
+      if (item.sync_official) officialCount += 1;
+      if (item.virtual_material) virtualCount += 1;
+      if (item.has_secondary_calibration) secondaryCalCount += 1;
+    }
+
+    const typeOptions = Array.from(typeCounts.entries())
+      .map(([value, count]) => ({
+        value,
+        label: value === "__missing__" ? t("mat_gradient_library_type_missing") : value,
+        count,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+
+    const attrOptions = [
+      ...(officialCount > 0 ? [{ value: "official", label: t("library_filter_attr_official"), count: officialCount }] : []),
+      ...(virtualCount > 0 ? [{ value: "virtual", label: t("library_filter_attr_virtual"), count: virtualCount }] : []),
+      ...(secondaryCalCount > 0 ? [{ value: "secondary_cal", label: t("library_filter_attr_secondary_cal"), count: secondaryCalCount }] : []),
+    ];
+
+    return [
+      {
+        id: "brand",
+        title: t("library_filter_brand"),
+        options: brandOptions,
+        selected: filterBrands,
+        onToggle: (value) => toggleFilterValue(setFilterBrands, value),
+      },
+      {
+        id: "type",
+        title: t("library_filter_material_type"),
+        options: typeOptions,
+        selected: filterTypes,
+        onToggle: (value) => toggleFilterValue(setFilterTypes, value),
+      },
+      ...(attrOptions.length > 0
+        ? [{
+            id: "attributes",
+            title: t("library_filter_attributes"),
+            options: attrOptions,
+            selected: filterAttrs,
+            onToggle: (value: string) => toggleFilterValue(setFilterAttrs, value),
+          }]
+        : []),
+    ];
+  }, [groupedMaterials, materials, filterBrands, filterTypes, filterAttrs, t, toggleFilterValue]);
+
+  const visibleGroups = useMemo(() => groupedMaterials
+    .filter((group) => filterBrands.length === 0 || filterBrands.includes(getMaterialBrandGroupKey(group.brand)))
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        if (searchTerm && ![item.material_name, group.brand ?? t("mat_gradient_library_brand_unassigned"), item.material_type]
+          .some((value) => value?.toLocaleLowerCase().includes(searchTerm))) {
+          return false;
+        }
+        if (filterTypes.length > 0) {
+          const typeVal = item.material_type?.trim() || "__missing__";
+          if (!filterTypes.includes(typeVal)) return false;
+        }
+        if (filterAttrs.length > 0) {
+          const matchesAttr = filterAttrs.every((attr) => {
+            if (attr === "official") return Boolean(item.sync_official);
+            if (attr === "virtual") return Boolean(item.virtual_material);
+            if (attr === "secondary_cal") return Boolean(item.has_secondary_calibration);
+            return true;
+          });
+          if (!matchesAttr) return false;
+        }
+        return true;
+      }),
+    }))
+    .filter((group) => group.items.length > 0), [groupedMaterials, searchTerm, filterBrands, filterTypes, filterAttrs, t]);
   const visibleMaterials = visibleGroups.flatMap(({ items }) => items);
   const allSelected = visibleMaterials.length > 0 && visibleMaterials.every((item) => selectedDirectoryNames.includes(item.directory_name));
-  const groupIsExpanded = (key: string) => searchTerm ? !searchCollapsedBrands.includes(key) : expandedBrandGroupKeys.includes(key);
+  const groupIsExpanded = (key: string) => hasActiveFilterOrSearch ? !searchCollapsedBrands.includes(key) : expandedBrandGroupKeys.includes(key);
 
   const moveBrand = (source: string, target: string) => {
     const keys = groupedMaterials.map(({ brand }) => getMaterialBrandGroupKey(brand));
@@ -588,7 +689,7 @@ export default function MaterialLibraryPanel() {
   };
 
   const toggleBrandGroupCollapsed = (groupKey: string) => {
-    const setKeys = searchTerm ? setSearchCollapsedBrands : setExpandedBrandGroupKeys;
+    const setKeys = hasActiveFilterOrSearch ? setSearchCollapsedBrands : setExpandedBrandGroupKeys;
     setKeys((previous) => previous.includes(groupKey) ? previous.filter((key) => key !== groupKey) : [...previous, groupKey]);
   };
 
@@ -661,8 +762,14 @@ export default function MaterialLibraryPanel() {
     const itemVersions = versionsByDirectory[item.directory_name] ?? [];
     const sortedVersions = [...itemVersions].sort((a, b) => b.version_number - a.version_number);
     return (
-      <div className="grid min-w-0 gap-5">
-        <div className="flex items-start gap-4" data-calibration-hover="">
+      <motion.div
+        key={item.directory_name}
+        initial={{ opacity: 0, x: 10 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.2, ease: MD3_EMPHASIZED }}
+        className="grid min-w-0 gap-5"
+      >
+        <div className="flex items-start gap-4 pr-9" data-calibration-hover="">
           <CalibrationThumbnail
             kind="materials"
             rgb={rgb}
@@ -672,23 +779,33 @@ export default function MaterialLibraryPanel() {
           />
           <div className="min-w-0 flex-1">
             <LibraryIdentity name={item.material_name} subtitle={`${getMaterialBrand(item) ?? t("mat_gradient_library_brand_unassigned")} · ${item.material_type?.trim() || t("mat_gradient_library_type_missing")}`}>
-              {item.sync_official && <span data-testid="material-library-official-badge" className="mt-2 block text-xs text-slate-500">{t("mat_sync_official_badge")}</span>}
-              {item.active_version_id && (
-                <span
-                  data-testid="material-library-active-version-badge"
-                  className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                >
-                  {item.active_version_id}
-                  {item.has_secondary_calibration ? ` · ${t("mat_versions_secondary_badge")}` : ""}
-                </span>
-              )}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {item.sync_official && (
+                  <span
+                    data-testid="material-library-official-badge"
+                    className="inline-flex items-center rounded-full bg-[var(--md-primary-container)] px-2 py-0.5 text-[11px] font-medium text-[var(--md-on-primary-container)]"
+                  >
+                    {t("mat_sync_official_badge")}
+                  </span>
+                )}
+                {item.active_version_id && (
+                  <span
+                    data-testid="material-library-active-version-badge"
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--md-surface-container-high)] px-2 py-0.5 text-[11px] font-medium text-[var(--md-on-surface)]"
+                  >
+                    {item.active_version_id}
+                    {item.has_secondary_calibration ? ` · ${t("mat_versions_secondary_badge")}` : ""}
+                  </span>
+                )}
+              </div>
             </LibraryIdentity>
           </div>
         </div>
+
         {item.virtual_material && (
           <div
             data-testid="material-library-virtual-hint"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-3 py-2 text-xs text-[var(--md-on-surface-variant)]"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] px-3 py-2 text-xs text-[var(--md-on-surface-variant)]"
           >
             <div className="flex items-center gap-2">
               <span className="rounded-full bg-[var(--md-surface-container-high)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-on-surface)]">
@@ -703,42 +820,51 @@ export default function MaterialLibraryPanel() {
             <span className="text-[11px] opacity-80">{t("material_virtual_subtle_hint")}</span>
           </div>
         )}
-        <LibraryFields rows={[
-          { label: t("mat_gradient_library_fit_error_label"), value: formatNumericValue(item.mean_delta_e, 2) },
-          { label: t("mat_gradient_library_layer_height_label"), value: typeof item.layer_height_mm === "number" ? `${item.layer_height_mm.toFixed(2)} mm` : "—" },
-          { label: t("mat_gradient_library_verification_count_label"), value: Number(item.verification_count ?? 1) },
-        ]} />
-        <div data-testid="material-library-item-usage" className="grid gap-3">
-          <LibraryFields rows={[{ label: t("mat_gradient_library_usage_count_label"), value: Number(item.usage_total ?? 0) }]} />
-          {item.usage_by_color_mode && <ul className="grid gap-1 text-xs text-slate-500 dark:text-slate-400">{Object.entries(item.usage_by_color_mode).sort((left, right) => right[1] - left[1]).map(([mode, count]) => <li key={mode} className="flex justify-between gap-2"><span>{mode}</span><span>{count}</span></li>)}</ul>}
-          {item.usage_last_used_at && <p className="text-xs text-slate-500">{tRuntime("mat_gradient_library_usage_last_used", { when: formatCreatedAt(item.usage_last_used_at) })}</p>}
+
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-xl bg-[var(--md-surface-container)] px-3 py-2.5">
+            <div className="text-[11px] text-[var(--md-on-surface-variant)]">{t("mat_gradient_library_fit_error_label")}</div>
+            <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--md-on-surface)]">{formatNumericValue(item.mean_delta_e, 2)}</div>
+          </div>
+          <div className="rounded-xl bg-[var(--md-surface-container)] px-3 py-2.5">
+            <div className="text-[11px] text-[var(--md-on-surface-variant)]">{t("mat_gradient_library_layer_height_label")}</div>
+            <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--md-on-surface)]">
+              {typeof item.layer_height_mm === "number" ? `${item.layer_height_mm.toFixed(2)} mm` : "—"}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[var(--md-surface-container)] px-3 py-2.5">
+            <div className="text-[11px] text-[var(--md-on-surface-variant)]">{t("mat_gradient_library_verification_count_label")}</div>
+            <div className="mt-1 text-sm font-semibold tabular-nums text-[var(--md-on-surface)]">{Number(item.verification_count ?? 1)}</div>
+          </div>
         </div>
-        <LibraryFields rows={[
-          { label: t("mat_gradient_library_created_at_label"), value: formatCreatedAt(item.created_at) },
-          { label: t("mat_gradient_library_updated_at_label"), value: formatCreatedAt(item.updated_at) },
-          { label: t("mat_gradient_library_directory_label"), value: item.directory_name, multiline: true },
-          ...(item.notes ? [{ label: t("mat_gradient_library_notes_label"), value: item.notes, multiline: true }] : []),
-        ]} />
-        <div className="grid grid-cols-2 gap-2">
-          <Button label={t("mat_gradient_library_edit_btn")} variant="secondary" onClick={() => handleOpenEditDialog(item)} disabled={busy} />
-          <Button
-            data-testid="material-library-export-single-btn"
-            label={t("mat_gradient_library_export_btn")}
-            variant="secondary"
-            onClick={() => void handleExportDirectories([item.directory_name])}
-            disabled={busy || isExporting || isImporting}
-            loading={isExporting}
-          />
-          <Button
-            data-testid="material-secondary-calibration-btn"
-            label={t("mat_secondary_cal_btn")}
-            variant="secondary"
-            onClick={() => handleOpenSecondaryCalibrationDialog(item)}
-            disabled={busy}
-          />
-          <Button label={t("mat_gradient_library_reverify_btn")} variant="secondary" onClick={() => handleStartVerification(item)} disabled={busy} />
-          <Button label={t("mat_gradient_library_show_history_btn")} variant="secondary" onClick={() => handleOpenHistoryDialog(item)} disabled={busy} className="col-span-2" />
-          <Button label={t("mat_gradient_library_delete_btn")} variant="secondary" tone="danger" onClick={() => void handleDeleteMaterial(item)} disabled={busy} loading={pendingDeleteDirectoryName === item.directory_name} className="col-span-2" />
+
+        <div className="grid gap-2.5">
+          <h4 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--md-on-surface-variant)]">
+            {t("mat_library_section_actions")}
+          </h4>
+          <div className="grid grid-cols-2 gap-2">
+            <Button label={t("mat_gradient_library_edit_btn")} variant="primary" onClick={() => handleOpenEditDialog(item)} disabled={busy} />
+            <Button
+              data-testid="material-library-export-single-btn"
+              label={t("mat_gradient_library_export_btn")}
+              variant="secondary"
+              onClick={() => void handleExportDirectories([item.directory_name])}
+              disabled={busy || isExporting || isImporting}
+              loading={isExporting}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              data-testid="material-secondary-calibration-btn"
+              label={t("mat_secondary_cal_btn")}
+              variant="secondary"
+              size="sm"
+              onClick={() => handleOpenSecondaryCalibrationDialog(item)}
+              disabled={busy}
+            />
+            <Button label={t("mat_gradient_library_reverify_btn")} variant="secondary" size="sm" onClick={() => handleStartVerification(item)} disabled={busy} />
+            <Button label={t("mat_gradient_library_show_history_btn")} variant="secondary" size="sm" onClick={() => handleOpenHistoryDialog(item)} disabled={busy} className="col-span-2" />
+          </div>
         </div>
 
         {!item.virtual_material && (
@@ -752,15 +878,15 @@ export default function MaterialLibraryPanel() {
 
         <section
           data-testid="material-versions-section"
-          className={`${mutedSectionCardClass} grid gap-2.5 p-3`}
+          className="grid gap-2.5 rounded-xl bg-[var(--md-surface-container)] p-3"
         >
-          <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-600 dark:text-slate-300">
+          <h4 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--md-on-surface-variant)]">
             {t("mat_versions_section_title")}
           </h4>
           {versionsLoading ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">{t("mat_versions_loading")}</p>
+            <p className="text-xs text-[var(--md-on-surface-variant)]">{t("mat_versions_loading")}</p>
           ) : versionsUnavailable || sortedVersions.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">{t("mat_versions_unavailable")}</p>
+            <p className="text-xs text-[var(--md-on-surface-variant)]">{t("mat_versions_unavailable")}</p>
           ) : (
             <ul className="grid gap-2">
               {sortedVersions.map((ver) => {
@@ -775,14 +901,14 @@ export default function MaterialLibraryPanel() {
                   <li
                     key={ver.version_id}
                     data-testid={`material-version-row-${ver.version_id}`}
-                    className={`${mutedSectionCardClass} grid gap-1.5 p-2.5 text-xs`}
+                    className="grid gap-1.5 rounded-lg bg-[var(--md-surface-container-low)] p-2.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="font-mono font-semibold text-[var(--md-on-surface)]">
                         {`v${ver.version_number} (${ver.version_id})`}
                       </span>
                       <div className="flex flex-wrap items-center gap-1">
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        <span className="rounded-full bg-[var(--md-surface-container-high)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-on-surface)]">
                           {ver.has_secondary_calibration ? t("mat_versions_secondary_badge") : t("mat_versions_stage_a_badge")}
                         </span>
                         {ver.is_active && (
@@ -796,7 +922,7 @@ export default function MaterialLibraryPanel() {
                       </div>
                     </div>
                     {sec && (
-                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--md-on-surface-variant)]">
                         {typeof sec.td_mm === "number" && <span>{`TD: ${sec.td_mm.toFixed(2)} mm`}</span>}
                         {sec.calibrated_hex && <span>{`sRGB: ${sec.calibrated_hex}`}</span>}
                         {sourceLabel && <span>{sourceLabel}</span>}
@@ -822,15 +948,173 @@ export default function MaterialLibraryPanel() {
             </ul>
           )}
         </section>
-      </div>
+
+        <div className="grid gap-3 border-t border-[var(--md-outline-variant)] pt-4">
+          <h4 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--md-on-surface-variant)]">
+            {t("mat_library_section_metadata")}
+          </h4>
+          <div data-testid="material-library-item-usage" className="grid gap-2">
+            <LibraryFields rows={[{ label: t("mat_gradient_library_usage_count_label"), value: Number(item.usage_total ?? 0) }]} />
+            {item.usage_by_color_mode && <ul className="grid gap-1 text-xs text-[var(--md-on-surface-variant)]">{Object.entries(item.usage_by_color_mode).sort((left, right) => right[1] - left[1]).map(([mode, count]) => <li key={mode} className="flex justify-between gap-2"><span>{mode}</span><span>{count}</span></li>)}</ul>}
+            {item.usage_last_used_at && <p className="text-xs text-[var(--md-on-surface-variant)]">{tRuntime("mat_gradient_library_usage_last_used", { when: formatCreatedAt(item.usage_last_used_at) })}</p>}
+          </div>
+          <LibraryFields rows={[
+            { label: t("mat_gradient_library_created_at_label"), value: formatCreatedAt(item.created_at) },
+            { label: t("mat_gradient_library_updated_at_label"), value: formatCreatedAt(item.updated_at) },
+            { label: t("mat_gradient_library_directory_label"), value: item.directory_name, multiline: true },
+            ...(item.notes ? [{ label: t("mat_gradient_library_notes_label"), value: item.notes, multiline: true }] : []),
+          ]} />
+        </div>
+
+        <div className="border-t border-[var(--md-outline-variant)] pt-3">
+          <Button label={t("mat_gradient_library_delete_btn")} variant="secondary" tone="danger" onClick={() => void handleDeleteMaterial(item)} disabled={busy} loading={pendingDeleteDirectoryName === item.directory_name} className="w-full" />
+        </div>
+      </motion.div>
+    );
+  };
+
+  const selectedMaterialsList = useMemo(
+    () => materials.filter((item) => selectedDirectoryNames.includes(item.directory_name)),
+    [materials, selectedDirectoryNames],
+  );
+
+  const renderRightInspector = () => {
+    if (detailMaterial) {
+      return (
+        <section
+          aria-label={t("mat_gradient_library_details")}
+          data-testid="material-library-details"
+          className="relative min-w-0 p-5"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              closeDetails();
+            }
+          }}
+        >
+          <div className="absolute right-4 top-4 z-10">
+            <CloseButton ref={detailCloseRef} label={t("mat_gradient_library_history_close_btn")} onClick={closeDetails} />
+          </div>
+          {renderMaterialDetails(detailMaterial)}
+        </section>
+      );
+    }
+
+    if (selectionMode) {
+      return (
+        <motion.section
+          key="bulk-inspector"
+          initial={{ opacity: 0, x: 10 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.2, ease: MD3_EMPHASIZED }}
+          data-testid="material-library-bulk-inspector"
+          className="flex h-full flex-col gap-4 p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-semibold text-[var(--md-on-surface)]">
+                {t("mat_library_bulk_inspector_title")}
+              </h3>
+              <p className="mt-0.5 text-xs text-[var(--md-on-surface-variant)]">
+                {tRuntime("mat_gradient_library_selection_summary", { selected: selectedCount, total: materials.length })}
+              </p>
+            </div>
+            <Button
+              label={t(allSelected ? "mat_gradient_library_clear_selection_btn" : "mat_gradient_library_select_all_btn")}
+              variant="secondary"
+              size="sm"
+              onClick={toggleSelectAll}
+              disabled={visibleMaterials.length === 0 || isLoading || isExporting || isImporting}
+            />
+          </div>
+
+          {selectedMaterialsList.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--md-outline-variant)] px-5 py-10 text-center">
+              <p className="text-xs leading-relaxed text-[var(--md-on-surface-variant)]">
+                {t("mat_library_bulk_inspector_empty")}
+              </p>
+            </div>
+          ) : (
+            <ul className="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto overscroll-y-contain pr-1">
+              {selectedMaterialsList.map((item) => {
+                const rgb = isRgbTriplet(item.estimated_rgb) ? item.estimated_rgb : null;
+                return (
+                  <li
+                    key={item.directory_name}
+                    className="flex items-center justify-between gap-2.5 rounded-xl bg-[var(--md-surface-container)] px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="h-6 w-6 shrink-0 rounded-md ring-1 ring-inset ring-black/10 dark:ring-white/15"
+                        style={{ backgroundColor: rgb ? toRgbCss(rgb) : "#888888" }}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-[var(--md-on-surface)]">{item.material_name}</div>
+                        <div className="truncate text-[11px] text-[var(--md-on-surface-variant)]">
+                          {getMaterialBrand(item) ?? t("mat_gradient_library_brand_unassigned")}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t("mat_library_remove_from_selection")}
+                      onClick={() => toggleMaterialSelection(item.directory_name)}
+                      className="shrink-0 rounded-md px-1.5 py-1 text-xs text-[var(--md-on-surface-variant)] transition-colors hover:bg-[var(--md-surface-container-high)] hover:text-[var(--md-on-surface)]"
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div className="mt-auto grid gap-2 border-t border-[var(--md-outline-variant)] pt-4">
+            <Button
+              label={t("mat_gradient_library_export_btn")}
+              variant="primary"
+              onClick={() => void handleExportSelected()}
+              disabled={selectedCount === 0 || isLoading || isImporting || pendingDeleteDirectoryName !== null}
+              loading={isExporting}
+              className="w-full"
+            />
+          </div>
+        </motion.section>
+      );
+    }
+
+    return (
+      <motion.div
+        key="empty-inspector"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.18, ease: MD3_EMPHASIZED }}
+        data-testid="material-library-empty-inspector"
+        className="flex h-full flex-col items-center justify-center px-6 py-12 text-center"
+      >
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-surface-container)] text-[var(--md-on-surface-variant)]">
+          <svg aria-hidden="true" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 3v3M12 18v3M3 12h3M18 12h3" />
+          </svg>
+        </div>
+        <h3 className="mt-4 text-sm font-semibold text-[var(--md-on-surface)]">
+          {t("mat_library_empty_inspector_title")}
+        </h3>
+        <p className="mt-1.5 max-w-[18rem] text-xs leading-relaxed text-[var(--md-on-surface-variant)]">
+          {t("mat_library_empty_inspector_desc")}
+        </p>
+      </motion.div>
     );
   };
 
   return (
     <motion.aside
-      initial={{ opacity: 0, y: 30 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25, ease: "easeOut" }}
+      transition={{ duration: 0.22, ease: MD3_EMPHASIZED }}
       data-testid="material-library-panel"
       className="material-library-workspace flex h-full min-h-0 w-full flex-col overflow-hidden"
     >
@@ -844,90 +1128,113 @@ export default function MaterialLibraryPanel() {
         onChange={(event) => void handleImportArchives(event)}
       />
 
-      <div data-testid="material-library-toolbar"
-        style={{ borderBottomColor: listScrolled ? "var(--surface-divider)" : "transparent" }}
-        className="z-10 flex shrink-0 flex-col gap-3 border-b bg-slate-50 px-3 py-3 transition-colors duration-200 sm:px-5 xl:flex-row xl:items-center xl:justify-between dark:bg-slate-950">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+      <div
+        data-testid="material-library-toolbar"
+        style={{ borderBottomColor: listScrolled ? "var(--surface-divider)" : "var(--md-outline-variant)" }}
+        className="z-10 flex shrink-0 flex-col gap-3 border-b bg-[var(--md-surface)] px-4 py-3 transition-colors duration-200 sm:px-5 xl:flex-row xl:items-center xl:justify-between"
+      >
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            data-testid="material-library-filter-toggle"
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((prev) => !prev)}
+            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+              filterOpen || activeFilterCount > 0
+                ? "border-[var(--md-primary)]/40 bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                : "border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] text-[var(--md-on-surface)] hover:bg-[var(--md-surface-container)]"
+            }`}
+          >
+            <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 5h18l-7 8v5l-4 2v-7L3 5z" />
+            </svg>
+            <span>{t("library_filter_toggle")}</span>
+            {activeFilterCount > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--md-primary)] px-1 text-[10px] font-semibold tabular-nums text-[var(--md-on-primary)]">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
           <div className="relative min-w-48 flex-1 xl:max-w-sm">
-            <svg aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
-            <input type="search" aria-label={t("mat_gradient_library_search")} placeholder={t("mat_gradient_library_search")}
-              value={searchQuery} onChange={(event) => {
+            <svg aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--md-on-surface-variant)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
+            <input
+              type="search"
+              aria-label={t("mat_gradient_library_search")}
+              placeholder={t("mat_gradient_library_search")}
+              value={searchQuery}
+              onChange={(event) => {
                 setSearchQuery(event.target.value);
                 setSearchCollapsedBrands([]);
                 if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
                 setListScrolled(false);
               }}
-              className="w-full rounded-lg border border-transparent bg-slate-100 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-[var(--md-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)] dark:bg-slate-800 dark:text-slate-100" />
+              className="w-full rounded-xl border border-transparent bg-[var(--md-surface-container-low)] py-2 pl-9 pr-8 text-sm text-[var(--md-on-surface)] placeholder:text-[var(--md-on-surface-variant)] transition-colors focus:border-[var(--md-primary)] focus:bg-[var(--md-surface-container-lowest)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label={t("mat_library_clear_search")}
+                onClick={() => {
+                  setSearchQuery("");
+                  setSearchCollapsedBrands([]);
+                }}
+                className="absolute right-2.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-xs text-[var(--md-on-surface-variant)] transition-colors hover:bg-[var(--md-surface-container-high)] hover:text-[var(--md-on-surface)]"
+              >
+                ×
+              </button>
+            )}
           </div>
-          <p aria-live="polite" className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
+          <p aria-live="polite" className="shrink-0 rounded-full bg-[var(--md-surface-container-low)] px-3 py-1 text-xs text-[var(--md-on-surface-variant)]">
             {selectionMode ? tRuntime("mat_gradient_library_selection_summary", { selected: selectedCount, total: materials.length }) : tRuntime("mat_gradient_library_inventory_summary", { count: visibleMaterials.length, brands: visibleGroups.length })}
           </p>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             label={t(hasExpandedBrand ? "mat_gradient_library_collapse_all" : "mat_gradient_library_expand_all")}
-            variant="secondary"
+            variant="ghost"
+            size="sm"
             onClick={() => {
               const keys = visibleGroups.map(({ brand }) => getMaterialBrandGroupKey(brand));
-              if (searchTerm) setSearchCollapsedBrands(hasExpandedBrand ? keys : []);
+              if (hasActiveFilterOrSearch) setSearchCollapsedBrands(hasExpandedBrand ? keys : []);
               else setExpandedBrandGroupKeys(hasExpandedBrand ? [] : keys);
             }}
             disabled={visibleGroups.length === 0}
           />
           <Button
             label={t(selectionMode ? "mat_gradient_library_selection_done" : "mat_gradient_library_selection_start")}
-            variant="secondary"
+            variant={selectionMode ? "primary" : "secondary"}
+            size="sm"
             onClick={() => { setSelectionMode(!selectionMode); setSelectedDirectoryNames([]); setDetailDirectory(null); }}
           />
-          {selectionMode && <Button
-            label={t(
-              allSelected
-                ? "mat_gradient_library_clear_selection_btn"
-                : "mat_gradient_library_select_all_btn",
-            )}
-            variant="secondary"
-            onClick={toggleSelectAll}
-            disabled={visibleMaterials.length === 0 || isLoading || isExporting || isImporting}
-          />}
           <Button
             label={t("mat_gradient_library_import_btn")}
             title={t("mat_gradient_library_import_hint")}
             variant="secondary"
+            size="sm"
             onClick={handleImportClick}
             disabled={isLoading || isExporting || pendingDeleteDirectoryName !== null}
             loading={isImporting}
           />
-          <Button
-            label={t("mat_gradient_library_export_btn")}
-            variant="secondary"
-            onClick={() => void handleExportSelected()}
-            disabled={(selectionMode ? selectedCount === 0 : visibleMaterials.length === 0) || isLoading || isImporting || pendingDeleteDirectoryName !== null}
-            loading={isExporting}
-          />
+          {!selectionMode && (
+            <Button
+              label={t("mat_gradient_library_export_btn")}
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleExportSelected()}
+              disabled={visibleMaterials.length === 0 || isLoading || isImporting || pendingDeleteDirectoryName !== null}
+              loading={isExporting}
+            />
+          )}
           <Button
             label={t("mat_gradient_library_refresh_btn")}
-            variant="secondary"
+            variant="ghost"
+            size="sm"
             onClick={() => void refreshMaterials()}
             disabled={isLoading || isImporting || isExporting}
             loading={isLoading}
           />
         </div>
       </div>
-
-      <div ref={listScrollRef} data-testid="material-library-scroll-content"
-        onScroll={(event) => setListScrolled(event.currentTarget.scrollTop > 1)}
-        className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto overscroll-y-contain px-3 py-4 sm:px-5">
-      {error ? (
-        <StatusBanner data-testid="material-library-error" tone="error">
-          {error}
-        </StatusBanner>
-      ) : null}
-
-      {success ? (
-        <StatusBanner data-testid="material-library-success" tone="success">
-          {success}
-        </StatusBanner>
-      ) : null}
 
       {editingMaterial ? (
         <MaterialLibraryEditDialog
@@ -1135,123 +1442,175 @@ export default function MaterialLibraryPanel() {
         </div>
       ) : null}
 
-      {isLoading ? (
-        <section className={`${resolveSectionCardClass(workspace.mode)} flex min-h-48 items-center justify-center`}>
-          <p className="text-sm text-slate-500 dark:text-slate-400">{t("mat_gradient_library_loading")}</p>
-        </section>
-      ) : materials.length === 0 ? (
-        <section className={`${resolveSectionCardClass(workspace.mode)} flex min-h-48 items-center justify-center`}>
-          <p className="max-w-lg text-center text-sm text-slate-500 dark:text-slate-400">{t("mat_gradient_library_empty")}</p>
-        </section>
-      ) : visibleGroups.length === 0 ? (
-        <p role="status" className="py-12 text-center text-sm text-slate-500">{t("mat_gradient_library_search_empty")}</p>
-      ) : (
-        <div className={`grid items-start gap-5 ${detailMaterial ? "lg:grid-cols-[minmax(0,1fr)_22rem]" : ""}`}>
-          {detailMaterial && (
-            <section aria-label={t("mat_gradient_library_details")} data-testid="material-library-details" className={`${cardPadClass} relative order-first min-w-0 lg:sticky lg:top-0 lg:order-last lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-12rem)] lg:overflow-y-auto lg:overscroll-y-contain`} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeDetails(); } }}>
-              <div className="absolute right-4 top-3"><CloseButton ref={detailCloseRef} label={t("mat_gradient_library_history_close_btn")} onClick={closeDetails} /></div>
-              {renderMaterialDetails(detailMaterial)}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <LibraryFilterSidebar
+          open={filterOpen}
+          sections={filterSections}
+          activeCount={activeFilterCount}
+          onReset={resetAllFilters}
+          onClose={() => setFilterOpen(false)}
+          testId="material-library-filter-sidebar"
+        />
+        <div
+          ref={listScrollRef}
+          data-testid="material-library-scroll-content"
+          onScroll={(event) => setListScrolled(event.currentTarget.scrollTop > 1)}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain px-4 py-4 sm:px-5"
+        >
+          {error ? (
+            <StatusBanner data-testid="material-library-error" tone="error">
+              {error}
+            </StatusBanner>
+          ) : null}
+
+          {success ? (
+            <StatusBanner data-testid="material-library-success" tone="success">
+              {success}
+            </StatusBanner>
+          ) : null}
+
+          {isLoading ? (
+            <section className={`${resolveSectionCardClass(workspace.mode)} flex min-h-48 items-center justify-center`}>
+              <p className="text-sm text-[var(--md-on-surface-variant)]">{t("mat_gradient_library_loading")}</p>
             </section>
+          ) : materials.length === 0 ? (
+            <section className={`${resolveSectionCardClass(workspace.mode)} flex min-h-48 items-center justify-center`}>
+              <p className="max-w-lg text-center text-sm text-[var(--md-on-surface-variant)]">{t("mat_gradient_library_empty")}</p>
+            </section>
+          ) : visibleGroups.length === 0 ? (
+            <p role="status" className="py-12 text-center text-sm text-[var(--md-on-surface-variant)]">{t("mat_gradient_library_search_empty")}</p>
+          ) : (
+            <DndContext
+              sensors={brandSensors}
+              collisionDetection={closestCenter}
+              modifiers={[restrictToVerticalAxis]}
+              onDragStart={({ active }) => setDraggedBrand(String(active.id))}
+              onDragCancel={() => setDraggedBrand(null)}
+              onDragEnd={({ active, over }) => {
+                if (over) moveBrand(String(active.id), String(over.id));
+                setDraggedBrand(null);
+              }}
+            >
+              <SortableContext items={visibleGroups.map(({ brand }) => getMaterialBrandGroupKey(brand))} strategy={verticalListSortingStrategy}>
+                <div className="grid min-w-0 gap-5">
+                  {visibleGroups.map(({ brand, items }) => {
+                    const groupKey = getMaterialBrandGroupKey(brand);
+                    const groupLabel = brand ?? t("mat_gradient_library_brand_unassigned");
+                    const isCollapsed = !groupIsExpanded(groupKey);
+                    const isPinned = pinnedBrandGroupKeys.includes(groupKey);
+                    return (
+                      <SortableMaterialBrand
+                        key={groupKey}
+                        groupKey={groupKey}
+                        brand={brand}
+                        label={groupLabel}
+                        count={items.length}
+                        collapsed={isCollapsed}
+                        pinned={isPinned}
+                        onToggle={() => toggleBrandGroupCollapsed(groupKey)}
+                        onPin={() => {
+                          setPinnedBrandGroupKeys((previous) => isPinned ? previous.filter((key) => key !== groupKey) : [...previous, groupKey]);
+                          if (!isPinned) setExpandedBrandGroupKeys((previous) => [...new Set([...previous, groupKey])]);
+                        }}
+                        onMove={(direction) => {
+                          const index = groupedMaterials.findIndex(({ brand }) => getMaterialBrandGroupKey(brand) === groupKey);
+                          const target = groupedMaterials[index + direction];
+                          if (target) moveBrand(groupKey, getMaterialBrandGroupKey(target.brand));
+                        }}
+                      >
+                        {isCollapsed ? null : (
+                          <motion.div
+                            initial={{ opacity: 0, y: -6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.2, ease: MD3_EMPHASIZED }}
+                            className="grid auto-rows-fr items-stretch gap-3.5 [grid-template-columns:repeat(auto-fill,min(100%,15rem))]"
+                          >
+                            {items.map((item) => {
+                              const rgb = isRgbTriplet(item.estimated_rgb) ? item.estimated_rgb : null;
+                              const selected = selectedDirectoryNames.includes(item.directory_name);
+                              const inspected = !selectionMode && detailDirectory === item.directory_name;
+                              return (
+                                <button
+                                  type="button"
+                                  key={item.directory_name}
+                                  data-testid="material-library-item"
+                                  aria-pressed={selectionMode ? selected : undefined}
+                                  aria-expanded={!selectionMode ? inspected : undefined}
+                                  onClick={(event) => {
+                                    if (selectionMode) {
+                                      toggleMaterialSelection(item.directory_name);
+                                    } else {
+                                      detailTriggerRef.current = event.currentTarget;
+                                      setDetailDirectory(item.directory_name);
+                                    }
+                                  }}
+                                  className={`${cardPadClass} material-library-card relative flex min-w-0 items-center gap-3.5 overflow-hidden text-left transition-colors duration-150`}
+                                >
+                                  {(inspected || (selectionMode && selected)) && (
+                                    <motion.span
+                                      aria-hidden="true"
+                                      initial={{ scaleY: 0.3, opacity: 0 }}
+                                      animate={{ scaleY: 1, opacity: 1 }}
+                                      transition={{ duration: 0.16, ease: MD3_EMPHASIZED }}
+                                      className="absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r-full bg-[var(--md-primary)]"
+                                    />
+                                  )}
+                                  {selectionMode && (
+                                    <motion.span
+                                      aria-hidden="true"
+                                      initial={{ scale: 0.8, opacity: 0 }}
+                                      animate={{ scale: 1, opacity: 1 }}
+                                      transition={{ duration: 0.14, ease: MD3_EMPHASIZED }}
+                                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-xs transition-colors ${selected ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)]" : "border-[var(--md-outline)] bg-transparent"}`}
+                                    >
+                                      {selected && <CheckIcon className="h-3.5 w-3.5" />}
+                                    </motion.span>
+                                  )}
+                                  <CalibrationThumbnail
+                                    kind="materials"
+                                    rgb={rgb}
+                                    name={item.material_name}
+                                    size="md"
+                                    resourceKey={item.directory_name}
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="material-library-card-name block break-words text-sm font-semibold">{item.material_name}</span>
+                                    <span className="material-library-card-meta mt-1.5 block text-xs">
+                                      {item.virtual_material ? t("material_virtual_label") : item.material_type?.trim() || t("mat_gradient_library_type_missing")}
+                                    </span>
+                                    <span data-testid="material-library-card-fit-error" className="material-library-card-meta mt-1 block text-xs tabular-nums">{t("mat_gradient_library_fit_error_label")} {formatNumericValue(item.mean_delta_e, 2)}</span>
+                                    {(materialDuplicateCounts.get(getMaterialIdentityKey(item)) ?? 0) > 1 && <span data-testid="material-library-duplicate-badge" className="material-library-card-meta mt-1 block text-[11px] tabular-nums">{formatCreatedAt(item.updated_at || item.created_at)}</span>}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </motion.div>
+                        )}
+                      </SortableMaterialBrand>
+                    );
+                  })}
+                </div>
+              </SortableContext>
+              {createPortal(
+                <DragOverlay dropAnimation={null}>
+                  {draggedBrand !== null && (() => {
+                    const group = visibleGroups.find(({ brand }) => getMaterialBrandGroupKey(brand) === draggedBrand);
+                    return group ? <div className="rounded-xl bg-[var(--md-surface-container)] shadow-lg ring-1 ring-[var(--md-outline-variant)]" aria-hidden="true">
+                      <MaterialBrandHeader label={group.brand ?? t("mat_gradient_library_brand_unassigned")} count={group.items.length} collapsed={!groupIsExpanded(draggedBrand)} pinned={pinnedBrandGroupKeys.includes(draggedBrand)} />
+                    </div> : null;
+                  })()}
+                </DragOverlay>, document.body,
+              )}
+            </DndContext>
           )}
-          <DndContext
-            sensors={brandSensors}
-            collisionDetection={closestCenter}
-            modifiers={[restrictToVerticalAxis]}
-            onDragStart={({ active }) => setDraggedBrand(String(active.id))}
-            onDragCancel={() => setDraggedBrand(null)}
-            onDragEnd={({ active, over }) => {
-              if (over) moveBrand(String(active.id), String(over.id));
-              setDraggedBrand(null);
-            }}
-          >
-          <SortableContext items={visibleGroups.map(({ brand }) => getMaterialBrandGroupKey(brand))} strategy={verticalListSortingStrategy}>
-          <div className="grid min-w-0 gap-6">
-          {visibleGroups.map(({ brand, items }) => {
-            const groupKey = getMaterialBrandGroupKey(brand);
-            const groupLabel = brand ?? t("mat_gradient_library_brand_unassigned");
-            const isCollapsed = !groupIsExpanded(groupKey);
-            const isPinned = pinnedBrandGroupKeys.includes(groupKey);
-            return (
-              <SortableMaterialBrand
-                key={groupKey}
-                groupKey={groupKey}
-                brand={brand}
-                label={groupLabel}
-                count={items.length}
-                collapsed={isCollapsed}
-                pinned={isPinned}
-                onToggle={() => toggleBrandGroupCollapsed(groupKey)}
-                onPin={() => {
-                  setPinnedBrandGroupKeys((previous) => isPinned ? previous.filter((key) => key !== groupKey) : [...previous, groupKey]);
-                  if (!isPinned) setExpandedBrandGroupKeys((previous) => [...new Set([...previous, groupKey])]);
-                }}
-                onMove={(direction) => {
-                  const index = groupedMaterials.findIndex(({ brand }) => getMaterialBrandGroupKey(brand) === groupKey);
-                  const target = groupedMaterials[index + direction];
-                  if (target) moveBrand(groupKey, getMaterialBrandGroupKey(target.brand));
-                }}
-              >
-                {isCollapsed ? null : (
-                  <div className="grid auto-rows-fr items-stretch gap-4 [grid-template-columns:repeat(auto-fill,min(100%,15rem))]">
-                {items.map((item) => {
-                  const rgb = isRgbTriplet(item.estimated_rgb) ? item.estimated_rgb : null;
-                  const selected = selectedDirectoryNames.includes(item.directory_name);
-                  return (
-                    <button
-                      type="button"
-                      key={item.directory_name}
-                      data-testid="material-library-item"
-                      aria-pressed={selectionMode ? selected : undefined}
-                      aria-expanded={!selectionMode ? detailDirectory === item.directory_name : undefined}
-                      onClick={(event) => {
-                        if (selectionMode) {
-                          toggleMaterialSelection(item.directory_name);
-                        } else {
-                          detailTriggerRef.current = event.currentTarget;
-                          setDetailDirectory(item.directory_name);
-                        }
-                      }}
-                      className={`${cardPadClass} material-library-card relative flex min-w-0 items-center gap-4 text-left transition-colors`}
-                    >
-                      {selectionMode && <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs ${selected ? "border-[var(--md-primary)] bg-[var(--md-primary)] text-[var(--md-on-primary)]" : "border-slate-300 dark:border-slate-600"}`}>{selected && <CheckIcon className="h-3.5 w-3.5" />}</span>}
-                      <CalibrationThumbnail
-                        kind="materials"
-                        rgb={rgb}
-                        name={item.material_name}
-                        size="md"
-                        resourceKey={item.directory_name}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="material-library-card-name block break-words text-sm font-semibold">{item.material_name}</span>
-                        <span className="material-library-card-meta mt-2 block text-xs">
-                          {item.virtual_material ? t("material_virtual_label") : item.material_type?.trim() || t("mat_gradient_library_type_missing")}
-                        </span>
-                        <span data-testid="material-library-card-fit-error" className="material-library-card-meta mt-1 block text-xs tabular-nums">{t("mat_gradient_library_fit_error_label")} {formatNumericValue(item.mean_delta_e, 2)}</span>
-                        {(materialDuplicateCounts.get(getMaterialIdentityKey(item)) ?? 0) > 1 && <span data-testid="material-library-duplicate-badge" className="material-library-card-meta mt-1 block text-[11px] tabular-nums">{formatCreatedAt(item.updated_at || item.created_at)}</span>}
-                      </span>
-                    </button>
-                  );
-                })}
-                  </div>
-                )}
-              </SortableMaterialBrand>
-            );
-          })}
-          </div>
-          </SortableContext>
-          {createPortal(
-            <DragOverlay dropAnimation={null}>
-              {draggedBrand !== null && (() => {
-                const group = visibleGroups.find(({ brand }) => getMaterialBrandGroupKey(brand) === draggedBrand);
-                return group ? <div className="rounded-lg bg-slate-100 shadow-lg ring-1 ring-slate-300 dark:bg-slate-800 dark:ring-slate-600" aria-hidden="true">
-                  <MaterialBrandHeader label={group.brand ?? t("mat_gradient_library_brand_unassigned")} count={group.items.length} collapsed={!groupIsExpanded(draggedBrand)} pinned={pinnedBrandGroupKeys.includes(draggedBrand)} />
-                </div> : null;
-              })()}
-            </DragOverlay>, document.body,
-          )}
-          </DndContext>
         </div>
-      )}
+
+        <aside
+          data-testid="material-library-right-pane"
+          className={`${detailMaterial || selectionMode ? "flex max-h-[46vh] border-t" : "hidden"} min-h-0 shrink-0 flex-col overflow-y-auto overscroll-y-contain border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] lg:flex lg:max-h-none lg:w-[clamp(20rem,30vw,34rem)] lg:border-l lg:border-t-0`}
+        >
+          {renderRightInspector()}
+        </aside>
       </div>
     </motion.aside>
   );

@@ -165,7 +165,7 @@ const BACKING_INFILL_DENSITY_STORAGE_KEY =
   "lumina_backingInfillDensityPercent";
 const BACKING_INFILL_DENSITY_MIN_PERCENT = 5;
 const BACKING_INFILL_DENSITY_MAX_PERCENT = 100;
-const BACKING_INFILL_DENSITY_DEFAULT_PERCENT = 100;
+const BACKING_INFILL_DENSITY_DEFAULT_PERCENT = 96;
 
 // ===========================================================================
 // Material-archive achievable-color suggestion helpers (module-local state)
@@ -2543,8 +2543,8 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       set((state) => ({
         modelSurfaceEnabled: enabled,
         backing_infill_density_percent: enabled
-          ? BACKING_INFILL_DENSITY_DEFAULT_PERCENT
-          : state.enable_relief ? BACKING_INFILL_DENSITY_DEFAULT_PERCENT : loadBackingInfillDensityPercent(),
+          ? BACKING_INFILL_DENSITY_MAX_PERCENT
+          : state.enable_relief ? BACKING_INFILL_DENSITY_MAX_PERCENT : loadBackingInfillDensityPercent(),
         structure_mode: enabled
           ? StructureModeEnum.SINGLE_SIDED
           : state.structure_mode,
@@ -2563,7 +2563,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       set({
         modelSurfaceEnabled: true,
         backing_infill_density_percent:
-          BACKING_INFILL_DENSITY_DEFAULT_PERCENT,
+          BACKING_INFILL_DENSITY_MAX_PERCENT,
         structure_mode: StructureModeEnum.SINGLE_SIDED,
         modelSurfaceFile: file,
         modelSurfacePreviewUrl: previewUrl,
@@ -3827,8 +3827,8 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         const updates: Partial<ConverterState> = {
           enable_relief: enabled,
           backing_infill_density_percent: enabled
-            ? BACKING_INFILL_DENSITY_DEFAULT_PERCENT
-            : state.modelSurfaceEnabled ? BACKING_INFILL_DENSITY_DEFAULT_PERCENT : loadBackingInfillDensityPercent(),
+            ? BACKING_INFILL_DENSITY_MAX_PERCENT
+            : state.modelSurfaceEnabled ? BACKING_INFILL_DENSITY_MAX_PERCENT : loadBackingInfillDensityPercent(),
           enable_cloisonne: enabled ? false : state.enable_cloisonne,
           // Relief only supports single-sided structure
           structure_mode: enabled

@@ -96,10 +96,13 @@ export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
       top_surface_speed: "120",
       travel_speed: "500",
       initial_layer_flow_ratio: "1.1",
+      top_solid_infill_flow_ratio: "0.955",
       wall_generator: "arachne",
       min_bead_width: "65%",
       min_feature_size: "15%",
       elefant_foot_compensation: "0",
+      sparse_infill_density: "100%",
+      top_shell_layers: "1",
     },
   },
   {
@@ -122,10 +125,13 @@ export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
       top_surface_speed: "100",
       travel_speed: "500",
       initial_layer_flow_ratio: "1.1",
+      top_solid_infill_flow_ratio: "0.955",
       wall_generator: "arachne",
       min_bead_width: "65%",
       min_feature_size: "15%",
       elefant_foot_compensation: "0",
+      sparse_infill_density: "100%",
+      top_shell_layers: "1",
     },
   },
   {
@@ -148,10 +154,13 @@ export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
       top_surface_speed: "200",
       travel_speed: "500",
       initial_layer_flow_ratio: "1.1",
+      top_solid_infill_flow_ratio: "0.955",
       wall_generator: "arachne",
       min_bead_width: "75%",
       min_feature_size: "25%",
       elefant_foot_compensation: "0",
+      sparse_infill_density: "100%",
+      top_shell_layers: "1",
     },
   },
 ] as const;
@@ -173,6 +182,7 @@ export const LUMINA_TUNABLE_PROCESS_KEYS = new Set<string>([
   "sparse_infill_line_width",
   "internal_solid_infill_line_width",
   "initial_layer_flow_ratio",
+  "top_solid_infill_flow_ratio",
   "wall_generator",
   "min_bead_width",
   "min_feature_size",
@@ -200,6 +210,7 @@ const LINE_WIDTH_KEY_SET = new Set<string>(LINE_WIDTH_TUNABLE_KEYS);
 const PRUSA_UNSUPPORTED_PROCESS_KEYS = new Set<string>([
   "initial_layer_infill_speed",
   "initial_layer_flow_ratio",
+  "top_solid_infill_flow_ratio",
   "internal_solid_infill_pattern",
   "detect_narrow_internal_solid_infill",
 ]);
@@ -221,6 +232,7 @@ export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
   "sparse_infill_line_width",
   "internal_solid_infill_line_width",
   "initial_layer_flow_ratio",
+  "top_solid_infill_flow_ratio",
   "wall_generator",
   "min_bead_width",
   "min_feature_size",
@@ -254,6 +266,7 @@ const PROTECTED_DEFAULTS: Record<string, string> = {
   top_surface_speed: "120",
   travel_speed: "500",
   initial_layer_flow_ratio: "1.1",
+  top_solid_infill_flow_ratio: "0.955",
   wall_generator: "arachne",
   min_bead_width: "65%",
   min_feature_size: "15%",
@@ -267,7 +280,7 @@ const PROTECTED_DEFAULTS: Record<string, string> = {
   bottom_surface_pattern: "monotonicline",
   internal_solid_infill_pattern: "monotonicline",
   detect_narrow_internal_solid_infill: "0",
-  top_shell_layers: "0",
+  top_shell_layers: "1",
   bottom_shell_layers: "1",
   resolution: "0.0",
   slice_closing_radius: "0.04",
@@ -294,6 +307,7 @@ const ORDERED_DISPLAY_KEYS = [
   "sparse_infill_line_width",
   "internal_solid_infill_line_width",
   "initial_layer_flow_ratio",
+  "top_solid_infill_flow_ratio",
   "wall_generator",
   "min_bead_width",
   "min_feature_size",
@@ -334,6 +348,7 @@ const FIELD_UNITS: Record<string, string> = {
   sparse_infill_line_width: "mm",
   internal_solid_infill_line_width: "mm",
   initial_layer_flow_ratio: "",
+  top_solid_infill_flow_ratio: "",
   min_bead_width: "%",
   min_feature_size: "%",
   elefant_foot_compensation: "mm",
@@ -456,10 +471,10 @@ function validateAndNormalizeField(
       : { value: formatFloat(val), error: null };
   }
 
-  if (key === "initial_layer_flow_ratio") {
+  if (key === "initial_layer_flow_ratio" || key === "top_solid_infill_flow_ratio") {
     const val = parsePositiveFloat(text);
     return val === null || val < 0.5 || val > 1.5
-      ? { value: null, error: `'initial_layer_flow_ratio' must be between 0.5 and 1.5 (got '${text}').` }
+      ? { value: null, error: `'${key}' must be between 0.5 and 1.5 (got '${text}').` }
       : { value: formatFloat(val), error: null };
   }
 
@@ -740,14 +755,12 @@ export function resolveEffectiveExportParams(
     }
   }
 
-  // 6.5 Dedicated backing infill density (< 100%) owns sparse_infill_density and requires >= 1 top shell
-  const backingInfillPct = input.backingInfillDensityPercent ?? 100;
-  if (backingInfillPct < 100) {
-    apply("sparse_infill_density", `${Math.round(backingInfillPct)}%`, "user_override", "Backing infill density", true);
-  }
+  // 6.5 Backing infill density is applied per-object on the 0.2mm coarse backing
+  // height-range modifier rather than overriding global sparse_infill_density (100%).
+  const backingInfillPct = input.backingInfillDensityPercent ?? 96;
   const resolvedInfillPct = Number.parseInt(String(values.sparse_infill_density ?? "100").replace("%", ""), 10);
-  if (Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100) {
-    const curTop = Number.parseInt(String(values.top_shell_layers ?? "0"), 10);
+  if ((Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100) || backingInfillPct < 100) {
+    const curTop = Number.parseInt(String(values.top_shell_layers ?? "1"), 10);
     if (!Number.isFinite(curTop) || curTop < 1) {
       apply("top_shell_layers", "1", "hard_constraint", "Sparse infill requires >= 1 top shell layer", true);
     }

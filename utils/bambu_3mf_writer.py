@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     import neroued_3mf as n3mf
 
 from api.structured_logging import get_logger
+from config import PrinterConfig
 from core.export_materials import resolve_preview_color_for_slot as _resolve_preview_color_for_slot_name
 from core.mesh_export_parts import (
     MeshExportPartRange,
@@ -417,7 +418,7 @@ def build_layer_config_ranges_data(
     max_layer_height_mm: float | None = None,
     object_id: int = 1,
     enable_base_layer_height_modifier: bool = True,
-    backing_infill_density_percent: int = 100,
+    backing_infill_density_percent: int = PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT,
     solid_depth_mm: float | None = None,
 ) -> dict[str, Any] | None:
     """Calculate object-height process overrides without choosing XML fields.
@@ -482,6 +483,9 @@ def build_layer_config_ranges_data(
     if normalized_face not in _VALID_LAYER_CONFIG_FACES:
         return None
 
+    requested_density = normalize_backing_infill_density_percent(
+        backing_infill_density_percent
+    )
     overrides: list[tuple[float, float, dict[str, float | int | bool]]] = []
     if enable_base_layer_height_modifier and normalized_face != "double":
         coarse_min_z = 0.0 if normalized_face == "up" else color_height
@@ -505,33 +509,13 @@ def build_layer_config_ranges_data(
                 max_layer_height_mm=max_layer_height_mm,
             )
             if coarse_lh is not None:
-                overrides.append(
-                    (
-                        coarse_min_z,
-                        coarse_max_z,
-                        {
-                            "use_default_extruder": True,
-                            "layer_height_mm": coarse_lh,
-                        },
-                    )
-                )
-
-    effective_density = resolve_effective_backing_infill_density_percent(
-        backing_infill_density_percent,
-        base_height_mm=base_height,
-        face=normalized_face,
-        solid_depth_mm=solid_depth_mm,
-    )
-    if effective_density < 100:
-        for min_z, max_z in get_viewing_surface_solid_z_ranges(
-            base_height_mm=base_height,
-            color_height_mm=color_height,
-            face=normalized_face,
-            solid_depth_mm=solid_depth_mm,
-        ):
-            overrides.append(
-                (min_z, max_z, {"infill_density_percent": 100})
-            )
+                coarse_fields: dict[str, float | int | bool] = {
+                    "use_default_extruder": True,
+                    "layer_height_mm": coarse_lh,
+                }
+                if requested_density < 100:
+                    coarse_fields["infill_density_percent"] = requested_density
+                overrides.append((coarse_min_z, coarse_max_z, coarse_fields))
 
     segments = _split_layer_config_overrides(overrides)
     if not segments:
@@ -562,7 +546,7 @@ def build_layer_config_ranges_xml(
     max_layer_height_mm: float | None = None,
     object_id: int = 1,
     enable_base_layer_height_modifier: bool = True,
-    backing_infill_density_percent: int = 100,
+    backing_infill_density_percent: int = PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT,
     solid_depth_mm: float | None = None,
 ) -> bytes | None:
     """Serialize shared layer-range geometry through Fat Cat.
@@ -759,7 +743,7 @@ class Slicer3MFWriter:
         base_height_mm: float = 0.0,
         color_height_mm: float = 0.0,
         face_orientation: str = "down",
-        backing_infill_density_percent: int = 100,
+        backing_infill_density_percent: int | None = None,
         cover_source: "str | bytes | Image.Image | None" = None,
         device_profile_id: Optional[str] = None,
         build_plate_id: Optional[str] = None,
@@ -841,8 +825,8 @@ class Slicer3MFWriter:
         self.plate_z_boundaries_um = (validate_plate_z_boundaries(plate_z_boundaries_um)
                                       if plate_z_boundaries_um is not None else None)
         if self.plate_z_boundaries_um is not None:
-            if enable_relief or backing_infill_density_percent != 100:
-                raise PlateZPlanError("Explicit plate Z export currently requires flat, solid backing.")
+            if enable_relief:
+                raise PlateZPlanError("Explicit plate Z export currently requires flat backing.")
             required_settings = plate_z_process_settings(self.plate_z_boundaries_um)
             requested_settings = dict(settings or {})
             for key, value in requested_settings.items():
@@ -883,10 +867,13 @@ class Slicer3MFWriter:
         if normalized_face_orientation not in _VALID_LAYER_CONFIG_FACES:
             normalized_face_orientation = "down"
         self.face_orientation = normalized_face_orientation
+        resolved_requested_infill = (
+            (100 if self.enable_relief else PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)
+            if backing_infill_density_percent is None
+            else backing_infill_density_percent
+        )
         self.requested_backing_infill_density_percent = (
-            normalize_backing_infill_density_percent(
-                backing_infill_density_percent
-            )
+            normalize_backing_infill_density_percent(resolved_requested_infill)
         )
         if (
             self.enable_relief
@@ -896,42 +883,35 @@ class Slicer3MFWriter:
                 "Sparse backing infill is not supported for variable-height relief exports."
             )
         self.effective_backing_infill_density_percent = (
-            resolve_effective_backing_infill_density_percent(
-                self.requested_backing_infill_density_percent,
-                base_height_mm=self.base_height_mm,
-                face=self.face_orientation,
-            )
+            self.requested_backing_infill_density_percent
         )
         aliases = process_setting_aliases(self.slicer)
-        # The dedicated backing-density parameter owns sparse_infill_density when < 100%;
-        # when backing infill is 100% and caller passed an explicit resolved sparse_infill_density
-        # (from process preset/override), preserve it so UI <-> 3MF stay 1:1.
+        # Global sparse_infill_density remains 100% (or explicit caller process setting);
+        # backing_infill_density_percent is applied per-object on the 0.2mm coarse backing
+        # height-range modifier in layer_config_ranges.xml.
         infill_field = aliases.get("sparse_infill_density", "sparse_infill_density")
         caller_infill_pct: int | None = None
-        if self.effective_backing_infill_density_percent == 100:
-            for key, value in self.settings.items():
-                if aliases.get(key, key) == infill_field and value is not None:
-                    raw = str(value).strip().rstrip("%")
-                    try:
-                        parsed_pct = int(round(float(raw)))
-                        if 0 <= parsed_pct <= 100:
-                            caller_infill_pct = parsed_pct
-                    except ValueError:
-                        pass
+        for key, value in self.settings.items():
+            if aliases.get(key, key) == infill_field and value is not None:
+                raw = str(value).strip().rstrip("%")
+                try:
+                    parsed_pct = int(round(float(raw)))
+                    if 0 <= parsed_pct <= 100:
+                        caller_infill_pct = parsed_pct
+                except ValueError:
+                    pass
         effective_infill_pct = (
             caller_infill_pct
             if caller_infill_pct is not None and not self.enable_relief
-            else self.effective_backing_infill_density_percent
+            else 100
         )
         self.settings = merge_lumina_process_settings(
             self.settings,
             {"sparse_infill_density": f"{effective_infill_pct}%"},
             aliases=aliases,
         )
-        if effective_infill_pct < 100:
-            # A zero-layer top shell leaves the non-viewing face as exposed
-            # sparse infill even when the template carries a thickness value.
-            # Keep the template thickness contract and require one top skin.
+        if effective_infill_pct < 100 or self.effective_backing_infill_density_percent < 100:
+            # Keep at least one top shell layer when sparse infill is used.
             top_field = aliases.get("top_shell_layers", "top_shell_layers")
             top_values = {
                 str(value) for key, value in self.settings.items()
@@ -939,7 +919,7 @@ class Slicer3MFWriter:
             }
             # Keep conflicting explicit aliases intact for SDK validation.
             if len(top_values) <= 1:
-                top_layers = max(1, int(next(iter(top_values), "0")))
+                top_layers = max(1, int(next(iter(top_values), "1")))
                 self.settings = merge_lumina_process_settings(
                     self.settings, {"top_shell_layers": str(top_layers)}, aliases=aliases,
                 )
@@ -1207,6 +1187,7 @@ class Slicer3MFWriter:
             else {
                 "initial_layer_infill_speed",
                 "initial_layer_flow_ratio",
+                "top_solid_infill_flow_ratio",
                 "internal_solid_infill_pattern",
                 "detect_narrow_internal_solid_infill",
             }
@@ -1388,12 +1369,16 @@ class Slicer3MFWriter:
 
             for native_key, default_val in POST_COMPOSE_NATIVE_PROCESS_DEFAULTS.items():
                 raw_val = self.settings.get(native_key)
+                resolved_val = default_val
                 if raw_val is not None and not isinstance(raw_val, (dict, list, tuple, bool)):
                     val_str = str(raw_val).strip()
                     if val_str:
-                        final_project[native_key] = val_str
-                        continue
-                final_project[native_key] = default_val
+                        resolved_val = val_str
+                existing_val = final_project.get(native_key)
+                if isinstance(existing_val, list):
+                    final_project[native_key] = [resolved_val] * max(1, len(existing_val))
+                else:
+                    final_project[native_key] = resolved_val
 
         # Layout consumes the exact project produced by the one C++ compose
         # call.  The placement result is then patched through Fat Cat's
@@ -1534,13 +1519,11 @@ class Slicer3MFWriter:
                 self.plate_z_boundaries_um,
                 min_layer_height_mm=project_layout["min_layer_height"],
                 max_layer_height_mm=project_layout["max_layer_height"],
+                backing_infill_density_percent=self.requested_backing_infill_density_percent,
             )
         elif (
             not self.enable_relief
-            and (
-                self.enable_base_layer_height_modifier
-                or self.effective_backing_infill_density_percent < 100
-            )
+            and self.enable_base_layer_height_modifier
         ):
             limits = (
                 project_layout["min_layer_height"],
@@ -1562,7 +1545,7 @@ class Slicer3MFWriter:
                     self.enable_base_layer_height_modifier
                 ),
                 backing_infill_density_percent=(
-                    self.effective_backing_infill_density_percent
+                    self.requested_backing_infill_density_percent
                 ),
             )
             if layer_ranges is not None:
@@ -2033,7 +2016,7 @@ def export_scene_with_slicer_metadata(
     base_height_mm: float = 0.0,
     color_height_mm: float = 0.0,
     face_orientation: str = "down",
-    backing_infill_density_percent: int = 100,
+    backing_infill_density_percent: int | None = None,
     cover_source: "str | bytes | Image.Image | None" = None,
     device_profile_id: Optional[str] = None,
     build_plate_id: Optional[str] = None,

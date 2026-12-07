@@ -1094,7 +1094,8 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
   }
 
-  createSplash();
+  // Startup splash popup removed: report launcher checkpoints directly and present main window once ready.
+  launcherStartup.checkpoint(1);
 
   try {
     backendEndpoint = await selectBackendEndpoint({
@@ -1113,7 +1114,7 @@ app.whenReady().then(async () => {
   }
 
   // ── Start backend ──
-  splashController?.checkpoint(2);
+  launcherStartup.checkpoint(2);
   let backendProc;
   const python = findPython();
   const apiServer = path.join(ROOT_DIR, "api_server.py");
@@ -1140,7 +1141,7 @@ app.whenReady().then(async () => {
   try {
     await waitForHealth(backendEndpoint.healthUrl, HEALTH_TIMEOUT_MS, backendProc);
     logOk("Backend is healthy");
-    splashController?.checkpoint(5);
+    launcherStartup.checkpoint(5);
     commitBackendEndpoint({
       portFile: path.join(app.getPath("userData"), "backend-port.json"),
       endpoint: backendEndpoint,
@@ -1179,7 +1180,7 @@ app.whenReady().then(async () => {
   installWorkshopSessionSecurity();
 
   // ── Create main window ──
-  splashController?.checkpoint(7);
+  launcherStartup.checkpoint(7);
   createWindow();
 }).catch(error => {
   logErr(`Desktop startup failed: ${error.code || error.message}`);

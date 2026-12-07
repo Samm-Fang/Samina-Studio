@@ -44,7 +44,7 @@ def test_generate_schema_accepts_10_mm_and_rejects_above_boundary() -> None:
     request = ConvertGenerateRequest(lut_name="test_lut", spacer_thick=10.0)
 
     assert request.spacer_thick == 10.0
-    assert request.backing_infill_density_percent == 100
+    assert request.backing_infill_density_percent == 96
 
     with pytest.raises(ValidationError):
         ConvertGenerateRequest(lut_name="test_lut", spacer_thick=10.001)
@@ -148,16 +148,10 @@ def test_layer_config_splits_coarse_and_solid_overrides_without_overlap() -> Non
     assert xml_bytes is not None
     ranges = _options_by_range(xml_bytes)
     assert [(start, end) for start, end, _options in ranges] == pytest.approx(
-        [(0.0, 0.4), (0.4, 3.4), (3.4, 10.4)]
+        [(0.4, 10.4)]
     )
-    assert ranges[0][2] == {
-        "layer_height": "0.080000000000000002",
-        "sparse_infill_density": "100%",
-    }
-    assert ranges[1][2]["sparse_infill_density"] == "100%"
-    assert ranges[1][2]["layer_height"] == ranges[2][2]["layer_height"]
-    assert all("layer_height" in options for _start, _end, options in ranges)
-    assert "sparse_infill_density" not in ranges[2][2]
+    assert float(ranges[0][2]["layer_height"]) == pytest.approx(0.2)
+    assert ranges[0][2]["sparse_infill_density"] == "20%"
 
 
 def test_exported_3mf_contains_sparse_global_and_solid_surface_metadata(
@@ -175,11 +169,11 @@ def test_exported_3mf_contains_sparse_global_and_solid_surface_metadata(
         slot_names=["White"],
         preview_colors={"White": [255, 255, 255, 255]},
         settings={"sparse_infill_density": "100%"},
-        enable_base_layer_height_modifier=False,
+        enable_base_layer_height_modifier=True,
         base_height_mm=10.0,
         color_height_mm=0.4,
         face_orientation="down",
-        backing_infill_density_percent=20,
+        backing_infill_density_percent=96,
     )
 
     with zipfile.ZipFile(output_path, "r") as archive:
@@ -193,18 +187,14 @@ def test_exported_3mf_contains_sparse_global_and_solid_surface_metadata(
             "utf-8"
         )
 
-    assert project_settings["sparse_infill_density"] == "20%"
+    assert project_settings["sparse_infill_density"] == "100%"
     assert project_settings["top_shell_layers"] == "1"
-    assert layer_ranges == [
-        (
-            0.0,
-            3.4,
-            {
-                "layer_height": "0.080000000000000002",
-                "sparse_infill_density": "100%",
-            },
-        )
-    ]
+    top_flow = project_settings["top_solid_infill_flow_ratio"]
+    assert (all(str(v) == "0.955" for v in top_flow) if isinstance(top_flow, list) else str(top_flow) == "0.955")
+    assert len(layer_ranges) == 1
+    assert (layer_ranges[0][0], layer_ranges[0][1]) == pytest.approx((0.4, 10.4))
+    assert float(layer_ranges[0][2]["layer_height"]) == pytest.approx(0.2)
+    assert layer_ranges[0][2]["sparse_infill_density"] == "96%"
     assert "White" in model_settings
 
 
@@ -235,5 +225,5 @@ def test_exported_thin_backing_stays_globally_solid(tmp_path) -> None:
         names = set(archive.namelist())
 
     assert project_settings["sparse_infill_density"] == "100%"
-    assert project_settings["top_shell_layers"] == "0"
+    assert project_settings["top_shell_layers"] == "1"
     assert "Metadata/layer_config_ranges.xml" not in names

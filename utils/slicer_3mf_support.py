@@ -24,7 +24,7 @@ DEFAULT_EXPORT_SETTINGS = {
     "layer_height": "0.08",
     "initial_layer_height": "0.08",
     "wall_loops": "1",
-    "top_shell_layers": "0",
+    "top_shell_layers": "1",
     "bottom_shell_layers": "1",
     "bottom_surface_pattern": "monotonicline",
     "elefant_foot_compensation": "0",

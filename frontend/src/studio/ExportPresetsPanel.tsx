@@ -65,6 +65,7 @@ const LINE_WIDTH_INDIVIDUAL_FIELDS: readonly OverrideFieldConfig[] = [
 
 const FLOW_ARACHNE_FIELDS: readonly OverrideFieldConfig[] = [
   { key: "initial_layer_flow_ratio", labelKey: "export_param_initial_layer_flow_ratio", kind: "number", step: "0.01" },
+  { key: "top_solid_infill_flow_ratio", labelKey: "export_param_top_solid_infill_flow_ratio", kind: "number", step: "0.005" },
   {
     key: "wall_generator",
     labelKey: "export_param_wall_generator",
