@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import {
   ArrowPathIcon,
+  ChevronLeftIcon,
   DocumentDuplicateIcon,
   MinusIcon,
   ScissorsIcon,
@@ -12,9 +13,55 @@ import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
 import type { ObjectDocument } from "../project/types";
 import { ACCEPT_IMAGE_FORMATS, isValidImageType } from "../stores/converter";
+import { useFileObjectUrl } from "./assetObjectUrl";
 import { openImageEditorView } from "./imageEditorViewStore";
 
-export default function ProjectObjectList() {
+const ObjectRowThumbnail = memo(function ObjectRowThumbnail({
+  assetId,
+  fallbackLabel,
+}: {
+  assetId: string;
+  fallbackLabel: string;
+}) {
+  const workspace = getProjectWorkspace();
+  const file = useMemo(() => {
+    if (!assetId) return null;
+    try {
+      return workspace.assets.get(assetId);
+    } catch {
+      return null;
+    }
+  }, [workspace, assetId]);
+  const url = useFileObjectUrl(file);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImage = Boolean(url) && failedUrl !== url;
+
+  return (
+    <span
+      className="studio-object-kind"
+      data-has-thumb={showImage || undefined}
+      aria-hidden="true"
+    >
+      {showImage ? (
+        <img
+          src={url!}
+          alt=""
+          draggable={false}
+          className="studio-object-thumb"
+          onError={() => setFailedUrl(url)}
+        />
+      ) : (
+        fallbackLabel
+      )}
+    </span>
+  );
+});
+
+export default function ProjectObjectList({
+  onCollapseSidebar,
+}: {
+  onCollapseSidebar?: () => void;
+} = {}) {
   const workspace = getProjectWorkspace();
   const { t } = useI18n();
   const document = useStore(workspace.project, state => state.document);
@@ -35,18 +82,7 @@ export default function ProjectObjectList() {
     }
   }, [workspace, currentAssetId]);
 
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (!currentFile) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(currentFile);
-    setPreviewUrl(url);
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [currentFile]);
+  const previewUrl = useFileObjectUrl(currentFile);
 
   const handleOpenImageEditor = () => {
     if (!current) return;
@@ -55,10 +91,17 @@ export default function ProjectObjectList() {
 
   const renderObject = (object: ObjectDocument) => {
     const source = document.sources.find(item => item.id === object.sourceId);
+    const fallbackLabel =
+      source?.kind === "svg"
+        ? "SVG"
+        : source?.mimeType.split("/").at(-1)?.toUpperCase() ?? "—";
     return (
       <button key={object.id} type="button" className="studio-object-row" disabled={busy}
         aria-pressed={selected === object.id} onClick={() => void workspace.activate(object.id)}>
-        <span className="studio-object-kind" aria-hidden="true">{source?.kind === "svg" ? "SVG" : source?.mimeType.split("/").at(-1)?.toUpperCase() ?? "—"}</span>
+        <ObjectRowThumbnail
+          assetId={object.workingImage.assetId}
+          fallbackLabel={fallbackLabel}
+        />
         <span className="studio-object-copy"><span className="studio-object-name" title={object.name}>{object.name}</span>
           <span className="studio-muted">{t(object.placement === "plate" ? "project_on_plate" : "project_pending")}</span>
         </span>
@@ -69,7 +112,23 @@ export default function ProjectObjectList() {
 
   return (
     <section className="studio-object-section" aria-label={t("project_objects")}>
-      <h2 className="studio-group-heading">{t("project_objects")} <span className="studio-muted">{onPlate.length}</span></h2>
+      <h2 className="studio-group-heading">
+        <span className="flex items-center gap-1.5">
+          <span>{t("project_objects")}</span>
+          <span className="studio-muted">{onPlate.length}</span>
+        </span>
+        {onCollapseSidebar && (
+          <button
+            type="button"
+            className="studio-sidebar-collapse-btn"
+            data-testid="studio-collapse-left-sidebar"
+            aria-label={t("studio_collapse_left_sidebar")}
+            onClick={onCollapseSidebar}
+          >
+            <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </h2>
       <div className="studio-object-list" aria-busy={busy}>{onPlate.map(renderObject)}</div>
       <div className="studio-object-actions">
         <Button size="sm" label={t("project_duplicate")} leadingIcon={<DocumentDuplicateIcon className="size-4" />} disabled={busy || !current}

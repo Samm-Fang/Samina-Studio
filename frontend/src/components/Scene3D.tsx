@@ -512,12 +512,36 @@ function ThemeUpdater() {
 }
 
 function ResumeFrameBridge({ active }: { active: boolean }) {
-  const invalidate = useThree((state) => state.invalidate);
+  const { gl, scene, camera, invalidate } = useThree();
+  const themeColors = useThemeConfig();
   useEffect(() => {
-    if (active) {
-      invalidate();
+    if (!active) return;
+    if (typeof gl?.setClearColor === "function") {
+      gl.setClearColor(themeColors.canvasClearColor);
     }
-  }, [active, invalidate]);
+    invalidate();
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      if (typeof gl?.setClearColor === "function") {
+        gl.setClearColor(themeColors.canvasClearColor);
+      }
+      if (typeof gl?.render === "function" && scene && camera) {
+        try {
+          gl.render(scene, camera);
+        } catch {
+          /* Fallback to R3F demand loop invalidate below. */
+        }
+      }
+      invalidate();
+      raf2 = window.requestAnimationFrame(() => {
+        invalidate();
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [active, camera, gl, invalidate, scene, themeColors.canvasClearColor]);
   return null;
 }
 
@@ -1033,15 +1057,15 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   );
   const isStudioHidden =
     activeConverterSubTab !== "advanced" && studioViewportView !== "preview";
-  const effectiveSuspended = suspended || isStudioHidden;
-  // Defer WebGL Canvas creation until the 3D preview is actually activated at least once.
-  // Once activated, keep Canvas mounted and suspended when hidden so switching back is instant.
-  const [hasActivatedPreview, setHasActivatedPreview] = useState(!isStudioHidden);
-  useEffect(() => {
-    if (!isStudioHidden && !hasActivatedPreview) {
-      setHasActivatedPreview(true);
-    }
-  }, [isStudioHidden, hasActivatedPreview]);
+  // Allow the Canvas to paint its initial frame once, then suspend demand rendering while in Layout view
+  // so switching to 3D Preview is instant and never fades into an uninitialized black framebuffer.
+  const [hasRenderedInitialFrame, setHasRenderedInitialFrame] = useState(false);
+  const handleFrameReadyWithPrewarm = useCallback(() => {
+    setHasRenderedInitialFrame(true);
+    handleFrameReady();
+  }, [handleFrameReady]);
+  const effectiveSuspended =
+    suspended || (isStudioHidden && hasRenderedInitialFrame);
 
   // Witty Loading Messages (Req 1.4 & Enhancements)
   const isLoading = useConverterStore((s) => s.isLoading);
@@ -1410,6 +1434,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     <div
       ref={containerRef}
       className="relative w-full h-full"
+      style={{ backgroundColor: themeColors.canvasClearColor }}
       data-testid="scene3d-container"
       data-space-pan-active={isSpacePanActive || undefined}
       onMouseDown={handleViewportMouseDown}
@@ -1623,7 +1648,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
 
       {/* Loading indicator is now 3D-anchored inside Canvas */}
 
-      {!deferInitialization && hasActivatedPreview && <SceneErrorBoundary
+      {!deferInitialization && <SceneErrorBoundary
         key={sceneAttempt}
         onError={handleSceneError}
         fallback={(
@@ -1653,8 +1678,11 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             selectFridgeMagnet(null);
           }
         }}
-        onCreated={({ gl }) => {
+        onCreated={({ gl, invalidate }) => {
           gl.setClearColor(themeColors.canvasClearColor);
+          if (typeof gl.clear === "function") {
+            gl.clear();
+          }
           const canvas = gl.domElement;
           postClientLog("viewer: canvas created", {
             scope: "viewer",
@@ -1678,7 +1706,9 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             });
           });
           canvas.addEventListener("webglcontextrestored", () => {
+            gl.setClearColor(themeColors.canvasClearColor);
             gl.setSize(canvas.clientWidth, canvas.clientHeight);
+            invalidate?.();
             postClientLog("viewer: webgl context restored", {
               scope: "viewer",
               phase: "context-restored",
@@ -1697,7 +1727,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           snapshot={visibleSnapshot}
           ready={environmentReady && bedReady && (modelReadyKey === "empty" || readyModelKey === modelReadyKey)}
           captureRef={captureTransitionRef}
-          onFrameReady={handleFrameReady}
+          onFrameReady={handleFrameReadyWithPrewarm}
         />
         <RendererDiagnosticsBridge
           enabled={diagnosticsSamplingEnabled}

@@ -1,3 +1,4 @@
+import { acquireFileObjectUrl, releaseFileObjectUrl } from "../assetObjectUrl";
 import type { RgbColor } from "../layoutPreviewProjection";
 
 export type ArtworkSideColors = readonly [
@@ -12,6 +13,7 @@ const SAMPLES_PER_SIDE = 32;
 const MAX_CACHE_ENTRIES = 64;
 
 const edgeColorCache = new Map<string, ArtworkSideColors>();
+const inFlightSamplers = new Set<string>();
 
 /** Color chroma/vividness score (0..255) so interior sampling favors rich artwork hues over flat borders. */
 function colorChroma(rgb: RgbColor): number {
@@ -33,12 +35,21 @@ function colorDistanceSq(a: RgbColor, b: RgbColor): number {
  * Bypasses monotonous white/black/transparent outlines so upward pixel-stretch
  * strips reflect the full vibrant palette inside the artwork itself.
  */
-export function prefetchArtworkEdgeColors(assetId: string, objectUrl: string): void {
-  if (!assetId || !objectUrl || edgeColorCache.has(assetId)) return;
+export function prefetchArtworkEdgeColors(assetId: string, file: File): void {
+  if (!assetId || !file || edgeColorCache.has(assetId) || inFlightSamplers.has(assetId)) return;
   if (typeof Image === "undefined" || typeof document === "undefined") return;
+
+  const objectUrl = acquireFileObjectUrl(file);
+  if (!objectUrl) return;
+  inFlightSamplers.add(assetId);
 
   const img = new Image();
   img.decoding = "async";
+  const cleanup = () => {
+    inFlightSamplers.delete(assetId);
+    releaseFileObjectUrl(file);
+  };
+  img.onerror = cleanup;
   img.onload = () => {
     try {
       const canvas = document.createElement("canvas");
@@ -188,6 +199,8 @@ export function prefetchArtworkEdgeColors(assetId: string, objectUrl: string): v
       edgeColorCache.set(assetId, sides);
     } catch {
       /* Ignore canvas taint / decode failures in headless or test environments. */
+    } finally {
+      cleanup();
     }
   };
   img.src = objectUrl;

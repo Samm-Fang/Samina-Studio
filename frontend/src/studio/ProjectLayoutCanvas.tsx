@@ -23,6 +23,7 @@ import { inspectLayout } from "../project/layout";
 import type { ObjectDocument, ObjectTransform } from "../project/types";
 import { getProjectWorkspace } from "../project/workspace";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useFileObjectUrl } from "./assetObjectUrl";
 import {
   computeQuadHomographyMatrix3d,
   registerLayoutSnapshotCapturer,
@@ -48,22 +49,20 @@ const Artwork = memo(function Artwork({
 }) {
   const { t } = useI18n();
   const workspace = getProjectWorkspace();
-  let file: File | null = null;
-  try { file = workspace.assets.get(assetId); } catch { /* Show the missing artwork in place. */ }
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const file = useMemo(() => {
+    try { return workspace.assets.get(assetId); } catch { return null; }
+  }, [workspace, assetId]);
+  const url = useFileObjectUrl(file);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!file) { setUrl(null); return; }
-    const next = URL.createObjectURL(file);
-    setUrl(next);
-    setFailed(false);
-    prefetchArtworkEdgeColors(assetId, next);
-    return () => URL.revokeObjectURL(next);
+    if (!file) return;
+    prefetchArtworkEdgeColors(assetId, file);
   }, [assetId, file]);
+  const failed = Boolean(url) && failedUrl === url;
   return <>
     <rect x={-width / 2} y={-height / 2} width={width} height={height} className="studio-artwork-background" />
     {url && !failed ? <image href={url} x={-width / 2} y={-height / 2} width={width} height={height}
-      preserveAspectRatio="none" onError={() => setFailed(true)} pointerEvents="none" />
+      preserveAspectRatio="none" onError={() => setFailedUrl(url)} pointerEvents="none" />
       : <text className="studio-artwork-unavailable" textAnchor="middle" dominantBaseline="middle" fontSize={Math.min(width / 9, height / 5, 5)}>{t("layout_image_unavailable")}</text>}
   </>;
 });
@@ -583,12 +582,11 @@ export default function ProjectLayoutCanvas({
 
   return <div className="studio-layout" data-testid="project-layout" data-transitioning={transitioning || undefined}>
     <div className="studio-layout-toolbar">
-      <span className="studio-muted">{t("layout_working_image")} · {width} × {height} {t("layout_mm")}</span>
       <label className="studio-layout-gap">{t("layout_gap")}<input className={workstationInputClass} type="number" min="0" step="0.5"
         value={gapMm} disabled={busy} onChange={event => setGapMm(event.target.value)} /> <span>{t("layout_mm")}</span></label>
       <Button size="sm" label={t("layout_arrange")} disabled={busy || objects.length === 0 || gapMm.trim() === "" || !Number.isFinite(Number(gapMm)) || Number(gapMm) < 0}
         onClick={() => void workspace.arrange({ gapMm: Number(gapMm) })} />
-      <span className="studio-muted ml-auto tabular-nums text-[11px]" data-testid="layout-zoom-readout">
+      <span className="studio-muted ml-2 tabular-nums text-[11px]" data-testid="layout-zoom-readout">
         {Math.round(view.zoom * 100)}%
       </span>
       <Button

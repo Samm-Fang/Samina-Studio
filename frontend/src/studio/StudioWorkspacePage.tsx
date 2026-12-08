@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
 import { motion } from "framer-motion";
 import { MD3_PILL_SPRING } from "../utils/motion";
 import { useStore } from "zustand";
@@ -63,7 +64,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const enableCoating = useConverterStore(state => state.enable_coating);
   const enableOutline = useConverterStore(state => state.enable_outline);
   const addLoop = useConverterStore(state => state.add_loop);
-  const currentName = objects.find(object => object.id === selectedObjectId)?.name;
   const bedLabel = useConverterStore(state => state.bed_label);
   const imageFile = useConverterStore(state => state.imageFile);
   const exportPlan = resolveWorkbenchExportPlan({
@@ -100,6 +100,8 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const setView = usePlatePreviewStore((state) => state.setStudioViewportView);
   const [materialLibrary, setMaterialLibrary] = useState<SavedMaterialLibraryItem[]>([]);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
 
   const {
     boundaryRef: canvasBoundaryRef,
@@ -225,8 +227,18 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
           />
         </div>
       )}
-      <div className="studio-workbench">
-        <aside className="studio-sidebar" aria-label={t("project_objects")}>
+      <div
+        className="studio-workbench"
+        data-left-collapsed={leftCollapsed || undefined}
+        data-right-collapsed={rightCollapsed || undefined}
+      >
+        <aside
+          className="studio-sidebar"
+          aria-label={t("project_objects")}
+          aria-hidden={leftCollapsed || undefined}
+          inert={leftCollapsed || undefined}
+          data-collapsed={leftCollapsed || undefined}
+        >
           <div className="studio-sidebar-content">
             {recovery && <div className="studio-recovery" role="status">
               <p>{t("project_recovery_available")} {recovery.name}</p>
@@ -237,13 +249,54 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
               <p>{t("project_recovery_corrupt")}</p>
               <Button size="sm" label={t("project_recovery_clear_corrupt")} data-testid="studio-clear-corrupt-recovery-btn" disabled={busy} onClick={() => void workspace.dismissRecovery()} />
             </div>}
-            <ProjectObjectList />
+            <ProjectObjectList onCollapseSidebar={() => setLeftCollapsed(true)} />
             <div ref={setSourceContainer} className="studio-settings-slot studio-color-source" />
           </div>
         </aside>
         <section className="studio-viewport" aria-label={t("action_preview")}>
-          <div className="studio-viewport-heading">
-            <div className="studio-view-switch" role="group" aria-label={t("layout_view")}>
+          <div
+            ref={canvasBoundaryRef}
+            className="studio-canvas-boundary"
+            data-testid="studio-canvas-boundary"
+            data-view-bg={viewDisplay.backgroundColor ?? ""}
+            style={{
+              ...(viewDisplay.backgroundColor
+                ? { backgroundColor: viewDisplay.backgroundColor }
+                : undefined),
+              ...(rightCollapsed
+                ? ({ "--lumina-right-dock-width": "38px" } as CSSProperties)
+                : undefined),
+            }}
+          >
+            {leftCollapsed && (
+              <button
+                type="button"
+                className="studio-sidebar-expand-btn md3-pop-in"
+                data-side="left"
+                data-testid="studio-expand-left-sidebar"
+                aria-label={t("studio_expand_left_sidebar")}
+                onClick={() => setLeftCollapsed(false)}
+              >
+                <ChevronRightIcon className="size-4" aria-hidden="true" />
+              </button>
+            )}
+            {rightCollapsed && (
+              <button
+                type="button"
+                className="studio-sidebar-expand-btn md3-pop-in"
+                data-side="right"
+                data-testid="studio-expand-right-sidebar"
+                aria-label={t("studio_expand_right_sidebar")}
+                onClick={() => setRightCollapsed(false)}
+              >
+                <ChevronLeftIcon className="size-4" aria-hidden="true" />
+              </button>
+            )}
+            <div
+              className="studio-view-switch studio-view-switch-floating"
+              role="group"
+              aria-label={t("layout_view")}
+            >
               {(["layout", "preview"] as const).map((mode) => (
                 <button
                   key={mode}
@@ -262,19 +315,6 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
                 </button>
               ))}
             </div>
-            <span>{currentName ?? imageFile?.name ?? t("project_untitled")}</span>
-          </div>
-          <div
-            ref={canvasBoundaryRef}
-            className="studio-canvas-boundary"
-            data-testid="studio-canvas-boundary"
-            data-view-bg={viewDisplay.backgroundColor ?? ""}
-            style={
-              viewDisplay.backgroundColor
-                ? { backgroundColor: viewDisplay.backgroundColor }
-                : undefined
-            }
-          >
             <div
               className="studio-view-panel lv-transition-layout"
               data-transition-dir={viewTransition?.direction}
@@ -309,7 +349,11 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
             )}
           </div>
         </section>
-        <ObjectInspector onObjectContainer={setObjectContainer} />
+        <ObjectInspector
+          onObjectContainer={setObjectContainer}
+          collapsed={rightCollapsed}
+          onCollapseSidebar={() => setRightCollapsed(true)}
+        />
       </div>
       <footer className="studio-statusbar">
         <span className="studio-device-label" title={bedLabel}>{bedLabel}</span>

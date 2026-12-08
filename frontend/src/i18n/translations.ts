@@ -35,6 +35,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   project_export_transition: { zh: "整盘 3MF 导出尚未接入，现有生成入口仅处理当前对象。", en: "Plate 3MF export is not connected yet. Existing generation processes only the current object." },
   layout_view: { zh: "排版", en: "Layout" },
   layout_preview: { zh: "3D 预览", en: "3D preview" },
+  studio_collapse_left_sidebar: { zh: "收起左侧栏", en: "Collapse left sidebar" },
+  studio_expand_left_sidebar: { zh: "展开左侧栏", en: "Expand left sidebar" },
+  studio_collapse_right_sidebar: { zh: "收起右侧栏", en: "Collapse right sidebar" },
+  studio_expand_right_sidebar: { zh: "展开右侧栏", en: "Expand right sidebar" },
   plate_preview_progress: {
     zh: "正在生成整盘预览 ({completed}/{total})…",
     en: "Generating plate preview ({completed}/{total})…",

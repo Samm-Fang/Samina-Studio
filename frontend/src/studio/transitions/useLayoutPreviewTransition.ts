@@ -151,7 +151,7 @@ export function useLayoutPreviewTransition(
         timerRef.current = window.setTimeout(() => {
           timerRef.current = null;
           setTransition((prev) => (prev && prev.id === id ? null : prev));
-        }, PREVIEW_TO_LAYOUT_BLUR_MS);
+        }, PREVIEW_TO_LAYOUT_BLUR_MS + 24);
       }
     },
     [clearTransition, currentView, enableViewTransitionAnimations, setView],

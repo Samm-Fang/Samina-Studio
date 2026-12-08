@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
@@ -52,7 +53,15 @@ interface FeatureCardDescriptor {
   render: () => ReactNode;
 }
 
-export default function ObjectInspector({ onObjectContainer }: { onObjectContainer: (element: HTMLDivElement | null) => void }) {
+export default function ObjectInspector({
+  onObjectContainer,
+  collapsed = false,
+  onCollapseSidebar,
+}: {
+  onObjectContainer: (element: HTMLDivElement | null) => void;
+  collapsed?: boolean;
+  onCollapseSidebar?: () => void;
+}) {
   const { t } = useI18n();
   const workspace = getProjectWorkspace();
   const projectId = useStore(workspace.project, state => state.document.id);
@@ -190,8 +199,25 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
   );
 
   return (
-    <aside className="studio-inspector" aria-label={t("project_objects")}>
+    <aside
+      className="studio-inspector"
+      aria-label={t("project_objects")}
+      aria-hidden={collapsed || undefined}
+      inert={collapsed || undefined}
+      data-collapsed={collapsed || undefined}
+    >
       <div className="studio-inspector-heading">
+        {onCollapseSidebar && (
+          <button
+            type="button"
+            className="studio-sidebar-collapse-btn"
+            data-testid="studio-collapse-right-sidebar"
+            aria-label={t("studio_collapse_right_sidebar")}
+            onClick={onCollapseSidebar}
+          >
+            <ChevronRightIcon className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
         <strong
           title={
             scope === "global"
