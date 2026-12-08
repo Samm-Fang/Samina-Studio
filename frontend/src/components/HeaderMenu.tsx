@@ -3,7 +3,6 @@ import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import { useI18n } from "../i18n/context";
 import { useOutsideInteraction } from "../hooks/useOutsideInteraction";
 import { BugReportButton } from "./BugReportButton";
-import { ThemeToggle } from "./ThemeToggle";
 import { TutorialLauncherButton } from "./tutorial/TutorialLauncherButton";
 import { HeaderTooltip } from "./ui/HeaderTooltip";
 import { HeaderMenuItem } from "./ui/HeaderMenuItem";
@@ -157,7 +156,6 @@ export function HeaderMenu({ backendStatus, reproTicketId, onReportBug, onOpenAb
       <AnimatePresence>
         {open && (
           <HeaderMenuPanel id={panelId} onItemSelected={() => close(true)}>
-            <ThemeToggle />
             <TutorialLauncherButton />
             {onOpenAbout && (
               <HeaderMenuItem label={t("desktop_menu_about")} onSelect={() => onOpenAbout(() => triggerRef.current?.focus({ preventScroll: true }))}

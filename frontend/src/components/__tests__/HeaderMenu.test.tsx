@@ -51,7 +51,7 @@ describe("HeaderMenu", () => {
 
     expect(trigger()).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("button", { name: /切换语言/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "深色模式" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "深色模式" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "新手引导" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "反馈问题" })).toBeInTheDocument();
     expect(screen.getByTestId("health-badge-ok")).toHaveTextContent("后端已连接");
@@ -59,23 +59,13 @@ describe("HeaderMenu", () => {
     expect(screen.queryByText("更多选项")).not.toBeInTheDocument();
   });
 
-  it("keeps language selection out of the header menu", () => {
+  it("keeps language selection and dark mode out of the header menu", () => {
     renderMenu();
     fireEvent.click(trigger());
 
     expect(screen.queryByTestId("header-menu-language")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("header-menu-theme")).not.toBeInTheDocument();
     expect(screen.queryByText("English")).not.toBeInTheDocument();
-  });
-
-  it("turns dark mode on from the menu", async () => {
-    renderMenu();
-    fireEvent.click(trigger());
-
-    fireEvent.click(screen.getByRole("button", { name: "深色模式" }));
-
-    expect(useSettingsStore.getState().theme).toBe("dark");
-    await expectClosed();
-    expect(trigger()).toHaveFocus();
   });
 
   it("replays the beginner tour from the menu", async () => {
@@ -105,7 +95,7 @@ describe("HeaderMenu", () => {
     renderMenu({ onOpenAbout });
     fireEvent.click(trigger());
     expect(screen.queryByRole("button", { name: "致谢" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关于 Lumina Studio" }));
+    fireEvent.click(screen.getByRole("button", { name: "关于 Samina Studio" }));
     expect(onOpenAbout).toHaveBeenCalledTimes(1);
     await expectClosed();
   });
@@ -113,7 +103,7 @@ describe("HeaderMenu", () => {
   it("closes on Escape and returns focus to the trigger", async () => {
     renderMenu();
     fireEvent.click(trigger());
-    screen.getByRole("button", { name: "深色模式" }).focus();
+    screen.getByRole("button", { name: "新手引导" }).focus();
 
     fireEvent.keyDown(document, { key: "Escape" });
 

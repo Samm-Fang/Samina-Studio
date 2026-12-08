@@ -73,24 +73,30 @@ describe("Widget Workspace Layout", () => {
     expect(screen.getByTestId("tab-settings")).toBeInTheDocument();
   });
 
-  it("places Creative Workshop between Material Management and Settings (vectorizer unified under Image Editor)", async () => {
+  it("places primary navigation in the center strip and Settings + Dark Mode in the right header controls", async () => {
     render(<App />);
     await screen.findByTestId("tab-converter");
 
-    const primaryTabs = screen
-      .getAllByRole("button")
-      .map((button) => button.dataset.testid)
-      .filter((testId) => testId?.startsWith("tab-"));
+    const nav = screen.getByTestId("tab-converter").closest("nav");
+    const primaryTabsInNav = Array.from(nav?.querySelectorAll("button") ?? []).map(
+      (button) => button.dataset.testid,
+    );
 
-    expect(primaryTabs).toEqual([
+    expect(primaryTabsInNav).toEqual([
       "tab-converter",
       "tab-image-editor",
       "tab-model-texture",
       "tab-lut-management",
       "tab-material-management",
       "tab-workshop",
-      "tab-settings",
     ]);
+
+    // Settings and Dark Mode now sit in the right-side header tools bar (outside the primary nav strip)
+    const settingsBtn = screen.getByTestId("tab-settings");
+    const darkModeBtn = screen.getByTestId("header-theme-toggle");
+    expect(nav?.contains(settingsBtn)).toBe(false);
+    expect(settingsBtn.closest("header")).toBe(nav?.closest("header"));
+    expect(darkModeBtn.closest("header")).toBe(nav?.closest("header"));
   });
 
   it("hides the secondary sub-tab bar on converter and keeps the top-level navigation in the centered header column by default", async () => {

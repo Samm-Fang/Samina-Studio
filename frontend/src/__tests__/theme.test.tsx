@@ -125,6 +125,21 @@ describe("ThemeToggle", () => {
     expect(useSettingsStore.getState().theme).toBe("dark");
     expect(screen.getByTestId("theme-pref-system")).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("renders a compact top-header toggle button in header variant without native title", () => {
+    useSettingsStore.setState({ theme: "light", themePreference: "light" });
+    render(<ThemeToggle variant="header" />);
+
+    const btn = screen.getByTestId("header-theme-toggle");
+    expect(btn).toHaveAttribute("aria-pressed", "false");
+    expect(btn).not.toHaveAttribute("title");
+    expect(screen.getByTestId("theme-icon-moon")).toBeInTheDocument();
+
+    fireEvent.click(btn);
+    expect(useSettingsStore.getState().theme).toBe("dark");
+    expect(btn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("theme-icon-sun")).toBeInTheDocument();
+  });
 });
 
 // ========== useDocumentThemeClass Hook Tests ==========

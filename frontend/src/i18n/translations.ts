@@ -431,6 +431,14 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "深色模式",
     en: "Dark mode",
   },
+  header_switch_to_dark: {
+    zh: "切换到深色模式",
+    en: "Switch to dark mode",
+  },
+  header_switch_to_light: {
+    zh: "切换到浅色模式",
+    en: "Switch to light mode",
+  },
   header_menu_theme_mode: {
     zh: "主题模式",
     en: "Theme mode",
@@ -13622,6 +13630,14 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   "settings.enable_fancy_loading_desc": {
     zh: "开启转换与预览阶段的精致进度反馈动效；关闭后采用极简静态提示。",
     en: "Show polished motion feedback while converting and rendering previews.",
+  },
+  "settings.enable_view_transition_heading": {
+    zh: "视图切换过渡动效",
+    en: "View Switch Transition Effects",
+  },
+  "settings.enable_view_transition_desc": {
+    zh: "在排版视图与 3D 预览之间切换时播放 3D 视角投影、赛博故障拉丝与模糊淡入动画；关闭后即时切换。",
+    en: "Play 3D perspective warp, glitch-streak, and blur fade-in transitions when switching between Layout and 3D Preview. Turn off for instant switching.",
   },
   "settings.group_general_workflow": {
     zh: "工作流与交互习惯",

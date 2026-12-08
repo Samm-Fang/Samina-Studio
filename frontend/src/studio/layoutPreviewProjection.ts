@@ -201,6 +201,20 @@ export function computeQuadHomographyMatrix3d(
   return `matrix3d(${values.join(",")})`;
 }
 
+export type RgbColor = readonly [number, number, number];
+
+export interface LayoutObjectEdgeRegion {
+  /** Object's 4 corners in normalized [0..1] printable plate UV coordinates: [TL, TR, BR, BL]. */
+  cornersUV: Quad2D;
+  /** Real sampled artwork edge RGB colors per side: [top, right, bottom, left]. */
+  sideColors: readonly [
+    readonly RgbColor[],
+    readonly RgbColor[],
+    readonly RgbColor[],
+    readonly RgbColor[],
+  ];
+}
+
 export interface LayoutTransitionSnapshot {
   /** Serialized SVG markup of the 2D layout plate & placed objects at the moment of switching. */
   svgDataUrl: string;
@@ -218,6 +232,10 @@ export interface LayoutTransitionSnapshot {
   dstQuad: Quad2D;
   /** Exact CSS matrix3d warp from 2D layout -> 3D preview (transform-origin: 0 0). */
   matrix3d: string;
+  /** Actual resolved RGB color of the build-plate outline/edge. */
+  plateEdgeColor: RgbColor;
+  /** Placed object edge contours & real sampled content colors on the plate. */
+  objectEdges: readonly LayoutObjectEdgeRegion[];
 }
 
 type LayoutSnapshotCapturer = (

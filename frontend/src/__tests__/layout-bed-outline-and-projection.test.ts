@@ -7,9 +7,14 @@ import {
   prepareNativeBedGeometry,
 } from "../components/bedPlatformGeometry";
 import {
-  LAYOUT_PREVIEW_TRANSITION_CLEAR_MS,
-  LAYOUT_PREVIEW_TRANSITION_TOTAL_MS,
-} from "../studio/LayoutPreviewGlitchCanvas";
+  LAYOUT_TO_PREVIEW_CLEAR_MS,
+  LAYOUT_TO_PREVIEW_TOTAL_MS,
+  LAYOUT_TO_PREVIEW_WARP_MS,
+  PREVIEW_TO_LAYOUT_BLUR_MS,
+  useLayoutPreviewTransition,
+} from "../studio/transitions";
+import { act, renderHook } from "@testing-library/react";
+import { useSettingsStore } from "../stores/settingsStore";
 import {
   computeCanonicalBedQuadNormalized,
   computeQuadHomographyMatrix3d,
@@ -97,9 +102,56 @@ describe("2D Layout real 3D bed outline & Layout <-> 3D projective warp", () => 
     }
   });
 
-  it("keeps transition total duration <= 700ms and reading-obstruction phase <= 500ms", () => {
-    expect(LAYOUT_PREVIEW_TRANSITION_TOTAL_MS).toBeLessThanOrEqual(700);
-    expect(LAYOUT_PREVIEW_TRANSITION_CLEAR_MS).toBeLessThanOrEqual(500);
-    expect(LAYOUT_PREVIEW_TRANSITION_CLEAR_MS).toBeLessThan(LAYOUT_PREVIEW_TRANSITION_TOTAL_MS);
+  it("accelerates Layout -> 3D Preview by >= 30% and uses a 300ms blur fade-in for 3D -> Layout", () => {
+    // Previously 640ms total / 450ms clear -> >= 30% faster means <= 448ms total
+    expect(LAYOUT_TO_PREVIEW_TOTAL_MS).toBeLessThanOrEqual(448);
+    expect(LAYOUT_TO_PREVIEW_WARP_MS).toBeLessThanOrEqual(200);
+    expect(LAYOUT_TO_PREVIEW_CLEAR_MS).toBeLessThanOrEqual(350);
+    expect(LAYOUT_TO_PREVIEW_CLEAR_MS).toBeLessThan(LAYOUT_TO_PREVIEW_TOTAL_MS);
+    expect(PREVIEW_TO_LAYOUT_BLUR_MS).toBe(300);
+  });
+
+  it("skips view transition animations when disabled in settings and uses blur-only for preview -> layout", () => {
+    const prevSetting = useSettingsStore.getState().enableViewTransitionAnimations;
+    try {
+      let currentView: "layout" | "preview" = "preview";
+      const setView = (next: "layout" | "preview") => {
+        currentView = next;
+      };
+
+      // 1. Enabled: preview -> layout enters blur-only to-layout transition
+      useSettingsStore.setState({ enableViewTransitionAnimations: true });
+      const { result, unmount } = renderHook(() =>
+        useLayoutPreviewTransition(currentView, setView),
+      );
+      const boundary = document.createElement("div");
+      (result.current.boundaryRef as { current: HTMLDivElement | null }).current = boundary;
+
+      act(() => {
+        result.current.switchView("layout");
+      });
+      expect(currentView).toBe("layout");
+      expect(result.current.transition?.direction).toBe("to-layout");
+      expect(result.current.isWarpingToPreview).toBe(false);
+      expect(result.current.layoutWarpTransform).toBeUndefined();
+      unmount();
+
+      // 2. Disabled in settings: switches immediately without transition state
+      currentView = "preview";
+      useSettingsStore.setState({ enableViewTransitionAnimations: false });
+      const disabledHook = renderHook(() =>
+        useLayoutPreviewTransition(currentView, setView),
+      );
+      (disabledHook.result.current.boundaryRef as { current: HTMLDivElement | null }).current =
+        boundary;
+      act(() => {
+        disabledHook.result.current.switchView("layout");
+      });
+      expect(currentView).toBe("layout");
+      expect(disabledHook.result.current.transition).toBeNull();
+      disabledHook.unmount();
+    } finally {
+      useSettingsStore.setState({ enableViewTransitionAnimations: prevSetting });
+    }
   });
 });

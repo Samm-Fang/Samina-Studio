@@ -54,7 +54,7 @@ export function getMachineRegistryAssetUrl(path: string | null | undefined): str
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-  const baseURL = apiClient.defaults.baseURL?.trim() || "/api";
+  const baseURL = apiClient.defaults?.baseURL?.trim() || "/api";
   const normalizedBaseURL = baseURL.replace(/\/+$/, "");
   return `${normalizedBaseURL}/system/machine-registry/assets/${encodedPath}`;
 }
@@ -63,7 +63,7 @@ export function getMachineRegistryAssetUrl(path: string | null | undefined): str
 export function getMachineBedModelUrl(deviceProfileId: string): string {
   const trimmed = deviceProfileId.trim();
   if (!trimmed) return "";
-  const baseURL = apiClient.defaults.baseURL?.trim() || "/api";
+  const baseURL = apiClient.defaults?.baseURL?.trim() || "/api";
   const normalizedBaseURL = baseURL.replace(/\/+$/, "");
   return (
     `${normalizedBaseURL}/system/machine-registry/bed-model` +

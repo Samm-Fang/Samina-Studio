@@ -2818,6 +2818,7 @@ export interface UserSettings {
   enable_crop_modal: boolean;
   enable_blur: boolean;
   enable_fancy_loading: boolean;
+  enable_view_transition_animations?: boolean;
   enable_witty_loading: boolean;
   enable_completion_notifications: boolean;
   enable_smooth_vector_preview: boolean;

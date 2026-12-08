@@ -52,8 +52,10 @@ import {
   useElectronLanguageSync,
 } from "./integrations/electron";
 import {
+  HEADER_ICON_BUTTON_CLASS,
   HEADER_MENU_PANEL_CLASS,
 } from "./components/ui/headerControls";
+import { HeaderTooltip } from "./components/ui/HeaderTooltip";
 
 declare const __LUMINA_VERSION__: string | undefined;
 
@@ -505,6 +507,42 @@ function AppContent({ connected }: { connected: boolean | null }) {
           className="desktop-titlebar-controls relative z-20 col-start-3 row-start-1 flex w-max items-center gap-2 justify-self-end"
         >
           {!modelTextureActive && (activeTab !== "converter" || activeConverterSubTab === "advanced") && <WidgetToggles />}
+          <ThemeToggle variant="header" />
+          <HeaderTooltip label={t("tab.settings")}>
+            <button
+              type="button"
+              data-testid="tab-settings"
+              data-tutorial="nav-settings"
+              aria-label={t("tab.settings")}
+              aria-pressed={activeTab === "settings"}
+              onClick={() => handleTabChange("settings")}
+              className={
+                activeTab === "settings"
+                  ? "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent bg-[var(--md-pink)] text-[var(--md-on-pink)] transition-[background-color,color,transform] duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                  : `${HEADER_ICON_BUTTON_CLASS} active:scale-95 transition-[background-color,color,border-color,transform] duration-150`
+              }
+            >
+              <svg
+                aria-hidden="true"
+                className="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth="1.8"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                />
+              </svg>
+            </button>
+          </HeaderTooltip>
           <HeaderMenu
             backendStatus={connected === null ? "checking" : connected ? "ok" : "fail"}
             reproTicketId={reproMode.enabled ? reproMode.ticketId : null}
@@ -540,10 +578,16 @@ function AppContent({ connected }: { connected: boolean | null }) {
               }}
             >
               <img
+                src="/samina-header-decal-light.png"
+                alt=""
+                draggable={false}
+                className="pointer-events-none absolute right-0 top-1/2 block h-[145%] w-auto max-w-none -translate-y-1/2 opacity-85 dark:hidden"
+              />
+              <img
                 src="/samina-header-decal.png"
                 alt=""
                 draggable={false}
-                className="pointer-events-none absolute right-0 top-1/2 h-[145%] w-auto max-w-none -translate-y-1/2 opacity-90"
+                className="pointer-events-none absolute right-0 top-1/2 hidden h-[145%] w-auto max-w-none -translate-y-1/2 opacity-90 dark:block"
               />
             </div>
           )}

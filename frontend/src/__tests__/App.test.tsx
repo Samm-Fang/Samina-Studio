@@ -38,6 +38,7 @@ vi.mock("../api/lut", () => ({
 
 vi.mock("../api/system", () => ({
   clearCache: vi.fn(),
+  getMachineBedModelUrl: vi.fn(() => ""),
   getSettings: vi.fn().mockResolvedValue({}),
   saveSettings: vi.fn(),
   getStats: vi.fn().mockResolvedValue({}),

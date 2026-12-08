@@ -93,6 +93,7 @@ class UserSettings(BaseModel):
     enable_crop_modal: StrictBool = True
     enable_blur: StrictBool = True
     enable_fancy_loading: StrictBool = True
+    enable_view_transition_animations: StrictBool = True
     enable_witty_loading: StrictBool = True
     enable_completion_notifications: StrictBool = False
     enable_smooth_vector_preview: StrictBool = True

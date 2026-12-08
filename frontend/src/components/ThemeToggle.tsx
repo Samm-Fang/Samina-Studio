@@ -1,6 +1,8 @@
 import { useSettingsStore, type ThemePreference } from "../stores/settingsStore";
 import { useI18n } from "../i18n/context";
 import { HeaderMenuItem } from "./ui/HeaderMenuItem";
+import { HeaderTooltip } from "./ui/HeaderTooltip";
+import { HEADER_ICON_BUTTON_CLASS } from "./ui/headerControls";
 
 const THEME_PREFERENCE_OPTIONS: ReadonlyArray<{
   value: ThemePreference;
@@ -12,17 +14,72 @@ const THEME_PREFERENCE_OPTIONS: ReadonlyArray<{
   { value: "system", testId: "theme-pref-system", labelKey: "header_menu_theme_system" },
 ];
 
+export interface ThemeToggleProps {
+  /**
+   * "header": compact circular icon button placed directly in the top header bar.
+   * "menu": full switch row + 3-way preference selector (default, used in menus/startup).
+   */
+  variant?: "header" | "menu";
+}
+
 /**
- * Header menu row with quick dark-mode toggle and 3-way theme preference selector.
- * 顶栏菜单中的深色模式开关与三态主题（浅色 / 深色 / 跟随系统）选择器。
+ * Dark-mode toggle control supporting both a compact top-header icon button
+ * and the expanded 3-way theme preference selector.
  */
-export function ThemeToggle() {
+export function ThemeToggle({ variant = "menu" }: ThemeToggleProps = {}) {
   const { t } = useI18n();
   const theme = useSettingsStore((s) => s.theme);
   const themePreference = useSettingsStore((s) => s.themePreference);
   const setTheme = useSettingsStore((s) => s.setTheme);
   const setThemePreference = useSettingsStore((s) => s.setThemePreference);
   const isDark = theme === "dark";
+
+  if (variant === "header") {
+    const label = t(isDark ? "header_switch_to_light" : "header_switch_to_dark");
+    return (
+      <HeaderTooltip label={label}>
+        <button
+          type="button"
+          data-testid="header-theme-toggle"
+          aria-label={label}
+          aria-pressed={isDark}
+          onClick={() => setTheme(isDark ? "light" : "dark")}
+          className={`${HEADER_ICON_BUTTON_CLASS} active:scale-95 transition-[background-color,color,border-color,transform] duration-150`}
+        >
+          {isDark ? (
+            <svg
+              data-testid="theme-icon-sun"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+          ) : (
+            <svg
+              data-testid="theme-icon-moon"
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+            </svg>
+          )}
+        </button>
+      </HeaderTooltip>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1">

@@ -104,6 +104,7 @@
   --md-surface-container-low: #f2f0f0;
   --md-surface-container: #eae7e7;
   --md-surface-container-high: #e1dddd;
+  --md-surface-container-highest: #d7d2d2;
   --md-outline: #c6c1c1;
   --md-outline-variant: #ddd9d9;
   --md-on-surface: #1e1b1b;
@@ -228,6 +229,7 @@
   --md-surface-container-low: #1c1a1a;
   --md-surface-container: #242222;
   --md-surface-container-high: #2e2b2b;
+  --md-surface-container-highest: #383434;
   --md-outline: #4f4b4b;
   --md-outline-variant: #343131;
   --md-on-surface: #efecec;

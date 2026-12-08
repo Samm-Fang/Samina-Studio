@@ -27,8 +27,15 @@ import {
   computeQuadHomographyMatrix3d,
   registerLayoutSnapshotCapturer,
   resolveBed3DQuadNormalized,
+  type LayoutObjectEdgeRegion,
   type Quad2D,
+  type RgbColor,
 } from "./layoutPreviewProjection";
+import {
+  getCachedArtworkEdgeColors,
+  parseCssColorToRgb,
+  prefetchArtworkEdgeColors,
+} from "./transitions";
 
 const Artwork = memo(function Artwork({
   assetId,
@@ -50,8 +57,9 @@ const Artwork = memo(function Artwork({
     const next = URL.createObjectURL(file);
     setUrl(next);
     setFailed(false);
+    prefetchArtworkEdgeColors(assetId, next);
     return () => URL.revokeObjectURL(next);
-  }, [file]);
+  }, [assetId, file]);
   return <>
     <rect x={-width / 2} y={-height / 2} width={width} height={height} className="studio-artwork-background" />
     {url && !failed ? <image href={url} x={-width / 2} y={-height / 2} width={width} height={height}
@@ -115,7 +123,12 @@ function useRealBedOutline2D(
       setLoaded({ key: cacheKey, outline: cached });
       return;
     }
-    const modelUrl = getMachineBedModelUrl(deviceProfileId);
+    let modelUrl = "";
+    try {
+      modelUrl = typeof getMachineBedModelUrl === "function" ? getMachineBedModelUrl(deviceProfileId) : "";
+    } catch {
+      modelUrl = "";
+    }
     if (!modelUrl) return;
 
     let active = true;
@@ -348,6 +361,46 @@ export default function ProjectLayoutCanvas({
       const matrix3d = computeQuadHomographyMatrix3d(srcQuad, dstQuad);
       if (!matrix3d) return null;
 
+      // Resolve actual build-plate edge RGB color from the rendered SVG plate outline
+      const isDark =
+        typeof window !== "undefined" &&
+        window.document.documentElement.classList.contains("dark");
+      const defaultPlateRgb: RgbColor = isDark ? [140, 134, 130] : [148, 140, 134];
+      const outlineEl = el.querySelector<SVGElement>(".studio-layout-plate-outline");
+      const computedStroke =
+        outlineEl && typeof window !== "undefined"
+          ? window.getComputedStyle(outlineEl).stroke
+          : null;
+      const plateEdgeColor = parseCssColorToRgb(computedStroke, defaultPlateRgb);
+
+      // Map each placed object's 4 corners (with rotation) into plate UV [0..1]^2 + real sampled edge colors
+      const objectEdges: LayoutObjectEdgeRegion[] = paintedObjects.map((obj) => {
+        const { xMm, yMm, widthMm: ow, heightMm: oh, rotationDeg } = obj.transform;
+        const rad = (-rotationDeg * Math.PI) / 180;
+        const cosR = Math.cos(rad);
+        const sinR = Math.sin(rad);
+        const cySvg = height - yMm;
+        const hw = ow * 0.5;
+        const hh = oh * 0.5;
+        const localCorners: readonly [number, number][] = [
+          [-hw, -hh],
+          [hw, -hh],
+          [hw, hh],
+          [-hw, hh],
+        ];
+        const uvCorners = localCorners.map(([lx, ly]) => {
+          const sx = xMm + lx * cosR - ly * sinR;
+          const sy = cySvg + lx * sinR + ly * cosR;
+          return { x: sx / width, y: sy / height };
+        }) as unknown as Quad2D;
+        const sampled = getCachedArtworkEdgeColors(obj.workingImage.assetId);
+        const fallbackSide: readonly RgbColor[] = [plateEdgeColor];
+        return {
+          cornersUV: uvCorners,
+          sideColors: sampled ?? [fallbackSide, fallbackSide, fallbackSide, fallbackSide],
+        };
+      });
+
       return {
         svgDataUrl: "",
         containerWidth: containerRect.width,
@@ -359,9 +412,11 @@ export default function ProjectLayoutCanvas({
         srcQuad,
         dstQuad,
         matrix3d,
+        plateEdgeColor,
+        objectEdges,
       };
     });
-  }, [height, vbH, vbW, vbX, vbY, width]);
+  }, [height, paintedObjects, vbH, vbW, vbX, vbY, width]);
 
   useEffect(() => {
     const el = svg.current;

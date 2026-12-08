@@ -202,6 +202,12 @@ export default function SettingsPanel() {
   const setEnableBlur = useSettingsStore((s) => s.setEnableBlur);
   const enableFancyLoading = useSettingsStore((s) => s.enableFancyLoading);
   const setEnableFancyLoading = useSettingsStore((s) => s.setEnableFancyLoading);
+  const enableViewTransitionAnimations = useSettingsStore(
+    (s) => s.enableViewTransitionAnimations,
+  );
+  const setEnableViewTransitionAnimations = useSettingsStore(
+    (s) => s.setEnableViewTransitionAnimations,
+  );
   const cropEnabled = useSettingsStore((s) => s.cropEnabled);
   const setCropEnabled = useSettingsStore((s) => s.setCropEnabled);
   const paletteMode = useSettingsStore((s) => s.paletteMode);
@@ -682,6 +688,7 @@ export default function SettingsPanel() {
         headerNavAlignment: s.headerNavAlignment,
         enableBlur: s.enableBlur,
         enableFancyLoading: s.enableFancyLoading,
+        enableViewTransitionAnimations: s.enableViewTransitionAnimations,
         enableWittyLoading: s.enableWittyLoading,
         cropEnabled: s.cropEnabled,
         paletteMode: s.paletteMode,
@@ -748,6 +755,9 @@ export default function SettingsPanel() {
       }
       if (typeof data.enableBlur === "boolean") store.setEnableBlur(data.enableBlur);
       if (typeof data.enableFancyLoading === "boolean") store.setEnableFancyLoading(data.enableFancyLoading);
+      if (typeof data.enableViewTransitionAnimations === "boolean") {
+        store.setEnableViewTransitionAnimations(data.enableViewTransitionAnimations);
+      }
       if (typeof data.enableWittyLoading === "boolean") store.setEnableWittyLoading(data.enableWittyLoading);
       if (typeof data.cropEnabled === "boolean") store.setCropEnabled(data.cropEnabled);
       if (data.paletteMode === "swatch" || data.paletteMode === "card") {
@@ -806,6 +816,9 @@ export default function SettingsPanel() {
     store.setHeaderNavAlignment(DEFAULT_SETTINGS.headerNavAlignment);
     store.setEnableBlur(DEFAULT_SETTINGS.enableBlur);
     store.setEnableFancyLoading(DEFAULT_SETTINGS.enableFancyLoading);
+    store.setEnableViewTransitionAnimations(
+      DEFAULT_SETTINGS.enableViewTransitionAnimations,
+    );
     store.setEnableWittyLoading(DEFAULT_SETTINGS.enableWittyLoading);
     store.setCropEnabled(DEFAULT_SETTINGS.cropEnabled);
     store.setPaletteMode(DEFAULT_SETTINGS.paletteMode);
@@ -882,6 +895,7 @@ export default function SettingsPanel() {
       item("nav-align", "general", "settings.group_general_appearance", "settings.header_nav_alignment_heading"),
       item("blur", "general", "settings.group_general_appearance", "settings.enable_blur_heading"),
       item("fancy-loading", "general", "settings.group_general_appearance", "settings.enable_fancy_loading_heading"),
+      item("view-transition", "general", "settings.group_general_appearance", "settings.enable_view_transition_heading"),
       item("witty-loading", "general", "settings.group_general_appearance", "settings.witty_loading"),
       item("crop", "general", "settings.group_general_workflow", "settings.crop_enabled_heading"),
       item("palette-mode", "general", "settings.group_general_workflow", "settings.palette_mode_heading"),
@@ -1510,6 +1524,26 @@ export default function SettingsPanel() {
                     checked={enableFancyLoading}
                     onChange={setEnableFancyLoading}
                     ariaLabel={t("settings.enable_fancy_loading_heading")}
+                  />
+                </div>
+
+                <div
+                  data-testid="settings-view-transition-section"
+                  className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
+                >
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      <span>{t("settings.enable_view_transition_heading")}</span>
+                      <HelpDot
+                        title={t("settings.enable_view_transition_heading")}
+                        description={t("settings.enable_view_transition_desc")}
+                      />
+                    </h3>
+                  </div>
+                  <Switch
+                    checked={enableViewTransitionAnimations}
+                    onChange={setEnableViewTransitionAnimations}
+                    ariaLabel={t("settings.enable_view_transition_heading")}
                   />
                 </div>
 

@@ -114,6 +114,7 @@ export interface SettingsState {
   lastSlicerId: string;
   enableBlur: boolean;
   enableFancyLoading: boolean;
+  enableViewTransitionAnimations: boolean;
   enableWittyLoading: boolean;
   enableCompletionNotifications: boolean;
   /**
@@ -198,6 +199,7 @@ export interface SettingsActions {
   setLastSlicerId: (id: string) => void;
   setEnableBlur: (enabled: boolean) => void;
   setEnableFancyLoading: (enabled: boolean) => void;
+  setEnableViewTransitionAnimations: (enabled: boolean) => void;
   setEnableWittyLoading: (enabled: boolean) => void;
   setEnableCompletionNotifications: (enabled: boolean) => void;
   setEnableSmoothVectorPreview: (enabled: boolean) => void;
@@ -243,6 +245,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   lastSlicerId: "",
   enableBlur: true,
   enableFancyLoading: true,
+  enableViewTransitionAnimations: true,
   enableWittyLoading: true,
   enableCompletionNotifications: false,
   enableSmoothVectorPreview: true,
@@ -458,6 +461,12 @@ export function deriveBackendDeviceSettingsPatch(
     "enableFancyLoading",
     typeof settings.enable_fancy_loading === "boolean"
       ? settings.enable_fancy_loading
+      : undefined,
+  );
+  setScalarIfFresh(
+    "enableViewTransitionAnimations",
+    typeof settings.enable_view_transition_animations === "boolean"
+      ? settings.enable_view_transition_animations
       : undefined,
   );
   setScalarIfFresh(
@@ -802,6 +811,9 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
       setEnableFancyLoading: (enabled: boolean) =>
         set({ enableFancyLoading: enabled }),
 
+      setEnableViewTransitionAnimations: (enabled: boolean) =>
+        set({ enableViewTransitionAnimations: enabled }),
+
       setEnableWittyLoading: (enabled: boolean) =>
         set({ enableWittyLoading: enabled }),
 
@@ -1057,6 +1069,8 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
             enable_crop_modal: state.cropEnabled,
             enable_blur: state.enableBlur,
             enable_fancy_loading: state.enableFancyLoading,
+            enable_view_transition_animations:
+              state.enableViewTransitionAnimations,
             enable_witty_loading: state.enableWittyLoading,
             enable_completion_notifications:
               state.enableCompletionNotifications,
