@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ColorMode, ModelingMode } from "../api/types";
 import { I18nProvider } from "../i18n/context";
@@ -13,6 +13,7 @@ import { getProjectWorkspace } from "../project/workspace";
 import { DEFAULT_CONVERTER_RECIPE_PUZZLE, type ConverterRecipe } from "../recipe/types";
 import { DEFAULT_STATE, useConverterStore } from "../stores/converter";
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
+import { usePresetStore } from "../stores/presetStore";
 import ObjectInspector from "../studio/ObjectInspector";
 import StudioWorkspacePage from "../studio/StudioWorkspacePage";
 
@@ -444,6 +445,10 @@ describe("P16 R22/A22 right-inspector Global / Object dual scope", () => {
     ).toBe(false);
   });
 
+  it("defaults separate_backing to true in converter store initial state", () => {
+    expect(DEFAULT_STATE.separate_backing).toBe(true);
+  });
+
   it("controls structure mode, backing settings, and bulk print width for all objects in Global Settings", async () => {
     const obj1 = makeObject("obj-1", "First.svg", 60, "a");
     const obj2 = makeObject("obj-2", "Second.svg", 140, "b");
@@ -468,7 +473,7 @@ describe("P16 R22/A22 right-inspector Global / Object dual scope", () => {
     ).toBe("Single-sided");
     expect(useConverterStore.getState().structure_mode).toBe("Single-sided");
 
-    // Update backing thickness & infill density
+    // Update backing thickness in Core tab, then switch to Config tab for backing infill density
     await act(async () => {
       fireEvent.change(screen.getByTestId("global-input-spacer_thick"), {
         target: { value: "1.6" },
@@ -478,8 +483,22 @@ describe("P16 R22/A22 right-inspector Global / Object dual scope", () => {
       workspace.project.getState().document.plate.converterSettings?.geometry.spacer_thick,
     ).toBe(1.6);
 
+    // Backing infill density lives in the Config (`配置`) tab under Backing Process, not Core (`基础`)
+    expect(
+      within(screen.getByTestId("global-plate-geometry-section")).queryByTestId(
+        "process-override-input-backing_infill_density",
+      ),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByTestId("inspector-tab-stack"));
+    expect(screen.getByTestId("backing-process-overrides-group")).toBeInTheDocument();
+    const backingDensityInput = screen.getByTestId(
+      "process-override-input-backing_infill_density",
+    ) as HTMLInputElement;
+    expect(backingDensityInput.value).toBe("96");
+
     await act(async () => {
-      fireEvent.change(screen.getByTestId("global-input-backing_infill_density_percent"), {
+      fireEvent.change(backingDensityInput, {
         target: { value: "50" },
       });
     });
@@ -487,8 +506,10 @@ describe("P16 R22/A22 right-inspector Global / Object dual scope", () => {
       workspace.project.getState().document.plate.converterSettings?.geometry
         .backing_infill_density_percent,
     ).toBe(50);
+    expect(usePresetStore.getState().activeProcessOverrides.backing_infill_density).toBe("50%");
 
-    // Apply unified print width 90mm to all objects in one undoable batch
+    // Switch back to Core tab and apply unified print width 90mm to all objects in one undoable batch
+    fireEvent.click(screen.getByTestId("inspector-tab-object"));
     const widthInput = screen.getByTestId("global-input-print_width");
     fireEvent.change(widthInput, { target: { value: "90" } });
     await act(async () => {

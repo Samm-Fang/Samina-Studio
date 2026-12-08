@@ -1,3 +1,5 @@
+import { MD3_PILL_SPRING } from "../../utils/motion";
+
 /**
  * navTabStyles - Shared tab styles for the primary and secondary navigation.
  * 主导航与子导航共用的标签样式。
@@ -29,12 +31,7 @@ const NAV_TAB_ACTIVE_TEXT_CLASS = "text-[color:var(--nav-tab-selected-text)]";
 export const NAV_TAB_INDICATOR_CLASS =
   "absolute inset-0 rounded-full bg-[var(--nav-tab-selected-bg)]";
 
-export const NAV_TAB_INDICATOR_TRANSITION = {
-  type: "spring",
-  stiffness: 560,
-  damping: 38,
-  mass: 0.55,
-} as const;
+export const NAV_TAB_INDICATOR_TRANSITION = MD3_PILL_SPRING;
 
 export const SECONDARY_NAV_TAB_ICON_CLASS =
   "flex items-center justify-center [&>svg]:h-3.5 [&>svg]:w-3.5";

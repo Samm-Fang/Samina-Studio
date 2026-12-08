@@ -24,6 +24,7 @@ import {
 } from "@floating-ui/react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useI18n } from "../../i18n/context";
+import { MD3_POPOVER_TRANSITION } from "../../utils/motion";
 import { buildWikiDocUrl, type WikiDocPath } from "../../utils/wikiDocs";
 import { bindVerticalWheelScrollChain } from "../../utils/wheelScrollChain";
 
@@ -166,17 +167,17 @@ export default function WikiTooltip({
       className={`z-[9999] ${resolvedWikiUrl ? "pointer-events-auto" : "pointer-events-none"}`}
     >
       <motion.div
-        initial={{ opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: 4 }}
-        transition={{ duration: 0.15 }}
-        className="max-w-xs rounded-lg border border-slate-200 bg-slate-100 px-3 py-2.5 shadow-lg dark:border-slate-700 dark:bg-slate-800"
+        initial={{ opacity: 0, y: 4, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 4, scale: 0.98 }}
+        transition={MD3_POPOVER_TRANSITION}
+        className="max-w-xs rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-3 py-2.5"
       >
-        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+        <div className="text-sm font-semibold text-[var(--md-on-surface)]">
           {title}
         </div>
         {description && (
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 whitespace-pre-line">
+          <div className="mt-1 whitespace-pre-line text-xs text-[var(--md-on-surface-variant)]">
             {description}
           </div>
         )}
@@ -186,7 +187,7 @@ export default function WikiTooltip({
             target="_blank"
             rel="noopener noreferrer"
             onClick={handleWikiClick}
-            className="pointer-events-auto text-xs text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 mt-2 inline-flex items-center gap-1"
+            className="pointer-events-auto mt-2 inline-flex items-center gap-1 text-xs font-medium text-[var(--md-primary)] transition-opacity duration-150 hover:opacity-80"
           >
             {t("wiki_tooltip_link")}
           </a>

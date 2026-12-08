@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
+import { MD3_PILL_SPRING } from "../utils/motion";
 import TransientBanner from "./ui/TransientBanner";
 import { LibraryIdentity, LibraryFields } from "./ui/LibraryDetails";
 import CloudLibraryPreview, { type CloudPreviewItem } from "./ui/CloudLibraryPreview";
@@ -491,7 +492,7 @@ export default function LutCloudSyncPanel() {
                   {active && (
                     <motion.span
                       layoutId="lut-cloud-filter-pill"
-                      transition={{ type: "spring", stiffness: 520, damping: 38 }}
+                      transition={MD3_PILL_SPRING}
                       className="absolute inset-0 rounded-full border border-[var(--md-pink-accent)]/40 bg-[var(--md-primary-container)]"
                     />
                   )}

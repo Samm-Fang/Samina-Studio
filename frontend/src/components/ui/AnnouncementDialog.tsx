@@ -81,7 +81,7 @@ export default function AnnouncementDialog({
               {t("announcement_title")}
             </h2>
             <span
-              className="inline-flex shrink-0 items-center rounded-full bg-sky-100 px-2.5 py-1 text-xs font-medium text-sky-700 dark:bg-sky-950/40 dark:text-sky-300"
+              className="inline-flex shrink-0 items-center rounded-full bg-[var(--md-primary-container)] px-2.5 py-1 text-xs font-medium text-[var(--md-on-primary-container)]"
               aria-label={versionLabel}
               title={versionLabel}
             >

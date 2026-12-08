@@ -1,5 +1,8 @@
 import { useMemo, useState } from "react";
 import { useStore } from "zustand";
+import { StructureMode } from "../api/types";
+import HelpDot from "../components/ui/HelpDot";
+import Switch from "../components/ui/Switch";
 import { useI18n } from "../i18n/context";
 import {
   BUILTIN_PROCESS_PRESETS,
@@ -10,16 +13,8 @@ import {
 } from "../project/effectiveExportParams";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
-import {
-  usePresetStore,
-  type DevicePreset,
-  type FilamentPreset,
-} from "../stores/presetStore";
+import { usePresetStore } from "../stores/presetStore";
 import { useSettingsStore } from "../stores/settingsStore";
-
-type PendingSwitchAction =
-  | { kind: "process"; presetId: string }
-  | { kind: "combo"; comboId: string };
 
 interface OverrideFieldConfig {
   key: string;
@@ -27,10 +22,16 @@ interface OverrideFieldConfig {
   unit?: string;
   kind: "number" | "text" | "select";
   step?: string;
+  min?: number;
+  max?: number;
+  hintKey?: string;
   options?: Array<{ value: string; labelKey: string }>;
 }
 
 type GroupConfigMode = "merged" | "individual";
+
+const UNIT_MM_S = "mm/s";
+const UNIT_MM = "mm";
 
 const SPEED_ALWAYS_FIELDS: readonly OverrideFieldConfig[] = [
   { key: "initial_layer_speed", labelKey: "export_param_initial_layer_speed", unit: "mm/s", kind: "number", step: "5" },
@@ -86,35 +87,38 @@ const FLOW_ARACHNE_FIELDS: readonly OverrideFieldConfig[] = [
   },
 ];
 
-function applyDevicePresetToSettings(preset: DevicePreset): void {
-  const s = useSettingsStore.getState();
-  s.setPrinterModel(preset.printerModel);
-  s.setSlicerSoftware(preset.slicerSoftware);
-  s.setNozzleSize(preset.nozzleSize);
-  s.setDeviceProfileId(preset.deviceProfileId);
-  s.setBuildPlateForMachine(
-    preset.deviceProfileId || preset.printerModel,
-    preset.buildPlateId,
-  );
-  s.setCustom3mfTemplateId(preset.custom3mfTemplateId);
-}
+const BACKING_SPEED_FIELDS: readonly OverrideFieldConfig[] = [
+  {
+    key: "backing_outer_wall_speed",
+    labelKey: "export_param_backing_outer_wall_speed",
+    unit: "mm/s",
+    kind: "number",
+    step: "10",
+    min: 5,
+    max: 600,
+  },
+  {
+    key: "backing_infill_speed",
+    labelKey: "export_param_backing_infill_speed",
+    unit: "mm/s",
+    kind: "number",
+    step: "10",
+    min: 5,
+    max: 600,
+    hintKey: "export_param_backing_infill_speed_hint",
+  },
+];
 
-function applyFilamentPresetToConverter(preset: FilamentPreset): void {
-  const c = useConverterStore.getState();
-  c.setSourceVersion(preset.sourceVersion);
-  if (preset.sourceVersion === "material") {
-    c.setSelectedMaterialDirNames([...preset.selectedMaterialDirNames]);
-    c.setMaterialBackingMaterialDirName(preset.materialBackingMaterialDirName);
-  } else if (preset.sourceVersion === "legacy") {
-    c.setLegacyLutNames([...preset.lutNames]);
-  } else if (preset.sourceVersion === "native") {
-    c.setNativeBrandKey(preset.selectedNativeBrandKey);
-    c.setNativeDbNames([...preset.selectedNativeDbNames]);
-  }
-  useSettingsStore
-    .getState()
-    .setMaterialDeltaE00Tolerance(preset.materialDeltaE00Tolerance);
-}
+/** Patterns that support up to 100% sparse infill density in Bambu/Orca slicers. */
+const BACKING_PATTERN_OPTIONS: ReadonlyArray<{ value: string; labelKey: string }> = [
+  { value: "line", labelKey: "preset_enum_line" },
+  { value: "rectilinear", labelKey: "preset_enum_rectilinear" },
+  { value: "alignedrectilinear", labelKey: "preset_enum_alignedrectilinear" },
+  { value: "concentric", labelKey: "preset_enum_concentric" },
+  { value: "zig-zag", labelKey: "preset_enum_zigzag" },
+  { value: "monotonic", labelKey: "preset_enum_monotonic" },
+  { value: "monotonicline", labelKey: "preset_enum_monotonicline" },
+];
 
 function resolveLocalizedPresetName(
   preset: ProcessPresetDefinition,
@@ -125,6 +129,10 @@ function resolveLocalizedPresetName(
     : (preset.nameZh ?? preset.name);
 }
 
+function stripPercentSuffix(value: string): string {
+  return value.trim().replace(/%$/, "").trim();
+}
+
 export default function ExportPresetsPanel() {
   const { t, lang } = useI18n();
   const workspace = getProjectWorkspace();
@@ -133,55 +141,34 @@ export default function ExportPresetsPanel() {
     (s) => s.document.plate.zBoundariesUm,
   );
 
-  // Device settings
+  // Device settings (used by effective export parameter resolver)
   const printerModel = useSettingsStore((s) => s.printerModel);
   const slicerSoftware = useSettingsStore((s) => s.slicerSoftware);
   const nozzleSize = useSettingsStore((s) => s.nozzleSize);
-  const deviceProfileId = useSettingsStore((s) => s.deviceProfileId);
-  const buildPlateId = useSettingsStore((s) => s.buildPlateId);
-  const custom3mfTemplateId = useSettingsStore((s) => s.custom3mfTemplateId);
-  const materialDeltaE00Tolerance = useSettingsStore(
-    (s) => s.materialDeltaE00Tolerance,
-  );
 
-  // Filament / Converter state
+  // Converter state
   const sourceVersion = useConverterStore((s) => s.source_version);
-  const selectedMaterialDirNames = useConverterStore(
-    (s) => s.selectedMaterialDirNames,
-  );
-  const materialBackingMaterialDirName = useConverterStore(
-    (s) => s.materialBackingMaterialDirName,
-  );
-  const lutNames = useConverterStore((s) => s.lut_names);
-  const selectedNativeBrandKey = useConverterStore(
-    (s) => s.selectedNativeBrandKey,
-  );
-  const selectedNativeDbNames = useConverterStore(
-    (s) => s.selectedNativeDbNames,
-  );
   const materialLayerHeightMm = useConverterStore((s) => s.materialLayerHeightMm);
   const layerHeightMm = useConverterStore((s) => s.layer_height_mm);
   const selectedLutLayerHeightMm = useConverterStore(
     (s) => s.selectedLutInfo?.layer_height_mm ?? null,
   );
   const enableRelief = useConverterStore((s) => s.enable_relief);
+  const modelSurfaceEnabled = useConverterStore((s) => s.modelSurfaceEnabled);
+  const structureMode = useConverterStore((s) => s.structure_mode);
   const backingInfillDensityPercent = useConverterStore(
     (s) => s.backing_infill_density_percent,
   );
 
-  // Preset store state
-  const activeDevicePresetId = usePresetStore((s) => s.activeDevicePresetId);
-  const activeFilamentPresetId = usePresetStore(
-    (s) => s.activeFilamentPresetId,
-  );
+  const ironingAllowed = structureMode === StructureMode.SINGLE_SIDED;
+  const backingInfillDisabled = modelSurfaceEnabled || enableRelief;
+
+  // Process preset store state
   const activeProcessPresetId = usePresetStore((s) => s.activeProcessPresetId);
   const activeProcessOverrides = usePresetStore(
     (s) => s.activeProcessOverrides,
   );
-  const devicePresets = usePresetStore((s) => s.devicePresets);
-  const filamentPresets = usePresetStore((s) => s.filamentPresets);
   const userProcessPresets = usePresetStore((s) => s.userProcessPresets);
-  const combos = usePresetStore((s) => s.combos);
 
   const selectProcessPreset = usePresetStore((s) => s.selectProcessPreset);
   const setProcessOverride = usePresetStore((s) => s.setProcessOverride);
@@ -193,15 +180,6 @@ export default function ExportPresetsPanel() {
   const deleteUserProcessPreset = usePresetStore(
     (s) => s.deleteUserProcessPreset,
   );
-  const saveDevicePreset = usePresetStore((s) => s.saveDevicePreset);
-  const selectDevicePreset = usePresetStore((s) => s.selectDevicePreset);
-  const deleteDevicePreset = usePresetStore((s) => s.deleteDevicePreset);
-  const saveFilamentPreset = usePresetStore((s) => s.saveFilamentPreset);
-  const selectFilamentPreset = usePresetStore((s) => s.selectFilamentPreset);
-  const deleteFilamentPreset = usePresetStore((s) => s.deleteFilamentPreset);
-  const saveCombo = usePresetStore((s) => s.saveCombo);
-  const applyCombo = usePresetStore((s) => s.applyCombo);
-  const deleteCombo = usePresetStore((s) => s.deleteCombo);
 
   const allProcessPresets = useMemo(
     () => [...BUILTIN_PROCESS_PRESETS, ...userProcessPresets],
@@ -252,17 +230,9 @@ export default function ExportPresetsPanel() {
   );
 
   // Local UI draft states
-  const [deviceNameInput, setDeviceNameInput] = useState("");
-  const [deviceError, setDeviceError] = useState<string | null>(null);
-  const [filamentNameInput, setFilamentNameInput] = useState("");
-  const [filamentError, setFilamentError] = useState<string | null>(null);
   const [processSaveAsName, setProcessSaveAsName] = useState("");
   const [processError, setProcessError] = useState<string | null>(null);
-  const [comboNameInput, setComboNameInput] = useState("");
-  const [comboError, setComboError] = useState<string | null>(null);
-
-  const [pendingSwitch, setPendingSwitch] =
-    useState<PendingSwitchAction | null>(null);
+  const [pendingSwitchPresetId, setPendingSwitchPresetId] = useState<string | null>(null);
   const [unsavedSaveName, setUnsavedSaveName] = useState("");
   const [speedConfigMode, setSpeedConfigMode] =
     useState<GroupConfigMode>("merged");
@@ -275,270 +245,53 @@ export default function ExportPresetsPanel() {
     return t("preset_error_invalid_name");
   };
 
-  const executePendingSwitch = (action: PendingSwitchAction) => {
-    if (action.kind === "process") {
-      selectProcessPreset(action.presetId);
-      return;
-    }
-    const applied = applyCombo(action.comboId);
-    if (!applied) return;
-    if (applied.devicePresetId) {
-      const dev = devicePresets.find((d) => d.id === applied.devicePresetId);
-      if (dev) applyDevicePresetToSettings(dev);
-    }
-    if (applied.filamentPresetId) {
-      const fil = filamentPresets.find((f) => f.id === applied.filamentPresetId);
-      if (fil) applyFilamentPresetToConverter(fil);
-    }
+  const syncBackingInfillFromPreset = (presetId: string) => {
+    if (backingInfillDisabled) return;
+    const target = allProcessPresets.find((p) => p.id === presetId);
+    const rawDensity = target?.settings.backing_infill_density ?? "96%";
+    const parsed = Number.parseInt(stripPercentSuffix(rawDensity), 10);
+    const nextPct = Number.isFinite(parsed)
+      ? Math.max(5, Math.min(100, parsed))
+      : 96;
+    void workspace.updateGlobalPlateGeometry({
+      backing_infill_density_percent: nextPct,
+    });
   };
 
   const handleSelectProcessPreset = (nextId: string) => {
     setProcessError(null);
     if (nextId === activeProcessPreset.id) return;
     if (hasUnsaved) {
-      setPendingSwitch({ kind: "process", presetId: nextId });
+      setPendingSwitchPresetId(nextId);
       setUnsavedSaveName(
         `${resolveLocalizedPresetName(activeProcessPreset, lang)} Copy`,
       );
       return;
     }
     selectProcessPreset(nextId);
+    syncBackingInfillFromPreset(nextId);
   };
-
-  const handleApplyCombo = (comboId: string) => {
-    setComboError(null);
-    if (hasUnsaved) {
-      setPendingSwitch({ kind: "combo", comboId });
-      setUnsavedSaveName(
-        `${resolveLocalizedPresetName(activeProcessPreset, lang)} Copy`,
-      );
-      return;
-    }
-    executePendingSwitch({ kind: "combo", comboId });
-  };
-
-  const filamentSummary = useMemo(() => {
-    if (sourceVersion === "material") {
-      return `${t("preset_source_material")} · ${selectedMaterialDirNames.length} · ΔE ${materialDeltaE00Tolerance}`;
-    }
-    if (sourceVersion === "native") {
-      return `${t("preset_source_native")} · ${selectedNativeDbNames.length}`;
-    }
-    return `${t("preset_source_legacy")} · ${lutNames.length}`;
-  }, [
-    lutNames.length,
-    materialDeltaE00Tolerance,
-    selectedMaterialDirNames.length,
-    selectedNativeDbNames.length,
-    sourceVersion,
-    t,
-  ]);
 
   const inputCls =
-    "min-w-0 flex-1 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1 text-xs text-[var(--md-on-surface)] outline-none transition-colors focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]";
+    "min-w-0 flex-1 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1 text-xs text-[var(--md-on-surface)] outline-none transition-colors focus:border-[var(--md-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)]";
   const overrideInputCls =
-    "min-w-0 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2 py-1 text-[11px] text-[var(--md-on-surface)] outline-none transition-colors focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--focus-ring)]";
+    "min-w-0 w-full rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2 py-1 text-[11px] tabular-nums text-[var(--md-on-surface)] outline-none transition-colors focus:border-[var(--md-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
   const btnCls =
-    "rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1 text-[11px] font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[var(--md-surface-container)] disabled:cursor-not-allowed disabled:opacity-45";
-  const sectionCardCls =
-    "flex flex-col gap-1.5 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-2.5";
+    "rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1 text-[11px] font-medium text-[var(--md-on-surface)] transition-colors hover:bg-[var(--md-surface-container)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45";
+  const overrideTagCls =
+    "shrink-0 rounded-full border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-primary-container)]";
 
   return (
     <div
       data-testid="export-presets-panel"
-      className="flex flex-col gap-2.5 text-xs text-[var(--md-on-surface)]"
+      className="flex flex-col text-xs text-[var(--md-on-surface)]"
     >
-      {/* 1. Device Preset */}
-      <section className={sectionCardCls}>
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold">{t("preset_device_title")}</span>
-          <span className="truncate font-mono text-[10px] text-[var(--md-on-surface-variant)]">
-            {`${printerModel} · ${slicerSoftware} · ${nozzleSize} mm`}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <select
-            aria-label={t("preset_select_device_aria")}
-            data-testid="device-preset-select"
-            value={activeDevicePresetId ?? ""}
-            onChange={(event) => {
-              const id = event.target.value;
-              setDeviceError(null);
-              if (!id) {
-                selectDevicePreset(null);
-                return;
-              }
-              const target = devicePresets.find((p) => p.id === id);
-              if (target) {
-                applyDevicePresetToSettings(target);
-                selectDevicePreset(target.id);
-              }
-            }}
-            className={inputCls}
-          >
-            <option value="">{t("preset_unlinked_current")}</option>
-            {devicePresets.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {preset.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            data-testid="device-preset-delete-btn"
-            disabled={!activeDevicePresetId}
-            onClick={() => {
-              if (activeDevicePresetId) {
-                deleteDevicePreset(activeDevicePresetId);
-              }
-            }}
-            className={btnCls}
-          >
-            {t("preset_delete_btn")}
-          </button>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            data-testid="device-preset-name-input"
-            value={deviceNameInput}
-            placeholder={t("preset_name_placeholder")}
-            onChange={(event) => {
-              setDeviceNameInput(event.target.value);
-              setDeviceError(null);
-            }}
-            className={inputCls}
-          />
-          <button
-            type="button"
-            data-testid="device-preset-save-btn"
-            onClick={() => {
-              const res = saveDevicePreset({
-                name: deviceNameInput,
-                printerModel,
-                slicerSoftware,
-                nozzleSize,
-                deviceProfileId,
-                buildPlateId,
-                custom3mfTemplateId,
-              });
-              if ("error" in res) {
-                setDeviceError(translateStoreError(res.error));
-              } else {
-                setDeviceNameInput("");
-                setDeviceError(null);
-              }
-            }}
-            className={btnCls}
-          >
-            {t("preset_save_btn")}
-          </button>
-        </div>
-        {deviceError && (
-          <p role="alert" className="text-[11px] text-[var(--error-text)]">
-            {deviceError}
-          </p>
-        )}
-      </section>
-
-      {/* 2. Filament Preset */}
-      <section className={sectionCardCls}>
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold">{t("preset_filament_title")}</span>
-          <span className="truncate font-mono text-[10px] text-[var(--md-on-surface-variant)]">
-            {filamentSummary}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <select
-            aria-label={t("preset_select_filament_aria")}
-            data-testid="filament-preset-select"
-            value={activeFilamentPresetId ?? ""}
-            onChange={(event) => {
-              const id = event.target.value;
-              setFilamentError(null);
-              if (!id) {
-                selectFilamentPreset(null);
-                return;
-              }
-              const target = filamentPresets.find((p) => p.id === id);
-              if (target) {
-                applyFilamentPresetToConverter(target);
-                selectFilamentPreset(target.id);
-              }
-            }}
-            className={inputCls}
-          >
-            <option value="">{t("preset_unlinked_current")}</option>
-            {filamentPresets.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {preset.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            data-testid="filament-preset-delete-btn"
-            disabled={!activeFilamentPresetId}
-            onClick={() => {
-              if (activeFilamentPresetId) {
-                deleteFilamentPreset(activeFilamentPresetId);
-              }
-            }}
-            className={btnCls}
-          >
-            {t("preset_delete_btn")}
-          </button>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            data-testid="filament-preset-name-input"
-            value={filamentNameInput}
-            placeholder={t("preset_name_placeholder")}
-            onChange={(event) => {
-              setFilamentNameInput(event.target.value);
-              setFilamentError(null);
-            }}
-            className={inputCls}
-          />
-          <button
-            type="button"
-            data-testid="filament-preset-save-btn"
-            onClick={() => {
-              const res = saveFilamentPreset({
-                name: filamentNameInput,
-                sourceVersion,
-                selectedMaterialDirNames: [...selectedMaterialDirNames],
-                materialBackingMaterialDirName,
-                lutNames: [...lutNames],
-                selectedNativeBrandKey,
-                selectedNativeDbNames: [...selectedNativeDbNames],
-                materialDeltaE00Tolerance,
-              });
-              if ("error" in res) {
-                setFilamentError(translateStoreError(res.error));
-              } else {
-                setFilamentNameInput("");
-                setFilamentError(null);
-              }
-            }}
-            className={btnCls}
-          >
-            {t("preset_save_btn")}
-          </button>
-        </div>
-        {filamentError && (
-          <p role="alert" className="text-[11px] text-[var(--error-text)]">
-            {filamentError}
-          </p>
-        )}
-      </section>
-
-      {/* 3. Process Preset */}
-      <section className={`${sectionCardCls} gap-2`}>
+      {/* Process Preset & 3MF Process Overrides */}
+      <section className="studio-scoped-section">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="font-semibold">{t("preset_process_title")}</span>
+          <span className="font-semibold text-[var(--studio-text)]">
+            {t("preset_process_title")}
+          </span>
           <div className="flex items-center gap-1">
             {activeProcessPreset.readonly && (
               <span
@@ -551,7 +304,7 @@ export default function ExportPresetsPanel() {
             {hasUnsaved && (
               <span
                 data-testid="process-preset-unsaved-badge"
-                className="rounded-full border border-[var(--warning-text)] bg-[var(--warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--warning-text)]"
+                className="md3-badge-in rounded-full border border-[var(--warning-text)] bg-[var(--warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--warning-text)]"
               >
                 {t("preset_unsaved_badge")}
               </span>
@@ -578,11 +331,11 @@ export default function ExportPresetsPanel() {
           })}
         </select>
 
-        {pendingSwitch && (
+        {pendingSwitchPresetId && (
           <div
             data-testid="preset-unsaved-prompt"
             role="alertdialog"
-            className="flex flex-col gap-1.5 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5"
+            className="md3-reveal flex flex-col gap-1.5 rounded-xl border border-[var(--warning-text)] bg-[var(--warning-soft)] p-2.5"
           >
             <div className="text-[11px] font-semibold text-[var(--md-on-surface)]">
               {t("preset_unsaved_prompt_title")}
@@ -610,7 +363,7 @@ export default function ExportPresetsPanel() {
                   if ("error" in res) {
                     setProcessError(translateStoreError(res.error));
                   } else {
-                    setPendingSwitch(null);
+                    setPendingSwitchPresetId(null);
                     setProcessError(null);
                   }
                 }}
@@ -622,10 +375,11 @@ export default function ExportPresetsPanel() {
                 type="button"
                 data-testid="preset-unsaved-discard-btn"
                 onClick={() => {
-                  const action = pendingSwitch;
-                  setPendingSwitch(null);
+                  const nextId = pendingSwitchPresetId;
+                  setPendingSwitchPresetId(null);
                   setProcessError(null);
-                  executePendingSwitch(action);
+                  selectProcessPreset(nextId);
+                  syncBackingInfillFromPreset(nextId);
                 }}
                 className={btnCls}
               >
@@ -635,7 +389,7 @@ export default function ExportPresetsPanel() {
                 type="button"
                 data-testid="preset-unsaved-cancel-btn"
                 onClick={() => {
-                  setPendingSwitch(null);
+                  setPendingSwitchPresetId(null);
                   setProcessError(null);
                 }}
                 className={btnCls}
@@ -668,18 +422,34 @@ export default function ExportPresetsPanel() {
           const renderOverrideField = (field: OverrideFieldConfig) => {
             const val = resolveFieldVal(field.key);
             const overridden = isFieldOverridden(field.key);
+            const labelText = t(field.labelKey);
             return (
               <label
                 key={field.key}
                 className="flex min-w-0 flex-col gap-0.5 text-[11px]"
               >
                 <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
-                  <span className="truncate">{t(field.labelKey)}</span>
-                  {overridden && (
-                    <span className="shrink-0 rounded-full border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-primary-container)]">
-                      {t("preset_override_active_tag")}
-                    </span>
-                  )}
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="truncate">{labelText}</span>
+                    {field.hintKey && (
+                      <HelpDot
+                        title={labelText}
+                        description={t(field.hintKey)}
+                      />
+                    )}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {field.unit && (
+                      <span className="font-mono text-[9.5px] opacity-75">
+                        {field.unit}
+                      </span>
+                    )}
+                    {overridden && (
+                      <span className={overrideTagCls}>
+                        {t("preset_override_active_tag")}
+                      </span>
+                    )}
+                  </span>
                 </span>
                 {field.kind === "select" && field.options ? (
                   <select
@@ -711,6 +481,8 @@ export default function ExportPresetsPanel() {
                   <input
                     type="number"
                     step={field.step ?? "1"}
+                    min={field.min}
+                    max={field.max}
                     data-testid={`process-override-input-${field.key}`}
                     value={val}
                     onChange={(event) =>
@@ -726,14 +498,24 @@ export default function ExportPresetsPanel() {
           const mergedSpeed = resolveMergedGroup(INNER_AND_INFILL_SPEED_KEYS);
           const mergedLineWidth = resolveMergedGroup(UNIFIED_LINE_WIDTH_KEYS);
 
+          const rawBackingDensity = backingInfillDisabled
+            ? "100"
+            : stripPercentSuffix(resolveFieldVal("backing_infill_density") || "96%");
+          const backingPattern = resolveFieldVal("backing_infill_pattern") || "line";
+          const backingIroningEnabled = resolveFieldVal("backing_ironing_enabled") === "1";
+          const backingIroningSpeed = resolveFieldVal("backing_ironing_speed") || "55";
+          const rawBackingIroningFlow = stripPercentSuffix(
+            resolveFieldVal("backing_ironing_flow") || "21%",
+          );
+
           return (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 pt-0.5">
               <div className="text-[11px] font-medium text-[var(--md-on-surface-variant)]">
                 {t("preset_overrides_heading")}
               </div>
 
               {/* Speed Group */}
-              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/60 p-2">
+              <div className="studio-config-well">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-[var(--md-on-surface)]">
                     {t("preset_speed_group_title")}
@@ -759,11 +541,14 @@ export default function ExportPresetsPanel() {
                         <span className="truncate">
                           {t("preset_merged_inner_infill_speed")}
                         </span>
-                        {mergedSpeed.overridden && (
-                          <span className="shrink-0 rounded-full border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-primary-container)]">
-                            {t("preset_override_active_tag")}
-                          </span>
-                        )}
+                        <span className="flex shrink-0 items-center gap-1">
+                          <span className="font-mono text-[9.5px] opacity-75">{UNIT_MM_S}</span>
+                          {mergedSpeed.overridden && (
+                            <span className={overrideTagCls}>
+                              {t("preset_override_active_tag")}
+                            </span>
+                          )}
+                        </span>
                       </span>
                       <input
                         type="number"
@@ -792,7 +577,7 @@ export default function ExportPresetsPanel() {
               </div>
 
               {/* Line Width Group */}
-              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/60 p-2">
+              <div className="studio-config-well">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-[var(--md-on-surface)]">
                     {t("preset_line_width_group_title")}
@@ -817,11 +602,14 @@ export default function ExportPresetsPanel() {
                         <span className="truncate">
                           {t("preset_merged_unified_line_width")}
                         </span>
-                        {mergedLineWidth.overridden && (
-                          <span className="shrink-0 rounded-full border border-[var(--md-pink-accent)]/50 bg-[var(--md-primary-container)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--md-on-primary-container)]">
-                            {t("preset_override_active_tag")}
-                          </span>
-                        )}
+                        <span className="flex shrink-0 items-center gap-1">
+                          <span className="font-mono text-[9.5px] opacity-75">{UNIT_MM}</span>
+                          {mergedLineWidth.overridden && (
+                            <span className={overrideTagCls}>
+                              {t("preset_override_active_tag")}
+                            </span>
+                          )}
+                        </span>
                       </span>
                       <input
                         type="number"
@@ -851,7 +639,7 @@ export default function ExportPresetsPanel() {
               </div>
 
               {/* Flow & Arachne Group */}
-              <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/60 p-2">
+              <div className="studio-config-well">
                 <span className="text-[11px] font-semibold text-[var(--md-on-surface)]">
                   {t("preset_flow_arachne_group_title")}
                 </span>
@@ -859,12 +647,251 @@ export default function ExportPresetsPanel() {
                   {FLOW_ARACHNE_FIELDS.map(renderOverrideField)}
                 </div>
               </div>
+
+              {/* Backing Process Group (3MF Backing Height-Range Modifier) */}
+              <div
+                data-testid="backing-process-overrides-group"
+                className="studio-config-well"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--md-on-surface)]">
+                    <span>{t("preset_backing_group_title")}</span>
+                    <HelpDot
+                      title={t("preset_backing_group_title")}
+                      description={t("preset_backing_group_hint")}
+                    />
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {BACKING_SPEED_FIELDS.map(renderOverrideField)}
+
+                  {/* Backing Infill Density (default 96%) */}
+                  <label className="flex min-w-0 flex-col gap-0.5 text-[11px]">
+                    <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
+                      <span className="truncate">
+                        {t("export_param_backing_infill_density")}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <span className="font-mono text-[9.5px] opacity-75">%</span>
+                        {!backingInfillDisabled &&
+                          isFieldOverridden("backing_infill_density") && (
+                            <span className={overrideTagCls}>
+                              {t("preset_override_active_tag")}
+                            </span>
+                          )}
+                      </span>
+                    </span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={100}
+                      step={5}
+                      disabled={backingInfillDisabled}
+                      data-testid="process-override-input-backing_infill_density"
+                      value={rawBackingDensity}
+                      onChange={(event) => {
+                        const raw = event.target.value.trim();
+                        if (!raw) return;
+                        const num = Number(raw);
+                        if (!Number.isFinite(num)) return;
+                        const clamped = Math.max(5, Math.min(100, Math.round(num)));
+                        setProcessOverride("backing_infill_density", `${clamped}%`);
+                        void workspace.updateGlobalPlateGeometry({
+                          backing_infill_density_percent: clamped,
+                        });
+                      }}
+                      className={overrideInputCls}
+                    />
+                  </label>
+
+                  {/* Backing Infill Pattern (100%-capable patterns only, default line) */}
+                  <label className="flex min-w-0 flex-col gap-0.5 text-[11px]">
+                    <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
+                      <span className="truncate">
+                        {t("export_param_backing_infill_pattern")}
+                      </span>
+                      {isFieldOverridden("backing_infill_pattern") && (
+                        <span className={overrideTagCls}>
+                          {t("preset_override_active_tag")}
+                        </span>
+                      )}
+                    </span>
+                    <select
+                      data-testid="process-override-input-backing_infill_pattern"
+                      value={backingPattern}
+                      onChange={(event) =>
+                        setProcessOverride(
+                          "backing_infill_pattern",
+                          event.target.value,
+                        )
+                      }
+                      className={overrideInputCls}
+                    >
+                      {BACKING_PATTERN_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(opt.labelKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {backingInfillDisabled && (
+                  <p
+                    data-testid="backing-infill-disabled-hint"
+                    className="text-[10.5px] leading-snug text-[var(--md-on-surface-variant)]"
+                  >
+                    {t(
+                      modelSurfaceEnabled
+                        ? "basic_backing_infill_disabled_model_surface"
+                        : "basic_backing_infill_disabled_relief",
+                    )}
+                  </p>
+                )}
+
+                {/* Backing Ironing Toggle (Single-sided face-down only) */}
+                <div
+                  data-testid="backing-ironing-row"
+                  className="flex flex-col gap-1 border-t border-[var(--studio-line)]/80 pt-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[var(--md-on-surface)]">
+                      <span className="truncate">
+                        {t("export_param_backing_ironing_enabled")}
+                      </span>
+                      {ironingAllowed &&
+                        isFieldOverridden("backing_ironing_enabled") && (
+                          <span className={overrideTagCls}>
+                            {t("preset_override_active_tag")}
+                          </span>
+                        )}
+                    </span>
+                    <Switch
+                      testId="process-override-input-backing_ironing_enabled"
+                      ariaLabel={t("export_param_backing_ironing_enabled")}
+                      checked={ironingAllowed && backingIroningEnabled}
+                      disabled={!ironingAllowed}
+                      onChange={(checked) =>
+                        setProcessOverride(
+                          "backing_ironing_enabled",
+                          checked ? "1" : "0",
+                        )
+                      }
+                    />
+                  </div>
+                  {!ironingAllowed && (
+                    <p
+                      data-testid="backing-ironing-disabled-hint"
+                      className="text-[10.5px] leading-snug text-[var(--md-on-surface-variant)]"
+                    >
+                      {t("preset_backing_ironing_only_single_down_hint")}
+                    </p>
+                  )}
+
+                  {/* Default-collapsed Ironing Tuning Disclosure */}
+                  <details
+                    data-testid="backing-ironing-tuning-details"
+                    className="studio-config-subdisclosure"
+                  >
+                    <summary>
+                      <span className="flex items-center gap-1.5">
+                        <svg
+                          className="studio-feature-chevron"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M6 3.75L10.25 8L6 12.25"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span>{t("preset_backing_ironing_tuning_summary")}</span>
+                      </span>
+                      <span className="font-mono text-[10px] tabular-nums text-[var(--md-on-surface-variant)]">
+                        {`${backingIroningSpeed} mm/s · ${rawBackingIroningFlow}%`}
+                      </span>
+                    </summary>
+                    <div className="studio-config-subdisclosure-body grid grid-cols-2 gap-1.5">
+                      <label className="flex min-w-0 flex-col gap-0.5 text-[11px]">
+                        <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
+                          <span className="truncate">
+                            {t("export_param_backing_ironing_speed")}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <span className="font-mono text-[9.5px] opacity-75">
+                              {UNIT_MM_S}
+                            </span>
+                            {isFieldOverridden("backing_ironing_speed") && (
+                              <span className={overrideTagCls}>
+                                {t("preset_override_active_tag")}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <input
+                          type="number"
+                          min={5}
+                          max={300}
+                          step={5}
+                          disabled={!ironingAllowed}
+                          data-testid="process-override-input-backing_ironing_speed"
+                          value={backingIroningSpeed}
+                          onChange={(event) => {
+                            const next = event.target.value.trim();
+                            if (!next) return;
+                            setProcessOverride("backing_ironing_speed", next);
+                          }}
+                          className={overrideInputCls}
+                        />
+                      </label>
+
+                      <label className="flex min-w-0 flex-col gap-0.5 text-[11px]">
+                        <span className="flex items-center justify-between gap-1 text-[var(--md-on-surface-variant)]">
+                          <span className="truncate">
+                            {t("export_param_backing_ironing_flow")}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <span className="font-mono text-[9.5px] opacity-75">
+                              %
+                            </span>
+                            {isFieldOverridden("backing_ironing_flow") && (
+                              <span className={overrideTagCls}>
+                                {t("preset_override_active_tag")}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={1}
+                          disabled={!ironingAllowed}
+                          data-testid="process-override-input-backing_ironing_flow"
+                          value={rawBackingIroningFlow}
+                          onChange={(event) => {
+                            const next = event.target.value.trim();
+                            if (!next) return;
+                            setProcessOverride("backing_ironing_flow", `${next}%`);
+                          }}
+                          className={overrideInputCls}
+                        />
+                      </label>
+                    </div>
+                  </details>
+                </div>
+              </div>
             </div>
           );
         })()}
 
         {/* Save As / Overwrite / Reset / Delete actions */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 pt-1">
           <input
             type="text"
             data-testid="process-preset-save-as-input"
@@ -917,6 +944,7 @@ export default function ExportPresetsPanel() {
             disabled={!hasUnsaved}
             onClick={() => {
               clearProcessOverrides();
+              syncBackingInfillFromPreset(activeProcessPreset.id);
               setProcessError(null);
             }}
             className={btnCls}
@@ -944,80 +972,6 @@ export default function ExportPresetsPanel() {
           <p role="alert" className="text-[11px] text-[var(--error-text)]">
             {processError}
           </p>
-        )}
-      </section>
-
-      {/* 4. Saved Combos */}
-      <section className={sectionCardCls}>
-        <span className="font-semibold">{t("preset_combos_title")}</span>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            data-testid="combo-name-input"
-            value={comboNameInput}
-            placeholder={t("preset_combo_name_placeholder")}
-            onChange={(event) => {
-              setComboNameInput(event.target.value);
-              setComboError(null);
-            }}
-            className={inputCls}
-          />
-          <button
-            type="button"
-            data-testid="combo-save-btn"
-            onClick={() => {
-              const res = saveCombo(comboNameInput);
-              if ("error" in res) {
-                setComboError(translateStoreError(res.error));
-              } else {
-                setComboNameInput("");
-                setComboError(null);
-              }
-            }}
-            className={btnCls}
-          >
-            {t("preset_save_combo_btn")}
-          </button>
-        </div>
-        {comboError && (
-          <p role="alert" className="text-[11px] text-[var(--error-text)]">
-            {comboError}
-          </p>
-        )}
-        {combos.length === 0 ? (
-          <p className="text-[11px] text-[var(--md-on-surface-variant)]">
-            {t("preset_no_combos")}
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {combos.map((combo) => (
-              <li
-                key={combo.id}
-                data-testid={`combo-item-${combo.id}`}
-                className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1.5"
-              >
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {combo.name}
-                </span>
-                <button
-                  type="button"
-                  data-testid={`combo-apply-${combo.id}`}
-                  onClick={() => handleApplyCombo(combo.id)}
-                  className={btnCls}
-                >
-                  {t("preset_apply_btn")}
-                </button>
-                <button
-                  type="button"
-                  data-testid={`combo-delete-${combo.id}`}
-                  onClick={() => deleteCombo(combo.id)}
-                  className={btnCls}
-                >
-                  {t("preset_delete_btn")}
-                </button>
-              </li>
-            ))}
-          </ul>
         )}
       </section>
     </div>

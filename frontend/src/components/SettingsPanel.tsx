@@ -1,20 +1,22 @@
 import DisclosureChevron from "./ui/DisclosureChevron";
 /**
  * SettingsPanel - System settings page.
- * 系统设置页面，包含切片软件设置和缓存清理功能。
+ * 系统设置页面，按清晰层级分组管理打印设备、界面外观、工作流、转换精度与系统维护。
  */
 
 import { motion } from "framer-motion";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type ChangeEvent, type ReactNode } from "react";
 import { useI18n } from "../i18n/context";
 import { apiErrorToVisibleMessage } from "../api/client";
 import {
   clearCache,
   getPrinters,
   getSlicers,
+  getStats,
   migrateLegacyBackendSettings,
 } from "../api/system";
 import {
+  DEFAULT_SETTINGS,
   MATERIAL_DELTA_E00_TOLERANCE_MAX,
   MATERIAL_DELTA_E00_TOLERANCE_MIN,
   MATERIAL_DELTA_E00_TOLERANCE_STEP,
@@ -28,12 +30,15 @@ import {
   type LegacySettingsMigrationReport,
   type NozzleSize,
   type SolverCacheGridResolution,
+  type ThemePreference,
 } from "../stores/settingsStore";
+import { usePresetStore } from "../stores/presetStore";
 import { useSlicerStore } from "../stores/slicerStore";
-import type { PrinterInfo, SlicerOption } from "../api/types";
+import type { PrinterInfo, SlicerOption, StatsResponse } from "../api/types";
 import {
   filterCompatiblePrinters,
   getDetectedSlicerIdForSoftware,
+  getPrinterNozzleSizeOptions,
   resolveDeviceProfileOptionId,
   resolveNozzleSizeOption,
   resolvePrinterOptionId,
@@ -46,9 +51,11 @@ import {
   type BrowserNotificationPermission,
 } from "../utils/browserNotifications";
 import { retryAsync } from "../utils/retryAsync";
+import { MD3_PANEL_TRANSITION } from "../utils/motion";
 import Button from "./ui/Button";
 import Dropdown from "./ui/Dropdown";
 import HelpDot from "./ui/HelpDot";
+import RadioGroup from "./ui/RadioGroup";
 import Slider from "./ui/Slider";
 import Switch from "./ui/Switch";
 import SlicerLogo from "./slicer/SlicerLogo";
@@ -63,9 +70,11 @@ import SvgHoleCompensationSettings from "./sections/SvgHoleCompensationSettings"
 import SettingsCategoryNav, {
   type SettingsCategory,
   type SettingsCategoryId,
+  type SettingsSearchMatch,
 } from "./settings/SettingsCategoryNav";
 import {
   StatusBanner,
+  cx,
   dependentGroupClass,
   workstationInputClass,
 } from "./ui/panelPrimitives";
@@ -74,6 +83,8 @@ import { WIKI_DOCS } from "../utils/wikiDocs";
 const SETTINGS_OPTIONS_RETRY_ATTEMPTS = 6;
 const SETTINGS_OPTIONS_RETRY_DELAY_MS = 1000;
 const SETTINGS_OPTIONS_NOT_CANCELLED = () => false;
+const SUPPORTED_QUICK_NOZZLES = new Set<NozzleSize>(["0.2", "0.25", "0.4"]);
+const SETTINGS_BACKUP_SCHEMA = "samina-settings-backup-v1";
 
 const COMPLETION_NOTIFICATION_STATUS: Record<
   BrowserNotificationPermission,
@@ -110,6 +121,37 @@ function formatSettingsOptionsLoadError(template: string, error: unknown): strin
   return template.replace("{error}", apiErrorToVisibleMessage(error));
 }
 
+interface SettingsGroupProps {
+  title: string;
+  description?: string;
+  testId?: string;
+  children: ReactNode;
+}
+
+/**
+ * Structured visual section group: clear eyebrow heading + flat MD3 tonal container
+ * with hairline internal dividers, avoiding heavy nested bordered card clutter.
+ */
+function SettingsGroup({ title, description, testId, children }: SettingsGroupProps) {
+  return (
+    <div data-testid={testId} className="flex flex-col gap-2.5">
+      <div className="px-0.5">
+        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--md-on-surface-variant)]">
+          {title}
+        </p>
+        {description && (
+          <p className="mt-1 text-xs leading-5 text-[var(--md-on-surface-variant)]/85">
+            {description}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-5 rounded-2xl bg-[var(--md-surface-container-low)] px-5 py-5 [&>div:first-child]:border-t-0 [&>div:first-child]:pt-0">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsPanel() {
   const { t } = useI18n();
 
@@ -124,12 +166,23 @@ export default function SettingsPanel() {
     useState(false);
   const [activeCategory, setActiveCategory] =
     useState<SettingsCategoryId>("device");
+  const [searchQuery, setSearchQuery] = useState("");
   const [machineDialogOpen, setMachineDialogOpen] = useState(false);
   const [manualSetupOpen, setManualSetupOpen] = useState(false);
   const [legacyMigrationReport, setLegacyMigrationReport] =
     useState<LegacySettingsMigrationReport | null>(null);
 
-  // Printer list state (task 5.2)
+  // Maintenance overview & backup feedback states
+  const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Printer list state
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
   const [printersLoading, setPrintersLoading] = useState(true);
   const [printerOptionsError, setPrinterOptionsError] = useState<string | null>(null);
@@ -139,10 +192,20 @@ export default function SettingsPanel() {
   const [slicersLoading, setSlicersLoading] = useState(true);
   const [slicerOptionsError, setSlicerOptionsError] = useState<string | null>(null);
 
-  // Store state (task 5.3)
+  // Settings store state
   const printerModel = useSettingsStore((s) => s.printerModel);
   const language = useSettingsStore((s) => s.language);
   const setLanguage = useSettingsStore((s) => s.setLanguage);
+  const themePreference = useSettingsStore((s) => s.themePreference);
+  const setThemePreference = useSettingsStore((s) => s.setThemePreference);
+  const enableBlur = useSettingsStore((s) => s.enableBlur);
+  const setEnableBlur = useSettingsStore((s) => s.setEnableBlur);
+  const enableFancyLoading = useSettingsStore((s) => s.enableFancyLoading);
+  const setEnableFancyLoading = useSettingsStore((s) => s.setEnableFancyLoading);
+  const cropEnabled = useSettingsStore((s) => s.cropEnabled);
+  const setCropEnabled = useSettingsStore((s) => s.setCropEnabled);
+  const paletteMode = useSettingsStore((s) => s.paletteMode);
+  const setPaletteMode = useSettingsStore((s) => s.setPaletteMode);
   const hasLegacyLuminaSettings = useSettingsStore((s) =>
     s.hasLegacyLuminaSettings(),
   );
@@ -225,6 +288,18 @@ export default function SettingsPanel() {
   const setAutoReplaceGradientBanding = useSettingsStore(
     (s) => s.setAutoReplaceGradientBanding,
   );
+
+  // Local preset counts for Maintenance overview
+  const materialPresetCount = usePresetStore(
+    (s) => s.filamentPresets.filter((p) => p.sourceVersion === "material").length,
+  );
+  const customProcessPresetCount = usePresetStore(
+    (s) => s.userProcessPresets.length,
+  );
+
+  // Slicer store state
+  const isDetectingSlicers = useSlicerStore((s) => s.isDetecting);
+  const detectSlicers = useSlicerStore((s) => s.detectSlicers);
   const isValidatingCustomPath = useSlicerStore(
     (s) => s.isValidatingCustomPath,
   );
@@ -309,6 +384,18 @@ export default function SettingsPanel() {
     }
   }, [t]);
 
+  const loadSystemStats = useCallback(async () => {
+    setStatsLoading(true);
+    try {
+      const data = await getStats();
+      setStats(data);
+    } catch {
+      /* Offline or mocked test environment — keep graceful fallback */
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
+
   // Load printers and slicers on mount.
   useEffect(() => {
     let cancelled = false;
@@ -323,7 +410,7 @@ export default function SettingsPanel() {
   const resolvedPrinterModel = resolvePrinterOptionId(
     printerModel,
     printers,
-    resolvedSlicerSoftware
+    resolvedSlicerSoftware,
   );
   const selectedPrinter = printers.find((p) => p.id === resolvedPrinterModel);
   const resolvedNozzleSize = resolveNozzleSizeOption(
@@ -351,6 +438,16 @@ export default function SettingsPanel() {
     selectedDeviceProfile?.default_build_plate_id ?? "",
     buildPlateSelections,
   );
+
+  const quickNozzleOptions = useMemo(() => {
+    const supported = getPrinterNozzleSizeOptions(
+      selectedPrinter,
+      resolvedSlicerSoftware,
+    );
+    return supported.filter((size): size is NozzleSize =>
+      SUPPORTED_QUICK_NOZZLES.has(size as NozzleSize),
+    );
+  }, [resolvedSlicerSoftware, selectedPrinter]);
 
   useEffect(() => {
     const machineProfileId = selectedDeviceProfile?.machine_profile_id ?? "";
@@ -450,10 +547,8 @@ export default function SettingsPanel() {
     syncToBackend,
   ]);
 
-  // Filter printers by selected slicer
   const filteredPrinters = filterCompatiblePrinters(printers, resolvedSlicerSoftware);
 
-  // Handle printer selection change (task 5.3 + 6.1)
   const handlePrinterChange = (id: string) => {
     setPrinterModel(id);
     const selected = printers.find((p) => p.id === id);
@@ -476,7 +571,6 @@ export default function SettingsPanel() {
     syncToBackend();
   };
 
-  // Handle slicer selection change — auto-select first compatible printer
   const handleSlicerChange = (id: string) => {
     setSlicerSoftware(id);
     const preferredDetectedSlicerId = getDetectedSlicerIdForSoftware(id);
@@ -488,7 +582,6 @@ export default function SettingsPanel() {
     if (nextDetectedSlicerId !== selectedDetectedSlicerId) {
       setSelectedDetectedSlicerId(nextDetectedSlicerId);
     }
-    // If current printer doesn't support the new slicer, switch to first compatible
     const compatible = filterCompatiblePrinters(printers, id);
     const currentStillValid = compatible.some((p) => p.id === resolvedPrinterModel);
     let resolvedPrinter =
@@ -496,7 +589,7 @@ export default function SettingsPanel() {
     if (!currentStillValid && compatible.length > 0) {
       setPrinterModel(compatible[0].id);
       setLastBedLabel(
-        `${compatible[0].bed_width}×${compatible[0].bed_depth} mm`
+        `${compatible[0].bed_width}×${compatible[0].bed_depth} mm`,
       );
       resolvedPrinter = compatible[0];
     }
@@ -556,7 +649,7 @@ export default function SettingsPanel() {
       setCacheResult(
         t("settings.cache_cleared_detail")
           .replace("{count}", String(res.deleted_files))
-          .replace("{size}", size)
+          .replace("{size}", size),
       );
     } catch {
       setCacheResult(t("settings.cache_clear_failed"));
@@ -578,51 +671,273 @@ export default function SettingsPanel() {
     setNotificationPermissionLoading(false);
   };
 
+  const handleExportSettingsBackup = () => {
+    const s = useSettingsStore.getState();
+    const payload = {
+      schema: SETTINGS_BACKUP_SCHEMA,
+      exportedAt: new Date().toISOString(),
+      settings: {
+        language: s.language,
+        themePreference: s.themePreference,
+        headerNavAlignment: s.headerNavAlignment,
+        enableBlur: s.enableBlur,
+        enableFancyLoading: s.enableFancyLoading,
+        enableWittyLoading: s.enableWittyLoading,
+        cropEnabled: s.cropEnabled,
+        paletteMode: s.paletteMode,
+        preserveUploadFilenameFor3mf: s.preserveUploadFilenameFor3mf,
+        enableBaseLayerHeightModifier: s.enableBaseLayerHeightModifier,
+        enableWipeTowerAutoPlacement: s.enableWipeTowerAutoPlacement,
+        enableSolverCacheGridSelection: s.enableSolverCacheGridSelection,
+        solverCacheGridResolution: s.solverCacheGridResolution,
+        svgPixelsPerMm: s.svgPixelsPerMm,
+        materialDeltaE00Tolerance: s.materialDeltaE00Tolerance,
+        autoReplaceGradientBanding: s.autoReplaceGradientBanding,
+        enableSmoothVectorPreview: s.enableSmoothVectorPreview,
+      },
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "samina-settings-backup.json";
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    setBackupFeedback({
+      tone: "success",
+      message: t("settings.backup_exported_msg"),
+    });
+  };
+
+  const handleImportSettingsBackup = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        schema?: unknown;
+        settings?: Record<string, unknown>;
+      };
+      if (
+        !parsed ||
+        parsed.schema !== SETTINGS_BACKUP_SCHEMA ||
+        !parsed.settings ||
+        typeof parsed.settings !== "object"
+      ) {
+        setBackupFeedback({
+          tone: "error",
+          message: t("settings.backup_invalid_msg"),
+        });
+        return;
+      }
+      const data = parsed.settings;
+      const store = useSettingsStore.getState();
+      if (data.language === "zh" || data.language === "en") store.setLanguage(data.language);
+      if (
+        data.themePreference === "light" ||
+        data.themePreference === "dark" ||
+        data.themePreference === "system"
+      ) {
+        store.setThemePreference(data.themePreference);
+      }
+      if (data.headerNavAlignment === "center" || data.headerNavAlignment === "left") {
+        store.setHeaderNavAlignment(data.headerNavAlignment);
+      }
+      if (typeof data.enableBlur === "boolean") store.setEnableBlur(data.enableBlur);
+      if (typeof data.enableFancyLoading === "boolean") store.setEnableFancyLoading(data.enableFancyLoading);
+      if (typeof data.enableWittyLoading === "boolean") store.setEnableWittyLoading(data.enableWittyLoading);
+      if (typeof data.cropEnabled === "boolean") store.setCropEnabled(data.cropEnabled);
+      if (data.paletteMode === "swatch" || data.paletteMode === "card") {
+        store.setPaletteMode(data.paletteMode);
+      }
+      if (typeof data.preserveUploadFilenameFor3mf === "boolean") {
+        store.setPreserveUploadFilenameFor3mf(data.preserveUploadFilenameFor3mf);
+      }
+      if (typeof data.enableBaseLayerHeightModifier === "boolean") {
+        store.setEnableBaseLayerHeightModifier(data.enableBaseLayerHeightModifier);
+      }
+      if (typeof data.enableWipeTowerAutoPlacement === "boolean") {
+        store.setEnableWipeTowerAutoPlacement(data.enableWipeTowerAutoPlacement);
+      }
+      if (typeof data.enableSolverCacheGridSelection === "boolean") {
+        store.setEnableSolverCacheGridSelection(data.enableSolverCacheGridSelection);
+      }
+      if (
+        typeof data.solverCacheGridResolution === "number" &&
+        SOLVER_CACHE_GRID_RESOLUTIONS.includes(
+          data.solverCacheGridResolution as SolverCacheGridResolution,
+        )
+      ) {
+        store.setSolverCacheGridResolution(
+          data.solverCacheGridResolution as SolverCacheGridResolution,
+        );
+      }
+      if (typeof data.svgPixelsPerMm === "number") {
+        store.setSvgPixelsPerMm(data.svgPixelsPerMm);
+      }
+      if (typeof data.materialDeltaE00Tolerance === "number") {
+        store.setMaterialDeltaE00Tolerance(data.materialDeltaE00Tolerance);
+      }
+      if (typeof data.autoReplaceGradientBanding === "boolean") {
+        store.setAutoReplaceGradientBanding(data.autoReplaceGradientBanding);
+      }
+      if (typeof data.enableSmoothVectorPreview === "boolean") {
+        store.setEnableSmoothVectorPreview(data.enableSmoothVectorPreview);
+      }
+      void store.syncToBackend();
+      setBackupFeedback({
+        tone: "success",
+        message: t("settings.backup_imported_msg"),
+      });
+    } catch {
+      setBackupFeedback({
+        tone: "error",
+        message: t("settings.backup_invalid_msg"),
+      });
+    }
+  };
+
+  const handleResetDefaults = () => {
+    const store = useSettingsStore.getState();
+    store.setThemePreference(DEFAULT_SETTINGS.themePreference);
+    store.setHeaderNavAlignment(DEFAULT_SETTINGS.headerNavAlignment);
+    store.setEnableBlur(DEFAULT_SETTINGS.enableBlur);
+    store.setEnableFancyLoading(DEFAULT_SETTINGS.enableFancyLoading);
+    store.setEnableWittyLoading(DEFAULT_SETTINGS.enableWittyLoading);
+    store.setCropEnabled(DEFAULT_SETTINGS.cropEnabled);
+    store.setPaletteMode(DEFAULT_SETTINGS.paletteMode);
+    store.setPreserveUploadFilenameFor3mf(DEFAULT_SETTINGS.preserveUploadFilenameFor3mf);
+    store.setEnableBaseLayerHeightModifier(DEFAULT_SETTINGS.enableBaseLayerHeightModifier);
+    store.setEnableWipeTowerAutoPlacement(DEFAULT_SETTINGS.enableWipeTowerAutoPlacement);
+    store.setEnableSolverCacheGridSelection(DEFAULT_SETTINGS.enableSolverCacheGridSelection);
+    store.setSolverCacheGridResolution(DEFAULT_SETTINGS.solverCacheGridResolution);
+    store.resetSvgPixelsPerMm();
+    store.setMaterialDeltaE00Tolerance(DEFAULT_SETTINGS.materialDeltaE00Tolerance);
+    store.setAutoReplaceGradientBanding(DEFAULT_SETTINGS.autoReplaceGradientBanding);
+    store.setEnableSmoothVectorPreview(DEFAULT_SETTINGS.enableSmoothVectorPreview);
+    void store.syncToBackend();
+    setConfirmingReset(false);
+    setBackupFeedback({
+      tone: "success",
+      message: t("settings.reset_defaults_done_msg"),
+    });
+  };
+
   const completionNotificationStatus =
     COMPLETION_NOTIFICATION_STATUS[notificationPermission];
 
-  const settingsCategories: SettingsCategory[] = [
-    {
-      id: "device",
-      label: t("settings.category_device"),
-      description: t("settings.category_device_desc"),
-    },
-    {
-      id: "general",
-      label: t("settings.category_general"),
-      description: t("settings.category_general_desc"),
-    },
-    {
-      id: "conversion",
-      label: t("settings.category_conversion"),
-      description: t("settings.category_conversion_desc"),
-    },
-    {
-      id: "maintenance",
-      label: t("settings.category_maintenance"),
-      description: t("settings.category_maintenance_desc"),
-    },
-  ];
+  const settingsCategories: SettingsCategory[] = useMemo(
+    () => [
+      {
+        id: "device",
+        label: t("settings.category_device"),
+        description: t("settings.category_device_desc"),
+      },
+      {
+        id: "general",
+        label: t("settings.category_general"),
+        description: t("settings.category_general_desc"),
+      },
+      {
+        id: "conversion",
+        label: t("settings.category_conversion"),
+        description: t("settings.category_conversion_desc"),
+      },
+      {
+        id: "maintenance",
+        label: t("settings.category_maintenance"),
+        description: t("settings.category_maintenance_desc"),
+      },
+    ],
+    [t],
+  );
+
+  const searchIndex = useMemo<SettingsSearchMatch[]>(() => {
+    const labelByCat = new Map(settingsCategories.map((c) => [c.id, c.label]));
+    const item = (
+      id: string,
+      category: SettingsCategoryId,
+      groupKey: string,
+      titleKey: string,
+    ): SettingsSearchMatch => ({
+      id,
+      category,
+      categoryLabel: labelByCat.get(category) ?? category,
+      groupTitle: t(groupKey),
+      title: t(titleKey),
+    });
+    return [
+      item("current-device", "device", "settings.group_device_hardware", "settings.current_device_heading"),
+      item("quick-nozzle", "device", "settings.group_device_hardware", "settings.quick_nozzle_label"),
+      item("build-plate", "device", "settings.group_device_hardware", "settings.build_plate"),
+      item("wipe-tower", "device", "settings.group_device_export", "settings.wipe_tower_auto_placement"),
+      item("base-modifier", "device", "settings.group_device_export", "settings.base_layer_height_modifier"),
+      item("slicer-detect", "device", "settings.group_device_slicer_app", "settings.detected_slicers_label"),
+      item("manual-slicer", "device", "settings.group_device_slicer_app", "settings.manual_setup_heading"),
+      item("theme", "general", "settings.group_general_appearance", "settings.theme_mode_heading"),
+      item("language", "general", "settings.group_general_appearance", "settings.language_label"),
+      item("nav-align", "general", "settings.group_general_appearance", "settings.header_nav_alignment_heading"),
+      item("blur", "general", "settings.group_general_appearance", "settings.enable_blur_heading"),
+      item("fancy-loading", "general", "settings.group_general_appearance", "settings.enable_fancy_loading_heading"),
+      item("witty-loading", "general", "settings.group_general_appearance", "settings.witty_loading"),
+      item("crop", "general", "settings.group_general_workflow", "settings.crop_enabled_heading"),
+      item("palette-mode", "general", "settings.group_general_workflow", "settings.palette_mode_heading"),
+      item("notifications", "general", "settings.group_general_workflow", "settings.completion_notifications_heading"),
+      item("preserve-filename", "general", "settings.group_general_files", "settings.preserve_upload_filename_heading"),
+      item("delta-e", "conversion", "settings.group_conversion_color", "settings.material_delta_e00_tolerance_heading"),
+      item("solver-density", "conversion", "settings.group_conversion_color", "settings.solver_cache_density_heading"),
+      item("gradient-banding", "conversion", "settings.group_conversion_color", "settings.auto_replace_gradient_heading"),
+      item("svg-clarity", "conversion", "settings.group_conversion_geometry", "settings.svg_pixels_per_mm_heading"),
+      item("smooth-vector", "conversion", "settings.group_conversion_preview", "settings.smooth_vector_preview_heading"),
+      item("backup-reset", "maintenance", "settings.group_maintenance_backup", "settings.export_settings_btn"),
+      item("cache", "maintenance", "settings.group_maintenance_cache", "settings.cache"),
+    ];
+  }, [settingsCategories, t]);
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.normalize("NFKC").trim().toLocaleLowerCase();
+    if (!q) return [];
+    return searchIndex.filter((entry) =>
+      `${entry.title} ${entry.groupTitle} ${entry.categoryLabel}`
+        .normalize("NFKC")
+        .toLocaleLowerCase()
+        .includes(q),
+    );
+  }, [searchIndex, searchQuery]);
 
   const handleCategoryChange = (category: SettingsCategoryId) => {
     setActiveCategory(category);
     setMachineDialogOpen(false);
+    setConfirmingReset(false);
   };
 
   return (
     <motion.aside
-      initial={{ opacity: 0, y: 30 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25, ease: "easeOut" }}
+      transition={MD3_PANEL_TRANSITION}
       data-testid="settings-panel"
       className="settings-workspace flex h-full min-h-0 w-full flex-col overflow-hidden"
     >
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[12rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[13rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)] lg:grid-cols-[15.5rem_minmax(0,1fr)]">
         <SettingsCategoryNav
           ariaLabel={t("settings.category_nav_label")}
           categories={settingsCategories}
           activeCategory={activeCategory}
           onChange={handleCategoryChange}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder={t("settings.search_placeholder")}
+          searchClearLabel={t("settings.search_clear")}
+          searchMatches={searchMatches}
+          searchEmptyLabel={t("settings.search_empty")}
+          onSelectSearchMatch={(match) => {
+            handleCategoryChange(match.category);
+            setSearchQuery("");
+          }}
         />
 
         <div
@@ -637,10 +952,11 @@ export default function SettingsPanel() {
             <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
               {settingsCategories.find((category) => category.id === activeCategory)?.label}
             </h2>
-            <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
+            <p className="mt-1.5 text-sm leading-6 text-slate-500 dark:text-slate-400">
               {settingsCategories.find((category) => category.id === activeCategory)?.description}
             </p>
           </header>
+
           {(hasLegacyLuminaSettings || legacyMigrationReport) && (
             <div
               data-testid="legacy-settings-migration-banner"
@@ -720,587 +1036,983 @@ export default function SettingsPanel() {
               </StatusBanner>
             </div>
           )}
+
+          {/* ==================== 1. DEVICE & SLICER ==================== */}
           {activeCategory === "device" && (
             <section
               data-tutorial="device-settings"
-              className="settings-content mx-auto flex w-full max-w-4xl flex-col gap-5"
+              className="settings-content md3-reveal mx-auto flex w-full max-w-4xl flex-col gap-7 pb-8"
             >
-              <div>
-                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-50">
-                  <span>{t("settings.current_device_heading")}</span>
-                  <HelpDot
-                    title={t("settings.current_device_heading")}
-                    description={t("settings.current_device_description")}
-                    wikiPath={WIKI_DOCS.deviceAndSlicer}
-                  />
-                </h3>
-              </div>
-
-              {slicerOptionsError && (
-                <StatusBanner
-                  role="alert"
-                  tone="error"
-                  action={(
-                    <Button
-                      label={t("widget_retry")}
-                      variant="secondary"
-                      size="sm"
-                      loading={slicersLoading}
-                      onClick={() => { void loadSlicerOptions(); }}
-                    />
-                  )}
-                >
-                  {slicerOptionsError}
-                </StatusBanner>
-              )}
-              {printerOptionsError && (
-                <StatusBanner
-                  role="alert"
-                  tone="error"
-                  action={(
-                    <Button
-                      label={t("widget_retry")}
-                      variant="secondary"
-                      size="sm"
-                      loading={printersLoading}
-                      onClick={() => { void loadPrinterOptions(); }}
-                    />
-                  )}
-                >
-                  {printerOptionsError}
-                </StatusBanner>
-              )}
-
-              <div
-                data-testid="machine-adapter-summary"
-                className="grid gap-4 py-1 md:grid-cols-[minmax(0,1fr)_auto] md:items-center"
+              {/* Group 1.1: Hardware & Build Plate */}
+              <SettingsGroup
+                testId="settings-group-device-hardware"
+                title={t("settings.group_device_hardware")}
+                description={t("settings.group_device_hardware_desc")}
               >
-                <div className="flex min-w-0 items-center gap-4">
-                  <div
-                    className={`flex size-24 shrink-0 items-center justify-center ${
-                      selectedPrinterThumbnail
-                        ? "rounded-none bg-transparent"
-                        : "rounded-[8px] bg-[var(--surface-card)]"
-                    }`}
-                  >
-                    {selectedPrinterThumbnail ? (
-                      <PrinterThumbnail
-                        path={selectedPrinterThumbnail}
-                        alt={selectedPrinter?.display_name ?? ""}
+                <div className="flex flex-col gap-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-50">
+                      <span>{t("settings.current_device_heading")}</span>
+                      <HelpDot
+                        title={t("settings.current_device_heading")}
+                        description={t("settings.current_device_description")}
+                        wikiPath={WIKI_DOCS.deviceAndSlicer}
                       />
-                    ) : (
-                      <span className="text-sm font-semibold text-slate-400 dark:text-slate-500">
-                        {printersLoading
-                          ? t("settings.machine_options_loading")
-                          : t("settings.machine_thumbnail_fallback")}
-                      </span>
-                    )}
+                    </h3>
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                      {selectedSlicer && (
-                        <SlicerLogo slicerId={selectedSlicer.id} />
+
+                  {slicerOptionsError && (
+                    <StatusBanner
+                      role="alert"
+                      tone="error"
+                      action={(
+                        <Button
+                          label={t("widget_retry")}
+                          variant="secondary"
+                          size="sm"
+                          loading={slicersLoading}
+                          onClick={() => { void loadSlicerOptions(); }}
+                        />
                       )}
-                      <span className="truncate">
-                        {selectedSlicer?.display_name ??
-                          resolvedSlicerSoftware ??
-                          t("settings.machine_options_loading")}
-                      </span>
-                    </div>
-                    <h4 className="mt-1 truncate text-sm font-semibold text-slate-900 dark:text-slate-50">
-                      {selectedPrinter?.display_name ??
-                        resolvedPrinterModel ??
-                        t("settings.machine_options_loading")}
-                    </h4>
-                    {selectedPrinter && (
-                      <div className="mt-2 flex flex-wrap gap-2 text-xs text-slate-600 dark:text-slate-300">
-                        <span className="px-0 py-1">
-                          {t("settings.bed_size")}: {selectedPrinter.bed_width}
-                          &times;{selectedPrinter.bed_depth} {t("common_unit_mm")}
-                        </span>
-                        <span className="px-0 py-1">
-                          {t("settings.nozzle_size")}: {resolvedNozzleSize}{" "}
-                          {t("common_unit_mm")}
-                        </span>
+                    >
+                      {slicerOptionsError}
+                    </StatusBanner>
+                  )}
+                  {printerOptionsError && (
+                    <StatusBanner
+                      role="alert"
+                      tone="error"
+                      action={(
+                        <Button
+                          label={t("widget_retry")}
+                          variant="secondary"
+                          size="sm"
+                          loading={printersLoading}
+                          onClick={() => { void loadPrinterOptions(); }}
+                        />
+                      )}
+                    >
+                      {printerOptionsError}
+                    </StatusBanner>
+                  )}
+
+                  <div
+                    data-testid="machine-adapter-summary"
+                    className="grid gap-4 py-1 md:grid-cols-[minmax(0,1fr)_auto] md:items-center"
+                  >
+                    <div className="flex min-w-0 items-center gap-4">
+                      <div
+                        className={`flex size-24 shrink-0 items-center justify-center ${
+                          selectedPrinterThumbnail
+                            ? "rounded-none bg-transparent"
+                            : "rounded-[8px] bg-[var(--surface-card)]"
+                        }`}
+                      >
+                        {selectedPrinterThumbnail ? (
+                          <PrinterThumbnail
+                            path={selectedPrinterThumbnail}
+                            alt={selectedPrinter?.display_name ?? ""}
+                          />
+                        ) : (
+                          <span className="text-sm font-semibold text-slate-400 dark:text-slate-500">
+                            {printersLoading
+                              ? t("settings.machine_options_loading")
+                              : t("settings.machine_thumbnail_fallback")}
+                          </span>
+                        )}
                       </div>
-                    )}
-                    {selectedDeviceProfile && (
-                      <p className="mt-2 truncate text-xs text-slate-500 dark:text-slate-400">
-                        {t("settings.device_profile")}:{" "}
-                        {selectedDeviceProfile.source_profile_name}
-                      </p>
-                    )}
-                    {resolvedSlicerSoftware === "PrusaSlicer" && (
-                      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                        {t("settings.prusa_preview_help")}
-                      </p>
-                    )}
+                      <div className="min-w-0">
+                        <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                          {selectedSlicer && (
+                            <SlicerLogo slicerId={selectedSlicer.id} />
+                          )}
+                          <span className="truncate">
+                            {selectedSlicer?.display_name ??
+                              resolvedSlicerSoftware ??
+                              t("settings.machine_options_loading")}
+                          </span>
+                        </div>
+                        <h4 className="mt-1 truncate text-base font-semibold text-slate-900 dark:text-slate-50">
+                          {selectedPrinter?.display_name ??
+                            resolvedPrinterModel ??
+                            t("settings.machine_options_loading")}
+                        </h4>
+                        {selectedPrinter && (
+                          <div className="mt-2 flex flex-wrap gap-2 text-xs text-slate-600 dark:text-slate-300">
+                            <span className="rounded-full bg-[var(--md-surface-container)] px-2.5 py-0.5 tabular-nums">
+                              {t("settings.bed_size")}: {selectedPrinter.bed_width}
+                              &times;{selectedPrinter.bed_depth} {t("common_unit_mm")}
+                            </span>
+                            <span className="rounded-full bg-[var(--md-surface-container)] px-2.5 py-0.5 tabular-nums">
+                              {t("settings.nozzle_size")}: {resolvedNozzleSize}{" "}
+                              {t("common_unit_mm")}
+                            </span>
+                          </div>
+                        )}
+                        {selectedDeviceProfile && (
+                          <p className="mt-2 truncate text-xs text-slate-500 dark:text-slate-400">
+                            {t("settings.device_profile")}:{" "}
+                            {selectedDeviceProfile.source_profile_name}
+                          </p>
+                        )}
+                        {resolvedSlicerSoftware === "PrusaSlicer" && (
+                          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                            {t("settings.prusa_preview_help")}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      label={t("settings.change_device")}
+                      onClick={() => setMachineDialogOpen(true)}
+                      disabled={
+                        printersLoading ||
+                        slicersLoading ||
+                        filteredPrinters.length === 0
+                      }
+                      className="w-full md:w-auto"
+                    />
                   </div>
                 </div>
-                <Button
-                  label={t("settings.change_device")}
-                  onClick={() => setMachineDialogOpen(true)}
-                  disabled={
-                    printersLoading ||
-                    slicersLoading ||
-                    filteredPrinters.length === 0
-                  }
-                  className="w-full md:w-auto"
+
+                {/* Quick Nozzle Switcher */}
+                {selectedPrinter && quickNozzleOptions.length > 1 && (
+                  <div
+                    data-testid="settings-quick-nozzle-row"
+                    className="flex flex-wrap items-center justify-between gap-3 border-t panel-divider pt-5"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                        {t("settings.quick_nozzle_label")}
+                      </span>
+                      <HelpDot
+                        title={t("settings.quick_nozzle_label")}
+                        description={t("settings.quick_nozzle_hint")}
+                      />
+                    </div>
+                    <div
+                      role="group"
+                      aria-label={t("settings.quick_nozzle_label")}
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--md-surface-container)] p-1"
+                    >
+                      {quickNozzleOptions.map((size) => {
+                        const active = resolvedNozzleSize === size;
+                        return (
+                          <button
+                            key={size}
+                            type="button"
+                            data-testid={`settings-quick-nozzle-${size}`}
+                            aria-pressed={active}
+                            onClick={() => handlePrinterNozzleChange(selectedPrinter, size)}
+                            className={cx(
+                              "rounded-full px-3 py-1 text-xs font-medium tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+                              active
+                                ? "bg-[var(--md-pink)] font-semibold text-[var(--md-on-pink)]"
+                                : "text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]",
+                            )}
+                          >
+                            {`${size} ${t("common_unit_mm")}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <BuildPlateSelector
+                  label={t("settings.build_plate")}
+                  hint={t("settings.build_plate_hint")}
+                  plates={availableBuildPlates}
+                  selectedId={buildPlateSelection.plateId}
+                  onSelect={handleBuildPlateSelect}
+                  language={language}
                 />
-              </div>
 
-              <BuildPlateSelector
-                label={t("settings.build_plate")}
-                hint={t("settings.build_plate_hint")}
-                plates={availableBuildPlates}
-                selectedId={buildPlateSelection.plateId}
-                onSelect={handleBuildPlateSelect}
-                language={language}
-              />
+                {buildPlateSelection.fellBack && (
+                  <StatusBanner tone="warning">
+                    {t("settings.build_plate_fallback")}
+                  </StatusBanner>
+                )}
+              </SettingsGroup>
 
-              {buildPlateSelection.fellBack && (
-                <StatusBanner tone="warning">
-                  {t("settings.build_plate_fallback")}
-                </StatusBanner>
-              )}
-
-              <Custom3mfTemplateSettings />
-
-              <div
-                data-testid="wipe-tower-auto-placement-row"
-                className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
+              {/* Group 1.2: 3MF Export Behavior */}
+              <SettingsGroup
+                testId="settings-group-device-export"
+                title={t("settings.group_device_export")}
+                description={t("settings.group_device_export_desc")}
               >
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                    {t("settings.wipe_tower_auto_placement")}
-                  </span>
-                  <HelpDot
-                    title={t("settings.wipe_tower_auto_placement")}
-                    description={t("settings.wipe_tower_auto_placement_desc")}
-                    placement="left"
-                  />
-                </div>
-                <Switch
-                  checked={enableWipeTowerAutoPlacement}
-                  onChange={(enabled) => {
-                    setEnableWipeTowerAutoPlacement(enabled);
-                    void syncToBackend();
-                  }}
-                  ariaLabel={t("settings.wipe_tower_auto_placement")}
-                />
-              </div>
+                <Custom3mfTemplateSettings />
 
-              {supportsLayerConfigRanges(resolvedSlicerSoftware) && (
                 <div
-                  data-testid="base-layer-height-modifier-row"
+                  data-testid="wipe-tower-auto-placement-row"
                   className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                      {t("settings.base_layer_height_modifier")}
+                      {t("settings.wipe_tower_auto_placement")}
                     </span>
                     <HelpDot
-                      title={t("settings.base_layer_height_modifier")}
-                      description={t("settings.base_layer_height_modifier_desc")}
-                      wikiPath={WIKI_DOCS.baseLayerModifier}
+                      title={t("settings.wipe_tower_auto_placement")}
+                      description={t("settings.wipe_tower_auto_placement_desc")}
                       placement="left"
                     />
                   </div>
                   <Switch
-                    checked={enableBaseLayerHeightModifier}
+                    checked={enableWipeTowerAutoPlacement}
                     onChange={(enabled) => {
-                      setEnableBaseLayerHeightModifier(enabled);
+                      setEnableWipeTowerAutoPlacement(enabled);
                       void syncToBackend();
                     }}
-                    ariaLabel={t("settings.base_layer_height_modifier")}
+                    ariaLabel={t("settings.wipe_tower_auto_placement")}
                   />
                 </div>
-              )}
 
-              <div className="border-t panel-divider pt-5">
-                <div className="relative flex min-h-11 items-center gap-1.5 pr-7">
-                  <button
-                    type="button"
-                    aria-label={t("settings.manual_setup_heading")}
-                    aria-expanded={manualSetupOpen}
-                    aria-controls="settings-manual-slicer-setup"
-                    onClick={() => setManualSetupOpen((open) => !open)}
-                    className="absolute inset-0 flex items-center justify-end text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                {supportsLayerConfigRanges(resolvedSlicerSoftware) && (
+                  <div
+                    data-testid="base-layer-height-modifier-row"
+                    className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
                   >
-                    <DisclosureChevron expanded={manualSetupOpen} />
-                  </button>
-                  <h3 className="pointer-events-none relative min-w-0 text-sm font-medium text-slate-700 dark:text-slate-200">
-                    {t("settings.manual_setup_heading")}
-                  </h3>
-                  <div className="relative shrink-0">
-                    <HelpDot
-                      title={t("settings.manual_setup_heading")}
-                      ariaLabel={t("settings.manual_setup_description")}
-                      description={`${t("settings.manual_setup_description")}\n\n${t("settings.custom_slicer_path_help")}`}
-                      wikiPath={WIKI_DOCS.deviceAndSlicer}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                        {t("settings.base_layer_height_modifier")}
+                      </span>
+                      <HelpDot
+                        title={t("settings.base_layer_height_modifier")}
+                        description={t("settings.base_layer_height_modifier_desc")}
+                        wikiPath={WIKI_DOCS.baseLayerModifier}
+                        placement="left"
+                      />
+                    </div>
+                    <Switch
+                      checked={enableBaseLayerHeightModifier}
+                      onChange={(enabled) => {
+                        setEnableBaseLayerHeightModifier(enabled);
+                        void syncToBackend();
+                      }}
+                      ariaLabel={t("settings.base_layer_height_modifier")}
                     />
                   </div>
+                )}
+              </SettingsGroup>
+
+              {/* Group 1.3: Local Slicer Integration */}
+              <SettingsGroup
+                testId="settings-group-device-slicer-app"
+                title={t("settings.group_device_slicer_app")}
+                description={t("settings.group_device_slicer_app_desc")}
+              >
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                      {t("settings.detected_slicers_label")}
+                    </span>
+                    <Button
+                      data-testid="settings-detect-slicers-btn"
+                      label={t("settings.detect_slicers_btn")}
+                      variant="secondary"
+                      size="sm"
+                      loading={isDetectingSlicers}
+                      onClick={() => { void detectSlicers(); }}
+                    />
+                  </div>
+                  {detectedSlicers.length === 0 ? (
+                    <p className="text-xs leading-5 text-[var(--md-on-surface-variant)]">
+                      {t("settings.detected_slicers_none")}
+                    </p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-2">
+                      {detectedSlicers.map((item) => (
+                        <li
+                          key={item.id}
+                          className="inline-flex items-center gap-2 rounded-full bg-[var(--md-surface-container)] px-3 py-1 text-xs font-medium text-[var(--md-on-surface)]"
+                        >
+                          <span>{item.display_name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
 
-                {manualSetupOpen && (
-                  <div
-                    id="settings-manual-slicer-setup"
-                    className="mt-3 flex flex-col gap-3"
-                  >
-                    <div>
-                      <label
-                        htmlFor="custom-slicer-path"
-                        className="text-sm font-medium text-slate-700 dark:text-slate-200"
-                      >
-                        {t("settings.custom_slicer_path")}
-                      </label>
-                    </div>
-                    <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto]">
-                      <input
-                        id="custom-slicer-path"
-                        value={customSlicerPathInput}
-                        onChange={(event) =>
-                          setCustomSlicerPathInput(event.target.value)
-                        }
-                        placeholder={t("settings.custom_slicer_path_placeholder")}
-                        className={workstationInputClass}
-                      />
-                      <Button
-                        label={t("settings.custom_slicer_save")}
-                        onClick={handleSaveCustomSlicerPath}
-                        loading={isValidatingCustomPath}
-                        disabled={!customSlicerPathInput.trim()}
-                        variant="primary"
-                      />
-                      <Button
-                        label={t("settings.custom_slicer_clear")}
-                        onClick={handleClearCustomSlicerPath}
-                        variant="secondary"
-                        disabled={!customSlicerPath && !customSlicerPathInput}
+                <div className="border-t panel-divider pt-5">
+                  <div className="relative flex min-h-11 items-center gap-1.5 pr-7">
+                    <button
+                      type="button"
+                      aria-label={t("settings.manual_setup_heading")}
+                      aria-expanded={manualSetupOpen}
+                      aria-controls="settings-manual-slicer-setup"
+                      onClick={() => setManualSetupOpen((open) => !open)}
+                      className="absolute inset-0 flex items-center justify-end text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                    >
+                      <DisclosureChevron expanded={manualSetupOpen} />
+                    </button>
+                    <h3 className="pointer-events-none relative min-w-0 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      {t("settings.manual_setup_heading")}
+                    </h3>
+                    <div className="relative shrink-0">
+                      <HelpDot
+                        title={t("settings.manual_setup_heading")}
+                        ariaLabel={t("settings.manual_setup_description")}
+                        description={`${t("settings.manual_setup_description")}\n\n${t("settings.custom_slicer_path_help")}`}
+                        wikiPath={WIKI_DOCS.deviceAndSlicer}
                       />
                     </div>
-                    {customPathMessage && (
-                      <StatusBanner tone="success">
-                        {customPathMessage}
-                      </StatusBanner>
-                    )}
-                    {customPathError && (
-                      <StatusBanner tone="error">
-                        {customPathError}
-                      </StatusBanner>
-                    )}
                   </div>
-                )}
-              </div>
+
+                  {manualSetupOpen && (
+                    <div
+                      id="settings-manual-slicer-setup"
+                      className="md3-reveal mt-3 flex flex-col gap-3"
+                    >
+                      <div>
+                        <label
+                          htmlFor="custom-slicer-path"
+                          className="text-sm font-medium text-slate-700 dark:text-slate-200"
+                        >
+                          {t("settings.custom_slicer_path")}
+                        </label>
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto]">
+                        <input
+                          id="custom-slicer-path"
+                          value={customSlicerPathInput}
+                          onChange={(event) =>
+                            setCustomSlicerPathInput(event.target.value)
+                          }
+                          placeholder={t("settings.custom_slicer_path_placeholder")}
+                          className={workstationInputClass}
+                        />
+                        <Button
+                          label={t("settings.custom_slicer_save")}
+                          onClick={handleSaveCustomSlicerPath}
+                          loading={isValidatingCustomPath}
+                          disabled={!customSlicerPathInput.trim()}
+                          variant="primary"
+                        />
+                        <Button
+                          label={t("settings.custom_slicer_clear")}
+                          onClick={handleClearCustomSlicerPath}
+                          variant="secondary"
+                          disabled={!customSlicerPath && !customSlicerPathInput}
+                        />
+                      </div>
+                      {customPathMessage && (
+                        <StatusBanner tone="success">
+                          {customPathMessage}
+                        </StatusBanner>
+                      )}
+                      {customPathError && (
+                        <StatusBanner tone="error">
+                          {customPathError}
+                        </StatusBanner>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </SettingsGroup>
             </section>
           )}
 
+          {/* ==================== 2. APPEARANCE & GENERAL ==================== */}
           {activeCategory === "general" && (
             <section
-              className="settings-content mx-auto flex w-full max-w-4xl flex-col gap-5"
+              className="settings-content md3-reveal mx-auto flex w-full max-w-4xl flex-col gap-7 pb-8"
             >
-              <div data-testid="settings-language-section">
-                <Dropdown
-                  label={t("settings.language_label")}
-                  value={language}
-                  options={[
-                    { value: "zh", label: t("settings.language_zh") },
-                    { value: "en", label: t("settings.language_en") },
-                  ]}
-                  onChange={(value) => {
-                    if (value === "zh" || value === "en") setLanguage(value);
-                  }}
-                />
-              </div>
-              <InterfaceScaleSetting />
-              <div
-                data-testid="settings-completion-notifications-section"
-                className="flex flex-col gap-4 border-t panel-divider pt-5"
+              {/* Group 2.1: Appearance & Layout */}
+              <SettingsGroup
+                testId="settings-group-general-appearance"
+                title={t("settings.group_general_appearance")}
+                description={t("settings.group_general_appearance_desc")}
               >
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                        {t("settings.completion_notifications_heading")}
-                      </h3>
-                      <HelpDot
-                        title={t("settings.completion_notifications_heading")}
-                        description={[
-                          t("settings.completion_notifications_description"),
-                          t("settings.completion_notifications_hint"),
-                          ...(["info", "success"].includes(completionNotificationStatus.tone)
-                            ? [t(completionNotificationStatus.translationKey)]
-                            : []),
-                        ].join("\n\n")}
-                      />
-                    </div>
+                <div
+                  data-testid="settings-theme-section"
+                  className="flex flex-col gap-3"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                      {t("settings.theme_mode_heading")}
+                    </h3>
+                    <HelpDot
+                      title={t("settings.theme_mode_heading")}
+                      description={t("settings.theme_mode_desc")}
+                    />
                   </div>
-                  <Switch
-                    checked={enableCompletionNotifications}
-                    onChange={(enabled) => {
-                      void handleCompletionNotificationsChange(enabled);
+                  <RadioGroup
+                    label={t("settings.theme_mode_heading")}
+                    value={themePreference}
+                    options={[
+                      { value: "light", label: t("settings.theme_light") },
+                      { value: "dark", label: t("settings.theme_dark") },
+                      { value: "system", label: t("settings.theme_system") },
+                    ]}
+                    onChange={(value) => {
+                      if (value === "light" || value === "dark" || value === "system") {
+                        setThemePreference(value as ThemePreference);
+                      }
                     }}
-                    disabled={
-                      notificationPermissionLoading ||
-                      notificationPermission === "unsupported"
-                    }
-                    ariaLabel={t("settings.completion_notifications_heading")}
                   />
                 </div>
-                {(completionNotificationStatus.tone === "warning" ||
-                  completionNotificationStatus.tone === "error") && (
-                  <StatusBanner
-                    tone={completionNotificationStatus.tone}
-                    role={
-                      completionNotificationStatus.tone === "error"
-                        ? "alert"
-                        : undefined
-                    }
-                  >
-                    {t(completionNotificationStatus.translationKey)}
-                  </StatusBanner>
-                )}
-              </div>
 
-              <div
-                data-testid="settings-preserve-upload-filename-section"
-                className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
-              >
-                <div className="min-w-0">
-                  <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-                    <span>{t("settings.preserve_upload_filename_heading")}</span>
-                    <HelpDot
-                      title={t("settings.preserve_upload_filename_heading")}
-                      description={t("settings.preserve_upload_filename_description")}
-                    />
-                  </h3>
+                <div
+                  data-testid="settings-language-section"
+                  className="border-t panel-divider pt-5"
+                >
+                  <Dropdown
+                    label={t("settings.language_label")}
+                    value={language}
+                    options={[
+                      { value: "zh", label: t("settings.language_zh") },
+                      { value: "en", label: t("settings.language_en") },
+                    ]}
+                    onChange={(value) => {
+                      if (value === "zh" || value === "en") setLanguage(value);
+                    }}
+                  />
                 </div>
-                <Switch
-                  checked={preserveUploadFilenameFor3mf}
-                  onChange={setPreserveUploadFilenameFor3mf}
-                  ariaLabel={t("settings.preserve_upload_filename_heading")}
-                />
-              </div>
 
-              <GeneratedFileDirectorySetting />
+                <InterfaceScaleSetting />
 
-              <div className="flex items-center justify-between gap-4 border-t panel-divider pt-5">
-                <div className="min-w-0">
-                  <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-                    <span>{t("settings.witty_loading")}</span>
-                    <HelpDot
-                      title={t("settings.witty_loading")}
-                      description={t("settings.witty_loading_desc")}
-                      wikiPath={WIKI_DOCS.wittyLoading}
-                    />
-                  </h3>
+                <HeaderNavAlignmentSetting />
+
+                <div
+                  data-testid="settings-blur-section"
+                  className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
+                >
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      <span>{t("settings.enable_blur_heading")}</span>
+                      <HelpDot
+                        title={t("settings.enable_blur_heading")}
+                        description={t("settings.enable_blur_desc")}
+                      />
+                    </h3>
+                  </div>
+                  <Switch
+                    checked={enableBlur}
+                    onChange={setEnableBlur}
+                    ariaLabel={t("settings.enable_blur_heading")}
+                  />
                 </div>
+
+                <div
+                  data-testid="settings-fancy-loading-section"
+                  className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
+                >
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      <span>{t("settings.enable_fancy_loading_heading")}</span>
+                      <HelpDot
+                        title={t("settings.enable_fancy_loading_heading")}
+                        description={t("settings.enable_fancy_loading_desc")}
+                      />
+                    </h3>
+                  </div>
+                  <Switch
+                    checked={enableFancyLoading}
+                    onChange={setEnableFancyLoading}
+                    ariaLabel={t("settings.enable_fancy_loading_heading")}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4 border-t panel-divider pt-5">
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      <span>{t("settings.witty_loading")}</span>
+                      <HelpDot
+                        title={t("settings.witty_loading")}
+                        description={t("settings.witty_loading_desc")}
+                        wikiPath={WIKI_DOCS.wittyLoading}
+                      />
+                    </h3>
+                  </div>
                   <Switch
                     checked={enableWittyLoading}
                     onChange={setEnableWittyLoading}
                     ariaLabel={t("settings.witty_loading")}
                   />
-              </div>
+                </div>
+              </SettingsGroup>
 
-              <HeaderNavAlignmentSetting />
+              {/* Group 2.2: Workflow & Interaction */}
+              <SettingsGroup
+                testId="settings-group-general-workflow"
+                title={t("settings.group_general_workflow")}
+                description={t("settings.group_general_workflow_desc")}
+              >
+                <div
+                  data-testid="settings-crop-enabled-section"
+                  className="flex items-center justify-between gap-4"
+                >
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      <span>{t("settings.crop_enabled_heading")}</span>
+                      <HelpDot
+                        title={t("settings.crop_enabled_heading")}
+                        description={t("settings.crop_enabled_desc")}
+                      />
+                    </h3>
+                  </div>
+                  <Switch
+                    checked={cropEnabled}
+                    onChange={setCropEnabled}
+                    ariaLabel={t("settings.crop_enabled_heading")}
+                  />
+                </div>
+
+                <div
+                  data-testid="settings-palette-mode-section"
+                  className="flex flex-col gap-3 border-t panel-divider pt-5"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                      {t("settings.palette_mode_heading")}
+                    </h3>
+                    <HelpDot
+                      title={t("settings.palette_mode_heading")}
+                      description={t("settings.palette_mode_desc")}
+                    />
+                  </div>
+                  <RadioGroup
+                    label={t("settings.palette_mode_heading")}
+                    value={paletteMode}
+                    options={[
+                      { value: "swatch", label: t("settings.palette_mode_swatch") },
+                      { value: "card", label: t("settings.palette_mode_card") },
+                    ]}
+                    onChange={(value) => {
+                      if (value === "swatch" || value === "card") {
+                        setPaletteMode(value);
+                      }
+                    }}
+                  />
+                </div>
+
+                <div
+                  data-testid="settings-completion-notifications-section"
+                  className="flex flex-col gap-4 border-t panel-divider pt-5"
+                >
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                          {t("settings.completion_notifications_heading")}
+                        </h3>
+                        <HelpDot
+                          title={t("settings.completion_notifications_heading")}
+                          description={[
+                            t("settings.completion_notifications_description"),
+                            t("settings.completion_notifications_hint"),
+                            ...(["info", "success"].includes(completionNotificationStatus.tone)
+                              ? [t(completionNotificationStatus.translationKey)]
+                              : []),
+                          ].join("\n\n")}
+                        />
+                      </div>
+                    </div>
+                    <Switch
+                      checked={enableCompletionNotifications}
+                      onChange={(enabled) => {
+                        void handleCompletionNotificationsChange(enabled);
+                      }}
+                      disabled={
+                        notificationPermissionLoading ||
+                        notificationPermission === "unsupported"
+                      }
+                      ariaLabel={t("settings.completion_notifications_heading")}
+                    />
+                  </div>
+                  {(completionNotificationStatus.tone === "warning" ||
+                    completionNotificationStatus.tone === "error") && (
+                    <StatusBanner
+                      tone={completionNotificationStatus.tone}
+                      role={
+                        completionNotificationStatus.tone === "error"
+                          ? "alert"
+                          : undefined
+                      }
+                    >
+                      {t(completionNotificationStatus.translationKey)}
+                    </StatusBanner>
+                  )}
+                </div>
+              </SettingsGroup>
+
+              {/* Group 2.3: Export Files & Save Directory */}
+              <SettingsGroup
+                testId="settings-group-general-files"
+                title={t("settings.group_general_files")}
+                description={t("settings.group_general_files_desc")}
+              >
+                <div
+                  data-testid="settings-preserve-upload-filename-section"
+                  className="flex items-center justify-between gap-4"
+                >
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      <span>{t("settings.preserve_upload_filename_heading")}</span>
+                      <HelpDot
+                        title={t("settings.preserve_upload_filename_heading")}
+                        description={t("settings.preserve_upload_filename_description")}
+                      />
+                    </h3>
+                  </div>
+                  <Switch
+                    checked={preserveUploadFilenameFor3mf}
+                    onChange={setPreserveUploadFilenameFor3mf}
+                    ariaLabel={t("settings.preserve_upload_filename_heading")}
+                  />
+                </div>
+
+                <GeneratedFileDirectorySetting />
+              </SettingsGroup>
             </section>
           )}
 
+          {/* ==================== 3. CONVERSION & PRECISION ==================== */}
           {activeCategory === "conversion" && (
             <section
               data-testid="settings-advanced-section"
-              className="settings-content mx-auto flex w-full max-w-4xl flex-col gap-5"
+              className="settings-content md3-reveal mx-auto flex w-full max-w-4xl flex-col gap-7 pb-8"
             >
-              <div
-                data-testid="settings-solver-cache-density-section"
-                className="flex flex-col gap-4"
+              {/* Group 3.1: Color Matching & Solver */}
+              <SettingsGroup
+                testId="settings-group-conversion-color"
+                title={t("settings.group_conversion_color")}
+                description={t("settings.group_conversion_color_desc")}
               >
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-                      <span>{t("settings.solver_cache_density_heading")}</span>
-                      <HelpDot
-                        title={t("settings.solver_cache_density_heading")}
-                        description={`${t("settings.solver_cache_density_description")}\n\n${t("settings.solver_cache_density_tip")}`}
-                        wikiPath={WIKI_DOCS.solverCacheDensity}
-                        placement="left"
-                      />
+                <div
+                  data-testid="settings-material-delta-e00-tolerance-section"
+                  className="flex flex-col gap-4"
+                >
+                  <div>
+                    <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                      {t("settings.material_delta_e00_tolerance_heading")}
                     </h3>
                   </div>
-                  <Switch
-                    checked={enableSolverCacheGridSelection}
-                    onChange={setEnableSolverCacheGridSelection}
-                    ariaLabel={t("settings.solver_cache_density_heading")}
-                  />
-                </div>
-                {enableSolverCacheGridSelection ? (
-                  <div
-                    data-testid="settings-solver-cache-density-dropdown-row"
-                    className={dependentGroupClass}
-                  >
-                    <Dropdown
-                      label={t("settings.solver_cache_density_select_label")}
-                      value={String(solverCacheGridResolution)}
-                      onChange={(value) =>
-                        setSolverCacheGridResolution(
-                          Number(value) as SolverCacheGridResolution,
-                        )
-                      }
-                      options={SOLVER_CACHE_GRID_RESOLUTIONS.map((grid) => ({
-                        value: String(grid),
-                        label: t(`settings.solver_cache_density_option_${grid}`),
-                      }))}
-                    />
-                  </div>
-                ) : (
-                  <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-                    {t("settings.solver_cache_density_default_hint")}
-                  </p>
-                )}
-              </div>
-
-              <div
-                data-testid="settings-material-delta-e00-tolerance-section"
-                className="flex flex-col gap-4 border-t panel-divider pt-5"
-              >
-                <div>
-                  <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                    {t("settings.material_delta_e00_tolerance_heading")}
-                  </h3>
-                </div>
-                <Slider
-                  label={t("settings.material_delta_e00_tolerance_label")}
-                  tooltip={`${t("settings.material_delta_e00_tolerance_description")}\n\n${t("settings.material_delta_e00_tolerance_hint")}`}
-                  value={materialDeltaE00Tolerance}
-                  min={MATERIAL_DELTA_E00_TOLERANCE_MIN}
-                  max={MATERIAL_DELTA_E00_TOLERANCE_MAX}
-                  step={MATERIAL_DELTA_E00_TOLERANCE_STEP}
-                  displayDecimals={1}
-                  minInputWidthCh={4}
-                  onChange={setMaterialDeltaE00Tolerance}
-                />
-              </div>
-
-              <div
-                data-testid="settings-svg-raster-density-section"
-                className="flex flex-col gap-4 border-t panel-divider pt-5"
-              >
-                <div>
-                  <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                    {t("settings.svg_pixels_per_mm_heading")}
-                  </h3>
-                </div>
-                <div className="grid gap-3 min-[960px]:grid-cols-[minmax(0,1fr)_max-content]">
                   <Slider
-                    label={t("settings.svg_pixels_per_mm_label")}
-                    tooltip={`${t("settings.svg_pixels_per_mm_tip")}\n\n${t("settings.svg_pixels_per_mm_default_hint")}`}
-                    wikiPath={WIKI_DOCS.svgRasterDensity}
-                    value={svgPixelsPerMm}
-                    min={SVG_PIXELS_PER_MM_MIN}
-                    max={SVG_PIXELS_PER_MM_MAX}
-                    step={SVG_PIXELS_PER_MM_STEP}
+                    label={t("settings.material_delta_e00_tolerance_label")}
+                    tooltip={`${t("settings.material_delta_e00_tolerance_description")}\n\n${t("settings.material_delta_e00_tolerance_hint")}`}
+                    value={materialDeltaE00Tolerance}
+                    min={MATERIAL_DELTA_E00_TOLERANCE_MIN}
+                    max={MATERIAL_DELTA_E00_TOLERANCE_MAX}
+                    step={MATERIAL_DELTA_E00_TOLERANCE_STEP}
                     displayDecimals={1}
                     minInputWidthCh={4}
-                    unit={t("common_unit_px_per_mm")}
-                    onChange={setSvgPixelsPerMm}
-                  />
-                  <Button
-                    label={t("settings.svg_pixels_per_mm_reset")}
-                    onClick={resetSvgPixelsPerMm}
-                    variant="secondary"
-                    disabled={svgPixelsPerMm === SVG_PIXELS_PER_MM_DEFAULT}
-                    className="w-full min-[960px]:w-auto min-[960px]:min-w-max min-[960px]:self-end"
+                    onChange={setMaterialDeltaE00Tolerance}
                   />
                 </div>
-              </div>
 
-              <SvgHoleCompensationSettings />
-
-              <div
-                data-testid="settings-auto-replace-gradient-section"
-                className="flex flex-col gap-4 border-t panel-divider pt-5"
-              >
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-                      <span>{t("settings.auto_replace_gradient_heading")}</span>
-                      <HelpDot
-                        title={t("settings.auto_replace_gradient_heading")}
-                        description={`${t("settings.auto_replace_gradient_description")}\n\n${t("settings.auto_replace_gradient_tip")}`}
-                        wikiPath={WIKI_DOCS.autoGradientReplacement}
-                        placement="left"
-                      />
-                    </h3>
+                <div
+                  data-testid="settings-solver-cache-density-section"
+                  className="flex flex-col gap-4 border-t panel-divider pt-5"
+                >
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                        <span>{t("settings.solver_cache_density_heading")}</span>
+                        <HelpDot
+                          title={t("settings.solver_cache_density_heading")}
+                          description={`${t("settings.solver_cache_density_description")}\n\n${t("settings.solver_cache_density_tip")}`}
+                          wikiPath={WIKI_DOCS.solverCacheDensity}
+                          placement="left"
+                        />
+                      </h3>
+                    </div>
+                    <Switch
+                      checked={enableSolverCacheGridSelection}
+                      onChange={setEnableSolverCacheGridSelection}
+                      ariaLabel={t("settings.solver_cache_density_heading")}
+                    />
                   </div>
-                  <Switch
-                    checked={autoReplaceGradientBanding}
-                    onChange={setAutoReplaceGradientBanding}
-                    ariaLabel={t("settings.auto_replace_gradient_heading")}
-                  />
+                  {enableSolverCacheGridSelection ? (
+                    <div
+                      data-testid="settings-solver-cache-density-dropdown-row"
+                      className={dependentGroupClass}
+                    >
+                      <Dropdown
+                        label={t("settings.solver_cache_density_select_label")}
+                        value={String(solverCacheGridResolution)}
+                        onChange={(value) =>
+                          setSolverCacheGridResolution(
+                            Number(value) as SolverCacheGridResolution,
+                          )
+                        }
+                        options={SOLVER_CACHE_GRID_RESOLUTIONS.map((grid) => ({
+                          value: String(grid),
+                          label: t(`settings.solver_cache_density_option_${grid}`),
+                        }))}
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+                      {t("settings.solver_cache_density_default_hint")}
+                    </p>
+                  )}
                 </div>
-              </div>
 
-              <div
-                data-testid="settings-smooth-vector-preview-section"
-                className="flex items-center justify-between gap-4 border-t panel-divider pt-5"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                      {t("settings.smooth_vector_preview_heading")}
-                    </h3>
-                    <HelpDot
-                      title={t("settings.smooth_vector_preview_heading")}
-                      description={`${t("settings.smooth_vector_preview_description")}\n\n${t("settings.smooth_vector_preview_hint")}`}
-                      ariaLabel={t("settings.smooth_vector_preview_help_aria")}
+                <div
+                  data-testid="settings-auto-replace-gradient-section"
+                  className="flex flex-col gap-4 border-t panel-divider pt-5"
+                >
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                        <span>{t("settings.auto_replace_gradient_heading")}</span>
+                        <HelpDot
+                          title={t("settings.auto_replace_gradient_heading")}
+                          description={`${t("settings.auto_replace_gradient_description")}\n\n${t("settings.auto_replace_gradient_tip")}`}
+                          wikiPath={WIKI_DOCS.autoGradientReplacement}
+                          placement="left"
+                        />
+                      </h3>
+                    </div>
+                    <Switch
+                      checked={autoReplaceGradientBanding}
+                      onChange={setAutoReplaceGradientBanding}
+                      ariaLabel={t("settings.auto_replace_gradient_heading")}
                     />
                   </div>
                 </div>
-                <Switch
-                  checked={enableSmoothVectorPreview}
-                  onChange={setEnableSmoothVectorPreview}
-                  ariaLabel={t("settings.smooth_vector_preview_heading")}
-                />
-              </div>
+              </SettingsGroup>
+
+              {/* Group 3.2: Vector Sampling & Micro-Hole Geometry */}
+              <SettingsGroup
+                testId="settings-group-conversion-geometry"
+                title={t("settings.group_conversion_geometry")}
+                description={t("settings.group_conversion_geometry_desc")}
+              >
+                <div
+                  data-testid="settings-svg-raster-density-section"
+                  className="flex flex-col gap-4"
+                >
+                  <div>
+                    <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                      {t("settings.svg_pixels_per_mm_heading")}
+                    </h3>
+                  </div>
+                  <div className="grid gap-3 min-[960px]:grid-cols-[minmax(0,1fr)_max-content]">
+                    <Slider
+                      label={t("settings.svg_pixels_per_mm_label")}
+                      tooltip={`${t("settings.svg_pixels_per_mm_tip")}\n\n${t("settings.svg_pixels_per_mm_default_hint")}`}
+                      wikiPath={WIKI_DOCS.svgRasterDensity}
+                      value={svgPixelsPerMm}
+                      min={SVG_PIXELS_PER_MM_MIN}
+                      max={SVG_PIXELS_PER_MM_MAX}
+                      step={SVG_PIXELS_PER_MM_STEP}
+                      displayDecimals={1}
+                      minInputWidthCh={4}
+                      unit={t("common_unit_px_per_mm")}
+                      onChange={setSvgPixelsPerMm}
+                    />
+                    <Button
+                      label={t("settings.svg_pixels_per_mm_reset")}
+                      onClick={resetSvgPixelsPerMm}
+                      variant="secondary"
+                      disabled={svgPixelsPerMm === SVG_PIXELS_PER_MM_DEFAULT}
+                      className="w-full min-[960px]:w-auto min-[960px]:min-w-max min-[960px]:self-end"
+                    />
+                  </div>
+                </div>
+
+                <SvgHoleCompensationSettings />
+              </SettingsGroup>
+
+              {/* Group 3.3: 3D Preview Rendering */}
+              <SettingsGroup
+                testId="settings-group-conversion-preview"
+                title={t("settings.group_conversion_preview")}
+                description={t("settings.group_conversion_preview_desc")}
+              >
+                <div
+                  data-testid="settings-smooth-vector-preview-section"
+                  className="flex items-center justify-between gap-4"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                        {t("settings.smooth_vector_preview_heading")}
+                      </h3>
+                      <HelpDot
+                        title={t("settings.smooth_vector_preview_heading")}
+                        description={`${t("settings.smooth_vector_preview_description")}\n\n${t("settings.smooth_vector_preview_hint")}`}
+                        ariaLabel={t("settings.smooth_vector_preview_help_aria")}
+                      />
+                    </div>
+                  </div>
+                  <Switch
+                    checked={enableSmoothVectorPreview}
+                    onChange={setEnableSmoothVectorPreview}
+                    ariaLabel={t("settings.smooth_vector_preview_heading")}
+                  />
+                </div>
+              </SettingsGroup>
             </section>
           )}
 
+          {/* ==================== 4. STORAGE & MAINTENANCE ==================== */}
           {activeCategory === "maintenance" && (
             <section
-              className="settings-content mx-auto flex w-full max-w-4xl flex-col gap-5"
+              className="settings-content md3-reveal mx-auto flex w-full max-w-4xl flex-col gap-7 pb-8"
             >
-              <div className="flex flex-col gap-4">
-                <div>
-                  <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-                    <span>{t("settings.cache")}</span>
-                    <HelpDot
-                      title={t("settings.cache")}
-                      description={t("settings.cache_summary")}
-                      wikiPath={WIKI_DOCS.cacheMaintenance}
+              {/* Group 4.1: Local Data & Usage Overview */}
+              <SettingsGroup
+                testId="settings-group-maintenance-overview"
+                title={t("settings.group_maintenance_overview")}
+                description={t("settings.group_maintenance_overview_desc")}
+              >
+                <div className="flex flex-col gap-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="rounded-xl bg-[var(--md-surface-container)] px-4 py-3">
+                      <p className="text-xs text-[var(--md-on-surface-variant)]">
+                        {t("settings.stat_material_presets")}
+                      </p>
+                      <p
+                        data-testid="settings-stat-material-presets"
+                        className="mt-1 text-xl font-semibold tabular-nums text-[var(--md-on-surface)]"
+                      >
+                        {materialPresetCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-[var(--md-surface-container)] px-4 py-3">
+                      <p className="text-xs text-[var(--md-on-surface-variant)]">
+                        {t("settings.stat_process_presets")}
+                      </p>
+                      <p
+                        data-testid="settings-stat-process-presets"
+                        className="mt-1 text-xl font-semibold tabular-nums text-[var(--md-on-surface)]"
+                      >
+                        {customProcessPresetCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-[var(--md-surface-container)] px-4 py-3">
+                      <p className="text-xs text-[var(--md-on-surface-variant)]">
+                        {t("settings.stat_total_conversions")}
+                      </p>
+                      <p
+                        data-testid="settings-stat-conversions"
+                        className="mt-1 text-xl font-semibold tabular-nums text-[var(--md-on-surface)]"
+                      >
+                        {stats ? stats.conversions : "—"}
+                      </p>
+                    </div>
+                  </div>
+                  <div>
+                    <Button
+                      data-testid="settings-refresh-stats-btn"
+                      label={t("settings.stat_refresh_btn")}
+                      variant="secondary"
+                      size="sm"
+                      loading={statsLoading}
+                      onClick={() => { void loadSystemStats(); }}
                     />
-                  </h3>
+                  </div>
                 </div>
-                <div>
-                  <Button
-                    label={t("settings.clear_cache")}
-                    onClick={handleClearCache}
-                    loading={clearing}
-                    variant="secondary"
-                    className="w-full sm:w-auto"
+              </SettingsGroup>
+
+              {/* Group 4.2: Settings Backup & Reset */}
+              <SettingsGroup
+                testId="settings-group-maintenance-backup"
+                title={t("settings.group_maintenance_backup")}
+                description={t("settings.group_maintenance_backup_desc")}
+              >
+                <div className="flex flex-col gap-3">
+                  <input
+                    ref={backupFileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(event) => { void handleImportSettingsBackup(event); }}
                   />
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <Button
+                      data-testid="settings-export-json-btn"
+                      label={t("settings.export_settings_btn")}
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleExportSettingsBackup}
+                    />
+                    <Button
+                      data-testid="settings-import-json-btn"
+                      label={t("settings.import_settings_btn")}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => backupFileInputRef.current?.click()}
+                    />
+                    {confirmingReset ? (
+                      <>
+                        <Button
+                          data-testid="settings-reset-defaults-confirm-btn"
+                          label={t("settings.reset_defaults_confirm_btn")}
+                          variant="primary"
+                          size="sm"
+                          onClick={handleResetDefaults}
+                        />
+                        <Button
+                          label={t("basic_lut_picker_cancel")}
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setConfirmingReset(false)}
+                        />
+                      </>
+                    ) : (
+                      <Button
+                        data-testid="settings-reset-defaults-btn"
+                        label={t("settings.reset_defaults_btn")}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setConfirmingReset(true);
+                          setBackupFeedback(null);
+                        }}
+                      />
+                    )}
+                  </div>
+                  {backupFeedback && (
+                    <StatusBanner tone={backupFeedback.tone}>
+                      {backupFeedback.message}
+                    </StatusBanner>
+                  )}
                 </div>
-                {cacheResult && (
-                  <StatusBanner
-                    tone={
-                      cacheResult === t("settings.cache_clear_failed")
-                        ? "error"
-                        : "success"
-                    }
-                  >
-                    {cacheResult}
-                  </StatusBanner>
-                )}
-              </div>
+              </SettingsGroup>
+
+              {/* Group 4.3: Cache Cleanup */}
+              <SettingsGroup
+                testId="settings-group-maintenance-cache"
+                title={t("settings.group_maintenance_cache")}
+                description={t("settings.group_maintenance_cache_desc")}
+              >
+                <div className="flex flex-col gap-4">
+                  <div>
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
+                      <span>{t("settings.cache")}</span>
+                      <HelpDot
+                        title={t("settings.cache")}
+                        description={t("settings.cache_summary")}
+                        wikiPath={WIKI_DOCS.cacheMaintenance}
+                      />
+                    </h3>
+                  </div>
+                  <div>
+                    <Button
+                      label={t("settings.clear_cache")}
+                      onClick={handleClearCache}
+                      loading={clearing}
+                      variant="secondary"
+                      className="w-full sm:w-auto"
+                    />
+                  </div>
+                  {cacheResult && (
+                    <StatusBanner
+                      tone={
+                        cacheResult === t("settings.cache_clear_failed")
+                          ? "error"
+                          : "success"
+                      }
+                    >
+                      {cacheResult}
+                    </StatusBanner>
+                  )}
+                </div>
+              </SettingsGroup>
             </section>
           )}
         </div>
@@ -1320,7 +2032,6 @@ export default function SettingsPanel() {
         onPrinterNozzleChange={handlePrinterNozzleChange}
         onClose={() => setMachineDialogOpen(false)}
       />
-
     </motion.aside>
   );
 }

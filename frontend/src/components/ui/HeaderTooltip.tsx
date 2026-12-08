@@ -32,7 +32,7 @@ export function HeaderTooltip({ label, children, suppressed = false, className =
       {!suppressed && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 opacity-0 transition-opacity duration-150 group-hover/header-tip:opacity-100 group-has-[:focus-visible]/header-tip:opacity-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 translate-y-0.5 whitespace-nowrap rounded-lg border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-2.5 py-1 text-xs font-medium text-[var(--md-on-surface)] opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/header-tip:translate-y-0 group-hover/header-tip:opacity-100 group-has-[:focus-visible]/header-tip:translate-y-0 group-has-[:focus-visible]/header-tip:opacity-100"
         >
           {label}
         </span>

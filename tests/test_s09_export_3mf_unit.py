@@ -251,7 +251,7 @@ def test_s09_falls_back_to_safe_defaults_when_ctx_missing_keys(tmp_path) -> None
     assert kwargs["base_height_mm"] == 0.0
     assert kwargs["color_height_mm"] == 0.0
     assert kwargs["face_orientation"] == "down"
-    assert kwargs["backing_infill_density_percent"] == 100
+    assert kwargs["backing_infill_density_percent"] == 96
 
 
 def test_s09_passes_face_up_for_five_color(tmp_path) -> None:

@@ -37,6 +37,18 @@ ParamSourceKind = Literal[
     "hard_constraint",
 ]
 
+BACKING_RANGE_PROCESS_KEYS: tuple[str, ...] = (
+    "backing_outer_wall_speed",
+    "backing_infill_speed",
+    "backing_infill_density",
+    "backing_infill_pattern",
+    "backing_ironing_enabled",
+    "backing_ironing_speed",
+    "backing_ironing_flow",
+)
+
+BACKING_RANGE_PROCESS_KEY_SET: frozenset[str] = frozenset(BACKING_RANGE_PROCESS_KEYS)
+
 BUILTIN_PROCESS_PRESET_STANDARD_ID = "builtin-process-standard"
 BUILTIN_PROCESS_PRESET_PRECISION_ID = "builtin-process-precision-slow"
 BUILTIN_PROCESS_PRESET_DRAFT_ID = "builtin-process-draft-fast"
@@ -80,6 +92,13 @@ BUILTIN_PROCESS_PRESETS: tuple[BuiltinProcessPreset, ...] = (
             "elefant_foot_compensation": "0",
             "sparse_infill_density": "100%",
             "top_shell_layers": "1",
+            "backing_outer_wall_speed": "200",
+            "backing_infill_speed": "300",
+            "backing_infill_density": "96%",
+            "backing_infill_pattern": "line",
+            "backing_ironing_enabled": "0",
+            "backing_ironing_speed": "55",
+            "backing_ironing_flow": "21%",
         },
     ),
     BuiltinProcessPreset(
@@ -107,6 +126,13 @@ BUILTIN_PROCESS_PRESETS: tuple[BuiltinProcessPreset, ...] = (
             "elefant_foot_compensation": "0",
             "sparse_infill_density": "100%",
             "top_shell_layers": "1",
+            "backing_outer_wall_speed": "200",
+            "backing_infill_speed": "300",
+            "backing_infill_density": "96%",
+            "backing_infill_pattern": "line",
+            "backing_ironing_enabled": "0",
+            "backing_ironing_speed": "55",
+            "backing_ironing_flow": "21%",
         },
     ),
     BuiltinProcessPreset(
@@ -134,6 +160,13 @@ BUILTIN_PROCESS_PRESETS: tuple[BuiltinProcessPreset, ...] = (
             "elefant_foot_compensation": "0",
             "sparse_infill_density": "100%",
             "top_shell_layers": "1",
+            "backing_outer_wall_speed": "200",
+            "backing_infill_speed": "300",
+            "backing_infill_density": "96%",
+            "backing_infill_pattern": "line",
+            "backing_ironing_enabled": "0",
+            "backing_ironing_speed": "55",
+            "backing_ironing_flow": "21%",
         },
     ),
 )
@@ -160,6 +193,13 @@ _LUMINA_TUNABLE_DEFAULTS: dict[str, str] = {
     "elefant_foot_compensation": "0",
     "sparse_infill_density": "100%",
     "top_shell_layers": "1",
+    "backing_outer_wall_speed": "200",
+    "backing_infill_speed": "300",
+    "backing_infill_density": "96%",
+    "backing_infill_pattern": "line",
+    "backing_ironing_enabled": "0",
+    "backing_ironing_speed": "55",
+    "backing_ironing_flow": "21%",
 }
 
 _PRUSA_UNSUPPORTED_PROCESS_KEYS: frozenset[str] = frozenset(
@@ -169,6 +209,7 @@ _PRUSA_UNSUPPORTED_PROCESS_KEYS: frozenset[str] = frozenset(
         "top_solid_infill_flow_ratio",
         "internal_solid_infill_pattern",
         "detect_narrow_internal_solid_infill",
+        *BACKING_RANGE_PROCESS_KEYS,
     }
 )
 
@@ -182,6 +223,9 @@ _SPEED_KEYS: frozenset[str] = frozenset(
         "sparse_infill_speed",
         "top_surface_speed",
         "travel_speed",
+        "backing_outer_wall_speed",
+        "backing_infill_speed",
+        "backing_ironing_speed",
     }
 )
 
@@ -216,6 +260,8 @@ SUPPORTED_PROCESS_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "min_bead_width",
         "min_feature_size",
         "elefant_foot_compensation",
+        # Backing height-range modifier process settings
+        *BACKING_RANGE_PROCESS_KEYS,
         # Lumina baseline invariants (still validated if explicitly supplied by legacy presets/tests)
         "layer_height",
         "initial_layer_height",
@@ -242,6 +288,10 @@ _ALLOWED_ENUMS: dict[str, frozenset[str]] = {
     "sparse_infill_pattern": frozenset(
         {"zig-zag", "rectilinear", "alignedrectilinear", "line", "grid", "gyroid", "concentric", "cubic", "honeycomb"}
     ),
+    "backing_infill_pattern": frozenset(
+        {"line", "rectilinear", "alignedrectilinear", "concentric", "zig-zag", "monotonic", "monotonicline"}
+    ),
+    "backing_ironing_enabled": frozenset({"0", "1"}),
     "brim_type": frozenset({"auto_brim", "outer_only", "no_brim", "outer_and_inner"}),
     "enable_support": frozenset({"0", "1"}),
     "detect_narrow_internal_solid_infill": frozenset({"0", "1"}),
@@ -271,6 +321,11 @@ _FIELD_UNITS: dict[str, str] = {
     "min_bead_width": "%",
     "min_feature_size": "%",
     "elefant_foot_compensation": "mm",
+    "backing_outer_wall_speed": "mm/s",
+    "backing_infill_speed": "mm/s",
+    "backing_infill_density": "%",
+    "backing_ironing_speed": "mm/s",
+    "backing_ironing_flow": "%",
     "layer_height": "mm",
     "initial_layer_height": "mm",
     "brim_width": "mm",
@@ -302,6 +357,7 @@ _ORDERED_DISPLAY_KEYS: tuple[str, ...] = (
     "min_bead_width",
     "min_feature_size",
     "elefant_foot_compensation",
+    *BACKING_RANGE_PROCESS_KEYS,
     # Lumina fixed baseline invariants (read-only reference in UI)
     "layer_height",
     "initial_layer_height",
@@ -503,10 +559,24 @@ def _validate_and_normalize_field(
 
     if key in _SPEED_KEYS:
         val = _parse_positive_float(text)
-        min_s, max_s = (20.0, 600.0) if key == "travel_speed" else (5.0, 600.0)
+        if key == "travel_speed":
+            min_s, max_s = 20.0, 600.0
+        elif key == "backing_ironing_speed":
+            min_s, max_s = 5.0, 300.0
+        else:
+            min_s, max_s = 5.0, 600.0
         if val is None or val < min_s or val > max_s:
             return None, f"'{key}' must be between {int(min_s)} and {int(max_s)} mm/s (got '{text}')."
         return _format_float(val), None
+
+    if key == "backing_ironing_flow":
+        cleaned = text[:-1].strip() if text.endswith("%") else text
+        val = _parse_non_negative_float(cleaned)
+        if val is None or val < 0.0 or val > 100.0:
+            return None, f"'backing_ironing_flow' must be between 0% and 100% (got '{text}')."
+        return (
+            f"{int(round(val))}%" if abs(val - round(val)) < 1e-6 else f"{_format_float(val)}%"
+        ), None
 
     if key in ("initial_layer_flow_ratio", "top_solid_infill_flow_ratio"):
         val = _parse_positive_float(text)
@@ -543,10 +613,10 @@ def _validate_and_normalize_field(
             return None, f"'{key}' must be between 0 and {max_v:g} mm (got '{text}')."
         return "0.0" if key == "resolution" and val == 0.0 else _format_float(val), None
 
-    if key == "sparse_infill_density":
+    if key in ("sparse_infill_density", "backing_infill_density"):
         normalized = _normalize_infill_density(text)
         if normalized is None:
-            return None, f"'sparse_infill_density' must be between 5% and 100% (got '{text}')."
+            return None, f"'{key}' must be between 5% and 100% (got '{text}')."
         return normalized, None
 
     return text, None
@@ -811,13 +881,55 @@ def resolve_effective_export_params(
 
     # 6.5 Backing infill density is applied to each object's 0.2mm coarse backing
     # height-range modifier rather than overriding global sparse_infill_density (100%).
+    explicit_backing_override = bool(
+        user_overrides and user_overrides.get("backing_infill_density") is not None
+    )
+    if (
+        not explicit_backing_override
+        and enable_relief
+        and backing_infill_density_percent == PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT
+    ):
+        _apply(
+            "backing_infill_density",
+            "100%",
+            "hard_constraint",
+            "Relief mode requires 100% backing infill",
+            record_override=True,
+        )
+    elif (
+        not explicit_backing_override
+        and backing_infill_density_percent != PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT
+    ):
+        synced_backing_val = _normalize_infill_density(f"{backing_infill_density_percent}%")
+        if synced_backing_val is not None:
+            _apply(
+                "backing_infill_density",
+                synced_backing_val,
+                "hard_constraint" if enable_relief and backing_infill_density_percent == 100 else "user_override",
+                "Relief mode requires 100% backing infill"
+                if enable_relief and backing_infill_density_percent == 100
+                else "Backing infill setting",
+                record_override=True,
+            )
+
     try:
         resolved_infill_num: int | None = int(
             round(float(values.get("sparse_infill_density", "100%").strip().rstrip("%")))
         )
     except (TypeError, ValueError):
         resolved_infill_num = None
-    if (resolved_infill_num is not None and resolved_infill_num < 100) or backing_infill_density_percent < 100:
+    try:
+        resolved_backing_infill_num: int | None = int(
+            round(float(values.get("backing_infill_density", "96%").strip().rstrip("%")))
+        )
+    except (TypeError, ValueError):
+        resolved_backing_infill_num = backing_infill_density_percent
+    effective_backing_infill = (
+        resolved_backing_infill_num
+        if resolved_backing_infill_num is not None
+        else backing_infill_density_percent
+    )
+    if (resolved_infill_num is not None and resolved_infill_num < 100) or effective_backing_infill < 100:
         try:
             cur_top = int(values.get("top_shell_layers", "1"))
         except ValueError:
@@ -833,13 +945,13 @@ def resolve_effective_export_params(
 
     # 7. Cross-field hard constraints
     if enable_relief and (
-        backing_infill_density_percent < 100
+        effective_backing_infill < 100
         or (resolved_infill_num is not None and resolved_infill_num < 100)
     ):
         blocking_issues.append(
             EffectiveParamIssue(
                 code="relief_requires_full_infill",
-                field="sparse_infill_density",
+                field="backing_infill_density" if effective_backing_infill < 100 else "sparse_infill_density",
                 severity="error",
                 message="Relief mode requires 100% backing infill density.",
             )

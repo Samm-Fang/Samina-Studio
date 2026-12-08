@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import {
   ColorMode,
@@ -20,6 +21,7 @@ import {
 import type { InheritableObjectSettings, InheritableParamKey } from "../project/types";
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
+import { MD3_PILL_SPRING } from "../utils/motion";
 
 export type InspectorScope = "global" | "object";
 
@@ -805,8 +807,9 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
 
 /**
  * Global-only plate structure mode (single/double-sided), bulk print size for
- * all objects, and backing parameters (`spacer_thick`, `backing_infill_density_percent`,
- * `separate_backing`, `backing_output`).
+ * all objects, and backing parameters (`spacer_thick`, `separate_backing`,
+ * `backing_output`). Backing infill density lives in the Config (`配置`) tab
+ * via `GlobalBackingInfillSection`.
  */
 export function GlobalPlateGeometryAndSizeSection() {
   const { t, lang } = useI18n();
@@ -817,7 +820,6 @@ export function GlobalPlateGeometryAndSizeSection() {
 
   const liveStructureMode = useConverterStore((s) => s.structure_mode);
   const liveSpacerThick = useConverterStore((s) => s.spacer_thick);
-  const liveBackingInfill = useConverterStore((s) => s.backing_infill_density_percent);
   const liveSeparateBacking = useConverterStore((s) => s.separate_backing);
   const liveBackingOutput = useConverterStore((s) => s.backingOutput);
   const liveTargetWidthMm = useConverterStore((s) => s.target_width_mm);
@@ -831,13 +833,11 @@ export function GlobalPlateGeometryAndSizeSection() {
   const sharedGeom = plate.converterSettings?.geometry;
   const structureMode = (sharedGeom?.structure_mode ?? liveStructureMode) as StructureMode;
   const spacerThick = sharedGeom?.spacer_thick ?? liveSpacerThick;
-  const backingInfill = sharedGeom?.backing_infill_density_percent ?? liveBackingInfill;
   const separateBacking = sharedGeom?.separate_backing ?? liveSeparateBacking;
   const backingOutput = (sharedGeom?.backing_output ?? liveBackingOutput) as BackingOutput;
 
   const isFiveColorExt = colorMode === ColorMode.FIVE_COLOR_EXT;
   const doubleSidedDisabled = isFiveColorExt || modelSurfaceEnabled;
-  const backingInfillDisabled = modelSurfaceEnabled || enableRelief;
   const canSeparateProjects =
     structureMode !== StructureMode.DOUBLE_SIDED &&
     !enableRelief &&
@@ -896,12 +896,19 @@ export function GlobalPlateGeometryAndSizeSection() {
                 disabled={isDisabled}
                 onClick={() => void workspace.updateGlobalPlateGeometry({ structure_mode: opt.value })}
                 className={cx(
-                  "rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-45",
+                  "relative z-10 rounded-full px-2.5 py-1 text-xs font-medium transition-[color,transform] duration-150 active:scale-[0.97] disabled:opacity-45",
                   selected
-                    ? "bg-[var(--md-pink)] font-semibold text-[var(--md-on-pink)]"
+                    ? "font-semibold text-[var(--md-on-pink)]"
                     : "text-[var(--studio-muted)] hover:text-[var(--studio-text)]",
                 )}
               >
+                {selected && (
+                  <motion.span
+                    layoutId="global-structure-mode-pill"
+                    className="studio-segmented-pill"
+                    transition={MD3_PILL_SPRING}
+                  />
+                )}
                 {opt.label}
               </button>
             );
@@ -972,28 +979,6 @@ export function GlobalPlateGeometryAndSizeSection() {
               spacer_thick: Number(snapped.toFixed(2)),
             });
           }}
-        />
-      </div>
-
-      {/* Backing Infill Density */}
-      <div className="studio-scoped-row" data-testid="global-param-backing_infill_density_percent">
-        <span className="text-xs font-medium text-[var(--studio-text)]">
-          {t("basic_backing_infill_density")}
-        </span>
-        <ScopedNumberInput
-          testId="global-input-backing_infill_density_percent"
-          ariaLabel={t("basic_backing_infill_density")}
-          value={backingInfill}
-          min={5}
-          max={100}
-          step={5}
-          unit="%"
-          disabled={busy || backingInfillDisabled}
-          onCommit={(next) =>
-            void workspace.updateGlobalPlateGeometry({
-              backing_infill_density_percent: Math.round(next),
-            })
-          }
         />
       </div>
 

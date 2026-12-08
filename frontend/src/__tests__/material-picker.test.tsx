@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedMaterialLibraryItem } from "../api/types";
 import MaterialPickerDialog from "../components/ui/MaterialPickerDialog";
 import { useConverterStore } from "../stores/converter";
+import { SAMINA_PRESETS_STORAGE_KEY, usePresetStore } from "../stores/presetStore";
 
 function makeMaterial(
   overrides: Partial<SavedMaterialLibraryItem> & {
@@ -122,6 +123,11 @@ const cardGrid = () => screen.getByTestId("material-picker-card-grid");
 describe("MaterialPickerDialog", () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.removeItem(SAMINA_PRESETS_STORAGE_KEY);
+    usePresetStore.setState({
+      activeFilamentPresetId: null,
+      filamentPresets: [],
+    });
   });
 
   afterEach(() => {
@@ -884,5 +890,60 @@ describe("converter store — selectedMaterialDirNames persistence", () => {
     expect(useConverterStore.getState().previewGlbUrl).toBe("/preview.glb");
     expect(useConverterStore.getState().downloadUrl).toBeNull();
     expect(useConverterStore.getState().threemfDiskPath).toBeNull();
+  });
+
+  it("renders 3D calibration thumbnails, supports saving selected materials as presets, and applies/deletes preset cards", () => {
+    const onConfirm = vi.fn();
+    renderPicker({ onConfirm });
+
+    // Material archive cards render 3D CalibrationThumbnail images rather than flat color squares
+    const firstCard = screen.getAllByTestId("material-picker-product-card")[0];
+    expect(firstCard.querySelector(".calibration-thumbnail img")).not.toBeNull();
+
+    // Presets section sits above Brands in the sidebar
+    const sidebar = screen.getByTestId("material-picker-brand-sidebar");
+    const presetsSection = within(sidebar).getByTestId("material-picker-presets-section");
+    const firstBrandOption = within(sidebar).getAllByTestId("material-picker-brand-option")[0];
+    expect(
+      Boolean(
+        presetsSection.compareDocumentPosition(firstBrandOption) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    // Save Preset button is disabled with 0 selected, enabled after choosing materials
+    const savePresetBtn = screen.getByTestId("material-picker-save-preset-btn");
+    expect(savePresetBtn).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "选择 Red PLA" }));
+    fireEvent.click(screen.getByRole("button", { name: "选择 Blue PLA" }));
+    expect(savePresetBtn).toBeEnabled();
+
+    fireEvent.click(savePresetBtn);
+    const nameInput = screen.getByTestId("material-picker-preset-name-input");
+    fireEvent.change(nameInput, { target: { value: "红蓝双色套装" } });
+    fireEvent.click(screen.getByTestId("material-picker-preset-save-confirm-btn"));
+
+    expect(screen.getByTestId("material-picker-save-preset-toast")).toHaveTextContent(
+      "红蓝双色套装",
+    );
+    expect(usePresetStore.getState().filamentPresets).toHaveLength(1);
+
+    // Clear selection, then enter Presets tab to view preset cards instead of material archive cards
+    fireEvent.click(screen.getByRole("button", { name: "清空选择" }));
+    fireEvent.click(screen.getByTestId("material-picker-presets-nav-btn"));
+
+    expect(screen.queryByTestId("material-picker-card-grid")).not.toBeInTheDocument();
+    const presetGrid = screen.getByTestId("material-picker-preset-grid");
+    const presetCard = within(presetGrid).getByTestId("material-picker-preset-card");
+    expect(within(presetCard).getByText("红蓝双色套装")).toBeInTheDocument();
+    expect(within(presetCard).getByText("2 种耗材")).toBeInTheDocument();
+
+    const savedPresetId = usePresetStore.getState().filamentPresets[0].id;
+    fireEvent.click(screen.getByTestId(`material-preset-apply-${savedPresetId}`));
+    expect(within(presetCard).getByTestId("material-preset-active-badge")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "完成" }));
+    expect(onConfirm).toHaveBeenCalledWith(["JAYO/red-pla", "瑞贝思/blue-pla"]);
   });
 });

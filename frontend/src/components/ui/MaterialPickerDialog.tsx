@@ -1,9 +1,14 @@
 import CloseButton from "./CloseButton";
+import CalibrationThumbnail from "./CalibrationThumbnail";
 import DisclosureChevron from "./DisclosureChevron";
 import {
+  BookmarkSquareIcon,
+  CheckIcon,
   ChevronDownIcon,
   MagnifyingGlassIcon,
   StarIcon as StarOutlineIcon,
+  SwatchIcon,
+  TrashIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { StarIcon } from "@heroicons/react/24/solid";
@@ -20,6 +25,9 @@ import { createPortal } from "react-dom";
 
 import type { SavedMaterialLibraryItem } from "../../api/types";
 import { useI18n } from "../../i18n/context";
+import { useConverterStore } from "../../stores/converter";
+import { usePresetStore, type FilamentPreset } from "../../stores/presetStore";
+import { useSettingsStore } from "../../stores/settingsStore";
 import {
   favoriteKeyForMaterial,
   loadMaterialProfileFavorites,
@@ -60,6 +68,11 @@ export interface MaterialPickerDialogHandle {
   done: (onConfirmed?: () => void) => void;
 }
 
+type PickerViewMode = "materials" | "presets";
+
+const PRESETS_SELECT_VALUE = "__presets__";
+const MAX_PRESET_THUMBNAILS = 5;
+
 const FOCUSABLE_SELECTOR = [
   "button:not([disabled])",
   "input:not([disabled])",
@@ -69,10 +82,10 @@ const FOCUSABLE_SELECTOR = [
 ].join(",");
 
 const materialPickerCardClass =
-  "rounded-[22px] border px-3.5 py-3 transition-all duration-200";
+  "rounded-[22px] border px-3.5 py-3 transition-all duration-150";
 
 const materialPickerIdleCardClass =
-  "border-slate-200/80 bg-white/60 shadow-[var(--shadow-control)] " +
+  "border-slate-200/80 bg-white/60 hover:border-[var(--md-outline)] " +
   "dark:border-slate-700/80 dark:bg-slate-900/55";
 
 const materialPickerSelectedCardClass =
@@ -133,9 +146,16 @@ function formatLayerHeightSummary(
   return `${heights.map((height) => height.toFixed(2)).join(" / ")} mm`;
 }
 
+function sameMaterialSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length === 0 || left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every((item) => rightSet.has(item));
+}
+
 /**
- * Material profile picker with type, brand, favorites, and contributor filters.
- * 支持类型、品牌、收藏和作者筛选的耗材档案选择弹窗。
+ * Material profile picker with Presets sidebar, 3D calibration previews,
+ * brand/type/favorites filters, and one-click preset saving.
+ * 支持预设栏、3D 耗材色卡预览、品牌/类型/收藏筛选与一键保存预设的耗材选择弹窗。
  */
 export default function MaterialPickerDialog({
   open,
@@ -156,15 +176,31 @@ export default function MaterialPickerDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmDialogRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const presetNameInputRef = useRef<HTMLInputElement>(null);
   const confirmBackRef = useRef<HTMLButtonElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const afterConfirmRef = useRef<(() => void) | undefined>(undefined);
+
+  // Preset store (shared persisted storage under samina-presets)
+  const filamentPresets = usePresetStore((s) => s.filamentPresets);
+  const saveFilamentPreset = usePresetStore((s) => s.saveFilamentPreset);
+  const selectFilamentPreset = usePresetStore((s) => s.selectFilamentPreset);
+  const deleteFilamentPreset = usePresetStore((s) => s.deleteFilamentPreset);
+
+  // Current backing material & ΔE tolerance for preset metadata snapshot
+  const backingMaterialDirName = useConverterStore(
+    (s) => s.materialBackingMaterialDirName,
+  );
+  const materialDeltaE00Tolerance = useSettingsStore(
+    (s) => s.materialDeltaE00Tolerance,
+  );
 
   const [staged, setStaged] = useState<string[]>(initialSelected);
   const materialByDirectory = useMemo(
     () => new Map(materials.map((item) => [item.directory_name, item])),
     [materials],
   );
+  const [viewMode, setViewMode] = useState<PickerViewMode>("materials");
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<MaterialTypeFilter>("all");
   const [brandKey, setBrandKey] = useState("all");
@@ -179,6 +215,41 @@ export default function MaterialPickerDialog({
   const [selectionEffectDirectory, setSelectionEffectDirectory] =
     useState<string | null>(null);
 
+  // Save Preset inline state
+  const [savePresetOpen, setSavePresetOpen] = useState(false);
+  const [presetNameInput, setPresetNameInput] = useState("");
+  const [presetSaveError, setPresetSaveError] = useState<string | null>(null);
+  const [savedPresetBanner, setSavedPresetBanner] = useState<string | null>(null);
+
+  const materialPresets = useMemo(
+    () =>
+      filamentPresets.filter(
+        (preset) =>
+          preset.sourceVersion === "material" &&
+          preset.selectedMaterialDirNames.length > 0,
+      ),
+    [filamentPresets],
+  );
+
+  const filteredPresets = useMemo(() => {
+    const normalized = query.normalize("NFKC").trim().toLocaleLowerCase();
+    if (!normalized) return materialPresets;
+    return materialPresets.filter((preset) => {
+      if (preset.name.normalize("NFKC").toLocaleLowerCase().includes(normalized)) {
+        return true;
+      }
+      return preset.selectedMaterialDirNames.some((dirName) => {
+        const item = materialByDirectory.get(dirName);
+        const hay = [item?.material_name, item?.brand, dirName]
+          .filter(Boolean)
+          .join(" ")
+          .normalize("NFKC")
+          .toLocaleLowerCase();
+        return hay.includes(normalized);
+      });
+    });
+  }, [materialByDirectory, materialPresets, query]);
+
   useEffect(() => {
     if (!open) return undefined;
 
@@ -187,6 +258,7 @@ export default function MaterialPickerDialog({
         ? document.activeElement
         : null;
     setStaged(initialSelected);
+    setViewMode("materials");
     setQuery("");
     setTypeFilter("all");
     setBrandKey("all");
@@ -196,6 +268,10 @@ export default function MaterialPickerDialog({
     afterConfirmRef.current = undefined;
     setShowMixedConfirmation(false);
     setSelectionEffectDirectory(null);
+    setSavePresetOpen(false);
+    setPresetNameInput("");
+    setPresetSaveError(null);
+    setSavedPresetBanner(null);
 
     const focusTimer = window.setTimeout(() => {
       searchInputRef.current?.focus();
@@ -206,6 +282,14 @@ export default function MaterialPickerDialog({
       previouslyFocusedRef.current?.focus();
     };
   }, [initialSelected, open]);
+
+  useEffect(() => {
+    if (!savePresetOpen) return undefined;
+    const focusTimer = window.setTimeout(() => {
+      presetNameInputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(focusTimer);
+  }, [savePresetOpen]);
 
   useEffect(() => {
     if (!showMixedConfirmation) return undefined;
@@ -229,6 +313,9 @@ export default function MaterialPickerDialog({
         if (showMixedConfirmation) {
           afterConfirmRef.current = undefined;
           setShowMixedConfirmation(false);
+        } else if (savePresetOpen) {
+          setSavePresetOpen(false);
+          setPresetSaveError(null);
         } else {
           onCancel();
         }
@@ -265,7 +352,7 @@ export default function MaterialPickerDialog({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onCancel, open, showMixedConfirmation]);
+  }, [onCancel, open, savePresetOpen, showMixedConfirmation]);
 
   const stagedSet = useMemo(() => new Set(staged), [staged]);
   const groups = useMemo(
@@ -320,6 +407,7 @@ export default function MaterialPickerDialog({
     setSelectionEffectDirectory(
       isAlreadySelected ? null : profile.directory_name,
     );
+    setSavedPresetBanner(null);
     setStaged((previous) => {
       if (group?.productId) {
         const groupDirectoryNames = new Set(
@@ -338,6 +426,46 @@ export default function MaterialPickerDialog({
         ? previous.filter((name) => name !== profile.directory_name)
         : [...previous, profile.directory_name];
     });
+  };
+
+  const handleSavePresetSubmit = () => {
+    if (staged.length === 0) return;
+    const trimmedName = presetNameInput.trim();
+    const res = saveFilamentPreset({
+      name: trimmedName,
+      sourceVersion: "material",
+      selectedMaterialDirNames: [...staged],
+      materialBackingMaterialDirName:
+        backingMaterialDirName && staged.includes(backingMaterialDirName)
+          ? backingMaterialDirName
+          : null,
+      lutNames: [],
+      selectedNativeBrandKey: "",
+      selectedNativeDbNames: [],
+      materialDeltaE00Tolerance,
+    });
+    if ("error" in res) {
+      setPresetSaveError(
+        res.error === "duplicate_name"
+          ? t("preset_error_duplicate_name")
+          : t("preset_error_invalid_name"),
+      );
+      return;
+    }
+    setPresetNameInput("");
+    setPresetSaveError(null);
+    setSavePresetOpen(false);
+    setSavedPresetBanner(trimmedName);
+  };
+
+  const applyMaterialPreset = (preset: FilamentPreset) => {
+    const availableDirs = preset.selectedMaterialDirNames.filter((dir) =>
+      materialByDirectory.has(dir),
+    );
+    if (availableDirs.length === 0) return;
+    setStaged(availableDirs);
+    selectFilamentPreset(preset.id);
+    setSavedPresetBanner(null);
   };
 
   const toggleFavorite = (profile: SavedMaterialLibraryItem) => {
@@ -447,6 +575,7 @@ export default function MaterialPickerDialog({
       <article
         key={group.key}
         data-testid="material-picker-product-card"
+        data-calibration-hover=""
         className={cx(
           materialPickerCardClass,
           "flex min-w-0 flex-col gap-3 p-3.5",
@@ -472,12 +601,14 @@ export default function MaterialPickerDialog({
             className="flex min-w-0 flex-1 flex-col items-stretch gap-3 rounded-xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           >
             <span className="flex min-w-0 items-start gap-3">
-              <span
-                aria-hidden="true"
-                className="mt-0.5 h-11 w-11 shrink-0 rounded-xl border border-slate-200/80 dark:border-slate-700/80"
-                style={{ backgroundColor: materialSwatchColor(profile) }}
+              <CalibrationThumbnail
+                kind="materials"
+                rgb={profile.estimated_rgb}
+                name={materialName}
+                size="md"
+                resourceKey={profile.directory_name}
               />
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 pt-0.5">
                 <span className="block truncate text-sm font-semibold text-slate-900 dark:text-slate-50">
                   {materialName}
                 </span>
@@ -548,6 +679,7 @@ export default function MaterialPickerDialog({
       <article
         key={group.key}
         data-testid="material-picker-product-card"
+        data-calibration-hover=""
         className={cx(
           materialPickerCardClass,
           "flex min-w-0 flex-col gap-3 p-3.5",
@@ -559,12 +691,14 @@ export default function MaterialPickerDialog({
         )}
       >
         <div className="flex min-w-0 items-start gap-3">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 h-11 w-11 shrink-0 rounded-xl border border-slate-200/80 dark:border-slate-700/80"
-            style={{ backgroundColor: materialSwatchColor(summaryProfile) }}
+          <CalibrationThumbnail
+            kind="materials"
+            rgb={summaryProfile.estimated_rgb}
+            name={materialName}
+            size="md"
+            resourceKey={summaryProfile.directory_name}
           />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 pt-0.5">
             <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-50">
               {materialName}
             </p>
@@ -665,6 +799,199 @@ export default function MaterialPickerDialog({
     );
   };
 
+  const renderPresetCard = (preset: FilamentPreset) => {
+    const resolvedItems: SavedMaterialLibraryItem[] = [];
+    const missingDirs: string[] = [];
+    for (const dirName of preset.selectedMaterialDirNames) {
+      const found = materialByDirectory.get(dirName);
+      if (found) {
+        resolvedItems.push(found);
+      } else {
+        missingDirs.push(dirName);
+      }
+    }
+    const availableDirs = resolvedItems.map((item) => item.directory_name);
+    const isCurrentSelection =
+      availableDirs.length > 0 && sameMaterialSet(staged, availableDirs);
+    const typeSummary = summarizeSelectedMaterialTypes(materials, availableDirs);
+    const typeLabels = typeSummary.counts
+      .map(({ label }) =>
+        label === "UNKNOWN" ? t("basic_material_picker_unknown_type") : label,
+      )
+      .join(" / ");
+    const layerSummary = formatLayerHeightSummary(resolvedItems);
+    const backingItem = preset.materialBackingMaterialDirName
+      ? materialByDirectory.get(preset.materialBackingMaterialDirName) ?? null
+      : null;
+    const previewItems = resolvedItems.slice(0, MAX_PRESET_THUMBNAILS);
+    const overflowCount = Math.max(0, resolvedItems.length - MAX_PRESET_THUMBNAILS);
+
+    return (
+      <article
+        key={preset.id}
+        data-testid="material-picker-preset-card"
+        data-preset-id={preset.id}
+        data-calibration-hover=""
+        className={cx(
+          materialPickerCardClass,
+          "md3-reveal flex min-w-0 flex-col gap-3 p-4",
+          isCurrentSelection
+            ? materialPickerSelectedCardClass
+            : materialPickerIdleCardClass,
+        )}
+      >
+        {/* Header: Preset Name + Active Badge + Delete */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="truncate text-sm font-semibold text-[var(--md-on-surface)]">
+                {preset.name}
+              </h3>
+              {isCurrentSelection && (
+                <span
+                  data-testid="material-preset-active-badge"
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--md-pink-accent)]/60 bg-[var(--md-pink)] px-2 py-0.5 text-[10px] font-semibold text-[var(--md-on-pink)]"
+                >
+                  <CheckIcon className="h-3 w-3" aria-hidden="true" />
+                  <span>{t("basic_material_picker_preset_active_badge")}</span>
+                </span>
+              )}
+            </div>
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--md-on-surface-variant)]">
+              <span className="tabular-nums">
+                {formatMessage(
+                  t("basic_material_picker_preset_material_count"),
+                  { count: preset.selectedMaterialDirNames.length },
+                )}
+              </span>
+              {typeLabels && <span>· {typeLabels}</span>}
+              {layerSummary && <span className="tabular-nums">· {layerSummary}</span>}
+              {backingItem && (
+                <span className="truncate">
+                  ·{" "}
+                  {formatMessage(
+                    t("basic_material_picker_preset_backing_label"),
+                    { name: backingItem.material_name },
+                  )}
+                </span>
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid={`material-preset-delete-${preset.id}`}
+            aria-label={formatMessage(
+              t("basic_material_picker_preset_delete_aria"),
+              { name: preset.name },
+            )}
+            onClick={() => deleteFilamentPreset(preset.id)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] transition-colors hover:bg-[var(--error-soft)] hover:text-[var(--error-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          >
+            <TrashIcon className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Palette Harmony Bar (Artwork Color Immunity preserved) */}
+        {resolvedItems.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="flex h-2.5 w-full overflow-hidden rounded-full border border-black/10 dark:border-white/15"
+          >
+            {resolvedItems.map((item) => (
+              <span
+                key={item.directory_name}
+                className="h-full flex-1"
+                style={{ backgroundColor: materialSwatchColor(item) }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* 3D Calibration Thumbnail Strip */}
+        {previewItems.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {previewItems.map((item) => (
+              <div
+                key={item.directory_name}
+                className="flex flex-col items-center gap-1"
+                title={item.material_name}
+              >
+                <CalibrationThumbnail
+                  kind="materials"
+                  rgb={item.estimated_rgb}
+                  name={item.material_name}
+                  size="sm"
+                  resourceKey={`${preset.id}:${item.directory_name}`}
+                />
+              </div>
+            ))}
+            {overflowCount > 0 && (
+              <span className="inline-flex h-10 min-w-10 items-center justify-center rounded-xl bg-[var(--md-surface-container)] px-2 text-xs font-semibold tabular-nums text-[var(--md-on-surface-variant)]">
+                {formatMessage(
+                  t("basic_material_picker_preset_more_materials"),
+                  { count: overflowCount },
+                )}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Included Material Chips */}
+        <ul className="flex flex-wrap gap-1.5">
+          {resolvedItems.slice(0, 6).map((item) => (
+            <li
+              key={item.directory_name}
+              className="inline-flex max-w-[10.5rem] items-center gap-1.5 rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[11px] text-[var(--md-on-surface)]"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block size-2 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/20"
+                style={{ backgroundColor: materialSwatchColor(item) }}
+              />
+              <span className="truncate">{item.material_name}</span>
+            </li>
+          ))}
+          {resolvedItems.length > 6 && (
+            <li className="inline-flex items-center rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[11px] tabular-nums text-[var(--md-on-surface-variant)]">
+              +{resolvedItems.length - 6}
+            </li>
+          )}
+        </ul>
+
+        {/* Missing Local Archive Warning + Apply Action */}
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--md-outline-variant)]/80 pt-2.5">
+          {missingDirs.length > 0 ? (
+            <span
+              data-testid={`material-preset-missing-${preset.id}`}
+              className="text-[11px] font-medium text-[var(--warning-text)]"
+            >
+              {formatMessage(
+                t("basic_material_picker_preset_missing_count"),
+                { count: missingDirs.length },
+              )}
+            </span>
+          ) : (
+            <span className="font-mono text-[10.5px] tabular-nums text-[var(--md-on-surface-variant)]">
+              {`ΔE ≤ ${preset.materialDeltaE00Tolerance.toFixed(1)}`}
+            </span>
+          )}
+          <Button
+            data-testid={`material-preset-apply-${preset.id}`}
+            label={t(
+              isCurrentSelection
+                ? "basic_material_picker_preset_applied"
+                : "basic_material_picker_preset_apply",
+            )}
+            variant={isCurrentSelection ? "tonal" : "secondary"}
+            size="sm"
+            disabled={availableDirs.length === 0}
+            onClick={() => applyMaterialPreset(preset)}
+          />
+        </div>
+      </article>
+    );
+  };
+
   if (!open) return null;
 
   const showEmpty = !loading && !loadError && materials.length === 0;
@@ -747,14 +1074,17 @@ export default function MaterialPickerDialog({
                 className="flex min-w-0 gap-1 overflow-x-auto rounded-2xl bg-slate-100/80 p-1 dark:bg-slate-800/70"
               >
                 {tabs.map((tab) => {
-                  const selected = typeFilter === tab.key;
+                  const selected = viewMode === "materials" && typeFilter === tab.key;
                   return (
                     <button
                       key={tab.key}
                       type="button"
                       role="tab"
                       aria-selected={selected}
-                      onClick={() => setTypeFilter(tab.key)}
+                      onClick={() => {
+                        setViewMode("materials");
+                        setTypeFilter(tab.key);
+                      }}
                       className={cx(
                         "min-h-9 shrink-0 rounded-xl px-3 text-xs font-medium transition-colors focus:outline-none focus:ring-4 focus:ring-[var(--focus-ring)]",
                         selected
@@ -803,38 +1133,37 @@ export default function MaterialPickerDialog({
                     </button>
                   )}
                 </label>
-                <label className="relative shrink-0">
-                  <span className="sr-only">
-                    {t("basic_material_picker_sort_label")}
-                  </span>
-                  <select
-                    value={sort}
-                    onChange={(event) =>
-                      setSort(event.target.value as MaterialPickerSort)
-                    }
-                    aria-label={t("basic_material_picker_sort_label")}
-                    className={`${workstationInputClass} min-w-32 appearance-none pr-9`}
-                  >
-                    <option value="name">
-                      {t("basic_material_picker_sort_name")}
-                    </option>
-                    <option value="recent">
-                      {t("basic_material_picker_sort_recent")}
-                    </option>
-                  </select>
-                  <ChevronDownIcon
-                    className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                    aria-hidden="true"
-                  />
-                </label>
+                {viewMode === "materials" && (
+                  <label className="relative shrink-0">
+                    <span className="sr-only">
+                      {t("basic_material_picker_sort_label")}
+                    </span>
+                    <select
+                      value={sort}
+                      onChange={(event) =>
+                        setSort(event.target.value as MaterialPickerSort)
+                      }
+                      aria-label={t("basic_material_picker_sort_label")}
+                      className={`${workstationInputClass} min-w-32 appearance-none pr-9`}
+                    >
+                      <option value="name">
+                        {t("basic_material_picker_sort_name")}
+                      </option>
+                      <option value="recent">
+                        {t("basic_material_picker_sort_recent")}
+                      </option>
+                    </select>
+                    <ChevronDownIcon
+                      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                  </label>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Selected materials pinned above the list, in selection order, so
-              the current palette stays visible while browsing. An empty row
-              keeps the grid rows stable. 已选耗材固定在列表上方，按选择顺序显示，
-              浏览时始终能看到当前配色；未选择时保留空行以保持网格行数不变。 */}
+          {/* Selected materials pinned above the list, in selection order */}
           <div
             className={staged.length > 0 ? "border-b border-slate-200/80 px-4 py-2.5 dark:border-slate-700/80 sm:px-6" : undefined}
             data-testid="material-picker-selected-strip"
@@ -890,19 +1219,56 @@ export default function MaterialPickerDialog({
               data-testid="material-picker-brand-sidebar"
               data-tutorial="material-picker-brands"
             >
-              <p className="px-4 pb-2 pt-4 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+              {/* Presets Section (above Brands) */}
+              <div
+                data-testid="material-picker-presets-section"
+                className="border-b border-slate-200/80 px-2 pb-3 pt-4 dark:border-slate-700/80"
+              >
+                <p className="px-2 pb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+                  {t("basic_material_picker_presets_section_label")}
+                </p>
+                <button
+                  type="button"
+                  data-testid="material-picker-presets-nav-btn"
+                  aria-pressed={viewMode === "presets"}
+                  onClick={() => setViewMode("presets")}
+                  className={cx(
+                    "flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]",
+                    viewMode === "presets"
+                      ? "bg-[var(--md-primary-container)] font-semibold text-[var(--md-on-primary-container)]"
+                      : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <SwatchIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {t("basic_material_picker_presets_nav_label")}
+                    </span>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-slate-400 dark:text-slate-500">
+                    {materialPresets.length}
+                  </span>
+                </button>
+              </div>
+
+              {/* Brands Section */}
+              <p className="px-4 pb-2 pt-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
                 {t("basic_material_picker_brand_filter_label")}
               </p>
               <div className="dock-scrollbar min-h-0 space-y-1 overflow-y-auto overscroll-y-contain px-2 pb-4">
                 {brandOptions.map((option) => {
-                  const selected = brandKey === option.key;
+                  const selected =
+                    viewMode === "materials" && brandKey === option.key;
                   return (
                     <button
                       key={option.key}
                       type="button"
                       data-testid="material-picker-brand-option"
                       aria-pressed={selected}
-                      onClick={() => setBrandKey(option.key)}
+                      onClick={() => {
+                        setViewMode("materials");
+                        setBrandKey(option.key);
+                      }}
                       className={cx(
                         "flex min-h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring)]",
                         selected
@@ -932,13 +1298,24 @@ export default function MaterialPickerDialog({
                     {t("basic_material_picker_brand_filter_label")}
                   </span>
                   <select
-                    value={brandKey}
-                    onChange={(event) => setBrandKey(event.target.value)}
+                    value={viewMode === "presets" ? PRESETS_SELECT_VALUE : brandKey}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (next === PRESETS_SELECT_VALUE) {
+                        setViewMode("presets");
+                      } else {
+                        setViewMode("materials");
+                        setBrandKey(next);
+                      }
+                    }}
                     aria-label={t(
                       "basic_material_picker_brand_filter_label",
                     )}
                     className={workstationInputClass}
                   >
+                    <option value={PRESETS_SELECT_VALUE}>
+                      {t("basic_material_picker_presets_nav_label")} ({materialPresets.length})
+                    </option>
                     {brandOptions.map((option) => (
                       <option key={option.key} value={option.key}>
                         {option.label} ({option.count})
@@ -952,7 +1329,44 @@ export default function MaterialPickerDialog({
                 className="dock-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
                 data-tutorial="material-picker-cards"
               >
-                {loading ? (
+                {viewMode === "presets" ? (
+                  materialPresets.length === 0 ? (
+                    <div
+                      data-testid="material-picker-presets-empty"
+                      className="flex min-h-56 flex-col items-center justify-center gap-3 px-6 text-center"
+                    >
+                      <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-surface-container)] text-[var(--md-on-surface-variant)]">
+                        <BookmarkSquareIcon className="h-6 w-6" aria-hidden="true" />
+                      </span>
+                      <p className="text-sm font-semibold text-[var(--md-on-surface)]">
+                        {t("basic_material_picker_presets_empty_title")}
+                      </p>
+                      <p className="max-w-sm text-xs leading-5 text-[var(--md-on-surface-variant)]">
+                        {t("basic_material_picker_presets_empty_desc")}
+                      </p>
+                      <Button
+                        label={t("basic_material_picker_presets_go_pick")}
+                        variant="tonal"
+                        size="sm"
+                        onClick={() => setViewMode("materials")}
+                      />
+                    </div>
+                  ) : filteredPresets.length === 0 ? (
+                    <div
+                      data-testid="material-picker-presets-no-match"
+                      className="flex min-h-48 items-center justify-center text-center text-sm text-slate-500 dark:text-slate-400"
+                    >
+                      {t("basic_material_picker_presets_no_match")}
+                    </div>
+                  ) : (
+                    <div
+                      className="grid gap-3 md:grid-cols-2"
+                      data-testid="material-picker-preset-grid"
+                    >
+                      {filteredPresets.map(renderPresetCard)}
+                    </div>
+                  )
+                ) : loading ? (
                   <div className="flex min-h-48 items-center justify-center text-sm text-slate-500 dark:text-slate-400">
                     {t("basic_material_loading")}
                   </div>
@@ -1009,6 +1423,93 @@ export default function MaterialPickerDialog({
             className="border-t border-slate-200/80 px-4 py-3 dark:border-slate-700/80 sm:px-6"
             data-tutorial="material-picker-footer"
           >
+            {savePresetOpen && (
+              <div
+                data-testid="material-picker-save-preset-bar"
+                className="md3-reveal mb-3 flex flex-col gap-2 rounded-2xl bg-[var(--md-surface-container)] p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--md-on-surface)]">
+                    {t("basic_material_picker_save_preset_title")}
+                  </span>
+                  <span className="text-[11px] tabular-nums text-[var(--md-on-surface-variant)]">
+                    {formatMessage(
+                      t("basic_material_picker_preset_material_count"),
+                      { count: staged.length },
+                    )}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={presetNameInputRef}
+                    type="text"
+                    data-testid="material-picker-preset-name-input"
+                    value={presetNameInput}
+                    placeholder={t("basic_material_picker_save_preset_placeholder")}
+                    onChange={(event) => {
+                      setPresetNameInput(event.target.value);
+                      setPresetSaveError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        handleSavePresetSubmit();
+                      }
+                    }}
+                    className={`${workstationInputClass} min-w-0 flex-1`}
+                  />
+                  <Button
+                    data-testid="material-picker-preset-save-confirm-btn"
+                    label={t("basic_material_picker_save_preset_confirm")}
+                    onClick={handleSavePresetSubmit}
+                    variant="primary"
+                    size="sm"
+                  />
+                  <Button
+                    data-testid="material-picker-preset-save-cancel-btn"
+                    label={t("basic_material_picker_save_preset_cancel")}
+                    onClick={() => {
+                      setSavePresetOpen(false);
+                      setPresetSaveError(null);
+                    }}
+                    variant="secondary"
+                    size="sm"
+                  />
+                </div>
+                {presetSaveError && (
+                  <p role="alert" className="text-xs text-[var(--error-text)]">
+                    {presetSaveError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {savedPresetBanner && !savePresetOpen && (
+              <div
+                data-testid="material-picker-save-preset-toast"
+                role="status"
+                className="md3-reveal mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--md-primary-container)] px-3 py-2 text-xs text-[var(--md-on-primary-container)]"
+              >
+                <span className="font-medium">
+                  {formatMessage(
+                    t("basic_material_picker_save_preset_success"),
+                    { name: savedPresetBanner },
+                  )}
+                </span>
+                <button
+                  type="button"
+                  data-testid="material-picker-view-presets-link"
+                  onClick={() => {
+                    setViewMode("presets");
+                    setSavedPresetBanner(null);
+                  }}
+                  className="font-semibold underline underline-offset-2 hover:opacity-80"
+                >
+                  {t("basic_material_picker_view_presets_link")}
+                </button>
+              </div>
+            )}
+
             {selectedTypeSummary.requiresConfirmation && (
               <StatusBanner
                 role="status"
@@ -1036,8 +1537,24 @@ export default function MaterialPickerDialog({
               </div>
               <div className="flex items-center gap-2">
                 <Button
+                  data-testid="material-picker-save-preset-btn"
+                  label={t("basic_material_picker_save_preset_btn")}
+                  onClick={() => {
+                    setSavePresetOpen((prev) => !prev);
+                    setPresetSaveError(null);
+                    setSavedPresetBanner(null);
+                  }}
+                  disabled={staged.length === 0}
+                  variant="secondary"
+                  size="sm"
+                />
+                <Button
                   label={t("basic_material_picker_deselect_all")}
-                  onClick={() => setStaged([])}
+                  onClick={() => {
+                    setStaged([]);
+                    setSavePresetOpen(false);
+                    setPresetSaveError(null);
+                  }}
                   disabled={staged.length === 0}
                   variant="secondary"
                   size="sm"

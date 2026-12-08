@@ -1551,23 +1551,27 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
               normalizeTextValue={snapThicknessToLayerGrid}
             />
 
-            <Slider
-              className="gap-y-1"
-              label={t("basic_backing_infill_density")}
-              tooltip={t("basic_backing_infill_density_hint")}
-              wikiPath={WIKI_DOCS.backingThickness}
-              value={backing_infill_density_percent}
-              min={BACKING_INFILL_DENSITY_MIN_PERCENT}
-              max={BACKING_INFILL_DENSITY_MAX_PERCENT}
-              step={BACKING_INFILL_DENSITY_STEP_PERCENT}
-              unit="%"
-              onChange={setBackingInfillDensityPercent}
-              disabled={modelSurfaceEnabled || enable_relief}
-            />
-            {backingInfillDisabledReason && (
-              <p className="-mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                {backingInfillDisabledReason}
-              </p>
+            {!studioSlots && (
+              <>
+                <Slider
+                  className="gap-y-1"
+                  label={t("basic_backing_infill_density")}
+                  tooltip={t("basic_backing_infill_density_hint")}
+                  wikiPath={WIKI_DOCS.backingThickness}
+                  value={backing_infill_density_percent}
+                  min={BACKING_INFILL_DENSITY_MIN_PERCENT}
+                  max={BACKING_INFILL_DENSITY_MAX_PERCENT}
+                  step={BACKING_INFILL_DENSITY_STEP_PERCENT}
+                  unit="%"
+                  onChange={setBackingInfillDensityPercent}
+                  disabled={modelSurfaceEnabled || enable_relief}
+                />
+                {backingInfillDisabledReason && (
+                  <p className="-mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                    {backingInfillDisabledReason}
+                  </p>
+                )}
+              </>
             )}
           </div>
 

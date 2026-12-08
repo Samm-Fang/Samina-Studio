@@ -52,12 +52,30 @@ Lumina Studio is a Python + React/TypeScript multi-material FDM color workflow b
 
 ## Frontend
 
-- Follow [DESIGN.md](DESIGN.md) and theme tokens for light/dark appearance.
-- Keep regular UI strings in `frontend/src/i18n/translations.ts`; supported UI languages remain a product requirement.
-- Keep resource URLs relative in state/domain logic. Components handle presentation/local interaction; API clients and Zustand stores handle orchestration.
-- Preserve settings persistence and best-effort backend sync.
-- New modes, parameters, printers, or slicers must update their relevant validation, UI, translations, and persisted settings together.
-- Image-conversion parameters must round-trip through share-card schema/export/import and relevant tests.
+- Follow [DESIGN.md](DESIGN.md) and the MD3 semantic token system in `frontend/src/index.css` for light/dark appearance.
+- **Visual Tokens & Color Discipline**:
+  - Use Whisper-Warm Gray MD3 tonal surfaces (`--md-surface*`, `--md-outline-variant`, `--md-on-surface*`) with independent light and dark mappings.
+  - Reserve Brand Crimson (`--md-primary`) strictly for the brand mark and primary commit CTAs (`Button variant="primary"` / `.action-control-primary`); use Dusty Rose tonal tokens (`--md-pink`, `--md-primary-container`) for active navigation pills, segmented switches, selected cards, and tonal buttons.
+  - Do not introduce legacy blue accent utilities (`bg-blue-*`, `text-blue-*`, `bg-sky-*`) outside explicit slicer brand buttons (`SlicerSelector`) or semantic status tokens, and avoid muted gray text on colored/tinted backgrounds (`gray-on-color`).
+  - **Artwork Color Immunity**: light/dark theme switching must only restyle UI chrome; never invert, dim, or color-shift source artwork, filament swatches, or predicted print colors.
+  - Maintain flat MD3 tonal hierarchy (at most one bordered card level per surface, zero decorative drop shadows). Because `index.css` globally suppresses `box-shadow` on `shadow-*` classes, keep `shadow-*` off interactive controls so Tailwind `ring-*` focus indicators are not stripped; prefer `outline` / `--focus-ring` focus-visible styles.
+- **Layout, Viewport & Information Density**:
+  - Keep the desktop app shell locked to `100dvh` with zero outer page scroll (`min-h-0` on flex/grid containers, internal scroll areas with `overscroll-behavior: contain`).
+  - Keep regular UI strings in `frontend/src/i18n/translations.ts` with synchronized supported languages. Put low-frequency explanations in shared `HelpDot` / `WikiTooltip` / `HeaderTooltip` instead of native `title` tooltips or filler prose; keep blocking errors and active constraints visible inline.
+  - Workbench right inspector preserves the 5-tab layout (`基础` / `高级` / `颜色` / `配置` / `预览`) with `全局设置` / `对象设置` scope switching. The `配置` tab uses hairline dividers and flat tonal wells (`ExportPresetsPanel`), where `backing_infill_density` (default `96%`) and 3MF Backing Process overrides live under the process preset; `separate_backing` defaults to `true` in `useConverterStore`.
+- **Unified Motion & Animation Guidelines**:
+  - Source all CSS timing and easing from `frontend/src/index.css` (`--motion-ease-standard: cubic-bezier(0.2, 0, 0, 1)`, `--motion-ease-exit: cubic-bezier(0.4, 0, 1, 1)`, `--motion-duration-press: 90ms`, `--motion-duration-fast: 120ms`, `--motion-duration-normal: 150ms`, `--motion-duration-panel: 160ms`) and all Framer Motion transitions from `frontend/src/utils/motion.ts` (`MD3_EASE_STANDARD`, `MD3_PILL_SPRING`, `MD3_POPOVER_TRANSITION`, `MD3_PANEL_TRANSITION`).
+  - Keep motion purposeful and snappy (90–160ms for micro-interactions, popovers, tab/panel reveals, and modal dialogs; never exceed 250ms for routine UI feedback). Never use bounce or elastic easing curves, and never add decorative page-load choreography.
+  - Use Framer Motion `layoutId` with `MD3_PILL_SPRING` for sliding indicators on navigation tabs, segmented switches, inspector tabs, and filter pill bars.
+  - Reuse shared CSS entrance utilities (`.md3-pop-in`, `.md3-reveal`, `.md3-fade-in`, `.md3-badge-in`) and rely on the global `[role="dialog"][aria-modal="true"]` entrance rule for modal dialogs instead of per-modal ad-hoc animations.
+  - Avoid animating layout-driving properties (`width`, `height`, `top`, `left`) casually; never scale or transform `<img>` elements on hover (indicate hover on image containers via border or surface tint instead).
+  - Respect `@media (prefers-reduced-motion: reduce)` for entrance and press micro-animations while preserving functional feedback choreography documented in `DESIGN.md` (`TransientBanner` exit collapse, `DisclosureChevron`, selection marching ants).
+- **State, Persistence & Contracts**:
+  - Keep resource URLs relative in state/domain logic. Components handle presentation and local interaction; API clients and Zustand stores handle orchestration.
+  - Use fine-grained Zustand selectors, explicit async request snapshots with epoch/generation guards, single-step undo commits on gesture end, and deterministic `URL.revokeObjectURL` cleanup.
+  - Preserve settings persistence and best-effort backend sync.
+  - New modes, parameters, printers, or slicers must update their relevant validation, UI, translations, and persisted settings together.
+  - Image-conversion parameters must round-trip through share-card schema/export/import and relevant tests.
 
 ## Converter Contracts
 

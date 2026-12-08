@@ -122,6 +122,14 @@
   --md-on-primary-container: #74222b;
   --md-pink-accent: #c96f78;
 
+  /* Canonical MD3 motion tokens (snappy desktop cadence, zero bounce) */
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-duration-press: 90ms;
+  --motion-duration-fast: 120ms;
+  --motion-duration-normal: 150ms;
+  --motion-duration-panel: 160ms;
+
   /* Unified semantic aliases consumed across legacy & studio components */
   --surface-panel: var(--md-surface);
   --surface-panel-strong: var(--md-surface-container-low);
@@ -238,6 +246,14 @@
   --md-primary-container-strong: #53353a;
   --md-on-primary-container: #f1cdd1;
   --md-pink-accent: #c96f78;
+
+  /* Canonical MD3 motion tokens (snappy desktop cadence, zero bounce) */
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-duration-press: 90ms;
+  --motion-duration-fast: 120ms;
+  --motion-duration-normal: 150ms;
+  --motion-duration-panel: 160ms;
 
   --surface-panel: var(--md-surface);
   --surface-panel-strong: var(--md-surface-container-low);
@@ -581,6 +597,15 @@ body.lumina-canvas-orbiting [data-widget-id] {
   border-color: var(--md-outline-variant);
   border-radius: 12px;
   box-shadow: none;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.material-library-group {
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .dark .material-library-workspace .panel-card,
@@ -941,11 +966,11 @@ body.lumina-canvas-orbiting [data-widget-id] {
 .disclosure-summary::-webkit-details-marker { display: none; }
 .disclosure-summary::marker { content: ""; }
 details > .disclosure-summary > .disclosure-chevron {
-  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+  transition: transform var(--motion-duration-normal) var(--motion-ease-standard);
 }
 details[open] > .disclosure-summary > .disclosure-chevron { transform: rotate(90deg); }
 
-/* MD3 snappy micro-interaction keyframes (120-160ms emphasized decelerate) */
+/* MD3 snappy micro-interaction keyframes (120-160ms emphasized decelerate, zero bounce) */
 @keyframes md3-pop-in {
   from {
     opacity: 0;
@@ -968,10 +993,19 @@ details[open] > .disclosure-summary > .disclosure-chevron { transform: rotate(90
   }
 }
 
+@keyframes md3-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes md3-badge-in {
   from {
     opacity: 0;
-    transform: scale(0.88);
+    transform: scale(0.9);
   }
   to {
     opacity: 1;
@@ -979,22 +1013,58 @@ details[open] > .disclosure-summary > .disclosure-chevron { transform: rotate(90
   }
 }
 
+@keyframes md3-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes md3-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .md3-pop-in {
-  animation: md3-pop-in 130ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: md3-pop-in 130ms var(--motion-ease-standard) both;
 }
 
 .md3-reveal {
-  animation: md3-reveal 135ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: md3-reveal 135ms var(--motion-ease-standard) both;
+}
+
+.md3-fade-in {
+  animation: md3-fade-in var(--motion-duration-fast) var(--motion-ease-standard) both;
 }
 
 .md3-badge-in {
-  animation: md3-badge-in 140ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: md3-badge-in 140ms var(--motion-ease-standard) both;
+}
+
+/* Unified snappy entrance for all modal dialogs and their backdrop scrims */
+.fixed:has(> [role="dialog"][aria-modal="true"]) {
+  animation: md3-scrim-in 130ms var(--motion-ease-standard) both;
+}
+
+[role="dialog"][aria-modal="true"] {
+  animation: md3-dialog-in var(--motion-duration-panel) var(--motion-ease-standard) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .md3-pop-in,
   .md3-reveal,
-  .md3-badge-in {
+  .md3-fade-in,
+  .md3-badge-in,
+  .fixed:has(> [role="dialog"][aria-modal="true"]),
+  [role="dialog"][aria-modal="true"] {
     animation: none !important;
   }
   .action-control:active,

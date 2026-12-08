@@ -126,6 +126,7 @@ class SceneErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryStat
 /* ---------- Widget Toggle Buttons ---------- */
 
 import { AnimatePresence, motion } from "framer-motion";
+import { MD3_POPOVER_TRANSITION } from "./utils/motion";
 
 function WidgetToggles() {
   const { t } = useI18n();
@@ -160,8 +161,8 @@ function WidgetToggles() {
     <div className={`relative${hasWidgets ? '' : ' invisible pointer-events-none'}`} ref={dropdownRef}>
       <button
         data-testid="panel-controls-toggle"
-        className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition-colors duration-300 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]
-          ${isOpen ? 'border-transparent bg-blue-600 text-white' : 'border-slate-200/80 bg-slate-100/85 text-slate-600 hover:bg-slate-200/90 dark:border-slate-700/80 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:bg-slate-800/80'}
+        className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]
+          ${isOpen ? 'border-transparent bg-[var(--md-pink)] text-[var(--md-on-pink)]' : 'border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-container)] hover:text-[var(--md-on-surface)]'}
         `}
         style={{ WebkitTapHighlightColor: 'transparent' }}
         onClick={() => setIsOpen(!isOpen)}
@@ -172,7 +173,7 @@ function WidgetToggles() {
         </svg>
         <span className="hidden sm:inline">{t("app_panel_controls")}</span>
         <svg
-          className={`w-4 h-4 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`}
+          className={`w-4 h-4 transition-transform duration-150 ease-out ${isOpen ? 'rotate-180' : ''}`}
           fill="none" viewBox="0 0 24 24" stroke="currentColor"
         >
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
@@ -186,7 +187,7 @@ function WidgetToggles() {
               initial={{ opacity: 0, y: -6, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.97 }}
-              transition={{ duration: 0.13, ease: [0.2, 0, 0, 1] }}
+              transition={MD3_POPOVER_TRANSITION}
               className={`${HEADER_MENU_PANEL_CLASS} w-56`}
             >
               {filteredRegistry.map((config) => {

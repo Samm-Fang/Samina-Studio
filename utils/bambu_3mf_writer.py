@@ -14,6 +14,7 @@ import math
 import os
 import time
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 import json
 import copy
@@ -548,6 +549,7 @@ def build_layer_config_ranges_xml(
     enable_base_layer_height_modifier: bool = True,
     backing_infill_density_percent: int = PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT,
     solid_depth_mm: float | None = None,
+    backing_process_options: Sequence[tuple[str, str]] | None = None,
 ) -> bytes | None:
     """Serialize shared layer-range geometry through Fat Cat.
     将共享业务计算得到的层高区间交给 Fat Cat 序列化。
@@ -569,7 +571,105 @@ def build_layer_config_ranges_xml(
     )
     if data is None:
         return None
-    return serialize_layer_config_ranges(data, fine_layer_height_mm).encode("utf-8")
+    xml_text = serialize_layer_config_ranges(data, fine_layer_height_mm)
+    if backing_process_options:
+        xml_text = enrich_layer_config_ranges_xml(xml_text, backing_process_options)
+    return xml_text.encode("utf-8")
+
+
+def extract_backing_range_xml_options(
+    settings: Mapping[str, Any] | None,
+    *,
+    face_orientation: str,
+    requested_backing_infill_density_percent: int,
+) -> list[tuple[str, str]]:
+    """Extract BambuStudio/OrcaSlicer height-range modifier options for the backing range.
+
+    解析背板高度范围修改器对应的 BambuStudio / OrcaSlicer 原生选项：
+    - outer_wall_speed（默认 200）
+    - sparse_infill_speed / internal_solid_infill_speed（默认 300）
+    - sparse_infill_density（默认 96%）
+    - sparse_infill_pattern（默认 line）
+    - ironing_type / ironing_speed / ironing_flow（仅在单面观赏面朝下且开启熨烫背板时写入）
+    """
+    cfg = settings or {}
+
+    def _clean_str(key: str, default: str) -> str:
+        raw = cfg.get(key)
+        if raw is None or isinstance(raw, (dict, list, tuple, bool)):
+            return default
+        text = str(raw).strip()
+        return text or default
+
+    outer_wall_speed = _clean_str("backing_outer_wall_speed", "200")
+    infill_speed = _clean_str("backing_infill_speed", "300")
+    infill_pattern = _clean_str("backing_infill_pattern", "line")
+
+    options: list[tuple[str, str]] = [
+        ("outer_wall_speed", outer_wall_speed),
+        ("sparse_infill_speed", infill_speed),
+        ("internal_solid_infill_speed", infill_speed),
+    ]
+
+    explicit_density = cfg.get("backing_infill_density")
+    if explicit_density is not None and not isinstance(explicit_density, (dict, list, tuple, bool)):
+        density_text = str(explicit_density).strip()
+        if density_text:
+            density_val = density_text if density_text.endswith("%") else f"{density_text}%"
+            options.append(("sparse_infill_density", density_val))
+    elif requested_backing_infill_density_percent < 100:
+        options.append(("sparse_infill_density", f"{int(requested_backing_infill_density_percent)}%"))
+
+    options.append(("sparse_infill_pattern", infill_pattern))
+
+    # Ironing is strictly permitted ONLY on single-sided face-down backing (face == "down").
+    normalized_face = str(face_orientation).strip().lower()
+    raw_ironing = cfg.get("backing_ironing_enabled", "0")
+    ironing_enabled = (
+        raw_ironing is True
+        or str(raw_ironing).strip().lower() in ("1", "true", "yes", "on")
+    )
+    if normalized_face == "down" and ironing_enabled:
+        ironing_speed = _clean_str("backing_ironing_speed", "55")
+        raw_flow = _clean_str("backing_ironing_flow", "21%")
+        ironing_flow = raw_flow if raw_flow.endswith("%") else f"{raw_flow}%"
+        options.extend(
+            [
+                ("ironing_type", "topmost"),
+                ("ironing_speed", ironing_speed),
+                ("ironing_flow", ironing_flow),
+            ]
+        )
+
+    return options
+
+
+def enrich_layer_config_ranges_xml(
+    xml_text: str,
+    options: Sequence[tuple[str, str]],
+) -> str:
+    """Append or update `<option opt_key="...">` entries on every `<range>` in `layer_config_ranges.xml`."""
+    if not options:
+        return xml_text
+    root = ET.fromstring(xml_text)
+    ranges = root.findall(".//range")
+    if not ranges:
+        return xml_text
+    for range_elem in ranges:
+        existing_by_key = {
+            opt.attrib.get("opt_key", ""): opt
+            for opt in range_elem.findall("./option")
+        }
+        for opt_key, opt_val in options:
+            existing = existing_by_key.get(opt_key)
+            if existing is not None:
+                existing.text = opt_val
+            else:
+                child = ET.SubElement(range_elem, "option", {"opt_key": opt_key})
+                child.text = opt_val
+                existing_by_key[opt_key] = child
+    ET.indent(root, space="    ")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
 
 def _split_layer_config_overrides(
@@ -867,11 +967,37 @@ class Slicer3MFWriter:
         if normalized_face_orientation not in _VALID_LAYER_CONFIG_FACES:
             normalized_face_orientation = "down"
         self.face_orientation = normalized_face_orientation
-        resolved_requested_infill = (
-            (100 if self.enable_relief else PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)
-            if backing_infill_density_percent is None
-            else backing_infill_density_percent
-        )
+        settings_backing_infill_pct: int | None = None
+        raw_settings_backing_density = self.settings.get("backing_infill_density")
+        if raw_settings_backing_density is not None and not isinstance(
+            raw_settings_backing_density, (dict, list, tuple, bool)
+        ):
+            try:
+                parsed_backing_pct = int(
+                    round(float(str(raw_settings_backing_density).strip().rstrip("%")))
+                )
+                if 5 <= parsed_backing_pct <= 100:
+                    settings_backing_infill_pct = parsed_backing_pct
+            except ValueError:
+                pass
+        if backing_infill_density_percent is None:
+            resolved_requested_infill = (
+                100
+                if self.enable_relief
+                else (
+                    settings_backing_infill_pct
+                    if settings_backing_infill_pct is not None
+                    else PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT
+                )
+            )
+        elif (
+            not self.enable_relief
+            and settings_backing_infill_pct is not None
+            and backing_infill_density_percent == PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT
+        ):
+            resolved_requested_infill = settings_backing_infill_pct
+        else:
+            resolved_requested_infill = backing_infill_density_percent
         self.requested_backing_infill_density_percent = (
             normalize_backing_infill_density_percent(resolved_requested_infill)
         )
@@ -1181,8 +1307,10 @@ class Slicer3MFWriter:
         ]
         # Native BambuStudio/OrcaSlicer scalar fields validated against PrintConfig.cpp
         # that are patched directly onto composed project_settings after FatCat compose.
+        from core.effective_export_params import BACKING_RANGE_PROCESS_KEY_SET
+
         post_compose_keys = (
-            set(POST_COMPOSE_NATIVE_PROCESS_DEFAULTS.keys())
+            set(POST_COMPOSE_NATIVE_PROCESS_DEFAULTS.keys()) | set(BACKING_RANGE_PROCESS_KEY_SET)
             if target.slicer_id != "PrusaSlicer"
             else {
                 "initial_layer_infill_speed",
@@ -1190,6 +1318,7 @@ class Slicer3MFWriter:
                 "top_solid_infill_flow_ratio",
                 "internal_solid_infill_pattern",
                 "detect_narrow_internal_solid_infill",
+                *BACKING_RANGE_PROCESS_KEY_SET,
             }
         )
         fatcat_settings = {
@@ -1258,6 +1387,29 @@ class Slicer3MFWriter:
         fatcat_resource_bytes = self._build_resource_bytes()
         model_request["resource_roles"] = list(fatcat_resource_bytes)
         model_metadata = compose_model_metadata(project.settings, model_request)
+        if (
+            self.slicer != "PrusaSlicer"
+            and not self.enable_relief
+            and self.face_orientation != "double"
+            and self.plate_z_boundaries_um is None
+            and isinstance(model_metadata.get("parts"), list)
+        ):
+            backing_xml_options = extract_backing_range_xml_options(
+                self.settings,
+                face_orientation=self.face_orientation,
+                requested_backing_infill_density_percent=self.requested_backing_infill_density_percent,
+            )
+            if backing_xml_options:
+                for part in model_metadata["parts"]:
+                    if (
+                        isinstance(part, dict)
+                        and str(part.get("path", "")).lstrip("/") == "Metadata/layer_config_ranges.xml"
+                        and isinstance(part.get("content"), str)
+                    ):
+                        part["content"] = enrich_layer_config_ranges_xml(
+                            part["content"],
+                            backing_xml_options,
+                        )
         root_model = model_metadata.get("root_model")
         if not isinstance(root_model, dict):
             raise RuntimeError(

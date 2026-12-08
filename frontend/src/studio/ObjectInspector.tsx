@@ -32,6 +32,7 @@ import {
   ScopedInheritableCoreSection,
   type InspectorScope,
 } from "./InspectorScopePanels";
+import { MD3_PILL_SPRING } from "../utils/motion";
 
 const INSPECTOR_TABS = [
   { id: "object", key: "tab.converterCore", testId: "inspector-tab-object" },
@@ -210,22 +211,29 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
         role="group"
         aria-label={t("inspector_scope_switch_label")}
       >
-        <button
-          type="button"
-          data-testid="inspector-scope-global"
-          aria-pressed={scope === "global"}
-          onClick={() => setScope("global")}
-        >
-          {t("inspector_scope_global")}
-        </button>
-        <button
-          type="button"
-          data-testid="inspector-scope-object"
-          aria-pressed={scope === "object"}
-          onClick={() => setScope("object")}
-        >
-          {t("inspector_scope_object")}
-        </button>
+        {(
+          [
+            { id: "global", testId: "inspector-scope-global", labelKey: "inspector_scope_global" },
+            { id: "object", testId: "inspector-scope-object", labelKey: "inspector_scope_object" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            data-testid={item.testId}
+            aria-pressed={scope === item.id}
+            onClick={() => setScope(item.id)}
+          >
+            {scope === item.id && (
+              <motion.span
+                layoutId="studio-scope-switch-pill"
+                className="studio-segmented-pill"
+                transition={MD3_PILL_SPRING}
+              />
+            )}
+            {t(item.labelKey)}
+          </button>
+        ))}
       </div>
 
       {scope === "object" && hasActiveObject && current && resolution?.hasOverrides && (
@@ -271,7 +279,7 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
               <motion.span
                 layoutId="studio-inspector-tab-pill"
                 className="studio-inspector-tab-pill"
-                transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                transition={MD3_PILL_SPRING}
               />
             )}
             {t(item.key)}
@@ -410,43 +418,58 @@ export default function ObjectInspector({ onObjectContainer }: { onObjectContain
           className="studio-tab-panel"
         >
           {scope === "global" ? (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col">
               <details
                 open
                 data-testid="inspector-presets-details"
-                className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+                className="studio-config-disclosure"
               >
-                <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                  {t("export_presets_section_title")}
+                <summary>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+                    </svg>
+                    <span className="min-w-0 truncate">{t("export_presets_section_title")}</span>
+                  </span>
                 </summary>
-                <div className="mt-2">
+                <div className="studio-config-disclosure-body">
                   <ExportPresetsPanel />
                 </div>
               </details>
               <details
                 data-testid="inspector-effective-params-details"
-                className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+                className="studio-config-disclosure"
               >
-                <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                  {t("effective_params_section_title")}
+                <summary>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+                    </svg>
+                    <span className="min-w-0 truncate">{t("effective_params_section_title")}</span>
+                  </span>
                 </summary>
-                <div className="mt-2">
+                <div className="studio-config-disclosure-body">
                   <EffectiveParamsTable />
                 </div>
               </details>
               <details
                 open={checklistAutoOpen || undefined}
                 data-testid="inspector-pre-export-checklist-details"
-                className="rounded-lg border border-[var(--studio-line)] bg-[var(--studio-surface)] p-2"
+                className="studio-config-disclosure"
               >
-                <summary className="cursor-pointer select-none text-xs font-semibold text-[var(--studio-text)]">
-                  {t("pre_export_checklist_section_title")}
+                <summary>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+                    </svg>
+                    <span className="min-w-0 truncate">{t("pre_export_checklist_section_title")}</span>
+                  </span>
                 </summary>
-                <div className="mt-2">
+                <div className="studio-config-disclosure-body">
                   <PreExportChecklist onAlertStateChange={setChecklistAutoOpen} />
                 </div>
               </details>
-              <div data-testid="inspector-stack-bottom-section" className="mt-1">
+              <div data-testid="inspector-stack-bottom-section" className="studio-scoped-section">
                 <ObjectStackTab
                   key={`${projectId}:${projectEpoch}:${selectedObjectId ?? "none"}`}
                   hidePlateZPlan={false}

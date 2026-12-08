@@ -75,6 +75,18 @@ export const UNIFIED_LINE_WIDTH_KEYS = [
   "internal_solid_infill_line_width",
 ] as const;
 
+export const BACKING_RANGE_PROCESS_KEYS = [
+  "backing_outer_wall_speed",
+  "backing_infill_speed",
+  "backing_infill_density",
+  "backing_infill_pattern",
+  "backing_ironing_enabled",
+  "backing_ironing_speed",
+  "backing_ironing_flow",
+] as const;
+
+export const BACKING_RANGE_PROCESS_KEY_SET = new Set<string>(BACKING_RANGE_PROCESS_KEYS);
+
 export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
   {
     id: BUILTIN_PROCESS_PRESET_STANDARD_ID,
@@ -103,6 +115,13 @@ export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
       elefant_foot_compensation: "0",
       sparse_infill_density: "100%",
       top_shell_layers: "1",
+      backing_outer_wall_speed: "200",
+      backing_infill_speed: "300",
+      backing_infill_density: "96%",
+      backing_infill_pattern: "line",
+      backing_ironing_enabled: "0",
+      backing_ironing_speed: "55",
+      backing_ironing_flow: "21%",
     },
   },
   {
@@ -132,6 +151,13 @@ export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
       elefant_foot_compensation: "0",
       sparse_infill_density: "100%",
       top_shell_layers: "1",
+      backing_outer_wall_speed: "200",
+      backing_infill_speed: "300",
+      backing_infill_density: "96%",
+      backing_infill_pattern: "line",
+      backing_ironing_enabled: "0",
+      backing_ironing_speed: "55",
+      backing_ironing_flow: "21%",
     },
   },
   {
@@ -161,6 +187,13 @@ export const BUILTIN_PROCESS_PRESETS: readonly ProcessPresetDefinition[] = [
       elefant_foot_compensation: "0",
       sparse_infill_density: "100%",
       top_shell_layers: "1",
+      backing_outer_wall_speed: "200",
+      backing_infill_speed: "300",
+      backing_infill_density: "96%",
+      backing_infill_pattern: "line",
+      backing_ironing_enabled: "0",
+      backing_ironing_speed: "55",
+      backing_ironing_flow: "21%",
     },
   },
 ] as const;
@@ -187,6 +220,7 @@ export const LUMINA_TUNABLE_PROCESS_KEYS = new Set<string>([
   "min_bead_width",
   "min_feature_size",
   "elefant_foot_compensation",
+  ...BACKING_RANGE_PROCESS_KEYS,
 ]);
 
 const SPEED_KEYS = new Set<string>([
@@ -198,6 +232,9 @@ const SPEED_KEYS = new Set<string>([
   "sparse_infill_speed",
   "top_surface_speed",
   "travel_speed",
+  "backing_outer_wall_speed",
+  "backing_infill_speed",
+  "backing_ironing_speed",
 ]);
 
 const LINE_WIDTH_TUNABLE_KEYS = [
@@ -213,6 +250,7 @@ const PRUSA_UNSUPPORTED_PROCESS_KEYS = new Set<string>([
   "top_solid_infill_flow_ratio",
   "internal_solid_infill_pattern",
   "detect_narrow_internal_solid_infill",
+  ...BACKING_RANGE_PROCESS_KEYS,
 ]);
 
 export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
@@ -237,6 +275,7 @@ export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
   "min_bead_width",
   "min_feature_size",
   "elefant_foot_compensation",
+  ...BACKING_RANGE_PROCESS_KEYS,
   "layer_height",
   "initial_layer_height",
   "wall_loops",
@@ -271,6 +310,13 @@ const PROTECTED_DEFAULTS: Record<string, string> = {
   min_bead_width: "65%",
   min_feature_size: "15%",
   elefant_foot_compensation: "0",
+  backing_outer_wall_speed: "200",
+  backing_infill_speed: "300",
+  backing_infill_density: "96%",
+  backing_infill_pattern: "line",
+  backing_ironing_enabled: "0",
+  backing_ironing_speed: "55",
+  backing_ironing_flow: "21%",
   layer_height: "0.08",
   initial_layer_height: "0.08",
   wall_loops: "1",
@@ -312,6 +358,7 @@ const ORDERED_DISPLAY_KEYS = [
   "min_bead_width",
   "min_feature_size",
   "elefant_foot_compensation",
+  ...BACKING_RANGE_PROCESS_KEYS,
   "layer_height",
   "initial_layer_height",
   "wall_loops",
@@ -352,6 +399,11 @@ const FIELD_UNITS: Record<string, string> = {
   min_bead_width: "%",
   min_feature_size: "%",
   elefant_foot_compensation: "mm",
+  backing_outer_wall_speed: "mm/s",
+  backing_infill_speed: "mm/s",
+  backing_infill_density: "%",
+  backing_ironing_speed: "mm/s",
+  backing_ironing_flow: "%",
   layer_height: "mm",
   initial_layer_height: "mm",
   brim_width: "mm",
@@ -363,6 +415,8 @@ const FIELD_UNITS: Record<string, string> = {
 const ALLOWED_ENUMS: Record<string, Set<string>> = {
   wall_generator: new Set(["arachne", "classic"]),
   sparse_infill_pattern: new Set(["zig-zag", "rectilinear", "alignedrectilinear", "line", "grid", "gyroid", "concentric", "cubic", "honeycomb"]),
+  backing_infill_pattern: new Set(["line", "rectilinear", "alignedrectilinear", "concentric", "zig-zag", "monotonic", "monotonicline"]),
+  backing_ironing_enabled: new Set(["0", "1"]),
   brim_type: new Set(["auto_brim", "outer_only", "no_brim", "outer_and_inner"]),
   enable_support: new Set(["0", "1"]),
   detect_narrow_internal_solid_infill: new Set(["0", "1"]),
@@ -466,9 +520,20 @@ function validateAndNormalizeField(
   if (SPEED_KEYS.has(key)) {
     const val = parsePositiveFloat(text);
     const minS = key === "travel_speed" ? 20 : 5;
-    return val === null || val < minS || val > 600
-      ? { value: null, error: `'${key}' must be between ${minS} and 600 mm/s (got '${text}').` }
+    const maxS = key === "backing_ironing_speed" ? 300 : 600;
+    return val === null || val < minS || val > maxS
+      ? { value: null, error: `'${key}' must be between ${minS} and ${maxS} mm/s (got '${text}').` }
       : { value: formatFloat(val), error: null };
+  }
+
+  if (key === "backing_ironing_flow") {
+    const cleaned = text.endsWith("%") ? text.slice(0, -1).trim() : text;
+    const val = parseNonNegativeFloat(cleaned);
+    if (val === null || val < 0 || val > 100) {
+      return { value: null, error: `'backing_ironing_flow' must be between 0% and 100% (got '${text}').` };
+    }
+    const normalized = Math.abs(val - Math.round(val)) < 1e-6 ? `${Math.round(val)}%` : `${formatFloat(val)}%`;
+    return { value: normalized, error: null };
   }
 
   if (key === "initial_layer_flow_ratio" || key === "top_solid_infill_flow_ratio") {
@@ -512,11 +577,11 @@ function validateAndNormalizeField(
     return { value: key === "resolution" && val === 0 ? "0.0" : formatFloat(val), error: null };
   }
 
-  if (key === "sparse_infill_density") {
+  if (key === "sparse_infill_density" || key === "backing_infill_density") {
     const cleaned = text.endsWith("%") ? text.slice(0, -1).trim() : text;
     const val = parsePositiveFloat(cleaned);
     if (val === null || val < 5 || val > 100) {
-      return { value: null, error: `'sparse_infill_density' must be between 5% and 100% (got '${text}').` };
+      return { value: null, error: `'${key}' must be between 5% and 100% (got '${text}').` };
     }
     const normalized = Math.abs(val - Math.round(val)) < 1e-6 ? `${Math.round(val)}%` : `${formatFloat(val)}%`;
     return { value: normalized, error: null };
@@ -758,8 +823,35 @@ export function resolveEffectiveExportParams(
   // 6.5 Backing infill density is applied per-object on the 0.2mm coarse backing
   // height-range modifier rather than overriding global sparse_infill_density (100%).
   const backingInfillPct = input.backingInfillDensityPercent ?? 96;
+  const hasExplicitBackingOverride =
+    input.userOverrides !== undefined &&
+    input.userOverrides !== null &&
+    input.userOverrides.backing_infill_density !== undefined &&
+    input.userOverrides.backing_infill_density !== null;
+  if (!hasExplicitBackingOverride && input.enableRelief && backingInfillPct === 96) {
+    apply(
+      "backing_infill_density",
+      "100%",
+      "hard_constraint",
+      "Relief mode requires 100% backing infill",
+      true,
+    );
+  } else if (!hasExplicitBackingOverride && backingInfillPct !== 96) {
+    const clamped = Math.max(5, Math.min(100, Math.round(backingInfillPct)));
+    apply(
+      "backing_infill_density",
+      `${clamped}%`,
+      input.enableRelief && clamped === 100 ? "hard_constraint" : "user_override",
+      input.enableRelief && clamped === 100
+        ? "Relief mode requires 100% backing infill"
+        : "Backing infill setting",
+      true,
+    );
+  }
   const resolvedInfillPct = Number.parseInt(String(values.sparse_infill_density ?? "100").replace("%", ""), 10);
-  if ((Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100) || backingInfillPct < 100) {
+  const resolvedBackingInfillPct = Number.parseInt(String(values.backing_infill_density ?? "96").replace("%", ""), 10);
+  const effectiveBackingInfillPct = Number.isFinite(resolvedBackingInfillPct) ? resolvedBackingInfillPct : backingInfillPct;
+  if ((Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100) || effectiveBackingInfillPct < 100) {
     const curTop = Number.parseInt(String(values.top_shell_layers ?? "1"), 10);
     if (!Number.isFinite(curTop) || curTop < 1) {
       apply("top_shell_layers", "1", "hard_constraint", "Sparse infill requires >= 1 top shell layer", true);
@@ -767,10 +859,10 @@ export function resolveEffectiveExportParams(
   }
 
   // 7. Cross-field hard constraints
-  if (input.enableRelief && (backingInfillPct < 100 || (Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100))) {
+  if (input.enableRelief && (effectiveBackingInfillPct < 100 || (Number.isFinite(resolvedInfillPct) && resolvedInfillPct < 100))) {
     blockingIssues.push({
       code: "relief_requires_full_infill",
-      field: "sparse_infill_density",
+      field: effectiveBackingInfillPct < 100 ? "backing_infill_density" : "sparse_infill_density",
       severity: "error",
       message: "Relief mode requires 100% backing infill density.",
     });

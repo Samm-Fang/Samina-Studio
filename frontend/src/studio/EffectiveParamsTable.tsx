@@ -12,6 +12,16 @@ import { useConverterStore } from "../stores/converter";
 import { usePresetStore } from "../stores/presetStore";
 import { useSettingsStore } from "../stores/settingsStore";
 
+const INFILL_PATTERN_LABEL_KEYS: Record<string, string> = {
+  line: "preset_enum_line",
+  rectilinear: "preset_enum_rectilinear",
+  alignedrectilinear: "preset_enum_alignedrectilinear",
+  concentric: "preset_enum_concentric",
+  "zig-zag": "preset_enum_zigzag",
+  monotonic: "preset_enum_monotonic",
+  monotonicline: "preset_enum_monotonicline",
+};
+
 const SOURCE_LABEL_KEYS: Record<EffectiveParamSource, string> = {
   engine_default: "effective_params_source_engine_default",
   device_preset: "effective_params_source_device_preset",
@@ -170,10 +180,17 @@ export default function EffectiveParamsTable() {
 
   const renderParamRows = (fields: readonly EffectiveParamEntry[]) =>
     fields.map((field) => {
+      const formattedBaseValue =
+        field.key === "backing_ironing_enabled"
+          ? t(field.value === "1" ? "preset_backing_ironing_on" : "preset_backing_ironing_off")
+          : field.key === "backing_infill_pattern" &&
+              INFILL_PATTERN_LABEL_KEYS[field.value]
+            ? t(INFILL_PATTERN_LABEL_KEYS[field.value])
+            : field.value;
       const displayValue =
-        field.unit && !field.value.endsWith(field.unit)
-          ? `${field.value} ${field.unit}`
-          : field.value;
+        field.unit && !formattedBaseValue.endsWith(field.unit)
+          ? `${formattedBaseValue} ${field.unit}`
+          : formattedBaseValue;
       return (
         <tr
           key={field.key}
@@ -284,16 +301,16 @@ export default function EffectiveParamsTable() {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]">
+      <div className="overflow-x-auto border-y border-[var(--studio-line)]">
         <table
           data-testid="effective-params-table"
           className="w-full border-collapse text-left text-[11px]"
         >
           <thead>
-            <tr className="border-b border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] text-[10px] font-semibold text-[var(--md-on-surface-variant)]">
-              <th className="px-2.5 py-1.5">{t("effective_params_col_param")}</th>
-              <th className="px-2.5 py-1.5">{t("effective_params_col_value")}</th>
-              <th className="px-2.5 py-1.5">{t("effective_params_col_source")}</th>
+            <tr className="border-b border-[var(--studio-line)] bg-[var(--md-surface-container)]/60 text-[10px] font-semibold text-[var(--md-on-surface-variant)]">
+              <th className="px-2 py-1.5">{t("effective_params_col_param")}</th>
+              <th className="px-2 py-1.5">{t("effective_params_col_value")}</th>
+              <th className="px-2 py-1.5">{t("effective_params_col_source")}</th>
             </tr>
           </thead>
           <tbody>{renderParamRows(tunableFields)}</tbody>
@@ -305,19 +322,24 @@ export default function EffectiveParamsTable() {
           data-testid="effective-params-fixed-baseline-details"
           open={fixedExpanded || forceOpenFixed}
           onToggle={(event) => setFixedExpanded(event.currentTarget.open)}
-          className="overflow-hidden rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
+          className="studio-config-subdisclosure"
         >
-          <summary className="flex cursor-pointer select-none items-center justify-between gap-2 bg-[var(--md-surface-container)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]">
-            <span>{t("effective_params_group_fixed")}</span>
-            <span className="font-mono text-[10px]">{fixedBaselineFields.length}</span>
+          <summary>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+              </svg>
+              <span>{t("effective_params_group_fixed")}</span>
+            </span>
+            <span className="font-mono text-[10px] tabular-nums">{fixedBaselineFields.length}</span>
           </summary>
-          <div className="overflow-x-auto border-t border-[var(--md-outline-variant)]">
+          <div className="studio-config-subdisclosure-body overflow-x-auto border-y border-[var(--studio-line)]">
             <table className="w-full border-collapse text-left text-[11px]">
               <thead>
-                <tr className="border-b border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] text-[10px] font-semibold text-[var(--md-on-surface-variant)]">
-                  <th className="px-2.5 py-1.5">{t("effective_params_col_param")}</th>
-                  <th className="px-2.5 py-1.5">{t("effective_params_col_value")}</th>
-                  <th className="px-2.5 py-1.5">{t("effective_params_col_source")}</th>
+                <tr className="border-b border-[var(--studio-line)] bg-[var(--md-surface-container)]/60 text-[10px] font-semibold text-[var(--md-on-surface-variant)]">
+                  <th className="px-2 py-1.5">{t("effective_params_col_param")}</th>
+                  <th className="px-2 py-1.5">{t("effective_params_col_value")}</th>
+                  <th className="px-2 py-1.5">{t("effective_params_col_source")}</th>
                 </tr>
               </thead>
               <tbody>{renderParamRows(fixedBaselineFields)}</tbody>

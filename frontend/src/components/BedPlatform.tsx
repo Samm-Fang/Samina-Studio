@@ -17,12 +17,19 @@ import {
 import {
   BED_BODY_MATERIAL_INDEX,
   BED_SURFACE_MATERIAL_INDEX,
+  bedOutlineCacheKey,
   computeBedPreviewCameraPose,
   createBedPlatformMesh,
   createFallbackBedGeometry,
+  extractBedTopOutline2D,
   loadNativeBedGeometrySource,
   prepareNativeBedGeometry,
+  setCachedBedOutline2D,
 } from "./bedPlatformGeometry";
+import {
+  projectBedCornersNormalized,
+  registerBed3DQuadProjector,
+} from "../studio/layoutPreviewProjection";
 
 function useBedImage(source: string | null): { image: HTMLImageElement | null; ready: boolean } {
   const [loaded, setLoaded] = useState<{ source: string; image: HTMLImageElement | null } | null>(null);
@@ -119,6 +126,15 @@ function useNativeBedGeometry(
           prepared.dispose();
           return;
         }
+        setCachedBedOutline2D(
+          bedOutlineCacheKey(deviceProfileId, printableWidthMm, printableHeightMm),
+          extractBedTopOutline2D(
+            prepared,
+            printableWidthMm,
+            printableHeightMm,
+            "slicer-native",
+          ),
+        );
         ownedGeometry = prepared;
         setLoaded({ key: requestKey, geometry: prepared });
       })
@@ -264,6 +280,13 @@ export default function BedPlatform({
       disposeMeshResources(bedMesh);
     };
   }, [bedMesh]);
+
+  // Publish live 3D camera bed-quad projector for Layout <-> 3D Preview warp transitions
+  useEffect(() => {
+    return registerBed3DQuadProjector(() =>
+      projectBedCornersNormalized(camera, bedDims.w, bedDims.h),
+    );
+  }, [camera, bedDims.h, bedDims.w]);
 
   // Auto-fit camera when bed changes and no model is loaded
   useEffect(() => {

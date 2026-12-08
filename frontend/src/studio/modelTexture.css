@@ -25,9 +25,8 @@
 .model-texture-section .studio-layout-warning { font-size: 12px; overflow-wrap: anywhere; }
 .model-texture-empty { display: flex; height: 100%; padding: 20px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; color: var(--studio-muted); }
 .model-texture-busy-overlay { position: absolute; inset: 0; z-index: 50; cursor: progress; }
-.model-texture-inspector-tabs { padding-top: 8px; }
-.model-texture-inspector-tabs > button { min-height: 32px; }
-.model-texture-inspector-tabs > button[aria-pressed="true"] { background: var(--studio-selected); }
+.model-texture-inspector-tabs { margin-top: 8px; }
+.model-texture-inspector-tabs > button { min-height: 28px; }
 .model-texture-output { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .model-texture-output > button { min-width: 0; padding-inline: 6px; }
 .model-texture-output > p { grid-column: 1 / -1; font-size: 11px; overflow-wrap: anywhere; }

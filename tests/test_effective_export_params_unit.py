@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from api.routers.converter.presets import (
 )
 from api.schemas.converter import ConvertGenerateRequest, PlateGenerateRequest, PlateObjectPlacement
 from core.effective_export_params import (
+    BACKING_RANGE_PROCESS_KEY_SET,
     BUILTIN_PROCESS_PRESET_DRAFT_ID,
     BUILTIN_PROCESS_PRESET_PRECISION_ID,
     BUILTIN_PROCESS_PRESET_STANDARD_ID,
@@ -29,6 +31,17 @@ def _read_project_settings_from_3mf(path: Path) -> dict[str, object]:
     with zipfile.ZipFile(path, "r") as zf:
         raw = zf.read("Metadata/project_settings.config")
     return json.loads(raw.decode("utf-8"))
+
+
+def _read_layer_config_ranges_from_3mf(path: Path) -> list[dict[str, str]] | None:
+    with zipfile.ZipFile(path, "r") as zf:
+        if "Metadata/layer_config_ranges.xml" not in zf.namelist():
+            return None
+        root = ET.fromstring(zf.read("Metadata/layer_config_ranges.xml"))
+    return [
+        {opt.attrib["opt_key"]: (opt.text or "") for opt in rng.findall("option")}
+        for rng in root.findall("./object/range")
+    ]
 
 
 def _make_tiny_scene() -> trimesh.Scene:
@@ -216,8 +229,12 @@ def test_a12_two_distinct_process_presets_3mf_readback_parity(tmp_path: Path):
         readbacks.append(cfg)
         resolved_list.append(resolved)
 
-        # Every single resolved display field MUST match the 3MF readback value!
+        # Every single global resolved display field MUST match the 3MF project_settings readback value!
+        # Backing height-range keys live in Metadata/layer_config_ranges.xml rather than global project_settings.config.
         for entry in resolved.fields:
+            if entry.key in BACKING_RANGE_PROCESS_KEY_SET:
+                assert entry.key not in cfg
+                continue
             if entry.key == "initial_layer_height":
                 actual = cfg.get("initial_layer_print_height", cfg.get("initial_layer_height"))
             else:
@@ -349,3 +366,164 @@ def test_p15_nozzle_line_width_scaling_and_independent_outer_wall(tmp_path: Path
     assert str(cfg["detect_narrow_internal_solid_infill"]) == "0"
     assert str(cfg["resolution"]) == "0.0"
     assert str(cfg["slice_closing_radius"]) == "0.04"
+
+
+def test_backing_process_defaults_and_3mf_layer_config_ranges_readback(tmp_path: Path):
+    """Backing process preset defaults and height-range XML readback across face orientations."""
+    res_default = resolve_effective_export_params(
+        printer_id="bambu-h2d",
+        slicer_id="BambuStudio",
+        nozzle_size="0.4",
+        process_preset_id=BUILTIN_PROCESS_PRESET_STANDARD_ID,
+        strict=True,
+    )
+    eff = res_default.effective_process_settings
+    assert eff["backing_outer_wall_speed"] == "200"
+    assert eff["backing_infill_speed"] == "300"
+    assert eff["backing_infill_density"] == "96%"
+    assert eff["backing_infill_pattern"] == "line"
+    assert eff["backing_ironing_enabled"] == "0"
+    assert eff["backing_ironing_speed"] == "55"
+    assert eff["backing_ironing_flow"] == "21%"
+
+    # Out-of-range backing overrides & non-100%-capable infill patterns (e.g. gyroid/grid) are blocked
+    res_bad = resolve_effective_export_params(
+        nozzle_size="0.4",
+        user_overrides={
+            "backing_outer_wall_speed": "9999",
+            "backing_infill_density": "2%",
+            "backing_infill_pattern": "gyroid",
+            "backing_ironing_flow": "150%",
+        },
+        strict=False,
+    )
+    assert not res_bad.is_valid
+    bad_fields = {issue.field for issue in res_bad.blocking_issues}
+    assert {
+        "backing_outer_wall_speed",
+        "backing_infill_density",
+        "backing_infill_pattern",
+        "backing_ironing_flow",
+    }.issubset(bad_fields)
+
+    tall_box = trimesh.creation.box(extents=(20.0, 20.0, 4.4))
+    tall_box.apply_translation((10.0, 10.0, 2.2))
+    tall_scene = trimesh.Scene()
+    tall_scene.add_geometry(tall_box, node_name="White", geom_name="White")
+
+    # 1. Single-sided face-down with defaults (ironing OFF)
+    out_default = tmp_path / "backing_default_down.3mf"
+    export_scene_with_slicer_metadata(
+        scene=tall_scene,
+        output_path=str(out_default),
+        slot_names=["White"],
+        preview_colors={"White": (255, 255, 255)},
+        settings=res_default.effective_process_settings,
+        color_mode="4-Color (RYBW)",
+        printer_id="bambu-h2d",
+        slicer="BambuStudio",
+        nozzle_size="0.4",
+        enable_base_layer_height_modifier=True,
+        base_height_mm=4.0,
+        color_height_mm=0.4,
+        face_orientation="down",
+        backing_infill_density_percent=96,
+    )
+    ranges_default = _read_layer_config_ranges_from_3mf(out_default)
+    assert ranges_default is not None and len(ranges_default) == 1
+    assert ranges_default[0]["outer_wall_speed"] == "200"
+    assert ranges_default[0]["sparse_infill_speed"] == "300"
+    assert ranges_default[0]["internal_solid_infill_speed"] == "300"
+    assert ranges_default[0]["sparse_infill_density"] == "96%"
+    assert ranges_default[0]["sparse_infill_pattern"] == "line"
+    assert "ironing_type" not in ranges_default[0]
+
+    # 2. Single-sided face-down with custom overrides + ironing ON
+    res_iron = resolve_effective_export_params(
+        printer_id="bambu-h2d",
+        slicer_id="BambuStudio",
+        nozzle_size="0.4",
+        process_preset_id=BUILTIN_PROCESS_PRESET_STANDARD_ID,
+        user_overrides={
+            "backing_outer_wall_speed": "180",
+            "backing_infill_speed": "260",
+            "backing_infill_density": "80%",
+            "backing_infill_pattern": "concentric",
+            "backing_ironing_enabled": "1",
+            "backing_ironing_speed": "60",
+            "backing_ironing_flow": "24%",
+        },
+        strict=True,
+    )
+    out_iron_down = tmp_path / "backing_iron_down.3mf"
+    export_scene_with_slicer_metadata(
+        scene=tall_scene,
+        output_path=str(out_iron_down),
+        slot_names=["White"],
+        preview_colors={"White": (255, 255, 255)},
+        settings=res_iron.effective_process_settings,
+        color_mode="4-Color (RYBW)",
+        printer_id="bambu-h2d",
+        slicer="BambuStudio",
+        nozzle_size="0.4",
+        enable_base_layer_height_modifier=True,
+        base_height_mm=4.0,
+        color_height_mm=0.4,
+        face_orientation="down",
+        backing_infill_density_percent=80,
+    )
+    ranges_iron_down = _read_layer_config_ranges_from_3mf(out_iron_down)
+    assert ranges_iron_down is not None and len(ranges_iron_down) == 1
+    assert ranges_iron_down[0]["outer_wall_speed"] == "180"
+    assert ranges_iron_down[0]["sparse_infill_speed"] == "260"
+    assert ranges_iron_down[0]["internal_solid_infill_speed"] == "260"
+    assert ranges_iron_down[0]["sparse_infill_density"] == "80%"
+    assert ranges_iron_down[0]["sparse_infill_pattern"] == "concentric"
+    assert ranges_iron_down[0]["ironing_type"] == "topmost"
+    assert ranges_iron_down[0]["ironing_speed"] == "60"
+    assert ranges_iron_down[0]["ironing_flow"] == "24%"
+
+    # 3. Single-sided face-up MUST NOT emit ironing even when requested in settings
+    out_iron_up = tmp_path / "backing_iron_up.3mf"
+    export_scene_with_slicer_metadata(
+        scene=tall_scene,
+        output_path=str(out_iron_up),
+        slot_names=["White"],
+        preview_colors={"White": (255, 255, 255)},
+        settings=res_iron.effective_process_settings,
+        color_mode="4-Color (RYBW)",
+        printer_id="bambu-h2d",
+        slicer="BambuStudio",
+        nozzle_size="0.4",
+        enable_base_layer_height_modifier=True,
+        base_height_mm=4.0,
+        color_height_mm=0.4,
+        face_orientation="up",
+        backing_infill_density_percent=80,
+    )
+    ranges_iron_up = _read_layer_config_ranges_from_3mf(out_iron_up)
+    assert ranges_iron_up is not None and len(ranges_iron_up) == 1
+    assert ranges_iron_up[0]["outer_wall_speed"] == "180"
+    assert "ironing_type" not in ranges_iron_up[0]
+    assert "ironing_speed" not in ranges_iron_up[0]
+    assert "ironing_flow" not in ranges_iron_up[0]
+
+    # 4. Double-sided emits no height-range modifier XML at all
+    out_double = tmp_path / "backing_iron_double.3mf"
+    export_scene_with_slicer_metadata(
+        scene=tall_scene,
+        output_path=str(out_double),
+        slot_names=["White"],
+        preview_colors={"White": (255, 255, 255)},
+        settings=res_iron.effective_process_settings,
+        color_mode="4-Color (RYBW)",
+        printer_id="bambu-h2d",
+        slicer="BambuStudio",
+        nozzle_size="0.4",
+        enable_base_layer_height_modifier=True,
+        base_height_mm=4.0,
+        color_height_mm=0.4,
+        face_orientation="double",
+        backing_infill_density_percent=80,
+    )
+    assert _read_layer_config_ranges_from_3mf(out_double) is None

@@ -1,7 +1,6 @@
 import { motion } from "framer-motion";
 import { useI18n } from "../../i18n/context";
-
-const MD3_EMPHASIZED = [0.2, 0, 0, 1] as const;
+import { MD3_PANEL_TRANSITION } from "../../utils/motion";
 
 export interface LibraryFilterOption {
   value: string;
@@ -44,9 +43,9 @@ export default function LibraryFilterSidebar({
     <motion.aside
       data-testid={testId}
       aria-label={t("library_filter_panel_title")}
-      initial={{ opacity: 0, x: -14 }}
+      initial={{ opacity: 0, x: -12 }}
       animate={{ opacity: 1, x: 0 }}
-      transition={{ duration: 0.2, ease: MD3_EMPHASIZED }}
+      transition={MD3_PANEL_TRANSITION}
       className="flex max-h-[38vh] shrink-0 flex-col border-b border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] lg:max-h-none lg:w-[clamp(13rem,17vw,17rem)] lg:border-b-0 lg:border-r"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--md-outline-variant)] px-4 py-3">
@@ -103,7 +102,7 @@ export default function LibraryFilterSidebar({
                       type="button"
                       aria-pressed={isSelected}
                       onClick={() => section.onToggle(option.value)}
-                      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                         isSelected
                           ? "border-[var(--md-primary)]/40 bg-[var(--md-primary-container)] font-medium text-[var(--md-on-primary-container)]"
                           : "border-[var(--md-outline-variant)] bg-[var(--md-surface)] text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-container)] hover:text-[var(--md-on-surface)]"

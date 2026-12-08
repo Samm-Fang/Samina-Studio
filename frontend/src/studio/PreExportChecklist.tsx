@@ -250,7 +250,7 @@ export default function PreExportChecklist({
   return (
     <ul
       data-testid="pre-export-checklist"
-      className="flex flex-col gap-1.5 text-xs text-[var(--md-on-surface)]"
+      className="flex flex-col divide-y divide-[var(--studio-line)] text-xs text-[var(--md-on-surface)]"
     >
       {items.map((item) => {
         const badgeStyle =
@@ -277,7 +277,7 @@ export default function PreExportChecklist({
             key={item.id}
             data-testid={`pre-export-check-${item.id}`}
             data-status={item.status}
-            className="flex items-start justify-between gap-2 rounded-xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-2.5"
+            className="flex items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
           >
             <div className="flex min-w-0 flex-1 items-start gap-1.5">
               <span className="mt-0.5 shrink-0" style={{ color: badgeStyle.color }}>

@@ -300,3 +300,295 @@ export function createFallbackBedGeometry(
   });
   return centerGeometryAndMapTopUv(geometry, widthMm, heightMm);
 }
+
+export interface BedOutline2D {
+  /** SVG path `d` in Layout SVG coordinates (origin at top-left of printable area, Y downward). */
+  svgPath: string;
+  /** Bounds of the full physical plate outline in Layout SVG mm coordinates. */
+  bounds: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+  };
+  source: "slicer-native" | "dimensional-fallback";
+}
+
+const BED_OUTLINE_CACHE = new Map<string, BedOutline2D>();
+const BED_OUTLINE_CACHE_MAX = 24;
+
+export function bedOutlineCacheKey(
+  deviceProfileId: string,
+  printableWidthMm: number,
+  printableHeightMm: number,
+): string {
+  return `${deviceProfileId.trim()}|${Math.round(printableWidthMm * 10)}|${Math.round(printableHeightMm * 10)}`;
+}
+
+export function getCachedBedOutline2D(key: string): BedOutline2D | null {
+  return BED_OUTLINE_CACHE.get(key) ?? null;
+}
+
+export function setCachedBedOutline2D(key: string, outline: BedOutline2D): void {
+  if (BED_OUTLINE_CACHE.size >= BED_OUTLINE_CACHE_MAX && !BED_OUTLINE_CACHE.has(key)) {
+    const oldest = BED_OUTLINE_CACHE.keys().next().value;
+    if (oldest !== undefined) BED_OUTLINE_CACHE.delete(oldest);
+  }
+  BED_OUTLINE_CACHE.set(key, outline);
+}
+
+function pointToSegmentDistSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-9) {
+    return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  return (px - projX) * (px - projX) + (py - projY) * (py - projY);
+}
+
+function simplifyClosedRing(
+  ring: Array<[number, number]>,
+  toleranceMm = 0.04,
+): Array<[number, number]> {
+  if (ring.length <= 3) return ring;
+  const tolSq = toleranceMm * toleranceMm;
+  const out: Array<[number, number]> = [];
+  const n = ring.length;
+  for (let i = 0; i < n; i += 1) {
+    const prev = out.length > 0 ? out[out.length - 1] : ring[(i - 1 + n) % n];
+    const curr = ring[i];
+    const next = ring[(i + 1) % n];
+    if (pointToSegmentDistSq(curr[0], curr[1], prev[0], prev[1], next[0], next[1]) > tolSq) {
+      out.push(curr);
+    }
+  }
+  return out.length >= 3 ? out : ring;
+}
+
+function formatSvgCoord(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isFinite(rounded) ? String(rounded) : "0";
+}
+
+function ringsToBedOutline2D(
+  rings: Array<Array<[number, number]>>,
+  printableWidthMm: number,
+  printableHeightMm: number,
+  source: BedOutline2D["source"],
+): BedOutline2D | null {
+  let minX = 0;
+  let maxX = printableWidthMm;
+  let minY = 0;
+  let maxY = printableHeightMm;
+  const segments: string[] = [];
+
+  for (const rawRing of rings) {
+    const ring = simplifyClosedRing(rawRing);
+    if (ring.length < 3) continue;
+    const cmds: string[] = [];
+    for (let i = 0; i < ring.length; i += 1) {
+      const [x, y] = ring[i];
+      const svgX = x + printableWidthMm / 2;
+      const svgY = printableHeightMm / 2 - y;
+      if (svgX < minX) minX = svgX;
+      if (svgX > maxX) maxX = svgX;
+      if (svgY < minY) minY = svgY;
+      if (svgY > maxY) maxY = svgY;
+      cmds.push(`${i === 0 ? "M" : "L"} ${formatSvgCoord(svgX)} ${formatSvgCoord(svgY)}`);
+    }
+    cmds.push("Z");
+    segments.push(cmds.join(" "));
+  }
+
+  if (segments.length === 0) return null;
+  return {
+    svgPath: segments.join(" "),
+    bounds: { minX, maxX, minY, maxY },
+    source,
+  };
+}
+
+/**
+ * Derive the exact 2D fallback silhouette from the same `THREE.Shape` used by
+ * 3D `createFallbackBedGeometry` so 2D and 3D contours never diverge.
+ */
+export function createFallbackBedOutline2D(
+  printableWidthMm: number,
+  printableHeightMm: number,
+): BedOutline2D {
+  const shape = createIrregularBedShape(printableWidthMm, printableHeightMm);
+  const pts = shape.getPoints(16);
+  const ring: Array<[number, number]> = pts.map((pt) => [pt.x, pt.y]);
+  return (
+    ringsToBedOutline2D(
+      [ring],
+      printableWidthMm,
+      printableHeightMm,
+      "dimensional-fallback",
+    ) ?? {
+      svgPath: `M 0 0 L ${printableWidthMm} 0 L ${printableWidthMm} ${printableHeightMm} L 0 ${printableHeightMm} Z`,
+      bounds: { minX: 0, maxX: printableWidthMm, minY: 0, maxY: printableHeightMm },
+      source: "dimensional-fallback",
+    }
+  );
+}
+
+/**
+ * Extract the exact 2D top-down silhouette boundary loops of a prepared 3D bed
+ * `BufferGeometry` (from a native slicer STL or fallback geometry) by cancelling
+ * shared interior edges across upward-facing top-surface triangles.
+ */
+export function extractBedTopOutline2D(
+  geometry: THREE.BufferGeometry,
+  printableWidthMm: number,
+  printableHeightMm: number,
+  source: BedOutline2D["source"] = "slicer-native",
+): BedOutline2D {
+  const position = geometry.getAttribute("position");
+  if (!position || position.count < 3) {
+    return createFallbackBedOutline2D(printableWidthMm, printableHeightMm);
+  }
+
+  const index = geometry.getIndex();
+  const count = index?.count ?? position.count;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+
+  // Pass 1: locate the top upward-facing Z plane
+  let maxTopZ = -Infinity;
+  const topTriangles: Array<[number, number, number, number, number, number, number]> = [];
+
+  for (let offset = 0; offset + 2 < count; offset += 3) {
+    const ia = index ? index.getX(offset) : offset;
+    const ib = index ? index.getX(offset + 1) : offset + 1;
+    const ic = index ? index.getX(offset + 2) : offset + 2;
+    a.fromBufferAttribute(position, ia);
+    b.fromBufferAttribute(position, ib);
+    c.fromBufferAttribute(position, ic);
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    normal.crossVectors(ab, ac);
+    const len = normal.length();
+    if (len <= 1e-9) continue;
+    const nz = normal.z / len;
+    if (nz <= 0.94) continue;
+    const avgZ = (a.z + b.z + c.z) / 3;
+    if (avgZ > maxTopZ) maxTopZ = avgZ;
+    topTriangles.push([a.x, a.y, b.x, b.y, c.x, c.y, avgZ]);
+  }
+
+  if (topTriangles.length === 0 || !Number.isFinite(maxTopZ)) {
+    return createFallbackBedOutline2D(printableWidthMm, printableHeightMm);
+  }
+
+  // Pass 2: quantize XY vertices (0.02mm grid) and cancel opposite interior edges
+  const QUANT = 50; // 1/50 mm = 0.02 mm
+  const keyCoords = new Map<string, [number, number]>();
+  const quantKey = (x: number, y: number): string => {
+    const qx = Math.round(x * QUANT);
+    const qy = Math.round(y * QUANT);
+    const k = `${qx},${qy}`;
+    if (!keyCoords.has(k)) {
+      keyCoords.set(k, [qx / QUANT, qy / QUANT]);
+    }
+    return k;
+  };
+
+  const edgeCounts = new Map<string, number>();
+  const addDirectedEdge = (u: string, v: string) => {
+    if (u === v) return;
+    const rev = `${v}>${u}`;
+    const revCount = edgeCounts.get(rev) ?? 0;
+    if (revCount > 0) {
+      if (revCount === 1) edgeCounts.delete(rev);
+      else edgeCounts.set(rev, revCount - 1);
+      return;
+    }
+    const fwd = `${u}>${v}`;
+    edgeCounts.set(fwd, (edgeCounts.get(fwd) ?? 0) + 1);
+  };
+
+  const zBandToleranceMm = 0.85;
+  for (const [ax, ay, bx, by, cx, cy, avgZ] of topTriangles) {
+    if (avgZ < maxTopZ - zBandToleranceMm) continue;
+    const cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (Math.abs(cross) < 1e-5) continue;
+    const ka = quantKey(ax, ay);
+    const kb = quantKey(bx, by);
+    const kc = quantKey(cx, cy);
+    if (cross > 0) {
+      addDirectedEdge(ka, kb);
+      addDirectedEdge(kb, kc);
+      addDirectedEdge(kc, ka);
+    } else {
+      addDirectedEdge(ka, kc);
+      addDirectedEdge(kc, kb);
+      addDirectedEdge(kb, ka);
+    }
+  }
+
+  // Pass 3: chain remaining boundary edges into closed polygon loops
+  const adjacency = new Map<string, string[]>();
+  for (const [edgeKey, mult] of edgeCounts.entries()) {
+    const sep = edgeKey.indexOf(">");
+    const u = edgeKey.slice(0, sep);
+    const v = edgeKey.slice(sep + 1);
+    let list = adjacency.get(u);
+    if (!list) {
+      list = [];
+      adjacency.set(u, list);
+    }
+    for (let i = 0; i < mult; i += 1) {
+      list.push(v);
+    }
+  }
+
+  const rings: Array<Array<[number, number]>> = [];
+  for (const startNode of Array.from(adjacency.keys())) {
+    while ((adjacency.get(startNode)?.length ?? 0) > 0) {
+      const ringKeys: string[] = [startNode];
+      let curr = startNode;
+      let guard = 0;
+      const maxSteps = 50_000;
+      while (guard < maxSteps) {
+        guard += 1;
+        const nextList = adjacency.get(curr);
+        if (!nextList || nextList.length === 0) break;
+        const next = nextList.pop()!;
+        if (next === startNode) {
+          break;
+        }
+        ringKeys.push(next);
+        curr = next;
+      }
+      if (ringKeys.length >= 3) {
+        const coords = ringKeys
+          .map((k) => keyCoords.get(k))
+          .filter((pt): pt is [number, number] => pt !== undefined);
+        if (coords.length >= 3) {
+          rings.push(coords);
+        }
+      }
+    }
+  }
+
+  return (
+    ringsToBedOutline2D(rings, printableWidthMm, printableHeightMm, source) ??
+    createFallbackBedOutline2D(printableWidthMm, printableHeightMm)
+  );
+}

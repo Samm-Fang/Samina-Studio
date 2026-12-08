@@ -1398,7 +1398,7 @@ export default function CustomRecipeDialog({
               </SortableContext>
               <DragOverlay dropAnimation={null}>
                 {activeDragId ? (
-                  <div className="rounded-2xl border border-blue-400/70 bg-blue-50/95 p-3 text-sm font-medium text-slate-700 shadow-xl dark:border-blue-500/60 dark:bg-slate-900/95 dark:text-slate-200">
+                  <div className="rounded-2xl border border-[var(--md-pink-accent)] bg-[var(--md-primary-container)] p-3 text-sm font-medium text-[var(--md-on-primary-container)]">
                     {
                       formatDisplayLayerLabelParts(
                         Math.max(

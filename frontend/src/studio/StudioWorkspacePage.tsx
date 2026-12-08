@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { motion } from "framer-motion";
+import { MD3_PILL_SPRING } from "../utils/motion";
 import { useStore } from "zustand";
 import { listGradientCardMaterials } from "../api/extractor";
 import type { SavedMaterialLibraryItem } from "../api/types";
@@ -16,6 +17,13 @@ import { usePlatePreviewStore } from "../project/platePreview";
 import { resolveWorkbenchExportPlan } from "../project/plateExport";
 import { ACCEPT_IMAGE_FORMATS, useConverterStore } from "../stores/converter";
 import { useCreativeDraftStore } from "./creativeDraftStore";
+import LayoutPreviewGlitchCanvas, {
+  LAYOUT_PREVIEW_TRANSITION_TOTAL_MS,
+} from "./LayoutPreviewGlitchCanvas";
+import {
+  captureLayoutTransitionSnapshot,
+  type Quad2D,
+} from "./layoutPreviewProjection";
 import ProjectToolbar from "./ProjectToolbar";
 import ProjectObjectList from "./ProjectObjectList";
 import ObjectInspector from "./ObjectInspector";
@@ -95,6 +103,124 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
   const setView = usePlatePreviewStore((state) => state.setStudioViewportView);
   const [materialLibrary, setMaterialLibrary] = useState<SavedMaterialLibraryItem[]>([]);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+
+  // Layout <-> 3D Preview projective warp & micro-glitch transition state
+  const canvasBoundaryRef = useRef<HTMLDivElement>(null);
+  const transitionTimerRef = useRef<number | null>(null);
+  const transitionRafRef = useRef<number | null>(null);
+  const [viewTransition, setViewTransition] = useState<{
+    id: number;
+    direction: "to-preview" | "to-layout";
+    phase: "start" | "active";
+    warpMatrix: string;
+    containerWidth: number;
+    containerHeight: number;
+    plateQuad: Quad2D;
+  } | null>(null);
+
+  const clearViewTransition = useCallback(() => {
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+    if (transitionRafRef.current !== null) {
+      window.cancelAnimationFrame(transitionRafRef.current);
+      transitionRafRef.current = null;
+    }
+    setViewTransition(null);
+  }, []);
+
+  useEffect(() => clearViewTransition, [clearViewTransition]);
+
+  const handleSwitchViewportView = useCallback(
+    (nextMode: "layout" | "preview") => {
+      if (nextMode === view) return;
+      clearViewTransition();
+
+      const prefersReducedMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      const boundary = canvasBoundaryRef.current;
+      if (prefersReducedMotion || !boundary) {
+        setView(nextMode);
+        return;
+      }
+
+      const containerRect = boundary.getBoundingClientRect();
+      if (nextMode === "preview") {
+        // Capture exact 2D -> 3D homography while Layout SVG is still laid out
+        const snap = captureLayoutTransitionSnapshot(containerRect);
+        setView("preview");
+        if (!snap) return;
+
+        const plateQuad: Quad2D = [
+          { x: snap.dstQuad[0].x + snap.svgOffsetX, y: snap.dstQuad[0].y + snap.svgOffsetY },
+          { x: snap.dstQuad[1].x + snap.svgOffsetX, y: snap.dstQuad[1].y + snap.svgOffsetY },
+          { x: snap.dstQuad[2].x + snap.svgOffsetX, y: snap.dstQuad[2].y + snap.svgOffsetY },
+          { x: snap.dstQuad[3].x + snap.svgOffsetX, y: snap.dstQuad[3].y + snap.svgOffsetY },
+        ];
+        const transitionId = Date.now();
+        setViewTransition({
+          id: transitionId,
+          direction: "to-preview",
+          phase: "start",
+          warpMatrix: snap.matrix3d,
+          containerWidth: snap.containerWidth,
+          containerHeight: snap.containerHeight,
+          plateQuad,
+        });
+        transitionRafRef.current = window.requestAnimationFrame(() => {
+          transitionRafRef.current = window.requestAnimationFrame(() => {
+            transitionRafRef.current = null;
+            setViewTransition((prev) =>
+              prev && prev.id === transitionId ? { ...prev, phase: "active" } : prev,
+            );
+          });
+        });
+        transitionTimerRef.current = window.setTimeout(() => {
+          transitionTimerRef.current = null;
+          setViewTransition((prev) => (prev && prev.id === transitionId ? null : prev));
+        }, LAYOUT_PREVIEW_TRANSITION_TOTAL_MS);
+      } else {
+        // Reverse: switch to layout, wait 1 frame to measure, warp from 3D quad -> flat 2D
+        setView("layout");
+        const transitionId = Date.now();
+        transitionRafRef.current = window.requestAnimationFrame(() => {
+          const freshRect = canvasBoundaryRef.current?.getBoundingClientRect();
+          const snap = freshRect ? captureLayoutTransitionSnapshot(freshRect) : null;
+          if (!snap) return;
+          const plateQuad: Quad2D = [
+            { x: snap.srcQuad[0].x + snap.svgOffsetX, y: snap.srcQuad[0].y + snap.svgOffsetY },
+            { x: snap.srcQuad[1].x + snap.svgOffsetX, y: snap.srcQuad[1].y + snap.svgOffsetY },
+            { x: snap.srcQuad[2].x + snap.svgOffsetX, y: snap.srcQuad[2].y + snap.svgOffsetY },
+            { x: snap.srcQuad[3].x + snap.svgOffsetX, y: snap.srcQuad[3].y + snap.svgOffsetY },
+          ];
+          setViewTransition({
+            id: transitionId,
+            direction: "to-layout",
+            phase: "start",
+            warpMatrix: snap.matrix3d,
+            containerWidth: snap.containerWidth,
+            containerHeight: snap.containerHeight,
+            plateQuad,
+          });
+          transitionRafRef.current = window.requestAnimationFrame(() => {
+            transitionRafRef.current = null;
+            setViewTransition((prev) =>
+              prev && prev.id === transitionId ? { ...prev, phase: "active" } : prev,
+            );
+          });
+          transitionTimerRef.current = window.setTimeout(() => {
+            transitionTimerRef.current = null;
+            setViewTransition((prev) => (prev && prev.id === transitionId ? null : prev));
+          }, 430);
+        });
+      }
+    },
+    [clearViewTransition, setView, view],
+  );
 
   const hasPinnedMaterialSlots = plate.materialSlots.length > 0;
   useEffect(() => {
@@ -236,13 +362,13 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
                   key={mode}
                   type="button"
                   aria-pressed={view === mode}
-                  onClick={() => setView(mode)}
+                  onClick={() => handleSwitchViewportView(mode)}
                 >
                   {view === mode && (
                     <motion.span
                       layoutId="studio-view-switch-pill"
                       className="studio-view-switch-pill"
-                      transition={{ type: "spring", stiffness: 560, damping: 38, mass: 0.55 }}
+                      transition={MD3_PILL_SPRING}
                     />
                   )}
                   {t(mode === "layout" ? "layout_view" : "layout_preview")}
@@ -252,6 +378,7 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
             <span>{currentName ?? imageFile?.name ?? t("project_untitled")}</span>
           </div>
           <div
+            ref={canvasBoundaryRef}
             className="studio-canvas-boundary"
             data-testid="studio-canvas-boundary"
             data-view-bg={viewDisplay.backgroundColor ?? ""}
@@ -261,7 +388,27 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
                 : undefined
             }
           >
-            <div className="studio-view-panel" hidden={view !== "layout"}><ProjectLayoutCanvas /></div>
+            <div
+              className="studio-view-panel studio-layout-view-panel"
+              data-transition-dir={viewTransition?.direction}
+              data-transition-phase={viewTransition?.phase}
+              hidden={view !== "layout" && viewTransition?.direction !== "to-preview"}
+            >
+              <ProjectLayoutCanvas
+                transitioning={Boolean(viewTransition)}
+                warpTransform={
+                  viewTransition
+                    ? viewTransition.direction === "to-preview"
+                      ? viewTransition.phase === "active"
+                        ? viewTransition.warpMatrix
+                        : "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)"
+                      : viewTransition.phase === "start"
+                        ? viewTransition.warpMatrix
+                        : "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)"
+                    : undefined
+                }
+              />
+            </div>
             <div
               className="studio-view-panel"
               data-testid="studio-preview-view-panel"
@@ -272,6 +419,15 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
             >
               {children}
             </div>
+            {viewTransition && (
+              <LayoutPreviewGlitchCanvas
+                key={viewTransition.id}
+                width={viewTransition.containerWidth}
+                height={viewTransition.containerHeight}
+                plateQuad={viewTransition.plateQuad}
+                direction={viewTransition.direction}
+              />
+            )}
           </div>
         </section>
         <ObjectInspector onObjectContainer={setObjectContainer} />
@@ -369,7 +525,7 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900 dark:text-slate-100">
                     <span>{candidate.directoryName ?? candidate.profileId}</span>
-                    <span className="font-mono text-blue-600 dark:text-blue-400">
+                    <span className="font-mono text-[var(--md-primary)]">
                       {candidate.currentVersionId} → {candidate.latestVersionId}
                     </span>
                   </div>

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { motion } from "framer-motion";
+import { MD3_PILL_SPRING } from "../utils/motion";
 
 import { useI18n } from "../i18n/context";
 import MaterialCloudHistoryDialog from "./materialCloud/MaterialCloudHistoryDialog";
@@ -289,7 +290,7 @@ export default function MaterialCloudSyncPanel() {
                     {active && (
                       <motion.span
                         layoutId="material-cloud-filter-pill"
-                        transition={{ type: "spring", stiffness: 520, damping: 38 }}
+                        transition={MD3_PILL_SPRING}
                         className="absolute inset-0 rounded-full border border-[var(--md-pink-accent)]/40 bg-[var(--md-primary-container)]"
                       />
                     )}

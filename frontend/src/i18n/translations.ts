@@ -12685,36 +12685,48 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Classic",
   },
   preset_enum_zigzag: {
-    zh: "Zig-Zag",
+    zh: "锯齿直线 (Zig-Zag)",
     en: "Zig-Zag",
   },
+  preset_enum_rectilinear: {
+    zh: "矩形直线",
+    en: "Rectilinear",
+  },
   preset_enum_alignedrectilinear: {
-    zh: "Aligned Rectilinear",
+    zh: "对齐直线",
     en: "Aligned Rectilinear",
   },
   preset_enum_line: {
-    zh: "Line",
+    zh: "直线",
     en: "Line",
   },
   preset_enum_grid: {
-    zh: "Grid",
+    zh: "网格",
     en: "Grid",
   },
   preset_enum_gyroid: {
-    zh: "Gyroid",
+    zh: "螺旋体",
     en: "Gyroid",
   },
   preset_enum_concentric: {
-    zh: "Concentric",
+    zh: "同心",
     en: "Concentric",
   },
   preset_enum_cubic: {
-    zh: "Cubic",
+    zh: "立方体",
     en: "Cubic",
   },
   preset_enum_honeycomb: {
-    zh: "Honeycomb",
+    zh: "蜂窝",
     en: "Honeycomb",
+  },
+  preset_enum_monotonic: {
+    zh: "单调",
+    en: "Monotonic",
+  },
+  preset_enum_monotonicline: {
+    zh: "单调直线",
+    en: "Monotonic Line",
   },
   preset_enum_auto_brim: {
     zh: "Auto Brim",
@@ -12923,6 +12935,62 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   preset_flow_arachne_group_title: {
     zh: "流量与 Arachne",
     en: "Flow & Arachne",
+  },
+  preset_backing_group_title: {
+    zh: "背板工艺",
+    en: "Backing Process",
+  },
+  preset_backing_group_hint: {
+    zh: "作用于 3MF 背板高度范围修改器，独立于彩色层设置",
+    en: "Applied to the 3MF backing height-range modifier, separate from color layers",
+  },
+  preset_backing_ironing_only_single_down_hint: {
+    zh: "仅单面模式且观赏面朝下时可开启熨烫背板",
+    en: "Available only in Single-sided (face-down) mode",
+  },
+  preset_backing_ironing_tuning_summary: {
+    zh: "熨烫参数调节",
+    en: "Ironing Parameters",
+  },
+  export_param_backing_outer_wall_speed: {
+    zh: "背板外墙速度",
+    en: "Backing Outer Wall Speed",
+  },
+  export_param_backing_infill_speed: {
+    zh: "背板填充速度",
+    en: "Backing Infill Speed",
+  },
+  export_param_backing_infill_speed_hint: {
+    zh: "同时控制背板区间的稀疏填充速度与内部实心填充速度",
+    en: "Controls both sparse infill speed and internal solid infill speed in the backing range",
+  },
+  export_param_backing_infill_density: {
+    zh: "背板填充率",
+    en: "Backing Infill Density",
+  },
+  export_param_backing_infill_pattern: {
+    zh: "背板填充图案",
+    en: "Backing Infill Pattern",
+  },
+  export_param_backing_ironing_enabled: {
+    zh: "熨烫背板",
+    en: "Iron Backing",
+  },
+  export_param_backing_ironing_speed: {
+    zh: "熨烫速度",
+    en: "Ironing Speed",
+  },
+  export_param_backing_ironing_flow: {
+    zh: "熨烫流量",
+    en: "Ironing Flow",
+  },
+  preset_backing_ironing_on: {
+    zh: "开启",
+    en: "On",
+  },
+  preset_backing_ironing_off: {
+    zh: "关闭",
+    en: "Off",
   },
   preset_merged_inner_infill_speed: {
     zh: "内墙与填充速度（三合一）",
@@ -13355,5 +13423,340 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   image_editor_vec_drag_split_hint: {
     zh: "拖动中线对比原图与 SVG · 滚轮缩放 · 拖动平移 · 双击复位",
     en: "Drag divider to compare · Wheel to zoom · Drag to pan · Double-click to fit",
+  },
+  // Material Picker Presets
+  basic_material_picker_presets_section_label: {
+    zh: "预设",
+    en: "Presets",
+  },
+  basic_material_picker_presets_nav_label: {
+    zh: "耗材预设",
+    en: "Material Presets",
+  },
+  basic_material_picker_save_preset_btn: {
+    zh: "保存预设",
+    en: "Save Preset",
+  },
+  basic_material_picker_save_preset_title: {
+    zh: "将当前已选耗材保存为预设",
+    en: "Save selected materials as a preset",
+  },
+  basic_material_picker_save_preset_placeholder: {
+    zh: "输入预设名称（如：四色人像套装）",
+    en: "Preset name (e.g. 4-Color Portrait Set)",
+  },
+  basic_material_picker_save_preset_confirm: {
+    zh: "确认保存",
+    en: "Save",
+  },
+  basic_material_picker_save_preset_cancel: {
+    zh: "取消",
+    en: "Cancel",
+  },
+  basic_material_picker_save_preset_success: {
+    zh: "已保存预设「{name}」",
+    en: "Saved preset “{name}”",
+  },
+  basic_material_picker_view_presets_link: {
+    zh: "查看预设",
+    en: "View Presets",
+  },
+  basic_material_picker_presets_empty_title: {
+    zh: "暂无耗材预设",
+    en: "No material presets yet",
+  },
+  basic_material_picker_presets_empty_desc: {
+    zh: "先在品牌栏选择常用耗材组合，再点击底栏「保存预设」，即可随时一键复用。",
+    en: "Select a set of materials under Brands and click “Save Preset” in the footer to reuse it anytime.",
+  },
+  basic_material_picker_presets_go_pick: {
+    zh: "去选择耗材",
+    en: "Browse Materials",
+  },
+  basic_material_picker_presets_no_match: {
+    zh: "未找到匹配的耗材预设",
+    en: "No matching material presets",
+  },
+  basic_material_picker_preset_material_count: {
+    zh: "{count} 种耗材",
+    en: "{count} materials",
+  },
+  basic_material_picker_preset_active_badge: {
+    zh: "当前已选",
+    en: "Selected",
+  },
+  basic_material_picker_preset_missing_count: {
+    zh: "缺少 {count} 项本地档案",
+    en: "{count} missing locally",
+  },
+  basic_material_picker_preset_apply: {
+    zh: "应用预设",
+    en: "Apply Preset",
+  },
+  basic_material_picker_preset_applied: {
+    zh: "已应用预设",
+    en: "Applied",
+  },
+  basic_material_picker_preset_delete_aria: {
+    zh: "删除预设 {name}",
+    en: "Delete preset {name}",
+  },
+  basic_material_picker_preset_backing_label: {
+    zh: "底板：{name}",
+    en: "Backing: {name}",
+  },
+  basic_material_picker_preset_more_materials: {
+    zh: "+{count} 种",
+    en: "+{count} more",
+  },
+  // Plate Layout View
+  layout_reset_view: {
+    zh: "复位视图",
+    en: "Reset View",
+  },
+  layout_plate_front_label: {
+    zh: "前侧 · FRONT",
+    en: "FRONT",
+  },
+  // Expanded Settings Architecture
+  "settings.search_placeholder": {
+    zh: "搜索设置项…",
+    en: "Search settings…",
+  },
+  "settings.search_clear": {
+    zh: "清空设置搜索",
+    en: "Clear settings search",
+  },
+  "settings.search_empty": {
+    zh: "未找到匹配的设置项，试试搜索“喷嘴”“主题”“SVG”“缓存”。",
+    en: "No matching settings. Try “nozzle”, “theme”, “SVG”, or “cache”.",
+  },
+  "settings.search_results_count": {
+    zh: "找到 {count} 项相关设置",
+    en: "{count} matching settings",
+  },
+  "settings.group_device_hardware": {
+    zh: "目标设备与构建板",
+    en: "Printer & Build Plate",
+  },
+  "settings.group_device_hardware_desc": {
+    zh: "管理当前绑定的打印机、喷嘴口径与构建板表面，直接影响默认线宽与板面尺寸。",
+    en: "Configure active printer, nozzle diameter, and build plate surface.",
+  },
+  "settings.quick_nozzle_label": {
+    zh: "快捷喷嘴口径",
+    en: "Quick Nozzle Diameter",
+  },
+  "settings.quick_nozzle_hint": {
+    zh: "在当前机型支持的喷嘴之间一键切换，自动同步 3MF 默认挤出线宽。",
+    en: "Switch supported nozzle diameters directly; updates default 3MF line widths.",
+  },
+  "settings.group_device_export": {
+    zh: "3MF 切片导出行为",
+    en: "3MF Export Behavior",
+  },
+  "settings.group_device_export_desc": {
+    zh: "控制 3MF 模板、擦料塔排布与背板层高修改器等切片器级参数。",
+    en: "Control custom 3MF templates, wipe tower placement, and backing height modifiers.",
+  },
+  "settings.group_device_slicer_app": {
+    zh: "本地切片软件联动",
+    en: "Local Slicer Integration",
+  },
+  "settings.group_device_slicer_app_desc": {
+    zh: "自动识别本机已安装的切片软件，支持一键拉起或手动指定可执行路径。",
+    en: "Detect locally installed slicers or specify a custom executable path.",
+  },
+  "settings.detected_slicers_label": {
+    zh: "已检测到的切片软件",
+    en: "Detected Local Slicers",
+  },
+  "settings.detected_slicers_none": {
+    zh: "尚未检测到本机切片软件，可点击右侧重新检测或在下方手动指定路径。",
+    en: "No local slicers detected yet. Click Detect or specify a custom path below.",
+  },
+  "settings.detect_slicers_btn": {
+    zh: "重新检测",
+    en: "Re-detect",
+  },
+  "settings.group_general_appearance": {
+    zh: "外观与界面布局",
+    en: "Appearance & Layout",
+  },
+  "settings.group_general_appearance_desc": {
+    zh: "自定义深浅色主题、界面语言、导航对齐方式与动态视觉质感。",
+    en: "Customize color theme, language, navigation layout, and visual effects.",
+  },
+  "settings.theme_mode_heading": {
+    zh: "界面主题",
+    en: "Color Theme",
+  },
+  "settings.theme_mode_desc": {
+    zh: "切换浅色、深色或跟随系统外观；切换主题不会改变作品原色或耗材色卡。",
+    en: "Switch between Light, Dark, or System appearance without altering artwork or swatch colors.",
+  },
+  "settings.theme_light": {
+    zh: "浅色",
+    en: "Light",
+  },
+  "settings.theme_dark": {
+    zh: "深色",
+    en: "Dark",
+  },
+  "settings.theme_system": {
+    zh: "跟随系统",
+    en: "System",
+  },
+  "settings.enable_blur_heading": {
+    zh: "毛玻璃背景模糊",
+    en: "Backdrop Blur",
+  },
+  "settings.enable_blur_desc": {
+    zh: "为弹窗遮罩与浮层启用半透明背景模糊；低性能显卡可关闭以提升帧率。",
+    en: "Enable translucent backdrop blur on dialogs and overlays; disable on low-power GPUs for higher FPS.",
+  },
+  "settings.enable_fancy_loading_heading": {
+    zh: "精致加载动效",
+    en: "Enhanced Loading Motion",
+  },
+  "settings.enable_fancy_loading_desc": {
+    zh: "开启转换与预览阶段的精致进度反馈动效；关闭后采用极简静态提示。",
+    en: "Show polished motion feedback while converting and rendering previews.",
+  },
+  "settings.group_general_workflow": {
+    zh: "工作流与交互习惯",
+    en: "Workflow & Interaction",
+  },
+  "settings.group_general_workflow_desc": {
+    zh: "设定上传裁剪默认行为、色卡展示形态与任务完成提醒。",
+    en: "Configure upload cropping defaults, palette display style, and completion notifications.",
+  },
+  "settings.crop_enabled_heading": {
+    zh: "上传图片时默认启用裁剪工具",
+    en: "Enable crop tool by default on upload",
+  },
+  "settings.crop_enabled_desc": {
+    zh: "开启后，导入光栅图像进入编辑器时默认开启裁剪准备态，便于快速裁切构图。",
+    en: "Start raster uploads with the crop tool ready for quick framing.",
+  },
+  "settings.palette_mode_heading": {
+    zh: "调色板默认视图",
+    en: "Default Palette View",
+  },
+  "settings.palette_mode_desc": {
+    zh: "选择配色面板默认以紧凑色块网格还是详细色卡列表呈现。",
+    en: "Choose whether the color palette defaults to compact swatches or detailed cards.",
+  },
+  "settings.palette_mode_swatch": {
+    zh: "紧凑色块",
+    en: "Swatches",
+  },
+  "settings.palette_mode_card": {
+    zh: "详情卡片",
+    en: "Cards",
+  },
+  "settings.group_general_files": {
+    zh: "导出文件与保存路径",
+    en: "Export Naming & Save Folder",
+  },
+  "settings.group_general_files_desc": {
+    zh: "管理 3MF 导出文件命名规则及桌面端默认保存目录。",
+    en: "Configure 3MF export filename rules and default desktop save folder.",
+  },
+  "settings.group_conversion_color": {
+    zh: "色彩匹配与求解精度",
+    en: "Color Matching & Solver",
+  },
+  "settings.group_conversion_color_desc": {
+    zh: "调整材料配方动态层数容差、穷举色域缓存密度与渐变海带纹抑制。",
+    en: "Tune dynamic layer tolerance, exhaustive cache density, and gradient banding collapse.",
+  },
+  "settings.group_conversion_geometry": {
+    zh: "矢量采样与微孔几何",
+    en: "Vector Sampling & Micro-Hole Geometry",
+  },
+  "settings.group_conversion_geometry_desc": {
+    zh: "控制高保真模式下的 SVG 光栅采样密度以及原生矢量微孔补偿阈值。",
+    en: "Control High-Fidelity SVG rasterization density and native vector hole compensation.",
+  },
+  "settings.group_conversion_preview": {
+    zh: "3D 预览渲染质量",
+    en: "3D Preview Rendering",
+  },
+  "settings.group_conversion_preview_desc": {
+    zh: "调整浏览器端 3D 预览的矢量平滑策略（不影响最终 3MF 导出精度）。",
+    en: "Adjust browser 3D preview smoothing without affecting final 3MF mesh accuracy.",
+  },
+  "settings.group_maintenance_overview": {
+    zh: "本地状态与使用概览",
+    en: "Local Data & Usage Overview",
+  },
+  "settings.group_maintenance_overview_desc": {
+    zh: "查看当前工作站本地预设规模与后端统计摘要。",
+    en: "Inspect local preset counts and backend processing statistics.",
+  },
+  "settings.stat_material_presets": {
+    zh: "耗材预设",
+    en: "Material Presets",
+  },
+  "settings.stat_process_presets": {
+    zh: "自定义工艺预设",
+    en: "Custom Process Presets",
+  },
+  "settings.stat_total_conversions": {
+    zh: "累计转换次数",
+    en: "Total Conversions",
+  },
+  "settings.stat_refresh_btn": {
+    zh: "刷新统计",
+    en: "Refresh",
+  },
+  "settings.group_maintenance_backup": {
+    zh: "偏好设置备份与重置",
+    en: "Settings Backup & Reset",
+  },
+  "settings.group_maintenance_backup_desc": {
+    zh: "将当前设置导出为 JSON 文件备份，或从备份恢复；也可以一键还原默认偏好。",
+    en: "Export preferences to JSON, restore from a backup file, or reset to factory defaults.",
+  },
+  "settings.export_settings_btn": {
+    zh: "导出设置 JSON",
+    en: "Export Settings JSON",
+  },
+  "settings.import_settings_btn": {
+    zh: "导入设置 JSON",
+    en: "Import Settings JSON",
+  },
+  "settings.reset_defaults_btn": {
+    zh: "恢复默认设置",
+    en: "Reset to Defaults",
+  },
+  "settings.reset_defaults_confirm_btn": {
+    zh: "确认恢复默认",
+    en: "Confirm Reset",
+  },
+  "settings.backup_exported_msg": {
+    zh: "已导出当前设置备份文件。",
+    en: "Settings backup exported.",
+  },
+  "settings.backup_imported_msg": {
+    zh: "已成功导入并应用设置备份。",
+    en: "Settings backup imported and applied.",
+  },
+  "settings.backup_invalid_msg": {
+    zh: "备份文件格式无效，请选择由 Samina 导出的设置 JSON。",
+    en: "Invalid backup file. Please select a Samina settings JSON file.",
+  },
+  "settings.reset_defaults_done_msg": {
+    zh: "已将界面与转换偏好恢复为默认值。",
+    en: "Preferences restored to default values.",
+  },
+  "settings.group_maintenance_cache": {
+    zh: "临时缓存与本地清理",
+    en: "Temporary Cache & Cleanup",
+  },
+  "settings.group_maintenance_cache_desc": {
+    zh: "清理后端生成的临时会话和缓存文件以释放磁盘空间。",
+    en: "Clean temporary backend session and preview files to reclaim disk space.",
   },
 };

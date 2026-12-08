@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ColorMode, ModelingMode } from "../api/types";
+import { ColorMode, ModelingMode, StructureMode } from "../api/types";
 import { I18nProvider } from "../i18n/context";
 import {
   BUILTIN_PROCESS_PRESET_DRAFT_ID,
@@ -88,7 +88,8 @@ function resetStores(): void {
     modeling_mode: ModelingMode.HIGH_FIDELITY,
     layer_height_mm: null,
     enable_relief: false,
-    backing_infill_density_percent: 100,
+    structure_mode: StructureMode.SINGLE_SIDED,
+    backing_infill_density_percent: 96,
     contentCommitStatus: "committed",
   });
   const workspace = getProjectWorkspace();
@@ -157,17 +158,25 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
       calibratedLayerHeightMm: null,
       plateZBoundariesUm: [],
       enableRelief: false,
-      backingInfillDensityPercent: 100,
+      backingInfillDensityPercent: 96,
     });
+
+    const formatExpectedDisplay = (field: { key: string; value: string; unit: string | null }) => {
+      if (field.key === "backing_ironing_enabled") {
+        return field.value === "1" ? "开启" : "关闭";
+      }
+      if (field.key === "backing_infill_pattern" && field.value === "line") {
+        return "直线";
+      }
+      return field.unit && !field.value.endsWith(field.unit)
+        ? `${field.value} ${field.unit}`
+        : field.value;
+    };
 
     for (const field of expectedPrecision.fields) {
       const valueCell = screen.getByTestId(`effective-param-value-${field.key}`);
       const sourceCell = screen.getByTestId(`effective-param-source-${field.key}`);
-      const expectedText =
-        field.unit && !field.value.endsWith(field.unit)
-          ? `${field.value} ${field.unit}`
-          : field.value;
-      expect(valueCell).toHaveTextContent(expectedText);
+      expect(valueCell).toHaveTextContent(formatExpectedDisplay(field));
       expect(sourceCell).toHaveAttribute("data-source", field.source);
       expect(sourceCell).toHaveTextContent(field.source_label);
     }
@@ -190,17 +199,13 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
       calibratedLayerHeightMm: null,
       plateZBoundariesUm: [],
       enableRelief: false,
-      backingInfillDensityPercent: 100,
+      backingInfillDensityPercent: 96,
     });
 
     for (const field of expectedDraft.fields) {
       const valueCell = screen.getByTestId(`effective-param-value-${field.key}`);
       const sourceCell = screen.getByTestId(`effective-param-source-${field.key}`);
-      const expectedText =
-        field.unit && !field.value.endsWith(field.unit)
-          ? `${field.value} ${field.unit}`
-          : field.value;
-      expect(valueCell).toHaveTextContent(expectedText);
+      expect(valueCell).toHaveTextContent(formatExpectedDisplay(field));
       expect(sourceCell).toHaveAttribute("data-source", field.source);
       expect(sourceCell).toHaveTextContent(field.source_label);
     }
@@ -503,40 +508,11 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
       screen.getByTestId("inspector-stack-bottom-section"),
     ).toBeInTheDocument();
 
-    // Save Device preset
-    fireEvent.change(screen.getByTestId("device-preset-name-input"), {
-      target: { value: "H2D 0.4 Bambu" },
-    });
-    fireEvent.click(screen.getByTestId("device-preset-save-btn"));
-    expect(usePresetStore.getState().devicePresets).toHaveLength(1);
-
-    // Save Filament preset
-    fireEvent.change(screen.getByTestId("filament-preset-name-input"), {
-      target: { value: "CMYW Test" },
-    });
-    fireEvent.click(screen.getByTestId("filament-preset-save-btn"));
-    expect(usePresetStore.getState().filamentPresets).toHaveLength(1);
-
-    // Save Combo
-    fireEvent.change(screen.getByTestId("combo-name-input"), {
-      target: { value: "Daily Art Combo" },
-    });
-    fireEvent.click(screen.getByTestId("combo-save-btn"));
-    const combos = usePresetStore.getState().combos;
-    expect(combos).toHaveLength(1);
-
-    // Mutate settings, then apply combo to restore
-    act(() => {
-      useSettingsStore.getState().setNozzleSize("0.2");
-      usePresetStore.getState().selectProcessPreset(BUILTIN_PROCESS_PRESET_DRAFT_ID);
-    });
-    expect(useSettingsStore.getState().nozzleSize).toBe("0.2");
-
-    fireEvent.click(screen.getByTestId(`combo-apply-${combos[0].id}`));
-    expect(useSettingsStore.getState().nozzleSize).toBe("0.4");
-    expect(usePresetStore.getState().activeProcessPresetId).toBe(
-      BUILTIN_PROCESS_PRESET_STANDARD_ID,
-    );
+    // Device preset, Filament preset, and Saved Combos are removed from Config tab
+    expect(screen.queryByTestId("device-preset-select")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("filament-preset-select")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("combo-save-btn")).not.toBeInTheDocument();
+    expect(screen.getByTestId("process-preset-select")).toBeInTheDocument();
 
     const checklist = within(screen.getByTestId("pre-export-checklist"));
     expect(
@@ -606,5 +582,118 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
     const res06 = resolveEffectiveExportParams({ nozzleSize: "0.6" });
     expect(res02.effective_process_settings.line_width).toBe("0.23");
     expect(res06.effective_process_settings.line_width).toBe("0.68");
+  });
+
+  it("exposes dedicated 3MF Backing Process overrides with 96% default and single-sided face-down ironing gate", () => {
+    render(
+      <I18nProvider>
+        <ExportPresetsPanel />
+        <EffectiveParamsTable />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId("backing-process-overrides-group")).toBeInTheDocument();
+    expect(
+      (screen.getByTestId("process-override-input-backing_outer_wall_speed") as HTMLInputElement)
+        .value,
+    ).toBe("200");
+    expect(
+      (screen.getByTestId("process-override-input-backing_infill_speed") as HTMLInputElement).value,
+    ).toBe("300");
+    expect(
+      (screen.getByTestId("process-override-input-backing_infill_density") as HTMLInputElement)
+        .value,
+    ).toBe("96");
+    const patternSelect = screen.getByTestId(
+      "process-override-input-backing_infill_pattern",
+    ) as HTMLSelectElement;
+    expect(patternSelect.value).toBe("line");
+    const allowedOptionValues = Array.from(patternSelect.options).map((o) => o.value);
+    expect(allowedOptionValues).toEqual([
+      "line",
+      "rectilinear",
+      "alignedrectilinear",
+      "concentric",
+      "zig-zag",
+      "monotonic",
+      "monotonicline",
+    ]);
+    expect(allowedOptionValues).not.toContain("grid");
+    expect(allowedOptionValues).not.toContain("gyroid");
+    expect(allowedOptionValues).not.toContain("cubic");
+    expect(allowedOptionValues).not.toContain("honeycomb");
+
+    const ironingSwitch = screen.getByTestId("process-override-input-backing_ironing_enabled");
+    expect(ironingSwitch).toHaveAttribute("aria-checked", "false");
+    expect(ironingSwitch).not.toBeDisabled();
+    expect(screen.queryByTestId("backing-ironing-disabled-hint")).not.toBeInTheDocument();
+
+    const ironingDetails = screen.getByTestId("backing-ironing-tuning-details");
+    expect(ironingDetails).not.toHaveAttribute("open");
+    expect(
+      (screen.getByTestId("process-override-input-backing_ironing_speed") as HTMLInputElement)
+        .value,
+    ).toBe("55");
+    expect(
+      (screen.getByTestId("process-override-input-backing_ironing_flow") as HTMLInputElement).value,
+    ).toBe("21");
+
+    // Toggle ironing ON & edit backing overrides in Single-sided (face-down) mode
+    fireEvent.click(ironingSwitch);
+    fireEvent.change(screen.getByTestId("process-override-input-backing_outer_wall_speed"), {
+      target: { value: "180" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-backing_infill_speed"), {
+      target: { value: "260" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-backing_infill_density"), {
+      target: { value: "80" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-backing_infill_pattern"), {
+      target: { value: "concentric" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-backing_ironing_speed"), {
+      target: { value: "60" },
+    });
+    fireEvent.change(screen.getByTestId("process-override-input-backing_ironing_flow"), {
+      target: { value: "24" },
+    });
+
+    const overrides = usePresetStore.getState().activeProcessOverrides;
+    expect(overrides.backing_outer_wall_speed).toBe("180");
+    expect(overrides.backing_infill_speed).toBe("260");
+    expect(overrides.backing_infill_density).toBe("80%");
+    expect(overrides.backing_infill_pattern).toBe("concentric");
+    expect(overrides.backing_ironing_enabled).toBe("1");
+    expect(overrides.backing_ironing_speed).toBe("60");
+    expect(overrides.backing_ironing_flow).toBe("24%");
+
+    expect(screen.getByTestId("effective-param-value-backing_ironing_enabled")).toHaveTextContent(
+      "开启",
+    );
+    expect(screen.getByTestId("effective-param-value-backing_ironing_speed")).toHaveTextContent(
+      "60 mm/s",
+    );
+    expect(screen.getByTestId("effective-param-value-backing_ironing_flow")).toHaveTextContent(
+      "24%",
+    );
+
+    // Switching to Single-sided face-up disables ironing switch and shows inline constraint hint
+    act(() => {
+      useConverterStore.setState({ structure_mode: StructureMode.SINGLE_SIDED_FACE_UP });
+    });
+    expect(screen.getByTestId("process-override-input-backing_ironing_enabled")).toBeDisabled();
+    expect(screen.getByTestId("process-override-input-backing_ironing_enabled")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.getByTestId("backing-ironing-disabled-hint")).toBeInTheDocument();
+
+    // Switching to Double-sided also keeps ironing disabled
+    act(() => {
+      useConverterStore.setState({ structure_mode: StructureMode.DOUBLE_SIDED });
+    });
+    expect(screen.getByTestId("process-override-input-backing_ironing_enabled")).toBeDisabled();
+    expect(screen.getByTestId("backing-ironing-disabled-hint")).toBeInTheDocument();
   });
 });

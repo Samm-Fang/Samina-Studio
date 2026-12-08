@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import { CubeTransparentIcon, PhotoIcon } from "@heroicons/react/24/outline";
 import { fetchLutCatalog } from "../api/lut";
@@ -17,6 +18,7 @@ import { createModelTextureConversion } from "../modelTexture/configuration";
 import type { ModelTextureCatalog } from "../modelTexture/requests";
 import { getProjectWorkspace } from "../project/workspace";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
+import { MD3_PILL_SPRING } from "../utils/motion";
 import ModelTextureConversionPanel from "./ModelTextureConversionPanel";
 import ModelTextureExportSelection from "./ModelTextureExportSelection";
 import ModelTextureOutput from "./ModelTextureOutput";
@@ -308,11 +310,31 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
       </section>
       <aside className="studio-inspector" aria-label={t("model_texture_parameters")}>
         <div className="studio-inspector-tabs model-texture-inspector-tabs" role="group" aria-label={t("model_texture_parameters")}>
-          <Button size="sm" variant="ghost" active={panel === "placement"} label={t("model_texture_parameters")} onClick={() => setPanel("placement")} />
-          <Button size="sm" variant="ghost" active={panel === "conversion"} label={t("model_texture_conversion_tab")} onClick={() => setPanel("conversion")} />
+          {(
+            [
+              { id: "placement", labelKey: "model_texture_parameters" },
+              { id: "conversion", labelKey: "model_texture_conversion_tab" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={panel === item.id}
+              onClick={() => setPanel(item.id)}
+            >
+              {panel === item.id && (
+                <motion.span
+                  layoutId="model-texture-inspector-pill"
+                  className="studio-inspector-tab-pill"
+                  transition={MD3_PILL_SPRING}
+                />
+              )}
+              {t(item.labelKey)}
+            </button>
+          ))}
         </div>
         <div className="studio-inspector-content">
-          <div hidden={panel !== "placement"}>
+          <div className="studio-tab-panel" hidden={panel !== "placement"}>
           <section className="model-texture-section">
             <h2 className="studio-group-heading">{t("model_texture_placement")}</h2>
             <label className="studio-transform-field">{t("model_texture_placement_mode")}
@@ -340,7 +362,7 @@ export default function ModelTextureWorkspacePage({ active }: { active: boolean 
             </div>
           </section>
           </div>
-          <div hidden={panel !== "conversion"}>
+          <div className="studio-tab-panel" hidden={panel !== "conversion"}>
             {panel === "conversion" && exportSelection && conversion && <ModelTextureExportSelection
               key={preview?.session_id}
               selection={exportSelection} savedProfiles={conversion.device.native_filament_profiles ?? {}}

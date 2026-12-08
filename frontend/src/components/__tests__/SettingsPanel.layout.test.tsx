@@ -48,6 +48,14 @@ const PRINTERS: PrinterInfo[] = [
     thumbnail: "slicers/BambuStudio/h2d.png",
     device_profiles: [
       {
+        device_profile_id: "BambuStudio:bbl:bambu-lab-h2d:0.2",
+        slicer_id: "BambuStudio",
+        nozzle_size: "0.2",
+        source_profile_name: "Bambu Lab H2D 0.2 nozzle",
+        revision: "sha256:h2d-02",
+        supported: true,
+      },
+      {
         device_profile_id: "BambuStudio:bbl:bambu-lab-h2d:0.4",
         slicer_id: "BambuStudio",
         nozzle_size: "0.4",
@@ -586,5 +594,43 @@ describe("SettingsPanel information architecture", () => {
     dialog = await screen.findByRole("dialog", { name: "选择打印设备" });
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
     expect(changeDeviceButton).toHaveFocus();
+  });
+
+  it("organizes expanded settings into structured groups and wires theme, workflow, quick nozzle, reset, and search", async () => {
+    renderPanel();
+
+    // Device quick nozzle switcher
+    const nozzle02 = await screen.findByTestId("settings-quick-nozzle-0.2");
+    fireEvent.click(nozzle02);
+    expect(useSettingsStore.getState().nozzleSize).toBe("0.2");
+
+    // Quick search jumps straight to General -> Theme
+    const searchInput = screen.getByTestId("settings-search-input");
+    fireEvent.change(searchInput, { target: { value: "主题" } });
+    const themeMatch = screen.getByTestId("settings-search-result-theme");
+    fireEvent.click(themeMatch);
+
+    const themeSection = screen.getByTestId("settings-theme-section");
+    fireEvent.click(within(themeSection).getByRole("radio", { name: "深色" }));
+    expect(useSettingsStore.getState().themePreference).toBe("dark");
+
+    // Workflow controls: crop & palette mode
+    const cropSection = screen.getByTestId("settings-crop-enabled-section");
+    fireEvent.click(within(cropSection).getByRole("switch"));
+    expect(useSettingsStore.getState().cropEnabled).toBe(false);
+
+    const paletteSection = screen.getByTestId("settings-palette-mode-section");
+    fireEvent.click(within(paletteSection).getByRole("radio", { name: "详情卡片" }));
+    expect(useSettingsStore.getState().paletteMode).toBe("card");
+
+    // Maintenance: overview & two-step reset defaults
+    fireEvent.click(screen.getByTestId("settings-category-maintenance"));
+    expect(screen.getByTestId("settings-group-maintenance-overview")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-group-maintenance-backup")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("settings-reset-defaults-btn"));
+    fireEvent.click(screen.getByTestId("settings-reset-defaults-confirm-btn"));
+    expect(useSettingsStore.getState().themePreference).toBe("light");
+    expect(useSettingsStore.getState().paletteMode).toBe("swatch");
+    expect(useSettingsStore.getState().cropEnabled).toBe(true);
   });
 });

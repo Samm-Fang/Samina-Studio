@@ -982,9 +982,10 @@ export default function MaterialLibraryPanel() {
     if (detailMaterial) {
       return (
         <section
+          key={detailMaterial.directory_name}
           aria-label={t("mat_gradient_library_details")}
           data-testid="material-library-details"
-          className="relative min-w-0 p-5"
+          className="md3-reveal relative min-w-0 p-5"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.stopPropagation();

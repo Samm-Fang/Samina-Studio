@@ -2015,7 +2015,7 @@ export const DEFAULT_STATE: ConverterState = {
   use_lut_constrained: false,
   auto_dynamic_range: false,
   chroma_gate: 15,
-  separate_backing: false,
+  separate_backing: true,
   backingOutput: "same_project",
   add_loop: false,
   loop_width: 4.0,

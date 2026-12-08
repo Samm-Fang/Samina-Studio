@@ -312,7 +312,7 @@ export default function ProjectToolbar({
         <div
           role="status"
           data-testid="lumina-import-report-banner"
-          className="flex flex-none items-start justify-between gap-3 border-b border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-slate-800 dark:text-slate-100"
+          className="md3-reveal flex flex-none items-start justify-between gap-3 border-b border-[var(--info-border)] bg-[var(--info-soft)] px-4 py-2 text-xs text-[var(--md-on-surface)]"
         >
           <div className="max-h-28 min-w-0 flex-1 space-y-1 overflow-y-auto">
             <div className="font-semibold">
