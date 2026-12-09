@@ -900,3 +900,11 @@ node node_modules/eslint/bin/eslint.js src/stores/converter/requests.ts src/stor
    - Electron：`node --test electron/__tests__/*.test.cjs` **125 passed, 0 failed**（退出 `0`）。
    - 后端：定向 `pytest`（6 文件）**295 passed**；`pytest -m smoke` 175 passed + 更新 `tests/test_api_app_unit.py` title 断言后 `test_api_app_unit.py` **18 passed**；`scripts/log_quality_check.py --mode fast` **RESULT: PASS**；`scripts/profile_backend_cold_start.py` 中位数 **1.795 s**（`.scratch/cold_start_p18_opt2.json`）。
    - `git diff --check` 退出 `0`。
+
+## 2026-12-09：#383 / #390、可打印掐丝及 30 层叠色
+
+公开 Samina `main` 基线 `c569f3d9`。只移植 Lumina #383、#390、#286 的相关改动，不引入 #387，不替换 Samina 自研矢量化或整盘排版，不动上游 PR #369。
+
+- **#383：** 合包优先使用明确料槽映射；分开保留真实底板、丝线等辅助耗材；GEOS 联合失败时才启用修复。原生 SVG 隔离重试仅处理非渲染元数据并保留画布及未知元素，兼容锁定的 `lumina-svg-core 0.3.4`。真实 P1S 双分件样例核对了两类底板及七个料槽，Bambu Studio 02.09.02.65 切片成功且无盘面告警。宽回归中的 20% 底板填充和对象层范围断言也在原基线复现。
+- **#390 与掐丝：** 兼容 `manifold3d 3.5.5` 和 `4.0.0`，不改默认依赖选型。掐丝取实际色块边界，GLB 与 3MF 使用同一根丝网格，缺失有效丝线报错；高保真、像素以及将 SVG 按高保真输入的运行路径已验证。原生矢量与 5 色扩展直接给出兼容性提示，不新增自定义丝图。两份由 Samina 生成的原始 X2D 0.4 mm 3MF 在官方切片器以 0.08 mm 层高通过，独立 Wire 料槽有正的模型耗材、所有部件均封闭且体积为正；未实际打印。
+- **#286 与滑条：** 保留 10 层默认限制和不变的低层求解/缓存契约；解锁可到 30。固定、动态上下限和模型贴图的滑条采用对数拖动，方向键及文本输入保留整数精度。深层明确设置随配方恢复，旧配方不隐式解锁。原生 SVG 的固定 30 与动态 29–30 完成真实 HTTP 预览、3MF 生成及关闭源会话后下载；X2D 0.2 mm / 0.04 mm 切片成功、无盘面告警。30 指光学叠色层，底板另计。0.4 mm H2D / 0.04 mm 样例被其切片器路径检查拒绝，未作为可打印验证。

@@ -4,7 +4,7 @@ import type { ConverterState, ConverterActions } from "./converter/types";
 export const PRESET_OPTION_KEYS = {
   advanced: ["enable_cleanup", "separate_backing", "backingOutput", "use_lut_constrained",
     "auto_dynamic_range", "high_precision_3d_preview", "hue_enable", "chroma_gate", "quantize_colors_unlocked",
-    "color_allocation_mode", "color_budget"],
+    "color_allocation_mode", "color_budget", "materialLayersUnlocked"],
   outline: ["enable_outline", "outline_width"],
   coating: ["enable_coating", "coating_height_mm"],
 } as const;
@@ -20,6 +20,9 @@ export type ConversionParameters = Pick<ConverterState,
   "materialMinLayerCount" | "materialMaxLayerCount" | "lut_names" | "selectedNativeBrandKey" | "selectedNativeDbNames" |
   "largeFormatEnabled" | "tileWidthMm" | "tileHeightMm"
 > & Partial<Pick<ConverterState, OptionalParameterKey>> & { size_axis: "long_edge"; size_mm: number };
+
+/** Highest layer count a remembered setting may carry (30 when unlocked). */
+const REMEMBERED_LAYER_COUNT_MAX = 30;
 
 /** Omit unselected groups entirely, including when serializing to backend settings. */
 export function selectPresetParameters(parameters: ConversionParameters, options: PresetOptions): ConversionParameters {
@@ -89,6 +92,7 @@ export function captureConversionParameters(state: ConverterState): ConversionPa
     quantize_colors_unlocked: state.quantize_colors_unlocked,
     color_allocation_mode: state.color_allocation_mode,
     color_budget: state.color_budget,
+    materialLayersUnlocked: state.materialLayersUnlocked,
     enable_outline: state.enable_outline,
     outline_width: state.outline_width,
     enable_coating: state.enable_coating,
@@ -112,8 +116,8 @@ function normalizeParameters(value: unknown): ConversionParameters | null {
       !Object.values(StructureMode).includes(p.structure_mode as StructureMode) ||
       !(p.size_axis === "long_edge" || p.size_axis === "width" || p.size_axis === "height") || !number("size_mm", 10) ||
       !number("base_spacer_thick", 0.2, 10) || (p.backing_infill_density_percent !== undefined && !number("backing_infill_density_percent", 5, 100)) ||
-      !number("materialLayerCount", 1, 20) || !number("materialLayerHeightMm", 0.04, 0.2) ||
-      !number("materialMinLayerCount", 1, 20) || !number("materialMaxLayerCount", 1, 20) ||
+      !number("materialLayerCount", 1, REMEMBERED_LAYER_COUNT_MAX) || !number("materialLayerHeightMm", 0.04, 0.2) ||
+      !number("materialMinLayerCount", 1, REMEMBERED_LAYER_COUNT_MAX) || !number("materialMaxLayerCount", 1, REMEMBERED_LAYER_COUNT_MAX) ||
       ![p.materialLayerCount, p.materialMinLayerCount, p.materialMaxLayerCount].every(Number.isInteger) ||
       Number(p.materialMinLayerCount) > Number(p.materialMaxLayerCount) ||
       typeof p.largeFormatEnabled !== "boolean" || !number("tileWidthMm", 50) || !number("tileHeightMm", 50) ||
@@ -123,7 +127,7 @@ function normalizeParameters(value: unknown): ConversionParameters | null {
       typeof p.selectedNativeBrandKey !== "string" ||
       !(p.materialBackingMaterialDirName === null || typeof p.materialBackingMaterialDirName === "string")) return null;
   const booleans = ["enable_cleanup", "separate_backing", "use_lut_constrained", "auto_dynamic_range",
-    "high_precision_3d_preview", "hue_enable", "quantize_colors_unlocked", "enable_outline"];
+    "high_precision_3d_preview", "hue_enable", "quantize_colors_unlocked", "materialLayersUnlocked", "enable_outline"];
   if (booleans.some(key => p[key] !== undefined && typeof p[key] !== "boolean") ||
       (p.backingOutput !== undefined && p.backingOutput !== "same_project" && p.backingOutput !== "separate_project") ||
       (p.chroma_gate !== undefined && !number("chroma_gate", 0, 50)) ||
@@ -168,6 +172,13 @@ export function applyConversionParameters(getState: () => ConverterState & Conve
   if (p.source_version === "native") {
     if (getState().selectedNativeBrandKey !== p.selectedNativeBrandKey) state.setNativeBrandKey(p.selectedNativeBrandKey);
     if (different(getState().selectedNativeDbNames, p.selectedNativeDbNames)) state.setNativeDbNames(p.selectedNativeDbNames);
+  }
+  // Restore the 30-layer switch first so deeper counts are not clamped to 10.
+  // 先恢复“解锁 30 层”，否则后面的层数会被截到 10。
+  const unlockLayers = p.materialLayersUnlocked ??
+    Math.max(p.materialLayerCount, p.materialMaxLayerCount) > 10;
+  if (getState().materialLayersUnlocked !== unlockLayers && (unlockLayers || p.materialLayersUnlocked !== undefined)) {
+    state.setMaterialLayersUnlocked(unlockLayers);
   }
   if (different(getState().selectedMaterialDirNames, p.selectedMaterialDirNames)) state.setSelectedMaterialDirNames(p.selectedMaterialDirNames);
   if (getState().materialBackingMaterialDirName !== p.materialBackingMaterialDirName) state.setMaterialBackingMaterialDirName(p.materialBackingMaterialDirName);

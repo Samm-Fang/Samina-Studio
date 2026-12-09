@@ -248,6 +248,8 @@ export interface ConverterState {
   color_budget: number | null;
   colorAllocationDiagnostics: ColorAllocationDiagnostics | null;
   vectorDiagnostics: VectorDiagnosticItem[];
+  /** Advanced switch: allow material layer counts above 10 (up to 30). */
+  materialLayersUnlocked: boolean;
   high_precision_3d_preview: boolean;
   enable_cleanup: boolean;
   svg_hole_compensation_enabled: boolean;
@@ -562,6 +564,7 @@ export interface ConverterActions {
   setQuantizeColorsUnlocked: (unlocked: boolean) => void;
   setColorAllocationMode: (mode: ColorAllocationMode) => void;
   setColorBudget: (budget: number | null) => void;
+  setMaterialLayersUnlocked: (unlocked: boolean) => void;
   setHighPrecision3dPreview: (enabled: boolean) => void;
   setEnableCleanup: (enabled: boolean) => void;
   setSvgHoleCompensationEnabled: (enabled: boolean) => void;

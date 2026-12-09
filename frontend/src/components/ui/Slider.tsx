@@ -16,6 +16,8 @@ interface SliderProps {
   /** 可选的精确文本输入上限；未提供时沿用滑轨上限。 */
   inputMax?: number;
   step: number;
+  /** Positive bounds only. Pointer distance is logarithmic; keys and text use actual values. */
+  scale?: "linear" | "logarithmic";
   onChange: (value: number) => void;
   /** Optional normalizer for committed text input before display and onChange. */
   /** 可选的文本输入标准化函数，在显示和触发 onChange 前应用。 */
@@ -37,6 +39,7 @@ export default function Slider(props: SliderProps) {
   max,
   inputMax,
   step,
+  scale = "linear",
   onChange,
   normalizeTextValue,
   disabled = false,
@@ -139,6 +142,41 @@ export default function Slider(props: SliderProps) {
   // thumb at the range edge while preserving the exact value in the text box.
   // 手动输入值超过日常拖动范围时，滑块停在边缘，文本框仍保留精确值。
   const rangeValue = Math.min(max, Math.max(min, value));
+  const logarithmic = scale === "logarithmic" && min > 0 && max > min;
+  const pointerResolution = 1000;
+  const logRatio = logarithmic ? Math.log(max / min) : 0;
+  const pointerValue = logarithmic
+    ? Math.round(Math.log(rangeValue / min) / logRatio * pointerResolution)
+    : rangeValue;
+  const handleRangeChange = (pointer: number) => {
+    if (!logarithmic) {
+      onChange(clampAndRound(pointer));
+      return;
+    }
+    const actual = min * Math.exp(pointer / pointerResolution * logRatio);
+    const snapped = clampAndRound(min + Math.round((actual - min) / step) * step);
+    const next = pointer <= 0 ? min : pointer >= pointerResolution ? max : snapped;
+    if (next !== value) onChange(next);
+  };
+
+  const handleRangeKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!logarithmic || e.altKey || e.ctrlKey || e.metaKey) return;
+    let next: number;
+    switch (e.key) {
+      case "ArrowLeft":
+      case "ArrowDown": next = rangeValue - step; break;
+      case "ArrowRight":
+      case "ArrowUp": next = rangeValue + step; break;
+      case "PageDown": next = rangeValue - step * 10; break;
+      case "PageUp": next = rangeValue + step * 10; break;
+      case "Home": next = min; break;
+      case "End": next = max; break;
+      default: return;
+    }
+    e.preventDefault();
+    const exact = clampAndRound(next);
+    if (exact !== value) onChange(exact);
+  };
 
   return (
     <div className={cx("flex flex-col gap-1.5", className)}>
@@ -176,14 +214,19 @@ export default function Slider(props: SliderProps) {
       <div className="flex items-center py-1.5">
         <input
           type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={rangeValue}
+          min={logarithmic ? 0 : min}
+          max={logarithmic ? pointerResolution : max}
+          step={logarithmic ? 1 : step}
+          value={pointerValue}
           disabled={disabled}
           aria-label={label}
+          aria-valuemin={logarithmic ? min : undefined}
+          aria-valuemax={logarithmic ? max : undefined}
+          aria-valuenow={logarithmic ? rangeValue : undefined}
+          aria-valuetext={logarithmic ? formattedCurrentValue + (unit ? ` ${unit}` : "") : undefined}
           data-testid={testId}
-          onChange={(e) => onChange(clampAndRound(Number(e.target.value)))}
+          onKeyDown={handleRangeKeyDown}
+          onChange={(e) => handleRangeChange(Number(e.target.value))}
           className={cx(
             "slider-track w-full min-w-0 appearance-none cursor-pointer rounded-full accent-[var(--md-primary)] transition-colors duration-150",
             "h-1 bg-[var(--md-surface-container-high)]",

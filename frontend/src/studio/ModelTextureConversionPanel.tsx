@@ -5,6 +5,9 @@ import { ModelingMode } from "../api/types";
 import type { PrinterInfo, SavedMaterialLibraryItem, SlicerOption } from "../api/types";
 import Button from "../components/ui/Button";
 import Checkbox from "../components/ui/Checkbox";
+import Slider from "../components/ui/Slider";
+import MaterialLayerUnlockDialog from "../components/sections/MaterialLayerUnlockDialog";
+import { MATERIAL_LAYER_COUNT_LOCKED_MAX, materialLayerCountLimit } from "../stores/converter/sources";
 import MaterialPickerDialog from "../components/ui/MaterialPickerDialog";
 import { workstationInputClass } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
@@ -41,6 +44,9 @@ export default function ModelTextureConversionPanel({
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [layerUnlockRequested, setLayerUnlockRequested] = useState(false);
+  const layerLimit = materialLayerCountLimit(source?.material_layers_unlocked === true ||
+    Math.max(source?.material_layer_count ?? 5, source?.material_max_layer_count ?? 10) > MATERIAL_LAYER_COUNT_LOCKED_MAX);
   const isMaterial = Boolean(recipe && sourceVersion === "material");
   const hasRecipe = Boolean(recipe);
 
@@ -314,14 +320,44 @@ export default function ModelTextureConversionPanel({
         </label>
         <Checkbox label={t("basic_material_dynamic_layer_count_label")} checked={source.material_dynamic_layer_count_enabled ?? false}
           disabled={busy} onChange={material_dynamic_layer_count_enabled => changeSource({ material_dynamic_layer_count_enabled })} />
-        <div className="studio-transform-grid">
+        <Checkbox label={t("adv_unlock_material_layers")} tooltip={t("adv_unlock_material_layers_hint")}
+          checked={layerLimit > MATERIAL_LAYER_COUNT_LOCKED_MAX} disabled={busy}
+          onChange={checked => {
+            if (checked) {
+              setLayerUnlockRequested(true);
+              return;
+            }
+            const cap = MATERIAL_LAYER_COUNT_LOCKED_MAX;
+            changeSource({
+              material_layers_unlocked: false,
+              material_layer_count: Math.min(source.material_layer_count, cap),
+              material_min_layer_count: Math.min(source.material_min_layer_count ?? 5, cap),
+              material_max_layer_count: Math.min(source.material_max_layer_count ?? cap, cap),
+            });
+          }} />
+        <MaterialLayerUnlockDialog open={layerUnlockRequested}
+          onCancel={() => setLayerUnlockRequested(false)}
+          onConfirm={() => {
+            setLayerUnlockRequested(false);
+            changeSource({ material_layers_unlocked: true });
+          }} />
+        <div className="flex min-w-0 flex-col gap-3">
           {source.material_dynamic_layer_count_enabled ? <>
-            <StudioNumberField label={t("basic_material_min_layer_count_label")} value={source.material_min_layer_count ?? 5}
-              disabled={busy} min={5} max={source.material_max_layer_count ?? 10} onCommit={value => changeSource({ material_min_layer_count: Math.round(value) })} />
-            <StudioNumberField label={t("basic_material_max_layer_count_label")} value={source.material_max_layer_count ?? 10}
-              disabled={busy} min={source.material_min_layer_count ?? 5} max={10} onCommit={value => changeSource({ material_max_layer_count: Math.round(value) })} />
-          </> : <StudioNumberField label={t("basic_material_layer_count_label")} value={source.material_layer_count}
-            disabled={busy} min={5} max={10} onCommit={value => changeSource({ material_layer_count: Math.round(value) })} />}
+            <Slider label={t("basic_material_min_layer_count_label")} value={source.material_min_layer_count ?? 5}
+              disabled={busy} min={5} max={layerLimit} step={1} scale="logarithmic"
+              onChange={value => changeSource({
+                material_min_layer_count: value,
+                material_max_layer_count: Math.max(value, source.material_max_layer_count ?? 10),
+              })} />
+            <Slider label={t("basic_material_max_layer_count_label")} value={source.material_max_layer_count ?? 10}
+              disabled={busy} min={5} max={layerLimit} step={1} scale="logarithmic"
+              onChange={value => changeSource({
+                material_min_layer_count: Math.min(value, source.material_min_layer_count ?? 5),
+                material_max_layer_count: value,
+              })} />
+          </> : <Slider label={t("basic_material_layer_count_label")} value={source.material_layer_count}
+            disabled={busy} min={5} max={layerLimit} step={1} scale="logarithmic"
+            onChange={material_layer_count => changeSource({ material_layer_count })} />}
         </div>
       </>}
       <label className="studio-transform-field">{t("basic_modeling_mode")}

@@ -583,7 +583,7 @@ export default function CloisonneWire3D({
     if (!hasEdge) return null;
 
     // 4. Dilate edges by wireWidthMm converted to pixel count
-    const dilatePixels = Math.max(1, Math.round(wireWidthMm / cellSize));
+    const dilatePixels = Math.max(0, Math.round(wireWidthMm / (2 * cellSize) - 1));
     const dilatedMask = dilateGrid(edgeMask, gridW, gridH, dilatePixels);
 
     // 5. Create solid mask and intersect with dilated edges

@@ -1,6 +1,6 @@
 import { useConverterStore } from "../../stores/converter";
 import { useI18n } from "../../i18n/context";
-import { ModelingMode } from "../../api/types";
+import { ColorMode, ModelingMode } from "../../api/types";
 import Checkbox from "../ui/Checkbox";
 import Slider from "../ui/Slider";
 import { StatusBanner } from "../ui/panelPrimitives";
@@ -16,26 +16,30 @@ export default function CloisonneSettings() {
   const setWireWidthMm = useConverterStore((s) => s.setWireWidthMm);
   const setWireHeightMm = useConverterStore((s) => s.setWireHeightMm);
 
-  const isVector = modeling_mode === ModelingMode.VECTOR;
+  const colorMode = useConverterStore((s) => s.color_mode);
+  const sourceVersion = useConverterStore((s) => s.source_version);
+  const unsupportedMode = modeling_mode !== ModelingMode.HIGH_FIDELITY && modeling_mode !== ModelingMode.PIXEL;
+  const fiveColor = sourceVersion !== "material" && colorMode === ColorMode.FIVE_COLOR_EXT;
+  const disabled = unsupportedMode || fiveColor;
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 🚧 施工中标记 / Work-in-progress banner */}
-      <StatusBanner tone="warning">
-        <span className="flex items-center gap-2">
-          <span aria-hidden="true">🚧</span>
-          <span>{t("cloisonne_wip")}</span>
-        </span>
-      </StatusBanner>
+      {(disabled || enable_cloisonne) && (
+        <StatusBanner tone={disabled ? "warning" : "info"}>
+          {t(unsupportedMode
+            ? "cloisonne_raster_required"
+            : fiveColor ? "cloisonne_five_color_unsupported" : "cloisonne_face_up_notice")}
+        </StatusBanner>
+      )}
       <Checkbox
         label={t("cloisonne_enable")}
-        checked={enable_cloisonne}
+        checked={enable_cloisonne && !disabled}
         onChange={setEnableCloisonne}
-        disabled={isVector}
+        disabled={disabled}
         tooltip={t("cloisonne_enable_hint")}
         wikiPath={WIKI_DOCS.cloisonne}
       />
-      {enable_cloisonne && (
+      {enable_cloisonne && !disabled && (
         <>
           <Slider label={t("cloisonne_wire_width")} tooltip={t("cloisonne_wire_width_hint")} wikiPath={WIKI_DOCS.cloisonne} value={wire_width_mm} min={0.2} max={1.2} step={0.1} unit="mm" onChange={setWireWidthMm} />
           <Slider label={t("cloisonne_wire_height")} tooltip={t("cloisonne_wire_height_hint")} wikiPath={WIKI_DOCS.cloisonne} value={wire_height_mm} min={0.04} max={1.0} step={0.04} unit="mm" onChange={setWireHeightMm} />

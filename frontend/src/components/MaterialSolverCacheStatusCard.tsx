@@ -1,3 +1,4 @@
+import { MATERIAL_LAYER_COUNT_LOCKED_MAX } from "../stores/converter/sources";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -145,8 +146,10 @@ export default function MaterialSolverCacheStatusCard({
     [t],
   );
 
+  const canBuildExhaustiveCache = layerCount <= MATERIAL_LAYER_COUNT_LOCKED_MAX;
   const refreshStatus = useCallback(async () => {
-    if (materialDirectoryNames.length === 0) {
+    if (!canBuildExhaustiveCache || materialDirectoryNames.length === 0) {
+      requestIdRef.current += 1;
       setState(INITIAL_STATE);
       setActionError(null);
       return;
@@ -175,7 +178,7 @@ export default function MaterialSolverCacheStatusCard({
         errorMessage: tRuntime("basic_material_cache_status_error_detail"),
       });
     }
-  }, [materialDirectoryNames.length, cacheKey, effectiveGridResolution]);
+  }, [materialDirectoryNames.length, cacheKey, effectiveGridResolution, canBuildExhaustiveCache]);
 
   useEffect(() => {
     refreshStatus();
@@ -455,6 +458,7 @@ export default function MaterialSolverCacheStatusCard({
         background: "var(--surface-panel-muted)",
       }}
     >
+      {canBuildExhaustiveCache && <>
       <header className="flex items-start justify-between gap-2">
         <div className="flex flex-col gap-1 min-w-0">
           <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -559,6 +563,7 @@ export default function MaterialSolverCacheStatusCard({
         )}
       </div>
 
+      </>}
       <div
         data-testid="material-solver-runtime-section"
         className="mt-3 flex flex-col gap-2 border-t pt-3"
@@ -694,7 +699,7 @@ export default function MaterialSolverCacheStatusCard({
         ) : null}
       </div>
 
-      {chartsExpanded && state.phase === "cached" ? (
+      {canBuildExhaustiveCache && chartsExpanded && state.phase === "cached" ? (
         <div
           data-testid="material-solver-cache-charts-region"
           className="mt-3 flex flex-col gap-3"

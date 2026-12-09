@@ -1117,7 +1117,7 @@ function InteractiveModelViewer({
 
   // ---- White backing plate mesh ----
   const isDoubleSided =
-    applyQuickPreviewGeometry && shouldMirrorPreview(structureMode, enableRelief);
+    applyQuickPreviewGeometry && !enableCloisonne && shouldMirrorPreview(structureMode, enableRelief);
   const backingMesh = useMemo(() => {
     // When GLB contains backing_plate: use it directly (Requirement 2.2, 2.4)
     if (backingPlateMesh) {

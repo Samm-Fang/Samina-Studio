@@ -142,7 +142,7 @@ import {
 } from "./previewCommitGuard";
 import { buildMissingAutoReliefHeightMap,buildPreviewParams } from "./requests";
 import {
-  buildConversionSourceParams,buildNativeModelDefaults,buildNativeModelState,clampValue,filterNativeBrandGroups,getMaterialArchiveReliefMinimumExtraHeight,getNativeBrandGroupByKey,getNativeDbNamesForGroup,getNativeDbOptionNames,getSelectedNativeBrandGroup,getSupportedModeByPair,inferDefaultMaterialBackingDirName,isDynamicMaterialActive,MATERIAL_DYNAMIC_LAYER_COUNT_MAX,MATERIAL_DYNAMIC_LAYER_COUNT_MIN,normalizeDynamicMaterialLayerCount,normalizeLegacyLutNames,normalizeLutColorMode,normalizeLutDrivenReliefState,normalizeLutGroups,normalizeNativeBrandGroups,normalizePublicColorMode,normalizeStringArray,RELIEF_MAX_EXTRA_HEIGHT_MM,resolveConverterSourceSelection,resolveMaterialPrintLayerCount,resolveNativeBrandSelection,resolveNativeSupportedModeForBrand,resolvePreferredSupportedMode,
+  buildConversionSourceParams,buildNativeModelDefaults,buildNativeModelState,clampValue,filterNativeBrandGroups,getMaterialArchiveReliefMinimumExtraHeight,getNativeBrandGroupByKey,getNativeDbNamesForGroup,getNativeDbOptionNames,getSelectedNativeBrandGroup,getSupportedModeByPair,inferDefaultMaterialBackingDirName,isDynamicMaterialActive,MATERIAL_DYNAMIC_LAYER_COUNT_DEFAULT_MAX,MATERIAL_DYNAMIC_LAYER_COUNT_MIN,materialLayerCountLimit,MATERIAL_LAYER_COUNT_LOCKED_MAX,normalizeDynamicMaterialLayerCount,normalizeLegacyLutNames,normalizeLutColorMode,normalizeLutDrivenReliefState,normalizeLutGroups,normalizeNativeBrandGroups,normalizePublicColorMode,normalizeStringArray,RELIEF_MAX_EXTRA_HEIGHT_MM,resolveConverterSourceSelection,resolveMaterialPrintLayerCount,resolveNativeBrandSelection,resolveNativeSupportedModeForBrand,resolvePreferredSupportedMode,
 } from "./sources";
 import type {
   ConverterActions,ConverterState,ModelSurfaceModelRotation,ModelSurfacePlacement,PendingReplacement,RegionData,SelectionCombineMode,SelectionMode,SelectionTool,SourceVersion,
@@ -150,7 +150,7 @@ import type {
 export { CONVERTER_ERROR_KEYS } from "./generationActions";
 export { buildLayerImagesSourceKey } from "./previewArtifacts";
 export {
-  clampValue,getMaterialArchiveReliefMinimumExtraHeight,getMaterialArchiveReliefMinimumTotalHeight,inferDefaultMaterialBackingDirName,isDynamicMaterialActive,MATERIAL_DYNAMIC_LAYER_COUNT_MAX,MATERIAL_DYNAMIC_LAYER_COUNT_MIN,resolveConverterSourceSelection,
+  clampValue,getMaterialArchiveReliefMinimumExtraHeight,getMaterialArchiveReliefMinimumTotalHeight,inferDefaultMaterialBackingDirName,isDynamicMaterialActive,MATERIAL_DYNAMIC_LAYER_COUNT_DEFAULT_MAX,MATERIAL_DYNAMIC_LAYER_COUNT_MAX,MATERIAL_DYNAMIC_LAYER_COUNT_MIN,MATERIAL_LAYER_COUNT_MAX,MATERIAL_LAYER_COUNT_LOCKED_MAX,materialLayerCountLimit,resolveConverterSourceSelection,
 } from "./sources";
 export type {
   ContentCommitStatus,ConverterActions,ConverterState,ModelSurfaceModelRotation,ModelSurfacePlacement,ModelSurfacePlacementMode,PendingReplacement,RegionData,SelectionDocument,SelectionMode,SelectionTool,SourceVersion,WorkshopConverterImageInput,
@@ -1996,7 +1996,7 @@ export const DEFAULT_STATE: ConverterState = {
   materialBackingMaterialDirName: loadMaterialBackingMaterialDirName(),
   materialDynamicLayerCountEnabled: false,
   materialMinLayerCount: MATERIAL_DYNAMIC_LAYER_COUNT_MIN,
-  materialMaxLayerCount: MATERIAL_DYNAMIC_LAYER_COUNT_MAX,
+  materialMaxLayerCount: MATERIAL_DYNAMIC_LAYER_COUNT_DEFAULT_MAX,
   materialDynamicRecipes: [],
   materialLayerBenefitCurve: [],
   materialLayerBenefitScope: "all_printable_pixels",
@@ -2007,6 +2007,7 @@ export const DEFAULT_STATE: ConverterState = {
   color_budget: null,
   colorAllocationDiagnostics: null,
   vectorDiagnostics: [],
+  materialLayersUnlocked: false,
   high_precision_3d_preview: false,
   enable_cleanup: true,
   ...loadSvgHoleCompensationSettings(),
@@ -3043,7 +3044,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     setMaterialLayerCount: (count: number) => {
       const materialSuggestionReset = _cancelMaterialSuggestionWork();
       set((state) => {
-        const materialLayerCount = clampValue(Math.round(count), 1, 20);
+        const materialLayerCount = clampValue(
+          Math.round(count),
+          1,
+          materialLayerCountLimit(state.materialLayersUnlocked),
+        );
         return {
           materialLayerCount,
           ...materialSuggestionReset,
@@ -3086,16 +3091,20 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       _cancelPreviewWork();
       const materialSuggestionReset = _cancelMaterialSuggestionWork();
       set((state) => {
-        const materialMinLayerCount = normalizeDynamicMaterialLayerCount(
-          count,
-          state.materialMinLayerCount,
+        const limit = materialLayerCountLimit(state.materialLayersUnlocked);
+        const materialMinLayerCount = Math.min(
+          normalizeDynamicMaterialLayerCount(count, state.materialMinLayerCount),
+          limit,
         );
-        const materialMaxLayerCount = Math.max(
-          normalizeDynamicMaterialLayerCount(
-            state.materialMaxLayerCount,
-            MATERIAL_DYNAMIC_LAYER_COUNT_MAX,
+        const materialMaxLayerCount = Math.min(
+          Math.max(
+            normalizeDynamicMaterialLayerCount(
+              state.materialMaxLayerCount,
+              MATERIAL_DYNAMIC_LAYER_COUNT_DEFAULT_MAX,
+            ),
+            materialMinLayerCount,
           ),
-          materialMinLayerCount,
+          limit,
         );
         return {
           materialMinLayerCount,
@@ -3119,9 +3128,9 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       _cancelPreviewWork();
       const materialSuggestionReset = _cancelMaterialSuggestionWork();
       set((state) => {
-        const materialMaxLayerCount = normalizeDynamicMaterialLayerCount(
-          count,
-          state.materialMaxLayerCount,
+        const materialMaxLayerCount = Math.min(
+          normalizeDynamicMaterialLayerCount(count, state.materialMaxLayerCount),
+          materialLayerCountLimit(state.materialLayersUnlocked),
         );
         const materialMinLayerCount = Math.min(
           normalizeDynamicMaterialLayerCount(
@@ -3387,6 +3396,10 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     setColorMode: (mode: ColorMode) =>
       set((state) => ({
         color_mode: mode,
+        enable_cloisonne:
+          mode === ColorModeEnum.FIVE_COLOR_EXT && state.source_version !== "material"
+            ? false
+            : state.enable_cloisonne,
         enable_relief:
           state.modeling_mode === ModelingModeEnum.VECTOR &&
           mode === ColorModeEnum.FIVE_COLOR_EXT
@@ -3411,6 +3424,8 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       set({
         ...restoredBatchSvgSettings,
         modeling_mode: mode,
+        enable_cloisonne:
+          (mode === ModelingModeEnum.HIGH_FIDELITY || mode === ModelingModeEnum.PIXEL) && state.enable_cloisonne,
         enable_relief:
           mode === ModelingModeEnum.VECTOR &&
           (state.color_mode === ColorModeEnum.FIVE_COLOR_EXT ||
@@ -3501,6 +3516,34 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         color_budget: normalized,
         threemfDiskPath: null,
         downloadUrl: null,
+      });
+    },
+    setMaterialLayersUnlocked: (unlocked: boolean) => {
+      const state = _get();
+      if (state.materialLayersUnlocked === unlocked) return;
+      if (unlocked) {
+        set({ materialLayersUnlocked: true });
+        return;
+      }
+      // Locking back to 10 layers pulls any deeper setting down to the cap.
+      // 关闭解锁时，把超过 10 层的设置收回到上限。
+      const cap = MATERIAL_LAYER_COUNT_LOCKED_MAX;
+      const exceeds =
+        state.materialLayerCount > cap ||
+        state.materialMinLayerCount > cap ||
+        state.materialMaxLayerCount > cap;
+      if (!exceeds) {
+        set({ materialLayersUnlocked: false });
+        return;
+      }
+      _cancelPreviewWork();
+      set({
+        materialLayersUnlocked: false,
+        materialLayerCount: Math.min(state.materialLayerCount, cap),
+        materialMinLayerCount: Math.min(state.materialMinLayerCount, cap),
+        materialMaxLayerCount: Math.min(state.materialMaxLayerCount, cap),
+        ..._cancelMaterialSuggestionWork(),
+        ...buildPreviewSessionResetState(state, true),
       });
     },
     setHighPrecision3dPreview: (enabled: boolean) =>
@@ -3921,6 +3964,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
 
     // --- 掐丝珐琅（互斥） ---
     setEnableCloisonne: (enabled: boolean) => {
+      const state = _get();
+      if (enabled && (
+        (state.modeling_mode !== ModelingModeEnum.HIGH_FIDELITY && state.modeling_mode !== ModelingModeEnum.PIXEL) ||
+        (state.source_version !== "material" && state.color_mode === ColorModeEnum.FIVE_COLOR_EXT)
+      )) return;
       invalidateGeneratedArtifacts({ preservePreviews: true });
       set((state) => ({
         enable_cloisonne: enabled,

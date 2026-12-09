@@ -204,6 +204,7 @@ export function exportConverterRecipe(
       material_backing_material_dir_name: state.materialBackingMaterialDirName,
       ...(isMaterialSource
         ? {
+            ...(state.materialLayersUnlocked ? { material_layers_unlocked: true } : {}),
             material_dynamic_layer_count_enabled:
               state.materialDynamicLayerCountEnabled,
             material_min_layer_count: state.materialMinLayerCount,

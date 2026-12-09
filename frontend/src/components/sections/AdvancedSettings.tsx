@@ -9,6 +9,7 @@ import Dropdown from "../ui/Dropdown";
 import { StatusBanner } from "../ui/panelPrimitives";
 import { StructureMode, ColorMode, type BackingOutput } from "../../api/types";
 import { WIKI_DOCS } from "../../utils/wikiDocs";
+import MaterialLayerUnlockControl from "./MaterialLayerUnlockControl";
 
 export default function AdvancedSettings() {
   const { t } = useI18n();
@@ -119,6 +120,7 @@ export default function AdvancedSettings() {
         checked={quantize_colors_unlocked}
         onChange={setQuantizeColorsUnlocked}
       />
+      <MaterialLayerUnlockControl />
     </div>
   );
 }

@@ -53,6 +53,30 @@ const DYNAMIC_RECIPE: DynamicMaterialRecipe = {
     })),
 };
 
+it("keeps a legacy material recipe locked at ten when its dynamic bound is absent", () => {
+  const recipe = createTestRecipe();
+  enableDynamicMaterial(recipe);
+  delete recipe.recipe.converter!.source!.material_max_layer_count;
+  expect(restoreConverterRecipe(recipe, []).state).toMatchObject({
+    materialMaxLayerCount: 10,
+    materialLayersUnlocked: false,
+  });
+});
+
+it("round-trips explicit opt-in before the current recipe actually exceeds ten layers", () => {
+  const base = { ...DEFAULT_STATE, source_version: "material", materialLayerCount: 8,
+    materialLayersUnlocked: true } as ConverterState;
+  const converter = exportConverterRecipe(base, DEFAULT_SETTINGS);
+  const recipe = createTestRecipe();
+  recipe.recipe.converter = converter;
+  expect(converter.source?.material_layers_unlocked).toBe(true);
+  expect(restoreConverterRecipe(recipe, []).state).toMatchObject({
+    materialLayerCount: 8,
+    materialMaxLayerCount: 10,
+    materialLayersUnlocked: true,
+  });
+});
+
 const BENEFIT_CURVE: MaterialLayerBenefitPoint[] = ([5, 6, 7] as const).map(
   (cap) => ({
     max_effective_layer_count: cap,

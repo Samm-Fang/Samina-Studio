@@ -1,3 +1,4 @@
+import { MATERIAL_LAYER_COUNT_LOCKED_MAX } from "../stores/converter/sources";
 import CloseButton from "./ui/CloseButton";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -33,11 +34,13 @@ export default function MaterialSolverCacheDialog({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const disabled = materialDirectoryNames.length === 0;
+  const deep = layerCount > MATERIAL_LAYER_COUNT_LOCKED_MAX;
+  const title = t(deep ? "basic_material_runtime_section_title" : "basic_material_cache_section_title");
 
   return (
     <>
       <Button
-        label={t("basic_material_cache_open_button")}
+        label={deep ? title : t("basic_material_cache_open_button")}
         variant="secondary"
         onClick={() => setOpen(true)}
         disabled={disabled}
@@ -54,7 +57,7 @@ export default function MaterialSolverCacheDialog({
               <div
                 role="dialog"
                 aria-modal="true"
-                aria-label={t("basic_material_cache_section_title")}
+                aria-label={title}
                 className="relative mx-4 flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border shadow-2xl"
                 style={{
                   borderColor: "var(--surface-outline)",
@@ -66,7 +69,7 @@ export default function MaterialSolverCacheDialog({
                 <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-700">
                   <div className="flex flex-col gap-1">
                     <h2 className="text-base font-semibold text-slate-800 dark:text-slate-100">
-                      {t("basic_material_cache_section_title")}
+                      {title}
                     </h2>
                   </div>
                   <CloseButton label={t("basic_material_picker_close")} onClick={() => setOpen(false)} />

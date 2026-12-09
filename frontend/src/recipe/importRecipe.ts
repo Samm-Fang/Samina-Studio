@@ -15,6 +15,7 @@ import {
   DEFAULT_MODEL_SURFACE_MODEL_ROTATION,
   DEFAULT_MODEL_SURFACE_PLACEMENT,
   MATERIAL_DYNAMIC_LAYER_COUNT_MAX,
+  MATERIAL_LAYER_COUNT_LOCKED_MAX,
   MATERIAL_DYNAMIC_LAYER_COUNT_MIN,
   type ConverterState,
 } from "../stores/converter/store";
@@ -87,7 +88,7 @@ function resolveImportedDynamicLayerBounds(
   );
   const maximum = normalizeImportedDynamicLayerCount(
     source?.material_max_layer_count,
-    MATERIAL_DYNAMIC_LAYER_COUNT_MAX,
+    MATERIAL_LAYER_COUNT_LOCKED_MAX,
   );
   return {
     minimum: Math.min(minimum, maximum),
@@ -682,12 +683,17 @@ function restoreConverterContent(
     model_margin: source?.model_margin ?? null,
     selectedMaterialDirNames: [...(source?.selected_material_dir_names ?? [])],
     selectedMaterialVersions: { ...(source?.selected_material_versions ?? {}) },
-    materialLayerCount: source?.material_layer_count ?? 5,
+    materialLayerCount: normalizeImportedDynamicLayerCount(source?.material_layer_count, MATERIAL_DYNAMIC_LAYER_COUNT_MIN),
     materialLayerHeightMm: source?.material_layer_height_mm ?? 0.08,
     materialBackingMaterialDirName: source?.material_backing_material_dir_name ?? null,
     materialDynamicLayerCountEnabled: dynamicMaterialEnabled,
     materialMinLayerCount: dynamicBounds.minimum,
     materialMaxLayerCount: dynamicBounds.maximum,
+    materialLayersUnlocked: source?.material_layers_unlocked === true ||
+      Math.max(
+        normalizeImportedDynamicLayerCount(source?.material_layer_count, MATERIAL_DYNAMIC_LAYER_COUNT_MIN),
+        dynamicBounds.maximum,
+      ) > MATERIAL_LAYER_COUNT_LOCKED_MAX,
     // Imported results are historical evidence only. Generation does not
     // consume them; the next successful preview replaces them with current
     // backend results for the imported image/material runtime.

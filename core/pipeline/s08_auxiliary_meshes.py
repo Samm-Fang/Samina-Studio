@@ -22,6 +22,7 @@ import trimesh
 from shapely.affinity import translate
 
 from config import PrinterConfig
+from core.errors import CoreValidationError
 from core.geometry_utils import create_keychain_loop
 from core.layered_meshing import build_labeled_surface_mesh
 from core.mesh_export_parts import (
@@ -493,18 +494,25 @@ def run(ctx: dict) -> dict:
         _log.debug(f"Generating cloisonné wire mesh (mat_id=-3)...")
         try:
             wire_mesh = mesher.generate_mesh(full_matrix, mat_id=-3, height_px=target_h, **volume_kwargs)
-            if wire_mesh is not None and len(wire_mesh.vertices) > 0:
+            if wire_mesh is not None and len(wire_mesh.vertices) > 0 and wire_mesh.is_volume:
                 wire_mesh.apply_transform(transform)
-                wire_mesh.visual.face_colors = [218, 165, 32, 255]  # Gold colour
+                wire_rgba = [218, 165, 32, 255]
+                wire_mesh.visual.face_colors = wire_rgba
                 wire_name = "Wire"
+                preview_colors[wire_name] = wire_rgba
                 wire_mesh.metadata["name"] = wire_name
                 scene.add_geometry(wire_mesh, node_name=wire_name, geom_name=wire_name)
                 valid_slot_names.append(wire_name)
                 _log.debug(f"Added wire mesh as standalone object ({len(wire_mesh.vertices)} verts)")
             else:
-                _log.warning("Wire mesh is empty, skipping")
+                raise CoreValidationError(
+                    "Could not build a printable cloisonné wire. "
+                    "Use an image with adjacent solid colours and try a wider wire."
+                )
         except S08_HANDLED_ERRORS as e:
-            _log.exception(f"Error generating wire mesh: {e}")
+            _log.exception("Could not generate cloisonné wire mesh")
+            ctx["error"] = f"Could not generate cloisonné wire mesh: {e}"
+            return ctx
         _log.debug(f"wire: {time.perf_counter() - _s08_t_wire:.3f}s")
 
     # ========== Free Color Mesh Extraction ==========
