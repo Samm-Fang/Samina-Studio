@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 import importlib
 import hashlib
 from functools import lru_cache
-import io
 import os
 from pathlib import Path
 import re
@@ -15,6 +14,8 @@ import time
 from types import ModuleType
 from typing import Any
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
+from xml.sax.saxutils import escape as _xml_escape, quoteattr as _xml_quoteattr
 
 import numpy as np
 import shapely
@@ -30,11 +31,152 @@ NATIVE_RESULT_SCHEMA_VERSION = 4
 _SOURCE_KIND_FILL = 0
 _SOURCE_KIND_STROKE = 1
 _SOURCE_KIND_COMPOSITE = 3
+_NON_RENDERING_AUTHORING_NAMESPACES = frozenset({
+    "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd",
+    "http://www.inkscape.org/namespaces/inkscape",
+    "http://ns.adobe.com/AdobeIllustrator/10.0/",
+    "http://ns.adobe.com/Extensibility/1.0/",
+    "http://ns.adobe.com/Variables/1.0/",
+    "http://ns.adobe.com/SaveForWeb/1.0/",
+    "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "http://creativecommons.org/ns#",
+    "http://purl.org/dc/elements/1.1/",
+})
 
-_SVG_NAMESPACE_URI = "http://www.w3.org/2000/svg"
-_XLINK_NAMESPACE_URI = "http://www.w3.org/1999/xlink"
-ET.register_namespace("", _SVG_NAMESPACE_URI)
-ET.register_namespace("xlink", _XLINK_NAMESPACE_URI)
+
+_SVG_NS = "http://www.w3.org/2000/svg"
+_XLINK_NS = "http://www.w3.org/1999/xlink"
+_XML_NS = "http://www.w3.org/XML/1998/namespace"
+
+
+class _DisallowedSvgXmlConstruct(Exception):
+    """Raised when an SVG declares a DTD or XML entity."""
+
+
+def _parse_svg_without_dtd(raw: bytes) -> ET.Element | None:
+    """Parse SVG bytes while rejecting DOCTYPE/ENTITY at any offset or encoding."""
+    def _reject(*_args: object) -> None:
+        raise _DisallowedSvgXmlConstruct()
+
+    checker = expat.ParserCreate()
+    checker.StartDoctypeDeclHandler = _reject
+    checker.EntityDeclHandler = _reject
+    checker.UnparsedEntityDeclHandler = _reject
+    checker.ExternalEntityRefHandler = _reject
+    try:
+        checker.Parse(raw, True)
+        return ET.fromstring(raw)
+    except (_DisallowedSvgXmlConstruct, expat.ExpatError, ET.ParseError):
+        return None
+
+
+def _serialize_svg_without_global_namespaces(root: ET.Element) -> bytes:
+    """Serialize an SVG Element tree without mutating ElementTree._namespace_map."""
+    prefixes: dict[str, str] = {_SVG_NS: "", _XLINK_NS: "xlink", _XML_NS: "xml"}
+    attr_prefixes: dict[str, str] = {}
+    used_namespaces: list[str] = []
+
+    def _ensure_namespace(ns: str, *, is_attr: bool) -> str:
+        if ns == _XML_NS:
+            return "xml"
+        if is_attr and ns == _SVG_NS:
+            if ns not in attr_prefixes:
+                attr_prefixes[ns] = f"ns{len(prefixes) + len(attr_prefixes)}"
+            return attr_prefixes[ns]
+        if ns not in prefixes:
+            prefixes[ns] = f"ns{len(prefixes) + len(attr_prefixes)}"
+        if ns not in used_namespaces:
+            used_namespaces.append(ns)
+        return prefixes[ns]
+
+    def _qname(name: str, *, is_attr: bool) -> str:
+        if not name.startswith("{"):
+            return name
+        ns, _, local = name[1:].partition("}")
+        prefix = _ensure_namespace(ns, is_attr=is_attr)
+        return f"{prefix}:{local}" if prefix else local
+
+    for elem in root.iter():
+        if isinstance(elem.tag, str) and elem.tag.startswith("{"):
+            _ensure_namespace(elem.tag[1:].partition("}")[0], is_attr=False)
+        for attr in elem.attrib:
+            if attr.startswith("{"):
+                _ensure_namespace(attr[1:].partition("}")[0], is_attr=True)
+
+    parts: list[str] = ['<?xml version="1.0" encoding="utf-8"?>']
+
+    def _emit(
+        elem: ET.Element, *, is_root: bool = False, default_namespace: bool = False,
+    ) -> None:
+        tag = _qname(elem.tag, is_attr=False)
+        attrs: list[str] = []
+        if is_root:
+            for ns in used_namespaces:
+                if prefix := prefixes[ns]:
+                    attrs.append(f"xmlns:{prefix}={_xml_quoteattr(ns)}")
+            for ns, prefix in attr_prefixes.items():
+                attrs.append(f"xmlns:{prefix}={_xml_quoteattr(ns)}")
+        if ":" not in tag:
+            needs_default = elem.tag.startswith("{" + _SVG_NS + "}")
+            if needs_default != default_namespace:
+                attrs.append(f"xmlns={_xml_quoteattr(_SVG_NS if needs_default else '')}")
+                default_namespace = needs_default
+        for key, value in elem.attrib.items():
+            attrs.append(f"{_qname(key, is_attr=True)}={_xml_quoteattr(value)}")
+        open_tag = f"<{tag} {' '.join(attrs)}" if attrs else f"<{tag}"
+        if len(elem) == 0 and not elem.text:
+            parts.append(f"{open_tag}/>")
+        else:
+            parts.append(f"{open_tag}>")
+            if elem.text:
+                parts.append(_xml_escape(elem.text))
+            for child in elem:
+                _emit(child, default_namespace=default_namespace)
+            parts.append(f"</{tag}>")
+        if elem.tail:
+            parts.append(_xml_escape(elem.tail))
+
+    _emit(root, is_root=True)
+    return "".join(parts).encode("utf-8")
+
+
+def _strip_non_rendering_authoring_elements(svg_path: str) -> bytes | None:
+    """Return a copy of an SVG with known editor-only metadata elements removed.
+
+    仅移除已知绘图软件的非渲染元信息命名空间节点（如 Inkscape ``sodipodi:namedview``、
+    ``inkscape:path-effect`` 与 Illustrator ``i:pgf``），绝不修改原文件、不改动
+    ``<!DOCTYPE>`` 或未知自定义命名空间，且不污染进程级全局命名空间表。
+    """
+    path = Path(svg_path)
+    if not path.is_file():
+        return None
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    root = _parse_svg_without_dtd(raw)
+    if root is None:
+        return None
+
+    removed = 0
+
+    def _prune(parent: ET.Element) -> None:
+        nonlocal removed
+        for child in list(parent):
+            tag = child.tag
+            if isinstance(tag, str) and tag.startswith("{"):
+                namespace, _, _ = tag[1:].partition("}")
+                if namespace in _NON_RENDERING_AUTHORING_NAMESPACES:
+                    parent.remove(child)
+                    removed += 1
+                    continue
+            _prune(child)
+
+    _prune(root)
+    if removed == 0:
+        return None
+    return _serialize_svg_without_global_namespaces(root)
+
 
 _EDITOR_METADATA_NAMESPACE_URIS = frozenset(
     {
@@ -54,7 +196,6 @@ _EDITOR_METADATA_NAMESPACE_URIS = frozenset(
         "http://ns.adobe.com/XAP/1.0/",
     }
 )
-_EDITOR_METADATA_PREFIXES = frozenset({"sodipodi", "inkscape", "rdf", "cc", "dc", "i"})
 _SANITIZER_TRIGGER_RE = re.compile(
     rb"<!doctype|sodipodi|inkscape|rdf:|cc:|dc:|<metadata\b|ns\.adobe\.com|creativecommons\.org|purl\.org/dc",
     flags=re.IGNORECASE,
@@ -119,24 +260,12 @@ def _is_editor_metadata_tag(tag: object) -> bool:
     uri, local = _split_xml_qname(tag)
     if uri in _EDITOR_METADATA_NAMESPACE_URIS:
         return True
-    if (uri in ("", _SVG_NAMESPACE_URI)) and local.lower() == "metadata":
-        return True
-    if not uri and ":" in local:
-        prefix = local.split(":", 1)[0].lower()
-        if prefix in _EDITOR_METADATA_PREFIXES:
-            return True
-    return False
+    return uri in ("", _SVG_NS) and local.lower() == "metadata"
 
 
 def _is_editor_metadata_attr(name: str) -> bool:
-    uri, local = _split_xml_qname(name)
-    if uri in _EDITOR_METADATA_NAMESPACE_URIS:
-        return True
-    if not uri and ":" in local:
-        prefix = local.split(":", 1)[0].lower()
-        if prefix in _EDITOR_METADATA_PREFIXES:
-            return True
-    return False
+    uri, _local = _split_xml_qname(name)
+    return uri in _EDITOR_METADATA_NAMESPACE_URIS
 
 
 def _prune_editor_metadata(element: ET.Element) -> bool:
@@ -171,31 +300,45 @@ def _sanitize_svg_bytes_for_native(raw_bytes: bytes) -> bytes | None:
         return None
 
     stripped, doctype_removed = _strip_safe_doctype(raw_bytes)
-    has_editor_ns = False
+    root = _parse_svg_without_dtd(stripped)
+    if root is None:
+        return None
+
+    root_uri, root_local = _split_xml_qname(str(root.tag))
+    if root_uri not in ("", _SVG_NS) or root_local.lower() != "svg":
+        return None
+
+    if _prune_editor_metadata(root):
+        return _serialize_svg_without_global_namespaces(root)
+    return stripped if doctype_removed else None
+
+
+def _strip_svg_description_elements(svg_path: str) -> bytes | None:
+    """Let older native engines handle VTracer artwork with descriptive nodes."""
     try:
-        for _event, (prefix, uri) in ET.iterparse(
-            io.BytesIO(stripped),
-            events=("start-ns",),
-        ):
-            if uri in _EDITOR_METADATA_NAMESPACE_URIS or (
-                prefix.lower() in _EDITOR_METADATA_PREFIXES
-                and uri != _SVG_NAMESPACE_URI
-                and uri != _XLINK_NAMESPACE_URI
-            ):
-                has_editor_ns = True
-        root = ET.fromstring(stripped)
-    except (ET.ParseError, ValueError):
-        return stripped if doctype_removed else None
-
-    _root_uri, root_local = _split_xml_qname(str(root.tag))
-    if root_local.lower() != "svg":
-        return stripped if doctype_removed else None
-
-    metadata_removed = _prune_editor_metadata(root)
-    if not metadata_removed and not has_editor_ns:
-        return stripped if doctype_removed else None
-
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        root = _parse_svg_without_dtd(Path(svg_path).read_bytes())
+    except OSError:
+        return None
+    if root is None:
+        return None
+    changed = False
+    for parent in root.iter():
+        for child in list(parent):
+            uri, local = _split_xml_qname(child.tag)
+            if uri not in ("", _SVG_NS) or local not in {"title", "desc"}:
+                continue
+            # Attach text following the removed description to the preceding
+            # node, preserving XML text placement and rendering order.
+            position = list(parent).index(child)
+            if child.tail:
+                if position == 0:
+                    parent.text = (parent.text or "") + child.tail
+                else:
+                    previous = parent[position - 1]
+                    previous.tail = (previous.tail or "") + child.tail
+            parent.remove(child)
+            changed = True
+    return _serialize_svg_without_global_namespaces(root) if changed else None
 
 
 def _prepare_native_svg_input_path(svg_path: str) -> tuple[str, str | None]:
@@ -1115,6 +1258,28 @@ def analyze_native_svg(
             tolerance_mm,
             bool(expand_stroke_to_fill),
         )
+        if result.status == "unsupported":
+            reason = str(result.reason_code or "")
+            strip = {
+                "unsupported_namespace": _strip_non_rendering_authoring_elements,
+                "unsupported_element": _strip_svg_description_elements,
+            }.get(reason)
+            sanitized = strip(effective_svg_path) if strip is not None else None
+            if sanitized is not None:
+                with tempfile.TemporaryDirectory(prefix="lumina-native-svg-") as tmp_dir:
+                    sanitized_path = Path(tmp_dir) / "sanitized.svg"
+                    sanitized_path.write_bytes(sanitized)
+                    retry_result = module.analyze_svg(
+                        str(sanitized_path),
+                        target_width_mm,
+                        tolerance_mm,
+                        bool(expand_stroke_to_fill),
+                    )
+                    if retry_result.status == "supported" or (
+                        retry_result.status == "unsupported"
+                        and str(retry_result.reason_code or "") not in {"", reason}
+                    ):
+                        result = retry_result
     finally:
         if sanitized_temp_path is not None:
             try:

@@ -237,6 +237,7 @@ export interface ConverterRecipeSource {
   selected_material_dir_names: string[];
   selected_material_versions?: Record<string, string>;
   material_layer_count: number;
+  material_layers_unlocked?: boolean;
   material_layer_height_mm: number;
   material_backing_material_dir_name: string | null;
   material_dynamic_layer_count_enabled?: boolean;

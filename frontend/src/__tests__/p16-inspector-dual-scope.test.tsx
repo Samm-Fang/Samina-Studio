@@ -336,6 +336,34 @@ describe("P16 R22/A22 right-inspector Global / Object dual scope", () => {
     expect(screen.getByTestId("object-z-plan-hidden-hint")).toBeInTheDocument();
   });
 
+  it("offers a working raster cloisonné control and explains the SVG native restriction", () => {
+    seedProject([makeObject("obj-1", "Selected.svg", 60)], "obj-1");
+    act(() => useConverterStore.setState({
+      modeling_mode: ModelingMode.HIGH_FIDELITY,
+      enable_relief: true,
+    }));
+    render(
+      <I18nProvider>
+        <ObjectInspector onObjectContainer={() => {}} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId("inspector-tab-advanced"));
+    const card = screen.getByTestId("studio-feature-card-cloisonne");
+    fireEvent.click(card.querySelector("summary")!);
+    const toggle = within(card).getByRole("switch", { name: "启用掐丝珐琅" });
+    expect(toggle).toBeEnabled();
+    expect(within(card).queryByText(/正在施工/)).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(useConverterStore.getState()).toMatchObject({ enable_cloisonne: true, enable_relief: false });
+    expect(within(card).getByText(/单面朝上打印/)).toBeInTheDocument();
+    expect(within(card).getByRole("slider", { name: "金属丝宽度" })).toBeEnabled();
+
+    act(() => useConverterStore.setState({ modeling_mode: ModelingMode.VECTOR }));
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    expect(within(card).getByText(/SVG 图稿请先切换到高保真模式/)).toBeInTheDocument();
+  });
+
   it("displays global vs override badges, isolates overrides per object, and restores inheritance", async () => {
     const obj1 = makeObject("obj-1", "First.svg", 60, "a");
     const obj2 = makeObject("obj-2", "Second.svg", 140, "b");

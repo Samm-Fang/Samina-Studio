@@ -15,6 +15,7 @@ from api.structured_logging import get_logger
 import time
 
 from config import ColorSystem, ModelingMode
+from core.errors import CoreValidationError
 from core.pipeline._input_validation_common import (
     _apply_material_archive_branch,
     _resolve_lut_path_or_error,
@@ -71,6 +72,18 @@ def run(ctx: dict) -> dict:
     modeling_mode = ctx["modeling_mode"]
 
     material_source = ctx.get("material_source", "lut")
+
+    if ctx.get("enable_cloisonne") and modeling_mode not in (
+        ModelingMode.HIGH_FIDELITY, ModelingMode.PIXEL,
+    ):
+        raise CoreValidationError(
+            "Cloisonné requires High-Fidelity or Pixel mode. "
+            "For SVG artwork, use the High-Fidelity rasterized input."
+        )
+    if ctx.get("enable_cloisonne") and material_source != "material_archive" and (
+        "5-Color Extended" in str(color_mode)
+    ):
+        raise CoreValidationError("Cloisonné does not support the 5-Color Extended print structure.")
 
     if should_use_opacity_safe_svg_raster_fallback(
         image_path=image_path,

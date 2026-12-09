@@ -987,7 +987,17 @@ describe("BasicSettings", () => {
       name: /动态调整有效叠层数/,
     });
     expect(dynamicToggle).not.toBeChecked();
-    expect(screen.getByRole("slider", { name: "叠色层数" })).toHaveValue("7");
+    expect(screen.getByRole("slider", { name: "叠色层数" })).toHaveAttribute("aria-valuenow", "7");
+    // Locked to 10 layers until the advanced switch is turned on.
+    expect(screen.getByRole("slider", { name: "叠色层数" })).toHaveAttribute(
+      "aria-valuemax",
+      "10",
+    );
+    act(() => useConverterStore.getState().setMaterialLayersUnlocked(true));
+    expect(screen.getByRole("slider", { name: "叠色层数" })).toHaveAttribute(
+      "aria-valuemax",
+      "30",
+    );
     expect(
       screen.queryByRole("slider", { name: "最小有效叠层数" }),
     ).not.toBeInTheDocument();
@@ -1006,7 +1016,7 @@ describe("BasicSettings", () => {
     ).toHaveAttribute("step", "1");
     expect(
       screen.getByRole("slider", { name: "最大有效叠层数" }),
-    ).toHaveAttribute("max", "10");
+    ).toHaveAttribute("aria-valuemax", "30");
     expect(screen.queryByText(/单一层数的缓存入口已隐藏/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "穷举缓存…" }),
@@ -1023,23 +1033,52 @@ describe("BasicSettings", () => {
 
     render(<BasicSettings />);
 
-    fireEvent.change(
-      screen.getByRole("slider", { name: "最小有效叠层数" }),
-      { target: { value: "9" } },
-    );
+    const field9 = screen.getByRole("textbox", { name: "最小有效叠层数 value" });
+    fireEvent.focus(field9);
+    fireEvent.change(field9, { target: { value: "9" } });
+    fireEvent.blur(field9);
     expect(useConverterStore.getState()).toMatchObject({
       materialMinLayerCount: 9,
       materialMaxLayerCount: 9,
     });
 
-    fireEvent.change(
-      screen.getByRole("slider", { name: "最大有效叠层数" }),
-      { target: { value: "6" } },
-    );
+    const field6 = screen.getByRole("textbox", { name: "最大有效叠层数 value" });
+    fireEvent.focus(field6);
+    fireEvent.change(field6, { target: { value: "6" } });
+    fireEvent.blur(field6);
     expect(useConverterStore.getState()).toMatchObject({
       materialMinLayerCount: 6,
       materialMaxLayerCount: 6,
     });
+  });
+
+  it("offers opt-in and logarithmic layer controls in the Studio inspector portal", () => {
+    useConverterStore.setState({
+      source_version: "material", materialLayerCount: 7, materialLayersUnlocked: false,
+      materialDynamicLayerCountEnabled: false, materialMinLayerCount: 5, materialMaxLayerCount: 10,
+    });
+    const source = document.createElement("div");
+    document.body.appendChild(source);
+    const result = render(<BasicSettings studioSlots={{ input: null, source, object: null }} />);
+    try {
+      const inspector = within(source);
+      const unlock = inspector.getByRole("switch", { name: /解锁 30 层叠色/ });
+      const fixed = inspector.getByRole("slider", { name: "叠色层数" });
+      expect(fixed).toHaveAttribute("aria-valuemax", "10");
+      fireEvent.click(unlock);
+      fireEvent.click(screen.getByRole("button", { name: "解锁" }));
+      fireEvent.change(fixed, { target: { value: "500" } });
+      expect(fixed).toHaveAttribute("aria-valuenow", "12");
+      fireEvent.click(inspector.getByRole("switch", { name: /动态调整有效叠层数/ }));
+      const maximum = inspector.getByRole("slider", { name: "最大有效叠层数" });
+      fireEvent.keyDown(maximum, { key: "End" });
+      expect(maximum).toHaveAttribute("aria-valuenow", "30");
+      fireEvent.click(unlock);
+      expect(maximum).toHaveAttribute("aria-valuenow", "10");
+    } finally {
+      result.unmount();
+      source.remove();
+    }
   });
 
   it("does not expose dynamic material controls for non-material sources", () => {

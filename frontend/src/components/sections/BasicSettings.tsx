@@ -1,3 +1,4 @@
+import MaterialLayerUnlockControl from "./MaterialLayerUnlockControl";
 import { useRef, useEffect, useMemo, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
@@ -7,8 +8,8 @@ import { useShallow } from "zustand/react/shallow";
 import {
   useConverterStore,
   ACCEPT_IMAGE_FORMATS,
-  MATERIAL_DYNAMIC_LAYER_COUNT_MAX,
   MATERIAL_DYNAMIC_LAYER_COUNT_MIN,
+  materialLayerCountLimit,
   inferDefaultMaterialBackingDirName,
   isValidImageType,
   hasOnlySvgInputs,
@@ -952,6 +953,11 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
     notifyTutorialMaterialPicker(materialPickerOpen);
   }, [materialPickerOpen, notifyTutorialMaterialPicker]);
 
+  const materialLayersUnlocked = useConverterStore((s) => s.materialLayersUnlocked);
+  // Above 10 layers only after the advanced "unlock 30 layers" switch.
+  // 高级里打开“解锁 30 层”后滑块上限才到 30。
+  const materialLayerMax = materialLayerCountLimit(materialLayersUnlocked);
+
   const materialSummary = useMemo(() => {
     if (selectedMaterialDirNames.length === 0) {
       return null;
@@ -1338,6 +1344,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
               </div>
 
               <div data-tutorial="material-layer-count" className="flex min-w-0 flex-col gap-3">
+                {studioSlots && <MaterialLayerUnlockControl />}
                 <Checkbox
                   label={t("basic_material_dynamic_layer_count_label")}
                   tooltip={t("basic_material_dynamic_layer_count_hint")}
@@ -1354,7 +1361,8 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
                       wikiPath={WIKI_DOCS.materialArchiveSource}
                       value={materialMinLayerCount}
                       min={MATERIAL_DYNAMIC_LAYER_COUNT_MIN}
-                      max={MATERIAL_DYNAMIC_LAYER_COUNT_MAX}
+                      max={materialLayerMax}
+                      scale="logarithmic"
                       step={1}
                       onChange={(v) => setMaterialMinLayerCount(Math.round(v))}
                     />
@@ -1364,7 +1372,8 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
                       wikiPath={WIKI_DOCS.materialArchiveSource}
                       value={materialMaxLayerCount}
                       min={MATERIAL_DYNAMIC_LAYER_COUNT_MIN}
-                      max={MATERIAL_DYNAMIC_LAYER_COUNT_MAX}
+                      max={materialLayerMax}
+                      scale="logarithmic"
                       step={1}
                       onChange={(v) => setMaterialMaxLayerCount(Math.round(v))}
                     />
@@ -1376,7 +1385,8 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
                     wikiPath={WIKI_DOCS.materialArchiveSource}
                     value={materialLayerCount}
                     min={5}
-                    max={10}
+                    max={materialLayerMax}
+                    scale="logarithmic"
                     step={1}
                     onChange={(v) => setMaterialLayerCount(Math.round(v))}
                   />
