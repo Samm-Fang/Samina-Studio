@@ -6,6 +6,7 @@ import type {
   UserSettingsResponse,
   SaveSettingsResponse,
   StatsResponse,
+  UpdateCheckResponse,
   PrinterInfo,
   PrinterListResponse,
   SlicerOption,
@@ -124,6 +125,21 @@ export async function migrateLegacyBackendSettings(): Promise<{
 /** 获取使用统计数据 */
 export async function getStats(): Promise<StatsResponse> {
   const response = await apiClient.get<StatsResponse>("/system/stats");
+  return response.data;
+}
+
+/** 检查 GitHub Releases 最新版本 */
+export async function checkForUpdates(
+  currentVersion?: string,
+  options: ApiRequestOptions = {},
+): Promise<UpdateCheckResponse> {
+  const params = currentVersion?.trim()
+    ? { current_version: currentVersion.trim() }
+    : undefined;
+  const response = await apiClient.get<UpdateCheckResponse>("/system/check-update", {
+    params,
+    suppressClientLog: options.suppressClientLog,
+  });
   return response.data;
 }
 

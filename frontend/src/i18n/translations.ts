@@ -13819,4 +13819,92 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "清理后端生成的临时会话和缓存文件以释放磁盘空间。",
     en: "Clean temporary backend session and preview files to reclaim disk space.",
   },
+  "settings.group_maintenance_updates": {
+    zh: "软件更新",
+    en: "Software Updates",
+  },
+  "settings.group_maintenance_updates_desc": {
+    zh: "从 GitHub Releases 检查 Samina Studio 最新发行版与更新说明。",
+    en: "Check GitHub Releases for the latest Samina Studio version and release notes.",
+  },
+  update_menu_item: {
+    zh: "检查更新",
+    en: "Check for Updates",
+  },
+  update_dialog_title: {
+    zh: "检查更新",
+    en: "Check for Updates",
+  },
+  update_dialog_close: {
+    zh: "关闭",
+    en: "Close",
+  },
+  update_check_btn: {
+    zh: "检查更新",
+    en: "Check for Updates",
+  },
+  update_recheck_btn: {
+    zh: "重新检查",
+    en: "Check Again",
+  },
+  update_checking: {
+    zh: "正在检查更新…",
+    en: "Checking for updates…",
+  },
+  update_current_version: {
+    zh: "当前版本：{version}",
+    en: "Current version: {version}",
+  },
+  update_source_desc: {
+    zh: "更新源来自 GitHub Releases，检查完成后可一键打开对应发行版或下载安装包。",
+    en: "Updates are sourced from GitHub Releases. Open the release page or download installers directly.",
+  },
+  update_open_releases: {
+    zh: "打开发行页",
+    en: "Open Releases",
+  },
+  update_up_to_date: {
+    zh: "当前已是最新版本（最新发行版 {version}）",
+    en: "You are up to date (latest release {version})",
+  },
+  update_available_title: {
+    zh: "发现新版本 {version}",
+    en: "Update available: {version}",
+  },
+  update_prerelease_badge: {
+    zh: "预发布",
+    en: "Pre-release",
+  },
+  update_published_at: {
+    zh: "发布于 {date}",
+    en: "Published {date}",
+  },
+  update_download_release: {
+    zh: "前往 GitHub Releases",
+    en: "View on GitHub Releases",
+  },
+  update_release_assets_label: {
+    zh: "发行版安装包与附件",
+    en: "Release assets",
+  },
+  update_check_failed: {
+    zh: "检查更新失败，请确认网络连接或直接访问 GitHub Releases。",
+    en: "Failed to check for updates. Verify your connection or open GitHub Releases directly.",
+  },
+  basic_material_picker_preset_details: {
+    zh: "详细信息",
+    en: "Details",
+  },
+  basic_material_picker_preset_select_aria: {
+    zh: "选择耗材预设 {name}",
+    en: "Select material preset {name}",
+  },
+  basic_material_picker_preset_details_aria: {
+    zh: "查看预设 {name} 的可达色域详细信息",
+    en: "Inspect reachable gamut details for preset {name}",
+  },
+  material_gamut_inspecting_preset: {
+    zh: "正在展示预设「{name}」的可达色域（默认 5 层 · 白色基底）",
+    en: "Showing reachable gamut for preset \"{name}\" (default 5 layers · white base)",
+  },
 };

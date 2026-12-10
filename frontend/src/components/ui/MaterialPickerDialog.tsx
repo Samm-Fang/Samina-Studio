@@ -26,8 +26,15 @@ import { createPortal } from "react-dom";
 import type { SavedMaterialLibraryItem } from "../../api/types";
 import { useI18n } from "../../i18n/context";
 import { useConverterStore } from "../../stores/converter";
+import {
+  DEFAULT_GAMUT_INSPECTION_LAYER_HEIGHT_MM,
+  DEFAULT_GAMUT_INSPECTION_LAYERS,
+  DEFAULT_GAMUT_INSPECTION_SUBSTRATE,
+  useMaterialGamutIntentStore,
+} from "../../stores/materialGamutIntentStore";
 import { usePresetStore, type FilamentPreset } from "../../stores/presetStore";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { useWidgetStore } from "../../stores/widgetStore";
 import {
   favoriteKeyForMaterial,
   loadMaterialProfileFavorites,
@@ -468,6 +475,39 @@ export default function MaterialPickerDialog({
     setSavedPresetBanner(null);
   };
 
+  const inspectPresetGamut = (
+    preset: FilamentPreset,
+    resolvedItems: SavedMaterialLibraryItem[],
+  ) => {
+    const availableDirs = resolvedItems.map((item) => item.directory_name);
+    if (availableDirs.length === 0) return;
+
+    const supportedHeights = new Set([0.04, 0.08, 0.1]);
+    const uniqueHeights = Array.from(
+      new Set(
+        resolvedItems
+          .map((item) => validLayerHeightMm(item.layer_height_mm))
+          .filter((value): value is number => value !== null && supportedHeights.has(value)),
+      ),
+    );
+    const layerHeightMm =
+      uniqueHeights.length === 1
+        ? uniqueHeights[0]
+        : DEFAULT_GAMUT_INSPECTION_LAYER_HEIGHT_MM;
+
+    useMaterialGamutIntentStore.getState().requestGamutInspection({
+      presetId: preset.id,
+      presetName: preset.name,
+      directoryNames: availableDirs,
+      layerCount: DEFAULT_GAMUT_INSPECTION_LAYERS,
+      substrate: DEFAULT_GAMUT_INSPECTION_SUBSTRATE,
+      layerHeightMm,
+      autoQuery: true,
+    });
+    onCancel();
+    useWidgetStore.getState().setActiveTab("material-recipe");
+  };
+
   const toggleFavorite = (profile: SavedMaterialLibraryItem) => {
     const favoriteKey = favoriteKeyForMaterial(profile);
     setFavoriteKeys((previous) => {
@@ -825,6 +865,11 @@ export default function MaterialPickerDialog({
       : null;
     const previewItems = resolvedItems.slice(0, MAX_PRESET_THUMBNAILS);
     const overflowCount = Math.max(0, resolvedItems.length - MAX_PRESET_THUMBNAILS);
+    const canSelectPreset = availableDirs.length > 0;
+    const selectPresetLabel = formatMessage(
+      t("basic_material_picker_preset_select_aria"),
+      { name: preset.name },
+    );
 
     return (
       <article
@@ -832,133 +877,159 @@ export default function MaterialPickerDialog({
         data-testid="material-picker-preset-card"
         data-preset-id={preset.id}
         data-calibration-hover=""
+        onClick={(event) => {
+          if (!canSelectPreset) return;
+          if ((event.target as HTMLElement).closest("[data-preset-card-action]")) {
+            return;
+          }
+          applyMaterialPreset(preset);
+        }}
         className={cx(
           materialPickerCardClass,
           "md3-reveal flex min-w-0 flex-col gap-3 p-4",
+          canSelectPreset && "cursor-pointer",
           isCurrentSelection
             ? materialPickerSelectedCardClass
             : materialPickerIdleCardClass,
         )}
       >
-        {/* Header: Preset Name + Active Badge + Delete */}
+        {/* Header: Selectable Card Body Trigger + Delete */}
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="truncate text-sm font-semibold text-[var(--md-on-surface)]">
-                {preset.name}
-              </h3>
-              {isCurrentSelection && (
-                <span
-                  data-testid="material-preset-active-badge"
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--md-pink-accent)]/60 bg-[var(--md-pink)] px-2 py-0.5 text-[10px] font-semibold text-[var(--md-on-pink)]"
-                >
-                  <CheckIcon className="h-3 w-3" aria-hidden="true" />
-                  <span>{t("basic_material_picker_preset_active_badge")}</span>
-                </span>
-              )}
-            </div>
-            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--md-on-surface-variant)]">
-              <span className="tabular-nums">
-                {formatMessage(
-                  t("basic_material_picker_preset_material_count"),
-                  { count: preset.selectedMaterialDirNames.length },
-                )}
-              </span>
-              {typeLabels && <span>· {typeLabels}</span>}
-              {layerSummary && <span className="tabular-nums">· {layerSummary}</span>}
-              {backingItem && (
-                <span className="truncate">
-                  ·{" "}
-                  {formatMessage(
-                    t("basic_material_picker_preset_backing_label"),
-                    { name: backingItem.material_name },
-                  )}
-                </span>
-              )}
-            </p>
-          </div>
           <button
             type="button"
+            data-testid={`material-preset-select-${preset.id}`}
+            aria-label={selectPresetLabel}
+            aria-pressed={isCurrentSelection}
+            disabled={!canSelectPreset}
+            onClick={(event) => {
+              event.stopPropagation();
+              applyMaterialPreset(preset);
+            }}
+            className="flex min-w-0 flex-1 flex-col items-stretch gap-3 rounded-xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="truncate text-sm font-semibold text-[var(--md-on-surface)]">
+                  {preset.name}
+                </h3>
+                {isCurrentSelection && (
+                  <span
+                    data-testid="material-preset-active-badge"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--md-pink-accent)]/60 bg-[var(--md-pink)] px-2 py-0.5 text-[10px] font-semibold text-[var(--md-on-pink)]"
+                  >
+                    <CheckIcon className="h-3 w-3" aria-hidden="true" />
+                    <span>{t("basic_material_picker_preset_active_badge")}</span>
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--md-on-surface-variant)]">
+                <span className="tabular-nums">
+                  {formatMessage(
+                    t("basic_material_picker_preset_material_count"),
+                    { count: preset.selectedMaterialDirNames.length },
+                  )}
+                </span>
+                {typeLabels && <span>· {typeLabels}</span>}
+                {layerSummary && <span className="tabular-nums">· {layerSummary}</span>}
+                {backingItem && (
+                  <span className="truncate">
+                    ·{" "}
+                    {formatMessage(
+                      t("basic_material_picker_preset_backing_label"),
+                      { name: backingItem.material_name },
+                    )}
+                  </span>
+                )}
+              </p>
+            </div>
+
+            {/* Palette Harmony Bar (Artwork Color Immunity preserved) */}
+            {resolvedItems.length > 0 && (
+              <div
+                aria-hidden="true"
+                className="flex h-2.5 w-full overflow-hidden rounded-full border border-black/10 dark:border-white/15"
+              >
+                {resolvedItems.map((item) => (
+                  <span
+                    key={item.directory_name}
+                    className="h-full flex-1"
+                    style={{ backgroundColor: materialSwatchColor(item) }}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* 3D Calibration Thumbnail Strip */}
+            {previewItems.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {previewItems.map((item) => (
+                  <div
+                    key={item.directory_name}
+                    className="flex flex-col items-center gap-1"
+                    title={item.material_name}
+                  >
+                    <CalibrationThumbnail
+                      kind="materials"
+                      rgb={item.estimated_rgb}
+                      name={item.material_name}
+                      size="sm"
+                      resourceKey={`${preset.id}:${item.directory_name}`}
+                    />
+                  </div>
+                ))}
+                {overflowCount > 0 && (
+                  <span className="inline-flex h-10 min-w-10 items-center justify-center rounded-xl bg-[var(--md-surface-container)] px-2 text-xs font-semibold tabular-nums text-[var(--md-on-surface-variant)]">
+                    {formatMessage(
+                      t("basic_material_picker_preset_more_materials"),
+                      { count: overflowCount },
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Included Material Chips */}
+            <ul className="flex flex-wrap gap-1.5">
+              {resolvedItems.slice(0, 6).map((item) => (
+                <li
+                  key={item.directory_name}
+                  className="inline-flex max-w-[10.5rem] items-center gap-1.5 rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[11px] text-[var(--md-on-surface)]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-block size-2 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/20"
+                    style={{ backgroundColor: materialSwatchColor(item) }}
+                  />
+                  <span className="truncate">{item.material_name}</span>
+                </li>
+              ))}
+              {resolvedItems.length > 6 && (
+                <li className="inline-flex items-center rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[11px] tabular-nums text-[var(--md-on-surface-variant)]">
+                  +{resolvedItems.length - 6}
+                </li>
+              )}
+            </ul>
+          </button>
+
+          <button
+            type="button"
+            data-preset-card-action="delete"
             data-testid={`material-preset-delete-${preset.id}`}
             aria-label={formatMessage(
               t("basic_material_picker_preset_delete_aria"),
               { name: preset.name },
             )}
-            onClick={() => deleteFilamentPreset(preset.id)}
+            onClick={(event) => {
+              event.stopPropagation();
+              deleteFilamentPreset(preset.id);
+            }}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--md-on-surface-variant)] transition-colors hover:bg-[var(--error-soft)] hover:text-[var(--error-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           >
             <TrashIcon className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Palette Harmony Bar (Artwork Color Immunity preserved) */}
-        {resolvedItems.length > 0 && (
-          <div
-            aria-hidden="true"
-            className="flex h-2.5 w-full overflow-hidden rounded-full border border-black/10 dark:border-white/15"
-          >
-            {resolvedItems.map((item) => (
-              <span
-                key={item.directory_name}
-                className="h-full flex-1"
-                style={{ backgroundColor: materialSwatchColor(item) }}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* 3D Calibration Thumbnail Strip */}
-        {previewItems.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            {previewItems.map((item) => (
-              <div
-                key={item.directory_name}
-                className="flex flex-col items-center gap-1"
-                title={item.material_name}
-              >
-                <CalibrationThumbnail
-                  kind="materials"
-                  rgb={item.estimated_rgb}
-                  name={item.material_name}
-                  size="sm"
-                  resourceKey={`${preset.id}:${item.directory_name}`}
-                />
-              </div>
-            ))}
-            {overflowCount > 0 && (
-              <span className="inline-flex h-10 min-w-10 items-center justify-center rounded-xl bg-[var(--md-surface-container)] px-2 text-xs font-semibold tabular-nums text-[var(--md-on-surface-variant)]">
-                {formatMessage(
-                  t("basic_material_picker_preset_more_materials"),
-                  { count: overflowCount },
-                )}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Included Material Chips */}
-        <ul className="flex flex-wrap gap-1.5">
-          {resolvedItems.slice(0, 6).map((item) => (
-            <li
-              key={item.directory_name}
-              className="inline-flex max-w-[10.5rem] items-center gap-1.5 rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[11px] text-[var(--md-on-surface)]"
-            >
-              <span
-                aria-hidden="true"
-                className="inline-block size-2 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/20"
-                style={{ backgroundColor: materialSwatchColor(item) }}
-              />
-              <span className="truncate">{item.material_name}</span>
-            </li>
-          ))}
-          {resolvedItems.length > 6 && (
-            <li className="inline-flex items-center rounded-full bg-[var(--md-surface-container)] px-2 py-0.5 text-[11px] tabular-nums text-[var(--md-on-surface-variant)]">
-              +{resolvedItems.length - 6}
-            </li>
-          )}
-        </ul>
-
-        {/* Missing Local Archive Warning + Apply Action */}
+        {/* Missing Local Archive Warning + Details Action */}
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--md-outline-variant)]/80 pt-2.5">
           {missingDirs.length > 0 ? (
             <span
@@ -975,18 +1046,23 @@ export default function MaterialPickerDialog({
               {`ΔE ≤ ${preset.materialDeltaE00Tolerance.toFixed(1)}`}
             </span>
           )}
-          <Button
-            data-testid={`material-preset-apply-${preset.id}`}
-            label={t(
-              isCurrentSelection
-                ? "basic_material_picker_preset_applied"
-                : "basic_material_picker_preset_apply",
-            )}
-            variant={isCurrentSelection ? "tonal" : "secondary"}
-            size="sm"
-            disabled={availableDirs.length === 0}
-            onClick={() => applyMaterialPreset(preset)}
-          />
+          <span
+            data-preset-card-action="details"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Button
+              data-testid={`material-preset-details-${preset.id}`}
+              label={t("basic_material_picker_preset_details")}
+              title={formatMessage(
+                t("basic_material_picker_preset_details_aria"),
+                { name: preset.name },
+              )}
+              variant="secondary"
+              size="sm"
+              disabled={!canSelectPreset}
+              onClick={() => inspectPresetGamut(preset, resolvedItems)}
+            />
+          </span>
         </div>
       </article>
     );

@@ -887,6 +887,30 @@ ipcMain.handle("open-gradient-model", async (event, url) => {
   return { opened: true };
 });
 
+function isAllowedReleaseUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ""));
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.hostname === "github.com") {
+      return /^\/Samm-Fang\/Samina-Studio(?:\/releases(?:\/.*)?)?$/i.test(parsed.pathname);
+    }
+    return (
+      parsed.hostname === "objects.githubusercontent.com" ||
+      parsed.hostname === "release-assets.githubusercontent.com"
+    );
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle("open-release-url", async (event, url) => {
+  if (!isTrustedMainFrameSender(event, win, trustedMainFrameUrl) || !isAllowedReleaseUrl(url)) {
+    throw new Error("Release external link denied.");
+  }
+  await shell.openExternal(url);
+  return { opened: true };
+});
+
 ipcMain.handle("open-wiki", async (event, url) => {
   const senderFrame = event.senderFrame ?? null;
   if (
@@ -1094,8 +1118,8 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
   }
 
-  // Startup splash popup removed: report launcher checkpoints directly and present main window once ready.
-  launcherStartup.checkpoint(1);
+  createSplash();
+  splashController?.checkpoint(1);
 
   try {
     backendEndpoint = await selectBackendEndpoint({
@@ -1114,7 +1138,7 @@ app.whenReady().then(async () => {
   }
 
   // ── Start backend ──
-  launcherStartup.checkpoint(2);
+  splashController?.checkpoint(2);
   let backendProc;
   const python = findPython();
   const apiServer = path.join(ROOT_DIR, "api_server.py");
@@ -1128,6 +1152,7 @@ app.whenReady().then(async () => {
       backendRuntimeEnv(),
     );
   } catch (err) {
+    closeSplash();
     dialog.showErrorBox(
       "Backend Start Failed",
       `Failed to start backend: ${err.message}`,
@@ -1141,12 +1166,13 @@ app.whenReady().then(async () => {
   try {
     await waitForHealth(backendEndpoint.healthUrl, HEALTH_TIMEOUT_MS, backendProc);
     logOk("Backend is healthy");
-    launcherStartup.checkpoint(5);
+    splashController?.checkpoint(5);
     commitBackendEndpoint({
       portFile: path.join(app.getPath("userData"), "backend-port.json"),
       endpoint: backendEndpoint,
     });
   } catch (err) {
+    closeSplash();
     const failureCode = ["startup_backend_timeout", "startup_backend_exited"].includes(err.message)
       ? err.message : "startup_failed";
     logErr(`Backend health check failed: ${err.message}`);
@@ -1180,7 +1206,7 @@ app.whenReady().then(async () => {
   installWorkshopSessionSecurity();
 
   // ── Create main window ──
-  launcherStartup.checkpoint(7);
+  splashController?.checkpoint(7);
   createWindow();
 }).catch(error => {
   logErr(`Desktop startup failed: ${error.code || error.message}`);

@@ -11,10 +11,24 @@ function createSplashController({ BrowserWindow, ipcMain, app, language = 'zh', 
   try { history = JSON.parse(fs.readFileSync(historyPath, 'utf8')); } catch {}
   let checkpoint = 0, ready = false, finished = false, resolveFinish, fallback;
   const completion = new Promise(resolve => { resolveFinish = resolve; });
-  const window = new BrowserWindow({ width: 680, height: 400, frame: false, resizable: false,
-    center: true, show: false, backgroundColor: '#141213',
-    webPreferences: { preload: path.join(__dirname, 'splash-preload.cjs'), contextIsolation: true,
-      nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+  const window = new BrowserWindow({
+    width: 860,
+    height: 536,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    center: true,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'splash-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
   const snapshot = () => ({ checkpoint, ready, elapsedMs: Date.now() - started, history,
     version: app.getVersion(), text: Object.fromEntries(Object.entries(texts).map(([key, value]) => [key, value[language] || value.en])) });
   const trusted = event => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
@@ -48,8 +62,7 @@ function createSplashController({ BrowserWindow, ipcMain, app, language = 'zh', 
         ready = true; checkpoint = 8;
         for (let i = 1; i <= 8; i++) timings[i] ??= Date.now() - started;
         try { fs.writeFileSync(historyPath, JSON.stringify(timings)); } catch {}
-        // Allow the active wave + up to three 1600 ms waves + the 1 s final hold.
-        // This timeout only releases a failed/stalled renderer; normal completion comes from IPC.
+        // Release a stalled renderer cleanly; normal completion arrives from IPC after the hold.
         if (!finished) fallback = setTimeout(finish, fallbackMs);
       }
       await completion;

@@ -9,6 +9,7 @@ interface ElectronAPI {
   onApplicationMenuCommand?: (listener: (command: string) => void) => () => void;
   setLanguage: (lang: string) => void;
   getAppVersion: () => Promise<string>;
+  openReleaseUrl?: (url: string) => Promise<{ opened: boolean }>;
   getNativeBedModel?: (
     deviceProfileId: string,
   ) => Promise<ArrayBuffer | Uint8Array | null>;
@@ -180,4 +181,16 @@ export function useElectronGeneratedFileDirectorySync(): void {
       }
     });
   }, []);
+}
+
+/**
+ * Open a GitHub Releases page or release asset URL safely in the system browser
+ * (via Electron IPC when running on desktop, or a new browser tab on web).
+ */
+export async function openExternalReleaseUrl(url: string): Promise<void> {
+  if (electronAPI?.openReleaseUrl) {
+    await electronAPI.openReleaseUrl(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }

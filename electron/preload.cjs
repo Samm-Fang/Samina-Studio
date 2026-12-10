@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("get-workshop-runtime-mode"),
   openWiki: (url) => ipcRenderer.invoke("open-wiki", url),
   openGradientModel: (url) => ipcRenderer.invoke("open-gradient-model", url),
+  openReleaseUrl: (url) => ipcRenderer.invoke("open-release-url", url),
   pickWorkshopImage: () =>
     ipcRenderer.invoke("pick-workshop-image"),
 });

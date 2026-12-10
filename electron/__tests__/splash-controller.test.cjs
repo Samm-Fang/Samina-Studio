@@ -12,7 +12,7 @@ function fixture(t, fallbackMs = 1000) {
   ipcMain.handle = (key, fn) => handlers.set(key, fn);
   ipcMain.removeHandler = key => handlers.delete(key);
   class Window extends EventEmitter {
-    constructor() { super(); this.webContents = new EventEmitter(); this.webContents.mainFrame = {}; }
+    constructor(options) { super(); this.options = options; this.webContents = new EventEmitter(); this.webContents.mainFrame = {}; }
     loadFile() { return Promise.resolve(); }
     show() { this.visible = true; }
     close() { this.destroyed = true; this.emit('closed'); }
@@ -40,6 +40,9 @@ test('only the splash main frame can finish after the workspace is ready', async
 });
 test('a stalled or crashed splash cannot strand the ready workspace', async t => {
   const f = fixture(t, 10);
+  assert.equal(f.controller.window.options.transparent, true);
+  assert.equal(f.controller.window.options.frame, false);
+  assert.equal(f.controller.window.options.hasShadow, false);
   await f.controller.complete();
   const g = fixture(t);
   g.controller.window.webContents.emit('render-process-gone');

@@ -4,90 +4,120 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-async function playback({ readyAt = 400, targetAt = () => 3, reduced = false } = {}) {
+async function playback({ readyAt = 400, targetAt = () => 3, randomValue = 0.2 } = {}) {
   let now = 0, ready = false, frame, poll, finished = 0;
-  const progress = { value: 0 };
-  const pixels = (width, height) => ({ data: new Uint8ClampedArray(width * height * 4).fill(255), width, height });
-  const context = new Proxy({}, { get: (_, key) => key === 'getImageData'
-    ? (_x, _y, width, height) => pixels(width, height)
-    : key === 'createImageData' ? pixels : () => {} });
-  const { renderRipple } = await import('../splash-ripple.mjs');
-  const canvas = () => ({ style: {}, getContext: () => context });
+  let progressValue = 0;
+  const statusClasses = new Set();
+  const fillClasses = new Set();
+  const makeClassList = set => ({
+    toggle(name, force) {
+      if (force) set.add(name);
+      else set.delete(name);
+    },
+    has: name => set.has(name),
+  });
+  const quipText = {
+    textContent: '',
+    children: [],
+    appendChild(node) {
+      this.children.push(node);
+      this.textContent += node.textContent;
+    },
+  };
   const elements = {
-    canvas: canvas(), progress,
-    '#art': { style: {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) },
-    '#status': {}, '#version': {},
+    '#status': { textContent: '' },
+    '#statusDot': { classList: makeClassList(statusClasses) },
+    '#version': { textContent: '' },
+    '#progressBar': {
+      setAttribute(name, value) {
+        if (name === 'aria-valuenow') progressValue = Number(value);
+      },
+    },
+    '#progressFill': { style: { width: '0%' }, classList: makeClassList(fillClasses) },
+    '#progressPercent': { textContent: '0%' },
+    '#quipKicker': { textContent: '' },
+    '#quipCategory': { textContent: '' },
+    '#quipText': quipText,
   };
   const source = fs.readFileSync(path.join(__dirname, '../splash-renderer.mjs'), 'utf8')
     .replace(/^import .*;\n/gm, '');
   await vm.runInNewContext(`(async () => { ${source}\n })()`, {
     LAYERS: 10,
     createPacer: () => ({ reach() {}, fastForward() {}, step: () => ready ? 10 : targetAt(now) }),
-    fitMark: () => ({ cssWidth: 150, cssHeight: 207, deviceWidth: 150, deviceHeight: 207, cell: 1 }),
-    snapOffset: () => 0,
-    MARK_WIDTH: 150,
-    MARK_HEIGHT: 207,
-    renderRipple,
-    document: { querySelector: key => elements[key], createElement: canvas },
-    Image: class { complete = true; naturalWidth = 150; },
-    matchMedia: () => ({ matches: reduced }),
+    Math: Object.assign(Object.create(Math), { random: () => randomValue }),
+    document: {
+      querySelector: key => elements[key],
+      createElement: tag => ({ tag, textContent: '' }),
+      createTextNode: text => ({ textContent: text }),
+    },
     performance: { now: () => now },
     requestAnimationFrame: callback => { frame = callback; },
     setTimeout: callback => { poll = callback; },
-    window: { devicePixelRatio: 1, addEventListener() {}, studioSplash: {
-      read: async () => ({ ready, checkpoint: ready ? 8 : 2, elapsedMs: now, history: null, text: {} }),
-      finished: () => { finished++; },
-    } },
+    window: {
+      studioSplash: {
+        read: async () => ({
+          ready,
+          checkpoint: ready ? 8 : now >= 200 ? 5 : 2,
+          elapsedMs: now,
+          history: null,
+          version: '2.0.1-samina.3',
+          text: {
+            desktop_startup_starting: '正在启动',
+            desktop_startup_backend: '正在准备运行环境',
+            desktop_startup_window: '正在准备工作区',
+            desktop_startup_ready: '准备就绪',
+          },
+        }),
+        finished: () => { finished++; },
+      },
+    },
   });
-  const completed = [], completedAt = [];
-  let previous = 0, fullAt;
-  for (now = 0; now <= readyAt + 8400 && !finished; now += 16) {
+
+  const initialQuip = {
+    kicker: elements['#quipKicker'].textContent,
+    category: elements['#quipCategory'].textContent,
+    text: elements['#quipText'].textContent,
+  };
+  let previous = 0;
+  let fullAt;
+  for (now = 0; now <= readyAt + 3000 && !finished; now += 16) {
     ready = now >= readyAt;
     await poll();
     frame();
-    assert.ok(progress.value >= previous, 'progress never rewinds');
-    if (progress.value !== previous) { completed.push(progress.value); completedAt.push(now); }
-    previous = progress.value;
-    if (progress.value === 10) fullAt ??= now;
-    if (fullAt !== undefined && now < fullAt + 1000) assert.equal(finished, 0);
+    assert.ok(progressValue >= previous, 'progress never rewinds');
+    assert.equal(elements['#quipText'].textContent, initialQuip.text, 'quip stays fixed during a launch');
+    previous = progressValue;
+    if (progressValue === 100 && fullAt === undefined) fullAt = now;
+    if (fullAt !== undefined && now < fullAt + 600) assert.equal(finished, 0, 'holds briefly at 100% before closing');
   }
   assert.equal(finished, 1);
-  return { completed, completedAt, fullAt, finishAt: now - 16 };
+  return {
+    initialQuip,
+    version: elements['#version'].textContent,
+    status: elements['#status'].textContent,
+    readyClassApplied: statusClasses.has('is-ready') && fillClasses.has('is-ready'),
+    fullAt,
+    finishAt: now - 16,
+  };
 }
 
-test('readiness during a ripple retains middle layers and finishes with a wave, then holds for a second', async () => {
-  const result = await playback();
-  assert.deepEqual(result.completed, [2, 5, 8, 10]);
-  assert.ok(result.fullAt > 400 + 1600, 'ready does not immediately display the final logo');
-  assert.ok(result.finishAt < 400 + 8000);
-  assert.equal(result.completedAt[0], 1600, 'readiness must not accelerate an active wave');
-  for (let i = 1; i < result.completedAt.length; i++) {
-    assert.equal(result.completedAt[i] - result.completedAt[i - 1], 1600, 'skipped layers retain normal wave duration');
-  }
+test('splash picks one random quip per launch, progresses monotonically, and holds briefly at ready', async () => {
+  const first = await playback({ readyAt: 400, randomValue: 0.0 });
+  const second = await playback({ readyAt: 400, randomValue: 0.25 });
+  assert.equal(first.version, '2.0.1-samina.3');
+  assert.equal(first.status, '准备就绪');
+  assert.equal(first.readyClassApplied, true);
+  assert.ok(first.initialQuip.text.length > 0);
+  assert.notEqual(first.initialQuip.text, second.initialQuip.text, 'different random draws select different quips');
+  assert.ok(first.fullAt >= 400 + 250, 'smoothly glides to 100% after ready');
+  assert.ok(first.finishAt >= 400 + 380 + 640, 'holds briefly after glide before signaling finished');
 });
 
-test('an immediately ready startup samples the full layer range', async () => {
-  const result = await playback({ readyAt: 0 });
-  assert.deepEqual(result.completed, [4, 8, 10]);
-  assert.deepEqual(result.completedAt, [1600, 3200, 4800]);
-});
-
-test('a slow startup retains every layer', async () => {
-  const result = await playback({ readyAt: 18000, targetAt: now => Math.min(9, 1 + Math.floor(now / 2000)) });
-  assert.deepEqual(result.completed, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-});
-
-test('Windows reduced-motion settings do not turn startup waves into instant layer swaps', async () => {
-  const result = await playback({ readyAt: 0, reduced: true });
-  assert.deepEqual(result.completed, [4, 8, 10]);
-  assert.deepEqual(result.completedAt, [1600, 3200, 4800]);
-  assert.ok(result.finishAt >= result.fullAt + 1000);
-});
-
-test('Windows reduced-motion settings retain the active wave when the workspace becomes ready', async () => {
-  const result = await playback({ reduced: true });
-  assert.deepEqual(result.completed, [2, 5, 8, 10]);
-  assert.deepEqual(result.completedAt, [1600, 3200, 4800, 6400]);
+test('an immediately ready startup still glides cleanly to 100% and finishes', async () => {
+  const result = await playback({ readyAt: 0, randomValue: 0.99 });
+  assert.equal(result.status, '准备就绪');
+  assert.ok(result.initialQuip.text.includes('Ciallo'));
+  assert.ok(result.finishAt >= result.fullAt + 640);
 });
 
 test('actual checkpoints move pacing forward even when a cold-launch estimate is too slow', async () => {

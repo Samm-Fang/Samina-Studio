@@ -1,53 +1,99 @@
 <!doctype html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'">
   <title>Samina Studio</title>
   <link rel="stylesheet" href="./splash.css">
 </head>
 <body>
-  <main class="splash-shell">
-    <section class="splash-info">
-      <div class="brand-head">
-        <div class="brand-badge">
-          <img src="./assets/samina-logo.png" alt="Samina Studio" draggable="false">
-        </div>
-        <div class="brand-copy">
-          <h1>Samina Studio</h1>
-          <div class="brand-meta">
-            <span class="version-pill">v<span id="version">2.0.1</span></span>
-            <span class="brand-tagline">Multi-Material Color Studio</span>
+  <div class="splash-frame">
+    <main class="splash-stage is-entering" id="splashStage" aria-label="Samina Studio 启动画面">
+      <!-- Layer 1: Large-radius card + split blush/crimson texture -->
+      <div class="splash-card">
+        <img
+          class="splash-card-bg"
+          src="./assets/splash/art-bg-split.jpg"
+          alt=""
+          draggable="false"
+        >
+        <div class="splash-card-rim" aria-hidden="true"></div>
+      </div>
+
+      <!-- Layer 2: Vertical "Samina" lettering & bottom sweeping crimson ribbon -->
+      <img
+        class="splash-layer-ribbon"
+        src="./assets/splash/art-typography-ribbon.png"
+        alt=""
+        draggable="false"
+        aria-hidden="true"
+      >
+
+      <!-- Layer 3: Left Editorial UI Column -->
+      <section class="splash-left">
+        <header class="brand-block">
+          <div class="brand-lockup">
+            <img
+              class="brand-logo"
+              src="./assets/samina-logo.png"
+              alt="Samina Studio"
+              draggable="false"
+            >
+            <h1 class="brand-title">Samina Studio</h1>
           </div>
-        </div>
-      </div>
+          <div class="brand-meta">
+            <p class="brand-subtitle">Multi-Material Color Studio</p>
+            <span class="version-pill">v<span id="version">2.0.1</span></span>
+          </div>
+          <div class="brand-rule" aria-hidden="true"></div>
+        </header>
 
-      <div class="layer-swatches" aria-hidden="true">
-        <span class="swatch s1"></span>
-        <span class="swatch s2"></span>
-        <span class="swatch s3"></span>
-        <span class="swatch s4"></span>
-      </div>
+        <aside class="quip-block" id="quipCard" aria-label="启动小贴士">
+          <div class="quip-header">
+            <span class="quip-kicker" id="quipKicker">NOTE</span>
+            <span class="quip-divider-dot" aria-hidden="true"></span>
+            <span class="quip-category" id="quipCategory">致谢</span>
+          </div>
+          <div class="quip-body-wrap">
+            <p class="quip-text" id="quipText"></p>
+          </div>
+        </aside>
 
-      <div class="splash-footer">
-        <div class="progress-row">
-          <p id="status" role="status">正在启动</p>
-        </div>
-        <progress max="10" value="0"></progress>
-        <p class="legal">AGPL-3.0 · Precision Multi-Material FDM Workflow</p>
-      </div>
-    </section>
+        <footer class="loading-block">
+          <div class="loading-header">
+            <div class="loading-status-wrap">
+              <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+              <p class="loading-status" id="status" role="status">正在启动</p>
+            </div>
+            <span class="loading-percent" id="progressPercent">0%</span>
+          </div>
+          <div
+            class="progress-track"
+            id="progressBar"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            aria-label="启动进度"
+          >
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <p class="loading-legal">AGPL-3.0 · Precision Multi-Material FDM Workflow</p>
+        </footer>
+      </section>
 
-    <section class="splash-artwork" aria-hidden="true">
-      <div class="art-grid"></div>
-      <div class="art-glow"></div>
-      <img class="art-decal" src="./assets/samina-header-decal.png" alt="" draggable="false">
-      <div class="art-frame">
-        <div id="art"><canvas aria-label="Samina Studio"></canvas></div>
+      <!-- Layer 4: Garnet (Unclipped top for ears; bottom-right matched to card radius) -->
+      <div class="splash-garnet-clip" aria-hidden="true">
+        <img
+          class="splash-layer-garnet"
+          src="./assets/splash/art-garnet.png"
+          alt="Garnet"
+          draggable="false"
+        >
       </div>
-    </section>
-  </main>
+    </main>
+  </div>
   <script type="module" src="./splash-renderer.mjs"></script>
 </body>
 </html>

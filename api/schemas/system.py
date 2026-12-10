@@ -153,3 +153,29 @@ class SlicerListResponse(BaseModel):
 
     status: str
     slicers: list[SlicerInfo]
+
+
+class ReleaseAssetInfo(BaseModel):
+    """Downloadable GitHub release asset metadata."""
+
+    name: str
+    size: int = 0
+    download_url: str
+    content_type: str = ""
+
+
+class UpdateCheckResponse(BaseModel):
+    """Response for GET /api/system/check-update."""
+
+    status: str = "success"
+    repo: str
+    current_version: str
+    latest_version: str
+    release_name: str = ""
+    release_url: str
+    releases_page_url: str
+    published_at: str | None = None
+    release_notes: str = ""
+    prerelease: bool = False
+    has_update: bool
+    assets: list[ReleaseAssetInfo] = Field(default_factory=list)

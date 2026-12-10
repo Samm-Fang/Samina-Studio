@@ -18,8 +18,10 @@ interface HeaderMenuProps {
   backendStatus: BackendStatus;
   /** Ticket being reproduced; null outside reproduction mode. */
   reproTicketId: string | null;
+  hasUpdateAvailable?: boolean;
   onReportBug: () => void;
   onOpenAbout?: (restoreFocus: () => void) => void;
+  onCheckUpdates?: () => void;
 }
 
 interface StatusView {
@@ -76,7 +78,14 @@ function resolveTriggerAlert(
  * unreachable or reproduction mode), so problems stay visible while closed.
  * 只有后端不可达或处于复现模式时，菜单按钮才显示提示点，菜单收起时问题依然可见。
  */
-export function HeaderMenu({ backendStatus, reproTicketId, onReportBug, onOpenAbout }: HeaderMenuProps) {
+export function HeaderMenu({
+  backendStatus,
+  reproTicketId,
+  hasUpdateAvailable = false,
+  onReportBug,
+  onOpenAbout,
+  onCheckUpdates,
+}: HeaderMenuProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -162,6 +171,26 @@ export function HeaderMenu({ backendStatus, reproTicketId, onReportBug, onOpenAb
                 icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
                   <circle cx="12" cy="12" r="9" /><path strokeLinecap="round" d="M12 11v6m0-10v.01" />
                 </svg>} />
+            )}
+            {onCheckUpdates && (
+              <HeaderMenuItem
+                testId="header-menu-check-updates"
+                label={t("update_menu_item")}
+                onSelect={onCheckUpdates}
+                icon={
+                  <span className="relative inline-flex">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 12a8 8 0 0113.66-5.66L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.66 5.66L4 15.5M4 20v-4.5h4.5" />
+                    </svg>
+                    {hasUpdateAvailable && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[var(--md-primary)]"
+                      />
+                    )}
+                  </span>
+                }
+              />
             )}
             <BugReportButton onClick={onReportBug} />
             <div className={HEADER_MENU_DIVIDER_CLASS} />

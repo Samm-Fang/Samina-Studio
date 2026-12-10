@@ -1,5 +1,6 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n/context";
+import { useMaterialGamutIntentStore } from "../stores/materialGamutIntentStore";
 import GradientCardExtractPanel from "./GradientCardExtractPanel";
 import MaterialGamutPanel from "./MaterialGamutPanel";
 import MaterialRecipeQueryPanel from "./MaterialRecipeQueryPanel";
@@ -14,17 +15,29 @@ interface MaterialToolView {
 function MaterialToolViews({
   label,
   views,
+  initialView = 0,
+  requestedView,
+  requestedViewKey,
 }: {
   label: string;
   views: [MaterialToolView, MaterialToolView];
+  initialView?: number;
+  requestedView?: number;
+  requestedViewKey?: number | null;
 }) {
   const id = useId();
-  const [view, setView] = useState(0);
-  const [visited, setVisited] = useState([true, false]);
+  const [view, setView] = useState(initialView);
+  const [visited, setVisited] = useState(() => [initialView === 0, initialView === 1]);
   const selectView = (index: number) => {
     setView(index);
     setVisited((previous) => previous.map((value, item) => value || item === index));
   };
+
+  useEffect(() => {
+    if (requestedView === undefined || requestedViewKey == null) return;
+    setView(requestedView);
+    setVisited((previous) => previous.map((value, item) => value || item === requestedView));
+  }, [requestedView, requestedViewKey]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--md-surface)]">
@@ -75,9 +88,15 @@ function MaterialToolViews({
 
 export function MaterialRecipeViews() {
   const { t } = useI18n();
+  const pendingRequestId = useMaterialGamutIntentStore(
+    (s) => s.pendingRequest?.requestId ?? null,
+  );
   return (
     <MaterialToolViews
       label={t("tab.materialRecipe")}
+      initialView={pendingRequestId !== null ? 1 : 0}
+      requestedView={pendingRequestId !== null ? 1 : undefined}
+      requestedViewKey={pendingRequestId}
       views={[
         { label: t("material_recipe_view_layers"), content: <MaterialRecipeQueryPanel /> },
         { label: t("material_recipe_view_gamut"), content: <MaterialGamutPanel /> },

@@ -2860,6 +2860,28 @@ export interface StatsResponse {
   conversions: number;
 }
 
+export interface ReleaseAssetInfo {
+  name: string;
+  size: number;
+  download_url: string;
+  content_type: string;
+}
+
+export interface UpdateCheckResponse {
+  status: string;
+  repo: string;
+  current_version: string;
+  latest_version: string;
+  release_name: string;
+  release_url: string;
+  releases_page_url: string;
+  published_at: string | null;
+  release_notes: string;
+  prerelease: boolean;
+  has_update: boolean;
+  assets: ReleaseAssetInfo[];
+}
+
 // ========== Slicer Template Models ==========
 
 export interface SlicerOption {

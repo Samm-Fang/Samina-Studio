@@ -1,243 +1,528 @@
-* { box-sizing: border-box; }
-html, body {
+@font-face {
+  font-family: "MiSans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src:
+    url("../backend/frontend/dist/fonts/misans/MiSans-Regular.woff2") format("woff2"),
+    url("../frontend/public/fonts/misans/MiSans-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "MiSans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src:
+    url("../backend/frontend/dist/fonts/misans/MiSans-Medium.woff2") format("woff2"),
+    url("../frontend/public/fonts/misans/MiSans-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "MiSans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src:
+    url("../backend/frontend/dist/fonts/misans/MiSans-Semibold.woff2") format("woff2"),
+    url("../frontend/public/fonts/misans/MiSans-Semibold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "MiSans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src:
+    url("../backend/frontend/dist/fonts/misans/MiSans-Bold.woff2") format("woff2"),
+    url("../frontend/public/fonts/misans/MiSans-Bold.woff2") format("woff2");
+}
+
+:root {
+  /* Master artwork ratio: 1024 x 619 inside 860 x 536 transparent Electron window */
+  --stage-w: 812px;
+  --stage-h: 491px;
+  --card-radius: 28px;
+
+  --splash-ink: #1d1718;
+  --splash-ink-secondary: #4a3537;
+  --splash-ink-muted: #8b6064;
+  --splash-ink-subtle: #a47e81;
+  --splash-crimson: #c73320;
+  --splash-crimson-bright: #e34a3a;
+  --splash-rose: #c96f78;
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
   margin: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
+  background: transparent;
+  font-family: "MiSans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
-body {
-  background: #141213;
-  color: #f6f3f2;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
-  -webkit-app-region: drag;
-  -webkit-font-smoothing: antialiased;
-}
-
-.splash-shell {
-  position: relative;
+.splash-frame {
   width: 100%;
   height: 100%;
   display: flex;
-  flex-direction: row;
-  background:
-    radial-gradient(circle at 12% 14%, rgba(199, 51, 32, 0.16), transparent 46%),
-    linear-gradient(135deg, #171415 0%, #121011 58%, #1d1416 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  align-items: center;
+  justify-content: center;
+  padding: 12px 24px 32px 24px;
+  background: transparent;
 }
 
-/* Left editorial / studio info column (PS / Affinity style) */
-.splash-info {
+.splash-stage {
   position: relative;
-  z-index: 2;
-  width: 300px;
+  width: var(--stage-w);
+  height: var(--stage-h);
   flex: none;
+  container-type: inline-size;
+  -webkit-app-region: drag;
+}
+
+/* Layer 1: Rounded Card Container + Split Texture Background */
+.splash-card {
+  position: absolute;
+  left: 14.6484%;
+  top: 23.2633%;
+  width: 85.3516%;
+  height: 76.7367%;
+  border-radius: var(--card-radius);
+  overflow: hidden;
+  z-index: 1;
+  box-shadow:
+    0 22px 44px -16px rgba(42, 12, 14, 0.36),
+    0 8px 18px -8px rgba(28, 12, 14, 0.2);
+}
+
+.splash-card-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+  pointer-events: none;
+}
+
+.splash-card-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 0 0 1px rgba(130, 38, 42, 0.12);
+  z-index: 2;
+}
+
+/* Layer 2: Vertical "Samina" Typography + Sweeping Bottom Crimson Ribbon */
+.splash-layer-ribbon {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  display: block;
+}
+
+/* Layer 3: Left Editorial Info Panel */
+.splash-left {
+  position: absolute;
+  left: 17.6%;
+  top: 27.8%;
+  width: 34.8%;
+  height: 57.8%;
+  z-index: 4;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 28px 26px 24px 28px;
-  background: linear-gradient(180deg, rgba(26, 22, 23, 0.92) 0%, rgba(18, 15, 16, 0.96) 100%);
-  border-right: 1px solid rgba(255, 255, 255, 0.07);
 }
 
-.brand-head {
+/* --- Tier 1: Brand Lockup --- */
+.brand-block {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 0.72cqw;
 }
 
-.brand-badge {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
+.brand-lockup {
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: linear-gradient(145deg, #a64a46 0%, #6f2927 100%);
-  box-shadow:
-    0 10px 24px rgba(111, 41, 39, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  gap: 1.0cqw;
 }
 
-.brand-badge img {
-  width: 34px;
-  height: 34px;
+.brand-logo {
+  width: 4.85cqw;
+  height: 4.85cqw;
   object-fit: contain;
+  flex: none;
+  filter: brightness(0);
+  opacity: 0.9;
+  transform: translateY(-0.08cqw);
+  pointer-events: none;
 }
 
-.brand-copy h1 {
+.brand-title {
   margin: 0;
   font-family: "Times New Roman", "华文中宋", "STZhongsong", Georgia, serif;
-  font-size: 27px;
+  font-size: 3.95cqw;
   font-weight: 800;
-  letter-spacing: -0.015em;
-  line-height: 1.15;
-  color: #faf7f6;
+  letter-spacing: -0.024em;
+  line-height: 1.04;
+  color: var(--splash-ink);
+  white-space: nowrap;
 }
 
 .brand-meta {
-  margin-top: 8px;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 0.65cqw;
+  padding-left: 0.15cqw;
+}
+
+.brand-subtitle {
+  margin: 0;
+  font-size: 1.28cqw;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--splash-ink-muted);
+  white-space: nowrap;
 }
 
 .version-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 11px;
+  padding: 0.18cqw 0.65cqw;
+  border-radius: 0.6cqw;
+  font-size: 1.02cqw;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
-  color: #f3c8cd;
-  background: rgba(201, 111, 120, 0.16);
+  color: #9e2d34;
+  background: rgba(201, 111, 120, 0.17);
   border: 1px solid rgba(201, 111, 120, 0.34);
+  line-height: 1.35;
+  white-space: nowrap;
 }
 
-.brand-tagline {
-  font-size: 11.5px;
-  color: #9e9697;
-  letter-spacing: 0.01em;
+.brand-rule {
+  margin-top: 0.45cqw;
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    rgba(199, 51, 32, 0.34) 0%,
+    rgba(201, 111, 120, 0.18) 52%,
+    transparent 100%
+  );
 }
 
-.layer-swatches {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+/* --- Tier 2: Layered Static Quip Section (Per-launch random) --- */
+.quip-block {
   margin-top: auto;
-  margin-bottom: 22px;
-}
-
-.swatch {
-  height: 4px;
-  border-radius: 2px;
-}
-
-.swatch.s1 { width: 28px; background: #c73320; }
-.swatch.s2 { width: 20px; background: #c96f78; }
-.swatch.s3 { width: 14px; background: #e3c2b8; }
-.swatch.s4 { width: 10px; background: #585051; }
-
-.splash-footer {
+  margin-bottom: 1.7cqw;
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0.52cqw;
+  padding: 1.0cqw 1.2cqw 1.0cqw 1.42cqw;
+  border-radius: 1.15cqw;
+  background: rgba(255, 255, 255, 0.46);
+  border: 1px solid rgba(199, 51, 32, 0.09);
+  /* Clear of the vertical Samina i-dot at x=49.8% */
+  width: 90%;
 }
 
-.progress-row {
+.quip-block::before {
+  content: "";
+  position: absolute;
+  left: 0.42cqw;
+  top: 0.98cqw;
+  bottom: 0.98cqw;
+  width: 0.28cqw;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--splash-crimson) 0%, var(--splash-rose) 100%);
+}
+
+.quip-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  min-height: 18px;
+  gap: 0.45cqw;
 }
 
-#status {
+.quip-kicker {
+  font-size: 0.96cqw;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--splash-crimson);
+  line-height: 1.2;
+}
+
+.quip-divider-dot {
+  width: 0.25cqw;
+  height: 0.25cqw;
+  border-radius: 50%;
+  background: rgba(199, 51, 32, 0.38);
+  flex: none;
+}
+
+.quip-category {
+  font-size: 1.04cqw;
+  font-weight: 600;
+  color: var(--splash-ink-muted);
+  line-height: 1.2;
+}
+
+.quip-body-wrap {
+  min-height: 4.4cqw;
+  display: flex;
+  align-items: center;
+}
+
+.quip-text {
   margin: 0;
-  font-size: 12px;
+  font-size: 1.28cqw;
   font-weight: 500;
-  color: #d6cecf;
-  letter-spacing: 0.01em;
+  line-height: 1.56;
+  color: var(--splash-ink-secondary);
+  letter-spacing: 0.005em;
 }
 
-progress {
-  appearance: none;
-  width: 100%;
-  height: 3px;
-  border: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.1);
+.quip-text strong {
+  font-weight: 600;
+  color: var(--splash-ink);
 }
 
-progress::-webkit-progress-bar {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 999px;
-}
-
-progress::-webkit-progress-value {
-  background: linear-gradient(90deg, #c96f78 0%, #c73320 100%);
-  border-radius: 999px;
-  transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.legal {
-  margin: 4px 0 0;
-  font-size: 10.5px;
-  color: #746d6e;
-  letter-spacing: 0.01em;
-}
-
-/* Right artwork showcase column */
-.splash-artwork {
-  position: relative;
-  flex: 1;
-  min-width: 0;
+/* --- Tier 3: Loading Status & Progress Bar --- */
+.loading-block {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 72% 24%, rgba(199, 51, 32, 0.34), transparent 58%),
-    radial-gradient(circle at 26% 84%, rgba(201, 111, 120, 0.22), transparent 56%),
-    linear-gradient(150deg, #241618 0%, #171213 55%, #2b181a 100%);
+  flex-direction: column;
+  gap: 0.66cqw;
+  width: 94%;
 }
 
-.art-grid {
+.loading-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8cqw;
+}
+
+.loading-status-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55cqw;
+  min-width: 0;
+}
+
+.status-dot {
+  width: 0.55cqw;
+  height: 0.55cqw;
+  border-radius: 50%;
+  background: var(--splash-crimson);
+  flex: none;
+  animation: pulseDot 1.6s ease-in-out infinite;
+}
+
+.status-dot.is-ready {
+  background: #2f8f54;
+  animation: none;
+}
+
+.loading-status {
+  margin: 0;
+  font-size: 1.38cqw;
+  font-weight: 600;
+  color: var(--splash-ink);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.loading-percent {
+  font-size: 1.16cqw;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--splash-ink-muted);
+  flex: none;
+}
+
+.progress-track {
+  position: relative;
+  width: 100%;
+  height: 0.72cqw;
+  border-radius: 999px;
+  background: rgba(46, 36, 37, 0.84);
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.progress-fill {
+  position: relative;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--splash-crimson-bright) 0%,
+    var(--splash-crimson) 55%,
+    var(--splash-rose) 100%
+  );
+  overflow: hidden;
+}
+
+.progress-fill::after {
+  content: "";
   position: absolute;
   inset: 0;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-  background-size: 24px 24px;
-  mask-image: radial-gradient(circle at 55% 50%, #000 35%, transparent 90%);
-  -webkit-mask-image: radial-gradient(circle at 55% 50%, #000 35%, transparent 90%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.36) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: shimmerSweep 1.8s var(--ease-standard) infinite;
 }
 
-.art-glow {
-  position: absolute;
-  width: 260px;
-  height: 260px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(201, 111, 120, 0.24) 0%, transparent 70%);
-  filter: blur(18px);
+.progress-fill.is-ready::after {
+  animation: none;
+  opacity: 0;
 }
 
-.art-decal {
+.loading-legal {
+  margin: 0.1cqw 0 0;
+  font-size: 1.02cqw;
+  font-weight: 400;
+  color: var(--splash-ink-subtle);
+  letter-spacing: 0.015em;
+  opacity: 0.86;
+}
+
+/* Layer 4: Foreground Character (Garnet) */
+.splash-garnet-clip {
   position: absolute;
-  top: 14px;
-  right: -8px;
-  height: 54px;
-  width: auto;
-  opacity: 0.42;
+  inset: 0;
+  z-index: 5;
   pointer-events: none;
-  mask-image: linear-gradient(to right, transparent 0%, #000 22%, #000 92%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 22%, #000 92%, transparent 100%);
+  clip-path: inset(0px 0px 0px 0px round 0px 0px var(--card-radius) var(--card-radius));
 }
 
-.art-frame {
-  position: relative;
-  z-index: 1;
-  padding: 18px 22px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow:
-    0 20px 44px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-#art {
-  position: relative;
-  width: 210px;
-  height: 290px;
-}
-
-canvas {
+.splash-layer-garnet {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(-6px 8px 14px rgba(56, 12, 16, 0.18));
+}
+
+/* ==========================================================================
+   ENTRANCE CHOREOGRAPHY
+   ========================================================================== */
+
+.splash-stage.is-entering .splash-card {
+  animation: cardEnter 320ms var(--ease-standard) both;
+}
+
+.splash-stage.is-entering .splash-layer-ribbon {
+  animation: ribbonEnter 400ms var(--ease-standard) 60ms both;
+}
+
+.splash-stage.is-entering .splash-layer-garnet {
+  animation: garnetEnter 420ms var(--ease-standard) 85ms both;
+}
+
+.splash-stage.is-entering .brand-block {
+  animation: tierEnter 300ms var(--ease-standard) 100ms both;
+}
+
+.splash-stage.is-entering .quip-block {
+  animation: tierEnter 300ms var(--ease-standard) 150ms both;
+}
+
+.splash-stage.is-entering .loading-block {
+  animation: tierEnter 300ms var(--ease-standard) 200ms both;
+}
+
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ribbonEnter {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes garnetEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tierEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
 }

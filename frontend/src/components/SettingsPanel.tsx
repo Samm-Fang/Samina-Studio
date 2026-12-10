@@ -57,6 +57,7 @@ import Dropdown from "./ui/Dropdown";
 import HelpDot from "./ui/HelpDot";
 import RadioGroup from "./ui/RadioGroup";
 import Slider from "./ui/Slider";
+import { UpdateCheckSection } from "./UpdateCheckPanel";
 import Switch from "./ui/Switch";
 import SlicerLogo from "./slicer/SlicerLogo";
 import MachineSelectionDialog from "./settings/MachineSelectionDialog";
@@ -906,6 +907,7 @@ export default function SettingsPanel() {
       item("gradient-banding", "conversion", "settings.group_conversion_color", "settings.auto_replace_gradient_heading"),
       item("svg-clarity", "conversion", "settings.group_conversion_geometry", "settings.svg_pixels_per_mm_heading"),
       item("smooth-vector", "conversion", "settings.group_conversion_preview", "settings.smooth_vector_preview_heading"),
+      item("check-update", "maintenance", "settings.group_maintenance_updates", "update_check_btn"),
       item("backup-reset", "maintenance", "settings.group_maintenance_backup", "settings.export_settings_btn"),
       item("cache", "maintenance", "settings.group_maintenance_cache", "settings.cache"),
     ];
@@ -1887,6 +1889,15 @@ export default function SettingsPanel() {
             <section
               className="settings-content md3-reveal mx-auto flex w-full max-w-4xl flex-col gap-7 pb-8"
             >
+              {/* Group 4.0: Software Updates (GitHub Releases) */}
+              <SettingsGroup
+                testId="settings-group-maintenance-updates"
+                title={t("settings.group_maintenance_updates")}
+                description={t("settings.group_maintenance_updates_desc")}
+              >
+                <UpdateCheckSection testIdPrefix="settings-update" />
+              </SettingsGroup>
+
               {/* Group 4.1: Local Data & Usage Overview */}
               <SettingsGroup
                 testId="settings-group-maintenance-overview"

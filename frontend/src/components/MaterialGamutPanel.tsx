@@ -6,6 +6,7 @@ import type {
   SavedMaterialLibraryItem,
 } from "../api/types";
 import { useI18n } from "../i18n/context";
+import { useMaterialGamutIntentStore } from "../stores/materialGamutIntentStore";
 import {
   buildHueChromaPoints,
   buildHueLightnessPoints,
@@ -56,6 +57,12 @@ export default function MaterialGamutPanel() {
   const [result, setResult] = useState<MaterialGamutResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [inspectedPresetName, setInspectedPresetName] = useState<string | null>(null);
+
+  const pendingGamutRequest = useMaterialGamutIntentStore((s) => s.pendingRequest);
+  const consumeGamutInspection = useMaterialGamutIntentStore(
+    (s) => s.consumeGamutInspection,
+  );
 
   // Target color reachability probe state
   const [targetHex, setTargetHex] = useState("#C96F78");
@@ -201,36 +208,91 @@ export default function MaterialGamutPanel() {
     };
   }, [probeResult]);
 
+  const runGamutWithParams = useCallback(
+    async (params: {
+      directoryNames: string[];
+      layerCount: number;
+      layerHeight: number;
+      substrate: "white" | "black";
+    }) => {
+      if (params.directoryNames.length === 0) return;
+      if (params.directoryNames.length ** params.layerCount > MAX_GAMUT_RECIPES) return;
+      gamutAbortRef.current?.abort();
+      const controller = new AbortController();
+      gamutAbortRef.current = controller;
+      setLoading(true);
+      setError(null);
+      try {
+        const next = await queryMaterialGamut(
+          {
+            directory_names: params.directoryNames,
+            layer_count: params.layerCount,
+            layer_height_mm: params.layerHeight,
+            substrate: params.substrate,
+          },
+          controller.signal,
+        );
+        if (!controller.signal.aborted) {
+          setResult(next);
+        }
+      } catch (queryError) {
+        if (!controller.signal.aborted) {
+          setError(
+            queryError instanceof Error ? queryError.message : t("material_gamut_failed"),
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [t],
+  );
+
   const runGamut = useCallback(async () => {
     if (selected.length === 0 || overLimit) return;
-    gamutAbortRef.current?.abort();
-    const controller = new AbortController();
-    gamutAbortRef.current = controller;
-    setLoading(true);
+    await runGamutWithParams({
+      directoryNames: selected,
+      layerCount,
+      layerHeight,
+      substrate,
+    });
+  }, [layerCount, layerHeight, overLimit, runGamutWithParams, selected, substrate]);
+
+  useEffect(() => {
+    if (!pendingGamutRequest) return;
+    let cancelled = false;
+    const req = pendingGamutRequest;
+    const nextDirs = [...req.directoryNames];
+    const nextLayers = req.layerCount;
+    const nextSubstrate = req.substrate;
+    const nextLayerHeight = req.layerHeightMm;
+    setSelected(nextDirs);
+    setLayerCount(nextLayers);
+    setSubstrate(nextSubstrate);
+    setLayerHeight(nextLayerHeight);
+    setInspectedPresetName(req.presetName ?? null);
+    setProbeResult(null);
     setError(null);
-    try {
-      const next = await queryMaterialGamut(
-        {
-          directory_names: selected,
-          layer_count: layerCount,
-          layer_height_mm: layerHeight,
-          substrate,
-        },
-        controller.signal,
-      );
-      if (!controller.signal.aborted) {
-        setResult(next);
-      }
-    } catch (queryError) {
-      if (!controller.signal.aborted) {
-        setError(queryError instanceof Error ? queryError.message : t("material_gamut_failed"));
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-      }
+    setPickerOpen(false);
+    if (req.autoQuery && nextDirs.length > 0 && nextDirs.length ** nextLayers <= MAX_GAMUT_RECIPES) {
+      void runGamutWithParams({
+        directoryNames: nextDirs,
+        layerCount: nextLayers,
+        layerHeight: nextLayerHeight,
+        substrate: nextSubstrate,
+      });
     }
-  }, [layerCount, layerHeight, overLimit, selected, substrate, t]);
+    queueMicrotask(() => {
+      if (!cancelled) {
+        consumeGamutInspection(req.requestId);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [consumeGamutInspection, pendingGamutRequest, runGamutWithParams]);
 
   const runProbe = useCallback(async () => {
     if (selected.length === 0 || overLimit) return;
@@ -298,11 +360,11 @@ export default function MaterialGamutPanel() {
           </div>
 
           <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {selectedItems.length === 0 ? (
+            {selected.length === 0 ? (
               <p className="text-xs text-[var(--md-on-surface-variant)]">
                 {t("material_gamut_empty_palette")}
               </p>
-            ) : (
+            ) : selectedItems.length > 0 ? (
               selectedItems.map((item) => (
                 <span
                   key={item.directory_name}
@@ -323,12 +385,22 @@ export default function MaterialGamutPanel() {
                     aria-label={`${t("material_virtual_remove")} ${item.material_name}`}
                     onClick={() => {
                       setSelected((prev) => prev.filter((dir) => dir !== item.directory_name));
+                      setInspectedPresetName(null);
                       setProbeResult(null);
                     }}
                     className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full text-[11px] text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-container-highest)] hover:text-[var(--md-on-surface)]"
                   >
                     ×
                   </button>
+                </span>
+              ))
+            ) : (
+              selected.map((dir) => (
+                <span
+                  key={dir}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] py-0.5 pl-2 pr-1.5 text-[11px] text-[var(--md-on-surface)]"
+                >
+                  <span className="truncate max-w-[140px] font-medium">{dir}</span>
                 </span>
               ))
             )}
@@ -360,6 +432,7 @@ export default function MaterialGamutPanel() {
                 className="shrink-0 whitespace-nowrap"
                 onClick={() => {
                   setSelected([]);
+                  setInspectedPresetName(null);
                   setResult(null);
                   setProbeResult(null);
                 }}
@@ -610,6 +683,23 @@ export default function MaterialGamutPanel() {
 
       {/* Right visualization stage */}
       <section className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain p-4 sm:p-5">
+        {inspectedPresetName && (
+          <div
+            data-testid="material-gamut-preset-banner"
+            className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-primary-container)]/45 px-4 py-2.5 text-xs font-medium text-[var(--md-on-surface)]"
+          >
+            <span>
+              {t("material_gamut_inspecting_preset").replace("{name}", inspectedPresetName)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setInspectedPresetName(null)}
+              className="rounded-lg px-2 py-0.5 text-[11px] text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-container-high)] hover:text-[var(--md-on-surface)]"
+            >
+              ×
+            </button>
+          </div>
+        )}
         {error && (
           <StatusBanner tone="error" role="alert" className="mb-4">
             {error}
@@ -620,11 +710,13 @@ export default function MaterialGamutPanel() {
           <div className="flex flex-1 flex-col items-center justify-center rounded-3xl border border-dashed border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]/60 p-8 text-center">
             <div className="max-w-md space-y-2">
               <h3 className="text-base font-semibold text-[var(--md-on-surface)]">
-                {t("material_gamut_empty_stage_title")}
+                {loading ? t("material_gamut_loading") : t("material_gamut_empty_stage_title")}
               </h3>
-              <p className="text-xs leading-5 text-[var(--md-on-surface-variant)]">
-                {t("material_gamut_empty_stage_desc")}
-              </p>
+              {!loading && (
+                <p className="text-xs leading-5 text-[var(--md-on-surface-variant)]">
+                  {t("material_gamut_empty_stage_desc")}
+                </p>
+              )}
             </div>
           </div>
         ) : (
@@ -838,6 +930,7 @@ export default function MaterialGamutPanel() {
         initialSelected={selected}
         onConfirm={(next) => {
           setSelected(next);
+          setInspectedPresetName(null);
           setProbeResult(null);
           setPickerOpen(false);
         }}

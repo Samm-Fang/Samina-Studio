@@ -5,6 +5,7 @@ import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import { electronAPI } from "../integrations/electron";
 import Button from "../components/ui/Button";
 import CloseButton from "../components/ui/CloseButton";
+import { UpdateCheckSection } from "../components/UpdateCheckPanel";
 import CreditsGarden from "./CreditsGarden";
 import { useCreditsCatalog } from "./useCreditsCatalog";
 
@@ -98,8 +99,11 @@ export default function AboutDialog({ page, onNavigate, onClose }: {
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <a className="ghost-control rounded-lg px-3 py-2 text-sm" href="https://luminastudio.com.cn/" target="_blank" rel="noreferrer">{t("about_website")}</a>
-              <a className="ghost-control rounded-lg px-3 py-2 text-sm" href="https://github.com/lumina-layer-studio/Lumina-studio" target="_blank" rel="noreferrer">{t("about_github")}</a>
+              <a className="ghost-control rounded-lg px-3 py-2 text-sm" href="https://github.com/Samm-Fang/Samina-Studio" target="_blank" rel="noreferrer">{t("about_github")}</a>
               <button ref={creditsRef} type="button" className="ghost-control rounded-lg px-3 py-2 text-sm" onClick={() => onNavigate("credits")}>{t("credits_title")}</button>
+            </div>
+            <div className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-4">
+              <UpdateCheckSection compact testIdPrefix="about-update" />
             </div>
           </div>
         </div>

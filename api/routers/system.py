@@ -42,10 +42,12 @@ from api.schemas.system import (
     DeviceProfileInfo,
     PrinterInfo,
     PrinterListResponse,
+    ReleaseAssetInfo,
     SaveSettingsResponse,
     SlicerInfo,
     SlicerListResponse,
     StatsResponse,
+    UpdateCheckResponse,
     UserSettings,
     UserSettingsResponse,
 )
@@ -1229,4 +1231,64 @@ def get_stats() -> StatsResponse:
         calibrations=data.get("calibrations", 0),
         extractions=data.get("extractions", 0),
         conversions=data.get("conversions", 0),
+    )
+
+
+@router.get("/check-update")
+async def check_for_updates(current_version: str = "") -> UpdateCheckResponse:
+    """Check GitHub Releases for a newer Samina Studio version.
+    检查 GitHub Releases 是否存在更新版本。
+    """
+    from core.app_updates import (
+        UpdateCheckError,
+        check_github_release_update,
+        resolve_local_app_version,
+    )
+
+    resolved_current = current_version.strip() or resolve_local_app_version()
+    try:
+        result = await run_in_threadpool(check_github_release_update, resolved_current)
+    except UpdateCheckError as exc:
+        log.warning(
+            "GitHub Releases update check failed",
+            extra={
+                "event": "system_check_update_failed",
+                "current_version": resolved_current,
+                "error_code": exc.code,
+                "error_message": exc.message,
+            },
+        )
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    log.info(
+        "GitHub Releases update check completed",
+        extra={
+            "event": "system_check_update_done",
+            "repo": result.repo,
+            "current_version": result.current_version,
+            "latest_version": result.latest_version,
+            "has_update": result.has_update,
+        },
+    )
+    return UpdateCheckResponse(
+        status="success",
+        repo=result.repo,
+        current_version=result.current_version,
+        latest_version=result.latest_version,
+        release_name=result.release_name,
+        release_url=result.release_url,
+        releases_page_url=result.releases_page_url,
+        published_at=result.published_at,
+        release_notes=result.release_notes,
+        prerelease=result.prerelease,
+        has_update=result.has_update,
+        assets=[
+            ReleaseAssetInfo(
+                name=asset.name,
+                size=asset.size,
+                download_url=asset.download_url,
+                content_type=asset.content_type,
+            )
+            for asset in result.assets
+        ],
     )

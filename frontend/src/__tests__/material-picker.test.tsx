@@ -15,7 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedMaterialLibraryItem } from "../api/types";
 import MaterialPickerDialog from "../components/ui/MaterialPickerDialog";
 import { useConverterStore } from "../stores/converter";
+import { useMaterialGamutIntentStore } from "../stores/materialGamutIntentStore";
 import { SAMINA_PRESETS_STORAGE_KEY, usePresetStore } from "../stores/presetStore";
+import { useWidgetStore } from "../stores/widgetStore";
 
 function makeMaterial(
   overrides: Partial<SavedMaterialLibraryItem> & {
@@ -892,9 +894,12 @@ describe("converter store — selectedMaterialDirNames persistence", () => {
     expect(useConverterStore.getState().threemfDiskPath).toBeNull();
   });
 
-  it("renders 3D calibration thumbnails, supports saving selected materials as presets, and applies/deletes preset cards", () => {
+  it("renders 3D calibration thumbnails, supports direct preset card selection, and opens gamut details", () => {
+    useMaterialGamutIntentStore.getState().clear();
+    useWidgetStore.setState({ activeTab: "converter" });
     const onConfirm = vi.fn();
-    renderPicker({ onConfirm });
+    const onCancel = vi.fn();
+    renderPicker({ onConfirm, onCancel });
 
     // Material archive cards render 3D CalibrationThumbnail images rather than flat color squares
     const firstCard = screen.getAllByTestId("material-picker-product-card")[0];
@@ -940,10 +945,29 @@ describe("converter store — selectedMaterialDirNames persistence", () => {
     expect(within(presetCard).getByText("2 种耗材")).toBeInTheDocument();
 
     const savedPresetId = usePresetStore.getState().filamentPresets[0].id;
-    fireEvent.click(screen.getByTestId(`material-preset-apply-${savedPresetId}`));
+    // Clicking the preset card directly selects its materials (no "应用预设" button)
+    expect(screen.queryByTestId(`material-preset-apply-${savedPresetId}`)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(`material-preset-select-${savedPresetId}`));
     expect(within(presetCard).getByTestId("material-preset-active-badge")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "完成" }));
     expect(onConfirm).toHaveBeenCalledWith(["JAYO/red-pla", "瑞贝思/blue-pla"]);
+
+    // Clicking "详细信息" closes the picker and navigates to material-recipe gamut with 5 layers / white base
+    const detailsBtn = screen.getByTestId(`material-preset-details-${savedPresetId}`);
+    expect(detailsBtn).toHaveTextContent("详细信息");
+    fireEvent.click(detailsBtn);
+
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(useWidgetStore.getState().activeTab).toBe("material-recipe");
+    expect(useMaterialGamutIntentStore.getState().pendingRequest).toMatchObject({
+      presetId: savedPresetId,
+      presetName: "红蓝双色套装",
+      directoryNames: ["JAYO/red-pla", "瑞贝思/blue-pla"],
+      layerCount: 5,
+      substrate: "white",
+      layerHeightMm: 0.08,
+      autoQuery: true,
+    });
   });
 });

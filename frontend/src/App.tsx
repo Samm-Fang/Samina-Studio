@@ -44,6 +44,7 @@ import {
 import { useSettingsStore } from "./stores/settingsStore";
 import { useSingleStageStore } from "./stores/singleStageStore";
 import { useExtractorStore } from "./stores/extractorStore";
+import { useUpdateStore } from "./stores/updateStore";
 import { collectConverterKeepFileIds, useConverterStore } from "./stores/converter";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -89,6 +90,9 @@ const FiveColorQueryPanel = lazy(() => import("./components/FiveColorQueryPanel"
 const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
 const WorkshopPanel = lazy(() => import("./workshop/WorkshopPanel"));
 const AboutDialog = lazy(() => import("./credits/AboutDialog"));
+const UpdateCheckDialog = lazy(() =>
+  import("./components/UpdateCheckPanel").then((m) => ({ default: m.UpdateCheckDialog })),
+);
 const AnnouncementDialog = lazy(() => import("./components/ui/AnnouncementDialog"));
 const BugReportModal = lazy(() =>
   import("./components/BugReportModal").then((m) => ({ default: m.BugReportModal })),
@@ -266,6 +270,9 @@ function AppContent({ connected }: { connected: boolean | null }) {
   const workspace = useWorkspaceMode();
   const reproMode = useReproMode();
   const headerNavAlignment = useSettingsStore((s) => s.headerNavAlignment);
+  const openUpdateDialog = useUpdateStore((s) => s.openDialog);
+  const updateDialogOpen = useUpdateStore((s) => s.dialogOpen);
+  const hasUpdateAvailable = useUpdateStore((s) => s.status === "available");
   const mergedTitlebar = electronAPI?.platform === "darwin" || electronAPI?.platform === "win32";
   const headerRef = useRef<HTMLElement>(null);
   const headerContentProbeRef = useRef<HTMLSpanElement>(null);
@@ -546,8 +553,10 @@ function AppContent({ connected }: { connected: boolean | null }) {
           <HeaderMenu
             backendStatus={connected === null ? "checking" : connected ? "ok" : "fail"}
             reproTicketId={reproMode.enabled ? reproMode.ticketId : null}
+            hasUpdateAvailable={hasUpdateAvailable}
             onReportBug={() => openBugReport("")}
             onOpenAbout={openAbout}
+            onCheckUpdates={() => openUpdateDialog(true)}
           />
         </div>
 
@@ -696,6 +705,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
         </div>
       </main>
       {infoPage && <Suspense fallback={<LoadingSpinner />}><AboutDialog page={infoPage} onNavigate={setInfoPage} onClose={closeAbout} /></Suspense>}
+      {updateDialogOpen && <Suspense fallback={null}><UpdateCheckDialog /></Suspense>}
       {!infoOpen && announcementReady && announcement.visible && (
         <Suspense fallback={null}>
           <AnnouncementDialog

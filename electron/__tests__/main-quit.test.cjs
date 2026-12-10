@@ -177,10 +177,14 @@ async function fixture(t, platform, mode = "healthy", prepareUserData = () => {}
       response.emit("data", Buffer.from(JSON.stringify({ status: "ok", service: "lumina-studio", desktop_instance_id: "source-test" })));
       response.emit("end");
       await until(mainWindow);
-      mainWindow().emit("ready-to-show");
       const splash = windows.find(w => w.options.webPreferences?.preload?.endsWith('splash-preload.cjs'));
-      assert.equal(splash, undefined, 'startup splash popup should not be created');
+      assert.ok(splash, 'startup splash window should be created');
+      assert.equal(splash.options.transparent, true, 'splash window uses transparent frameless silhouette');
+      mainWindow().emit("ready-to-show");
+      await until(() => ipcHandlers.get('studio-splash-state')({ sender: splash.webContents, senderFrame: splash.webContents.mainFrame })?.ready);
+      ipcMain.emit('studio-splash-finished', { sender: splash.webContents, senderFrame: splash.webContents.mainFrame });
       await until(() => mainWindow().visible);
+      assert.equal(splash.isDestroyed(), true, 'splash closes after main window is presented');
     },
   };
 }
