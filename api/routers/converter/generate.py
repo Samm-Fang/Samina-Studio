@@ -451,9 +451,9 @@ def _prepare_model_surface_converter_params(
     converter_params["enable_cloisonne"] = False
     converter_params["enable_coating"] = False
     converter_params["enable_base_layer_height_modifier"] = False
-    converter_params["backing_infill_density_percent"] = (
-        PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT
-    )
+    # Model-surface overlays require solid backing, unlike standalone colour
+    # models, which are allowed to use the generic sparse default.
+    converter_params["backing_infill_density_percent"] = 100
     return converter_params
 
 

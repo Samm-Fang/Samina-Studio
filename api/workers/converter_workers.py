@@ -1456,7 +1456,8 @@ def worker_generate_model_surface_overlay(
         raise PlateZPlanError(
             "Explicit plate Z plan is not supported for model surface overlay generation."
         )
-    if int(converter_params.get("backing_infill_density_percent", PrinterConfig.BACKING_INFILL_DENSITY_DEFAULT_PERCENT)) < 100:
+    # Direct worker callers also default to solid model-surface backing.
+    if int(converter_params.setdefault("backing_infill_density_percent", 100)) < 100:
         raise ValueError(
             "Sparse backing infill is not supported for model surface generation."
         )

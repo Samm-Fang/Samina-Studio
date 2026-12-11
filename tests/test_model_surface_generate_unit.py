@@ -287,6 +287,7 @@ def test_generate_routes_model_surface_session_to_overlay_worker(
                 "add_loop": True,
                 "enable_fridge_magnet": True,
                 "model_enable": True,
+                "backing_infill_density_percent": 100,
             },
         },
     )
@@ -569,7 +570,8 @@ def test_worker_generate_model_surface_overlay_exports_bambu_3mf(tmp_path):
     assert captured["preserve_template_filament_slots"] is False
     assert captured["preview_colors"] == overlay.preview_colors
     assert captured["cover_source"] == str(image_path)
-    assert captured["settings"] == {"layer_height": "0.04"}
+    assert captured["settings"]["layer_height"] == "0.04"
+    assert captured["settings"]["backing_infill_density"] == "100%"
     assert captured["enable_base_layer_height_modifier"] is False
     assert captured["enable_wipe_tower_auto_placement"] is False
     assert captured["device_profile_id"] == "OrcaSlicer:bbl:bambu-lab-p1s:0.4"
