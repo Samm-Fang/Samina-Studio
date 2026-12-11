@@ -1,0 +1,177 @@
+name: Samina Windows x64 release candidate
+
+on:
+  push:
+    branches: [release/windows-v2.0.1-samina.4-r3]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: samina-win-x64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-verified-installer:
+    if: github.repository == 'Samm-Fang/Samina-Studio' && github.ref == 'refs/heads/release/windows-v2.0.1-samina.4-r3'
+    runs-on: windows-2022
+    timeout-minutes: 65
+    env:
+      PYTHONUTF8: '1'
+      VERSION_SUFFIX: '-samina.4'
+      PRODUCT_NAME: Samina Studio
+      PYTHON_VERSION: '3.12.10'
+      NODE_VERSION: '22.23.5'
+    steps:
+      - name: Preserve reviewed source bytes on Windows
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Freeze the release source to the parent of the workflow commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $revision = (git rev-list --parents -n 1 HEAD).Split(' ')
+          if ($LASTEXITCODE -ne 0 -or $revision.Count -ne 2 -or $revision[0] -ne $env:GITHUB_SHA) { throw 'Expected exactly one candidate-workflow parent' }
+          $source = $revision[1]
+          $changed = @(git diff --name-only "$source" "$env:GITHUB_SHA")
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/samina-windows-release-candidate.yml') {
+            throw 'The build branch tip must contain only the workflow on top of the reviewed source.'
+          }
+          if ($source -cne 'e9b32cc3f9bdc6593bd26bb528c6a8703a2b3c9c') { throw 'Source SHA differs from this reviewed build candidate' }
+          git checkout --detach "$source"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $source) { throw 'Could not check out reviewed source' }
+          "SAMINA_SOURCE_SHA=$source" >> $env:GITHUB_ENV
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 10.33.2
+          run_install: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.23.5'
+          architecture: x64
+      - name: Install Python wheel environment and validate dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { throw 'Creating venv failed' }
+          $py = (Resolve-Path ".venv/Scripts/python.exe").Path
+          & $py -m pip install --disable-pip-version-check -r requirements.txt packaging
+          if ($LASTEXITCODE -ne 0) { throw 'Installing Python runtime dependencies failed' }
+          & $py -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependency check failed' }
+          "SAMINA_BUILD_PYTHON=$py" >> $env:GITHUB_ENV
+      - name: Build frontend with its lockfile
+        shell: pwsh
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend install failed' }
+          pnpm --dir frontend build
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+      - name: Build unsigned installer and verify the staged runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Get-Content electron/package.json -Raw | ConvertFrom-Json
+          if ($package.version -ne '2.0.1') { throw 'Unexpected application version: adjust release branch/version before building' }
+          $version = $package.version + $env:VERSION_SUFFIX
+          $assetName = "Samina-Studio-$version-win-x64.exe"
+          $output = Join-Path $env:RUNNER_TEMP "samina-build-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $downloadDir = Join-Path $env:RUNNER_TEMP "samina-input-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $releaseFiles = Join-Path $env:RUNNER_TEMP "samina-release-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $downloadDir, $releaseFiles | Out-Null
+
+          $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+          if (-not $makensis) { $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe' }
+          if (-not (Test-Path -LiteralPath $makensis -PathType Leaf)) { throw 'Expected installed NSIS on windows-2022 runner' }
+          $nsisVersion = ((& $makensis /VERSION) -join '').Trim()
+          if ($LASTEXITCODE -ne 0 -or $nsisVersion -notmatch '^v?3\.10(?:\D|$)') { throw "Unexpected NSIS version: $nsisVersion" }
+
+          $lock = Get-Content electron/pnpm-lock.yaml -Raw
+          $match = [regex]::Match($lock, '(?m)^  electron@(\d+\.\d+\.\d+):\r?$')
+          if (-not $match.Success) { throw 'Electron version missing from lockfile' }
+          $electron = $match.Groups[1].Value
+          $archive = "electron-v$electron-win32-x64.zip"
+          $uri = "https://github.com/electron/electron/releases/download/v$electron"
+          Invoke-WebRequest -Uri "$uri/$archive" -OutFile (Join-Path $downloadDir $archive) -TimeoutSec 180
+          Invoke-WebRequest -Uri "$uri/SHASUMS256.txt" -OutFile (Join-Path $downloadDir 'SHASUMS256.txt') -TimeoutSec 60
+
+          & $env:SAMINA_BUILD_PYTHON scripts/build_windows_test_installer.py --electron-zip (Join-Path $downloadDir $archive) --electron-shasums (Join-Path $downloadDir 'SHASUMS256.txt') --makensis $makensis --output-dir $output --product-name "$env:PRODUCT_NAME" --package-name samina-studio --version-suffix="$env:VERSION_SUFFIX" --installer-name $assetName
+          if ($LASTEXITCODE -ne 0) { throw 'Verified packaging failed' }
+
+          $installer = Join-Path $output $assetName
+          $checksumName = [System.IO.Path]::ChangeExtension($assetName, '.sha256')
+          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $supplied = (Get-Content -LiteralPath (Join-Path $output $checksumName) -Raw).Trim()
+          if ($supplied -cne "$digest  $assetName") { throw 'Installer checksum or asset name mismatch' }
+          $packageMetadata = Get-Content (Join-Path $output 'app/resources/app/package.json') -Raw | ConvertFrom-Json
+          if ($packageMetadata.version -cne $version -or $packageMetadata.productName -cne $env:PRODUCT_NAME) {
+            throw 'Packaged version or product name mismatch'
+          }
+          Copy-Item -LiteralPath $installer, (Join-Path $output $checksumName) -Destination $releaseFiles
+          $provenance = [ordered]@{
+            source_sha = $env:SAMINA_SOURCE_SHA
+            build_workflow_sha = $env:GITHUB_SHA
+            workflow_run_id = $env:GITHUB_RUN_ID
+            workflow_attempt = $env:GITHUB_RUN_ATTEMPT
+            runner_image = $env:ImageVersion
+            electron_version = $electron
+            nsis_version = $nsisVersion
+            python_version = $env:PYTHON_VERSION
+            node_version = $env:NODE_VERSION
+            dependency_snapshot = (& $env:SAMINA_BUILD_PYTHON -m pip list --format=json | ConvertFrom-Json)
+            installer = $assetName
+            sha256 = $digest
+            bytes = (Get-Item -LiteralPath $installer).Length
+            publisher_signature = 'not signed'
+            packaged_backend_smoke = 'health, vectorizer defaults, graceful shutdown'
+          }
+          $provenance | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $releaseFiles 'build-provenance.json') -Encoding utf8NoBOM
+          "SAMINA_RELEASE_FILES=$releaseFiles" >> $env:GITHUB_ENV
+          "SAMINA_INSTALLER=$installer" >> $env:GITHUB_ENV
+      - name: Verify a clean per-user NSIS install and installed backend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $install = Join-Path $env:RUNNER_TEMP "samina-installed-$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $install) { throw 'Smoke install target must be new' }
+          $process = Start-Process -FilePath $env:SAMINA_INSTALLER -ArgumentList @('/S', "/D=$install") -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Silent NSIS install failed: $($process.ExitCode)" }
+          foreach ($path in @('Samina Studio.exe', 'resources/app/package.json', 'resources/backend/python/python.exe', 'Uninstall.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $install $path) -PathType Leaf)) { throw "Installed file missing: $path" }
+          }
+          try {
+            $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SaminaStudio'
+            $registration = Get-ItemProperty -LiteralPath $regPath
+            if ($registration.DisplayName -cne 'Samina Studio' -or $registration.DisplayVersion -cne '2.0.1-samina.4' -or $registration.InstallLocation -cne $install) {
+              throw 'Upgrade registration does not match the production installer identity'
+            }
+            $env:SAMINA_SMOKE_INSTALL_DIR = $install
+            @'
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, 'scripts')
+          from profile_backend_cold_start import probe
+          backend = Path(os.environ['SAMINA_SMOKE_INSTALL_DIR']) / 'resources/backend'
+          report = probe(backend, backend/'python/python.exe', isolated=True)
+          print(f"Installed backend: health=200, defaults=200, graceful_shutdown=true, ready={report['ready_s']:.3f}s")
+          '@ | & $env:SAMINA_BUILD_PYTHON -
+            if ($LASTEXITCODE -ne 0) { throw 'Installed runtime smoke test failed' }
+          } finally {
+            Start-Process -FilePath (Join-Path $install 'Uninstall.exe') -ArgumentList '/S' -PassThru -Wait | Out-Null
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Samina-Studio-2.0.1-samina.4-win-x64
+          path: ${{ env.SAMINA_RELEASE_FILES }}/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
