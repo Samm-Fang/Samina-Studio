@@ -39,6 +39,15 @@ def allowed(path: Path) -> bool:
             and path.suffix.lower() not in SECRET_EXT)
 
 
+def allowed_wheel_member(path: Path, distribution: str) -> bool:
+    """Preserve OpenTelemetry's importable logs package in its own wheel."""
+    if distribution == "opentelemetry-api" and path.parts[:2] == ("opentelemetry", "logs"):
+        # "logs" here is a module name, not a generated log directory. Apply the
+        # normal private/runtime-file filter to everything inside the package.
+        return len(path.parts) > 2 and allowed(Path(*path.parts[2:]))
+    return allowed(path) or path.as_posix() == "certifi/cacert.pem"
+
+
 def scan_assets(root: Path) -> list[str]:
     files = set()
     for group in ASSETS:
@@ -116,7 +125,7 @@ def runtime_sources() -> dict[str, Path]:
                 continue
             rel = path.relative_to(site)
             # certifi's public CA bundle is required for HTTPS.
-            if allowed(rel) or rel.as_posix() == "certifi/cacert.pem":
+            if allowed_wheel_member(rel, name):
                 sources["python/Lib/site-packages/" + rel.as_posix()] = path
     native_modules = ("fatcat_metadata*.pyd", "lumina_svg_core/_lumina_svg_core*.pyd",
                       "neroued_3mf/_neroued_3mf*.pyd", "neroued_vectorizer/_core*.pyd")
