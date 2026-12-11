@@ -1750,6 +1750,7 @@ function QuantizeColorsControl() {
         min={8}
         max={upperBound}
         step={step}
+        scale={quantize_colors_unlocked ? "logarithmic" : "linear"}
         onChange={setQuantizeColors}
       />
       <Button
