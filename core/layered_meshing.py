@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover - exercised through import isolation
             return args[0]
         return lambda function: function
 
+from core.gpu_mesh_contacts import try_count_contacts
 from core.mesh_export_parts import MeshExportPartRange, set_mesh_export_part_ranges
 from core.layered_z import map_doubled_layer_z, validate_layer_z_edges
 
@@ -1902,10 +1903,14 @@ def build_labeled_surface_mesh(
         structure=ndimage.generate_binary_structure(3, 1),
     )
     # Contacts are defined between distinct six-connected components.
-    source_edge_contacts, source_point_contacts = (
-        _count_source_contacts(selected, component_labels, layer_widths)
-        if component_count > 1 else (0, 0)
-    )
+    source_contacts = (0, 0)
+    if component_count > 1:
+        gpu_contacts = try_count_contacts(component_labels, layer_widths)
+        source_contacts = (
+            gpu_contacts if gpu_contacts is not None
+            else _count_source_contacts(selected, component_labels, layer_widths)
+        )
+    source_edge_contacts, source_point_contacts = source_contacts
     effective_policy = policy or LayeredMeshPolicy()
     lattice_audit = _LatticeFloat32Audit()
     vertex_chunks: list[np.ndarray] = []

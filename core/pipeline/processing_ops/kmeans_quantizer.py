@@ -15,6 +15,7 @@ import numpy as np
 import cv2
 from scipy.spatial import KDTree
 from core.pipeline.processing_ops.color_histogram import RGB_LOOKUP_BLOCK_PIXELS, pack_rgb24
+from core.pipeline.processing_ops.gpu_kmeans import gpu_kmeans_enabled, try_quantize_gpu
 from core.task_parallelism import resolve_task_parallelism
 
 _log = get_logger(__name__)
@@ -455,87 +456,79 @@ def quantize_colors(
     if low_unique_result is not None:
         return low_unique_result if selected_rgb is None else rgb.copy()
 
-    _cache_key = ("rgb", effective_n_colors, seed, rgb.shape, mask_arr is not None)
-    _cache_arrays = (rgb,) if selected_rgb is None else (selected_rgb, mask_arr)
-    cached_result = _cached_quantization(_cache_key, _cache_arrays)
+    use_gpu = gpu_kmeans_enabled(rgb, total_pixels, effective_n_colors)
+    cpu_key = ("rgb", effective_n_colors, seed, rgb.shape, mask_arr is not None)
+    gpu_key = (*cpu_key, "opencl")
+    cache_key = gpu_key if use_gpu else cpu_key
+    cache_arrays = (rgb,) if selected_rgb is None else (selected_rgb, mask_arr)
+    cached_result = _cached_quantization(cache_key, cache_arrays)
     if cached_result is not None:
         if mask_arr is not None:
             cached_result[~mask_arr] = rgb[~mask_arr]
         return cached_result
 
-    t0 = time.time()
+    t0 = time.perf_counter()
+    pixels_full = rgb.reshape(-1, 3) if selected_rgb is None else selected_rgb
     if total_pixels > KMEANS_PIXEL_THRESHOLD:
         if selected_rgb is None:
-            # 计算缩放比例，目标 50 万像素
             scale_factor = np.sqrt(total_pixels / KMEANS_PIXEL_THRESHOLD)
-            small_h = int(h / scale_factor)
-            small_w = int(w / scale_factor)
-
-            _log.debug(
-                f"🚀 Pre-scaling optimization: {w}×{h} → {small_w}×{small_h} ({total_pixels:,} → {small_w*small_h:,} pixels)"
-            )
-
-            # 缩小图片
+            small_h = max(1, int(h / scale_factor))
+            small_w = max(1, int(w / scale_factor))
             rgb_small = cv2.resize(rgb, (small_w, small_h), interpolation=cv2.INTER_AREA)
-            pixels_small = rgb_small.reshape(-1, 3).astype(np.float32)
+            training = rgb_small.reshape(-1, 3)
         else:
-            # A spatial resize would blend air into selected pixels. Jittered
-            # stratified sampling covers the full selected sequence without
-            # phase-locking onto periodic pixel patterns. Its temporary index
-            # arrays are bounded by KMEANS_PIXEL_THRESHOLD, not image size.
-            sample_indices = _stratified_sample_indices(
-                total_pixels,
-                KMEANS_PIXEL_THRESHOLD,
-                seed,
-            )
-            pixels_small = selected_rgb[sample_indices].astype(np.float32)
-
-        # 在降采样像素上做 K-Means（使用 K-Means++ 初始化）
-        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.5)
-        flags = cv2.KMEANS_PP_CENTERS  # K-Means++ 初始化
-
-        t_kmeans = time.time()
-        _log.debug(f"K-Means++ on downscaled image ({effective_n_colors} colors)...")
-        cv2.setRNGSeed(seed)  # 固定随机种子，确保 K-Means 结果可复现
-        _, _, centers = cv2.kmeans(pixels_small, effective_n_colors, None, criteria, 5, flags)
-        _log.debug(f"⏱️ K-Means: {time.time() - t_kmeans:.2f}s")
-
-        # 用得到的 centers 直接映射原图（不再迭代，只做最近邻查找）
-        t_map = time.time()
-        _log.debug(f"Mapping centers to full image...")
-        pixels_full = rgb.reshape(-1, 3) if selected_rgb is None else selected_rgb
-        quantized_pixels = _map_to_rgb_centers(pixels_full, centers.astype(np.float32))
-        _log.debug(f"⏱️ KDTree query: {time.time() - t_map:.2f}s")
-
-        if mask_arr is None:
-            quantized_image = quantized_pixels.reshape(h, w, 3)
-        else:
-            quantized_image = rgb.copy()
-            quantized_image[mask_arr] = quantized_pixels
-
-        _log.debug(f"✅ Pre-scaling optimization complete!")
+            # Avoid mixing transparent pixels when forming the training set.
+            sample_indices = _stratified_sample_indices(total_pixels, KMEANS_PIXEL_THRESHOLD, seed)
+            training = selected_rgb[sample_indices]
+        projection = pixels_full
+        max_iterations, epsilon, attempts = 50, 0.5, 5
     else:
-        # 小图直接做 K-Means
-        _log.debug(f"K-Means++ quantization to {effective_n_colors} colors...")
-        pixels = (
-            rgb.reshape(-1, 3).astype(np.float32)
-            if selected_rgb is None
-            else selected_rgb.astype(np.float32)
+        training = pixels_full
+        projection = None
+        max_iterations, epsilon, attempts = 100, 0.2, 10
+
+    quantized_pixels = None
+    if use_gpu and effective_n_colors <= len(training) <= KMEANS_PIXEL_THRESHOLD:
+        quantized_pixels = try_quantize_gpu(
+            training, projection, effective_n_colors, seed,
+            max_iterations=max_iterations, epsilon=epsilon, attempts=attempts,
         )
-        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 0.2)
-        flags = cv2.KMEANS_PP_CENTERS
+        if quantized_pixels is not None:
+            _log.debug(
+                "OpenCL k-means completed",
+                extra={
+                    "event": "opencl_kmeans_done",
+                    "pixel_count": total_pixels,
+                    "training_count": len(training),
+                    "duration_ms": round((time.perf_counter() - t0) * 1000, 3),
+                },
+            )
+    if quantized_pixels is None:
+        if use_gpu:
+            # A fallback result has CPU semantics even if this invocation requested a GPU.
+            cache_key = cpu_key
+            cached_result = _cached_quantization(cache_key, cache_arrays)
+            if cached_result is not None:
+                if mask_arr is not None:
+                    cached_result[~mask_arr] = rgb[~mask_arr]
+                return cached_result
+        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, max_iterations, epsilon)
+        cv2.setRNGSeed(seed)
+        _, labels, centers = cv2.kmeans(
+            training.astype(np.float32), effective_n_colors, None, criteria, attempts, cv2.KMEANS_PP_CENTERS,
+        )
+        quantized_pixels = (
+            _map_to_rgb_centers(projection, centers)
+            if projection is not None
+            else centers.astype(np.uint8)[labels.ravel()]
+        )
 
-        cv2.setRNGSeed(seed)  # 固定随机种子，确保 K-Means 结果可复现
-        _, labels, centers = cv2.kmeans(pixels, effective_n_colors, None, criteria, 10, flags)
-
-        centers = centers.astype(np.uint8)
-        quantized_pixels = centers[labels.flatten()]
-        if mask_arr is None:
-            quantized_image = quantized_pixels.reshape(h, w, 3)
-        else:
-            quantized_image = rgb.copy()
-            quantized_image[mask_arr] = quantized_pixels
-    _log.debug(f"⏱️ Total quantization: {time.time() - t0:.2f}s")
+    if mask_arr is None:
+        quantized_image = quantized_pixels.reshape(h, w, 3)
+    else:
+        quantized_image = rgb.copy()
+        quantized_image[mask_arr] = quantized_pixels
+    _log.debug("Total quantization: %.2fs", time.perf_counter() - t0)
 
     # Post-quantization ``cv2.medianBlur`` has been removed. It used to run
     # a per-channel median on the quantized RGB image, which synthesised new
@@ -550,5 +543,5 @@ def quantize_colors(
     # 下游 isolated_pixel_cleanup 共同完成，后者在材料矩阵上工作不破坏调色板。)
     _log.debug(f"Quantization complete!")
     # 写入缓存（LRU 简化：超限时清空最旧条目）
-    _store_quantization(_cache_key, _cache_arrays, quantized_image)
+    _store_quantization(cache_key, cache_arrays, quantized_image)
     return quantized_image
