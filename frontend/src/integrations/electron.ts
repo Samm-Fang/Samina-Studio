@@ -9,6 +9,7 @@ interface ElectronAPI {
   onApplicationMenuCommand?: (listener: (command: string) => void) => () => void;
   setLanguage: (lang: string) => void;
   getAppVersion: () => Promise<string>;
+  claimWelcomePoster?: () => Promise<boolean>;
   openReleaseUrl?: (url: string) => Promise<{ opened: boolean }>;
   getNativeBedModel?: (
     deviceProfileId: string,

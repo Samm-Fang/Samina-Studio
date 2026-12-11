@@ -83,6 +83,9 @@ def installer_script(payload: Path, installer: Path, *, product: str = PRODUCT, 
         "",
         'Section "Uninstall"',
         "  SetShellVarContext current",
+        # This marker lives with the installed app, not with its version or settings.
+        # In-place upgrades leave it intact; a clean reinstall offers the poster again.
+        '  Delete "$INSTDIR\\resources\\.samina-welcome-seen"',
         f'  Delete "$DESKTOP\\{product}.lnk"',
         f'  Delete "$SMPROGRAMS\\{product}.lnk"',
         f'  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}"',

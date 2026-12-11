@@ -6,7 +6,8 @@ import type { HealthResponse } from "./api/types";
 import { trackLuminaEvent } from "./analytics/umami";
 import { useAutoPreview } from "./hooks/useAutoPreview";
 import { useVectorPreviewRenderer } from "./hooks/useVectorPreviewRenderer";
-import { useAnnouncement } from "./hooks/useAnnouncement";
+import { useSaminaWelcome } from "./hooks/useSaminaWelcome";
+import SaminaWelcomePoster from "./components/ui/SaminaWelcomePoster";
 import { usePuzzleLayoutPreview } from "./hooks/usePuzzleLayoutPreview";
 import { useSessionLease } from "./hooks/useSessionLease";
 import { usePlateSessionLease } from "./hooks/usePlateSessionLease";
@@ -93,7 +94,6 @@ const AboutDialog = lazy(() => import("./credits/AboutDialog"));
 const UpdateCheckDialog = lazy(() =>
   import("./components/UpdateCheckPanel").then((m) => ({ default: m.UpdateCheckDialog })),
 );
-const AnnouncementDialog = lazy(() => import("./components/ui/AnnouncementDialog"));
 const BugReportModal = lazy(() =>
   import("./components/BugReportModal").then((m) => ({ default: m.BugReportModal })),
 );
@@ -248,7 +248,6 @@ function WidgetToggles() {
 
 function AppContent({ connected }: { connected: boolean | null }) {
   const { t } = useI18n();
-  const announcement = useAnnouncement();
   const converterSessionId = useConverterStore((s) => s.sessionId);
   const converterKeepFileIds = useConverterStore(
     useShallow((s) => collectConverterKeepFileIds(s)),
@@ -318,10 +317,13 @@ function AppContent({ connected }: { connected: boolean | null }) {
     ? "px-3 sm:px-4"
     : "px-3 sm:px-4 lg:px-6";
 
-  const [announcementReady, setAnnouncementReady] = useState(false);
+  const [welcomeReady, setWelcomeReady] = useState(false);
   const [bugReportOpen, setBugReportOpen] = useState(false);
   const [infoPage, setInfoPage] = useState<"about" | "credits" | null>(null);
   const infoOpen = infoPage !== null;
+  const welcome = useSaminaWelcome(
+    connected === true && welcomeReady && !infoOpen && !bugReportOpen && !updateDialogOpen && !reproMode.enabled,
+  );
   const restoreInfoFocus = useRef<(() => void) | null>(null);
   const openAbout = useCallback((restoreFocus?: () => void) => {
     if (!restoreInfoFocus.current) {
@@ -452,7 +454,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
   }, [activeTab, activeConverterSubTab, workspace.mode]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setAnnouncementReady(true), 600);
+    const timer = window.setTimeout(() => setWelcomeReady(true), 600);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -706,17 +708,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
       </main>
       {infoPage && <Suspense fallback={<LoadingSpinner />}><AboutDialog page={infoPage} onNavigate={setInfoPage} onClose={closeAbout} /></Suspense>}
       {updateDialogOpen && <Suspense fallback={null}><UpdateCheckDialog /></Suspense>}
-      {!infoOpen && announcementReady && announcement.visible && (
-        <Suspense fallback={null}>
-          <AnnouncementDialog
-            open={true}
-            entries={announcement.entries}
-            entry={announcement.entry}
-            onClose={announcement.close}
-            onDismissVersion={announcement.dismissThisVersion}
-          />
-        </Suspense>
-      )}
+      {welcome.visible && <SaminaWelcomePoster onClose={welcome.close} />}
       {bugReportOpen && (
         <Suspense fallback={null}>
           <BugReportModal
@@ -738,10 +730,10 @@ function AppContent({ connected }: { connected: boolean | null }) {
         onDismiss={dismissErrorTicketPrompt}
         onSuppress={suppressErrorTicketPrompt}
       />
-      {/* Beginner tutorial: offered once after the release announcement is
+      {/* Beginner tutorial: offered once after the first-run poster is
           gone, and never during bug-report reproduction sessions. */}
       <TutorialHost
-        canAutoOffer={!infoOpen && announcementReady && !announcement.visible && !reproMode.enabled}
+        canAutoOffer={!infoOpen && welcomeReady && welcome.settled && !welcome.visible && !reproMode.enabled}
       />
       {/* Extractor ColorChecker calibration popup. Mounted at the app root so
           it appears regardless of whether the extractor is opened as the

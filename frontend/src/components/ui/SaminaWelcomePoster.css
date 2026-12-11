@@ -1,0 +1,106 @@
+.samina-welcome {
+  --welcome-paper: #f7eeeb;
+  --welcome-ink: #291a1b;
+  --welcome-accent: #a62c30;
+  color: var(--md-on-surface);
+  background: var(--md-surface);
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 1.35rem;
+  width: min(51rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
+  overflow: auto;
+  margin: auto;
+  padding: 0;
+}
+.samina-welcome::backdrop {
+  background: rgb(26 14 16 / .67);
+  backdrop-filter: blur(5px);
+}
+.samina-welcome-cover {
+  position: relative;
+  isolation: isolate;
+  min-height: 20rem;
+  color-scheme: light;
+  color: var(--welcome-ink);
+  background: var(--welcome-paper);
+  overflow: hidden;
+}
+.samina-welcome-paper,
+.samina-welcome-garnet {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+}
+.samina-welcome-paper { inset: 0; width: 100%; height: 100%; object-fit: fill; }
+.samina-welcome-garnet { right: -1%; top: -7%; width: 84%; height: auto; }
+.samina-welcome-cover-copy {
+  position: relative;
+  width: 53%;
+  padding: 2.15rem 1.2rem 1.9rem 2.65rem;
+}
+.samina-welcome-eyebrow {
+  color: #812128;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .14em;
+  line-height: 1.4;
+}
+.samina-welcome-title {
+  margin: 1rem 0 .95rem;
+  font: 700 clamp(3rem, 8vw, 5.9rem)/.77 Georgia, "Times New Roman", serif;
+  letter-spacing: -.067em;
+}
+.samina-welcome-title:focus { outline: none; }
+.samina-welcome-title span { display: block; padding-left: .1em; font-size: .83em; font-style: italic; color: var(--welcome-accent); }
+.samina-welcome-deck { font-size: .88rem; font-weight: 650; line-height: 1.45; }
+.samina-welcome-close { position: absolute; z-index: 2; top: .85rem; right: .85rem; color: #fff8f3; }
+.samina-welcome-close button { background: rgb(93 21 25 / .82); color: inherit; }
+.samina-welcome-body { padding: 1.35rem 2.65rem 1.25rem; }
+.samina-welcome-intro { margin: 0 0 1.2rem; font-size: .92rem; line-height: 1.6; }
+.samina-welcome-features {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .9rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.samina-welcome-features li { min-width: 0; border-top: 1px solid var(--md-outline-variant); padding-top: .6rem; }
+.samina-welcome-number { color: var(--md-primary); font: italic 700 1rem/1.3 Georgia, serif; }
+.samina-welcome-features h3 { font-size: .91rem; line-height: 1.4; font-weight: 720; margin: .19rem 0 .28rem; }
+.samina-welcome-features p { color: var(--md-on-surface-variant); font-size: .83rem; line-height: 1.55; margin: 0; }
+.samina-welcome-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .65rem;
+  border-top: 1px solid var(--md-outline-variant);
+  margin-top: 1.2rem;
+  padding-top: .9rem;
+  font-size: .72rem;
+  color: var(--md-on-surface-variant);
+}
+.samina-welcome .samina-welcome-enter {
+  flex-shrink: 0;
+  min-height: 2.55rem;
+  padding-inline: 1.25rem;
+}
+.samina-welcome button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.samina-welcome-close button:focus-visible { outline-color: #fff8f3; }
+
+@media (max-width: 580px) {
+  .samina-welcome { width: calc(100vw - 1.2rem); max-height: calc(100dvh - 1.2rem); border-radius: .95rem; }
+  .samina-welcome-cover { min-height: 13.9rem; }
+  .samina-welcome-cover-copy { padding: 1.7rem .3rem 1.3rem 1.2rem; width: 57%; }
+  .samina-welcome-garnet { width: 116%; right: -4%; top: auto; bottom: 0; }
+  .samina-welcome-title { margin: .88rem 0; font-size: clamp(2.68rem, 10.5vw, 3.7rem); }
+  .samina-welcome-eyebrow { font-size: .66rem; letter-spacing: .09em; }
+  .samina-welcome-deck { font-size: .74rem; width: 92%; }
+  .samina-welcome-body { padding: 1rem 1.2rem 1.1rem; }
+  .samina-welcome-features { grid-template-columns: 1fr; gap: .52rem; }
+  .samina-welcome-features li { display: grid; grid-template-columns: 1.65rem 1fr; padding-top: .5rem; }
+  .samina-welcome-features h3 { margin: 0; }
+  .samina-welcome-features p { grid-column: 2; margin-top: .13rem; }
+}

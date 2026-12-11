@@ -2,9 +2,13 @@
 
 Use this guide before editing `frontend/src/data/announcements.ts`, changing `useAnnouncement` / `AnnouncementDialog` history semantics, or preparing announcement updates for user-visible changes.
 
+## Samina's startup surface
+
+Samina Studio shows its branded welcome poster once per installation. The desktop claim is not tied to a version; in-place upgrades leave it intact, and a clean uninstall removes it. The browser development/web fallback records the first display for that origin. See GitHub Releases or the separate update checker for version changes. The Lumina archive below is retained for compatibility and is not opened by the Samina startup screen.
+
 ## Source Of Truth
 
-- Source of truth: `frontend/src/data/announcements.ts`; rendered by `AnnouncementDialog` via `useAnnouncement` on first launch
+- Source of truth: `frontend/src/data/announcements.ts`; historically rendered by `AnnouncementDialog` via `useAnnouncement`
 - Announcement copy is the deliberate exception to the regular `frontend/src/i18n/translations.ts` UI-string rule
 - Any PR merged to the default branch that introduces a user-visible change (new feature, behavior change, UX fix, notable stability fix) must be reflected in the announcement file in a follow-up commit or PR
 

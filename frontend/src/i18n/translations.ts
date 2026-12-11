@@ -9109,6 +9109,38 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "取消",
     en: "Cancel",
   },
+  samina_welcome_wordmark_first: { zh: "Samina", en: "Samina" },
+  samina_welcome_wordmark_last: { zh: "Studio", en: "Studio" },
+  samina_welcome_origin: {
+    zh: "源自 Lumina Studio 2",
+    en: "Built on Lumina Studio 2",
+  },
+  samina_welcome_deck: {
+    zh: "图像编辑与多色打印工作台",
+    en: "The multi-material image workbench",
+  },
+  samina_welcome_intro: {
+    zh: "Samina 是 Lumina Studio 2 的社区分支，把排版、修图、配色和整盘导出收进同一个桌面工作台。",
+    en: "Samina is a community fork of Lumina Studio 2 that brings layout, image editing, color matching, and plate export into one desktop workbench.",
+  },
+  samina_welcome_plate: { zh: "位图和 SVG 同盘", en: "One plate, many objects" },
+  samina_welcome_plate_detail: {
+    zh: "同盘排版、逐对象调参数，切换全局与对象检查。",
+    en: "Arrange bitmap and SVG objects together, with plate defaults and per-object controls.",
+  },
+  samina_welcome_edit: { zh: "原地修图与矢量化", en: "Edit and vectorize in place" },
+  samina_welcome_edit_detail: {
+    zh: "裁剪、曲线、局部换色，转为 SVG 时保留排版。",
+    en: "Crop, adjust curves, recolor locally, and replace a bitmap with SVG without losing its layout.",
+  },
+  samina_welcome_color: { zh: "耗材配色与整盘 3MF", en: "Layered color and plate 3MF" },
+  samina_welcome_color_detail: {
+    zh: "用实测耗材配色，解锁 30 层，预览分层后导出整盘 3MF。",
+    en: "Match real material profiles, unlock 30 color layers, and inspect the layers before exporting the whole plate.",
+  },
+  samina_welcome_credit: { zh: "Garnet · Samm Fang 的原创角色", en: "Garnet · original character by Samm Fang" },
+  samina_welcome_close: { zh: "关闭欢迎海报", en: "Close welcome poster" },
+  samina_welcome_enter: { zh: "进入工作台", en: "Enter the workbench" },
   announcement_title: {
     zh: "版本更新",
     en: "What's New",

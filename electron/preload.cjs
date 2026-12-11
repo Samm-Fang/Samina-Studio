@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   setLanguage: (lang) => ipcRenderer.send("set-language", lang),
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
+  claimWelcomePoster: () => ipcRenderer.invoke("claim-samina-welcome-poster"),
   getNativeBedModel: (deviceProfileId) =>
     ipcRenderer.invoke("get-native-bed-model", deviceProfileId),
   getWorkshopRuntimeMode: () =>

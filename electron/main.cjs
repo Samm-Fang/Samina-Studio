@@ -24,6 +24,7 @@ if (launcherStartup.enabled) {
   app.on('will-quit', () => launcherStartup.failed());
 }
 const { saveGeneratedFile } = require("./generated-file-save.cjs");
+const { claimWelcomePoster } = require("./welcome-poster.cjs");
 const { createApplicationMenu } = require("./application-menu.cjs");
 const {
   createGeneratedFileDirectoryState,
@@ -869,6 +870,15 @@ ipcMain.on("set-language", (_event, lang) => {
     currentLang = lang;
     logSys(`Language set to ${lang}`);
   }
+});
+
+ipcMain.handle("claim-samina-welcome-poster", (event) => {
+  if (!isTrustedMainFrameSender(event, win, trustedMainFrameUrl)) return false;
+  return claimWelcomePoster({
+    resourcesPath: process.resourcesPath,
+    userDataPath: app.getPath("userData"),
+    packaged: app.isPackaged,
+  });
 });
 
 ipcMain.handle("get-app-version", () => {
