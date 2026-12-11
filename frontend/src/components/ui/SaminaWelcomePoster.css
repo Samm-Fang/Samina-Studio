@@ -22,19 +22,18 @@
   color-scheme: light;
   color: #100807;
   background: var(--welcome-cover-red);
-  overflow: visible;
+  overflow: hidden;
 }
-/* The portrait has no frame; use its original transparency and feather
-   only the tail onto the body. The dialog clips the external perimeter. */
+/* Let the transparent artwork sit directly on the solid red cover.
+   The cover edge, not a separate artwork panel, divides it from the body. */
 .samina-welcome-art {
   position: absolute;
-  inset: 0 0 -1.55rem;
+  inset: 0;
   z-index: 1;
   contain: paint;
   overflow: visible;
   pointer-events: none;
   user-select: none;
-  mask-image: linear-gradient(#000 calc(100% - 2.4rem), transparent 100%);
 }
 .samina-welcome-garnet {
   position: absolute;
@@ -104,7 +103,6 @@
   .samina-welcome { width: calc(100vw - 1.2rem); max-height: calc(100dvh - 1.2rem); border-radius: .95rem; }
   .samina-welcome-cover { min-height: 13.9rem; }
   .samina-welcome-cover-copy { padding: 1.7rem .3rem 1.3rem 1.2rem; width: 57%; }
-  .samina-welcome-art { bottom: -1.05rem; mask-image: linear-gradient(#000 calc(100% - 1.65rem), transparent 100%); }
   .samina-welcome-garnet { width: 205%; min-width: 38rem; right: -23%; top: -39%; }
   .samina-welcome-title { margin: .88rem 0; font-size: clamp(2.68rem, 10.5vw, 3.7rem); }
   .samina-welcome-eyebrow { font-size: .66rem; letter-spacing: .09em; }
