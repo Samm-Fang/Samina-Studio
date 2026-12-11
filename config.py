@@ -9,6 +9,8 @@ import sys
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 
+from core.task_parallelism import default_outer_worker_count
+
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -190,7 +192,7 @@ class WorkerPoolConfig:
         MAX_WORKERS (int): Max number of worker processes. (最大工作进程数)
     """
 
-    MAX_WORKERS: int = min(os.cpu_count() or 2, 4)
+    MAX_WORKERS: int = default_outer_worker_count()
 
     @staticmethod
     def _log_invalid_env(
@@ -260,6 +262,8 @@ class WorkerPoolConfig:
             cls.MAX_WORKERS,
             event="worker_pool_max_workers_invalid",
         )
+        if sys.platform == "win32":
+            cfg.MAX_WORKERS = min(cfg.MAX_WORKERS, 61)
         return cfg
 
 

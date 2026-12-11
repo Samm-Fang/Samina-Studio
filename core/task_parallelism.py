@@ -171,6 +171,15 @@ def _resolve_requested_ceiling(
     return requested, True
 
 
+def default_outer_worker_count(effective_cpu: int | None = None) -> int:
+    """Leave capacity for inner stages while scaling concurrent requests."""
+    if effective_cpu is None:
+        effective_cpu = get_effective_cpu_capacity().effective_cpu_count
+    # Preserve the usual four slots on desktop CPUs and reserve headroom
+    # for native kernels when scaling out on larger machines.
+    return max(1, min(8, effective_cpu, max(4, effective_cpu // 4)))
+
+
 def resolve_task_parallelism_plan(
     workload: WorkloadKind,
     *,
@@ -246,14 +255,18 @@ def resolve_task_parallelism_plan(
         else _positive_int(hard_max_workers)
     )
 
-    default_outer_workers = min(effective_cpu, 4)
+    snapshot_path = current_demand_snapshot_path()
+    # Standalone pipeline callers retain their conservative inner budget.
+    default_outer_workers = (
+        default_outer_worker_count(effective_cpu) if snapshot_path is not None else min(effective_cpu, 4)
+    )
     configured_outer_workers = _positive_int_or_default(
         os.getenv("LUMINA_MAX_WORKERS"),
         default_outer_workers,
     )
     if outer_demand is None:
         demand_state = read_outer_demand(
-            current_demand_snapshot_path(),
+            snapshot_path,
             fallback_outer_workers=configured_outer_workers,
         )
         demand = demand_state.outer_demand

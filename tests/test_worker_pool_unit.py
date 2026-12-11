@@ -11,13 +11,13 @@ from concurrent.futures import Future
 from contextlib import suppress
 import json
 import logging
-import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -283,18 +283,17 @@ class TestMaxWorkers:
         pool = WorkerPoolManager(max_workers=3)
         assert pool.max_workers == 3
 
-    def test_default_max_workers(self) -> None:
+    @pytest.mark.parametrize(("effective_cpu", "expected"), [(1, 1), (6, 4), (16, 4), (24, 6), (32, 8)])
+    def test_default_max_workers(self, monkeypatch, effective_cpu, expected) -> None:
+        monkeypatch.setattr(
+            "api.worker_pool.get_effective_cpu_capacity",
+            lambda: SimpleNamespace(effective_cpu_count=effective_cpu),
+        )
         pool = WorkerPoolManager()
-        expected = min(os.cpu_count() or 2, 4)
-        assert pool.max_workers == expected
-
-    def test_none_max_workers_uses_default(self) -> None:
-        pool = WorkerPoolManager(max_workers=None)
-        expected = min(os.cpu_count() or 2, 4)
-        assert pool.max_workers == expected
-
-
-
+        try:
+            assert pool.max_workers == expected
+        finally:
+            pool.shutdown()
 
 
 class TestWorkerPoolConfigEnvValidation:

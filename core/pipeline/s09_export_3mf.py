@@ -163,7 +163,7 @@ def run(ctx: dict) -> dict:
     _export_t0 = time.perf_counter() if _bench_enabled else None
 
     base_name = os.path.splitext(os.path.basename(image_path))[0]
-    out_path = os.path.join(MODELS_DIR, generate_model_filename(base_name, modeling_mode, color_mode))
+    out_path = os.path.join(MODELS_DIR, generate_model_filename(base_name, modeling_mode, color_mode, unique=True))
 
     # Check if scene has any geometry before exporting
     if len(scene.geometry) == 0:

@@ -2622,7 +2622,7 @@ def _run_vector_branch(ctx: dict) -> dict:
         # 2. Export 3MF
         _report_progress(ctx, 0.72, "\u5bfc\u51fa 3MF \u4e2d... | Exporting 3MF...")
         base_name = os.path.splitext(os.path.basename(image_path))[0]
-        out_path = os.path.join(MODELS_DIR, generate_model_filename(base_name, modeling_mode, color_mode))
+        out_path = os.path.join(MODELS_DIR, generate_model_filename(base_name, modeling_mode, color_mode, unique=True))
 
         vec_slot_names = []
         for geom_name, geom in scene.geometry.items():
@@ -2831,7 +2831,9 @@ def _run_vector_branch(ctx: dict) -> dict:
         _report_progress(ctx, 0.82, "\u5b8c\u6210\u751f\u6210\u4e2d... | Finalizing generation...")
         glb_path = None
         glb_t0 = time.perf_counter()
-        reusable_glb_path = ctx.get("preview_glb_path")
+        reusable_glb_path = (
+            ctx.get("preview_glb_path") if ctx.get("generate_export_preview", True) else None
+        )
         if (
             isinstance(reusable_glb_path, str)
             and os.path.isfile(reusable_glb_path)

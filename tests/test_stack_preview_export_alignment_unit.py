@@ -249,7 +249,7 @@ def _export_voxel_3mf(
     image_path = tmp_path / f"{filename}.png"
     Image.new("RGB", (w, h), (255, 255, 255)).save(image_path)
     monkeypatch.setattr(s09, "MODELS_DIR", str(tmp_path))
-    monkeypatch.setattr(s09, "generate_model_filename", lambda *_args: filename)
+    monkeypatch.setattr(s09, "generate_model_filename", lambda *_args, **_kwargs: filename)
 
     ctx: dict[str, object] = {
         "material_matrix": material_matrix,

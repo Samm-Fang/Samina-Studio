@@ -200,7 +200,7 @@ def test_real_s09_package_geometry_and_native_ranges_use_the_same_physical_plan(
     image_path = tmp_path / "source.png"
     Image.new("RGB", (1, 1), (255, 255, 255)).save(image_path)
     monkeypatch.setattr(s09, "MODELS_DIR", str(tmp_path))
-    monkeypatch.setattr(s09, "generate_model_filename", lambda *_args: "physical-plan.3mf")
+    monkeypatch.setattr(s09, "generate_model_filename", lambda *_args, **_kwargs: "physical-plan.3mf")
     context = _context(
         boundaries, color_mode=color_mode, structure_mode=structure_mode,
         image_path=str(image_path), printer_id="bambu-h2d", slicer="BambuStudio",

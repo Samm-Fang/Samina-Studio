@@ -82,7 +82,7 @@ def test_s09_passes_full_slot_names_to_exporter(
         return str(Path(output_path).with_suffix(".zip")) if backing_output == "separate_project" else output_path
 
     monkeypatch.setattr(s09_export_3mf, "MODELS_DIR", str(tmp_path))
-    monkeypatch.setattr(s09_export_3mf, "generate_model_filename", lambda *_args: "native-export.3mf")
+    monkeypatch.setattr(s09_export_3mf, "generate_model_filename", lambda *_args, **_kwargs: "native-export.3mf")
     monkeypatch.setattr(s09_export_3mf, "export_scene_with_bambu_metadata", _fake_export_scene_with_bambu_metadata)
 
     scene = trimesh.Scene()
@@ -158,7 +158,7 @@ def test_s09_records_actual_x_mirror_transform_metadata(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "mirrored-piece.3mf",
+        lambda *_args, **_kwargs: "mirrored-piece.3mf",
     ), patch.object(
         s09_export_3mf,
         "export_scene_with_bambu_metadata",
@@ -184,7 +184,7 @@ def test_s09_passes_base_layer_kwargs_when_ctx_has_them(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "ctx-values.3mf",
+        lambda *_args, **_kwargs: "ctx-values.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         mock_export.return_value = str(tmp_path / "ctx-values.3mf")
 
@@ -214,7 +214,7 @@ def test_s09_relief_export_disables_base_modifier_at_handoff(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "relief.3mf",
+        lambda *_args, **_kwargs: "relief.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         mock_export.return_value = str(tmp_path / "relief.3mf")
 
@@ -238,7 +238,7 @@ def test_s09_falls_back_to_safe_defaults_when_ctx_missing_keys(tmp_path) -> None
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "defaults.3mf",
+        lambda *_args, **_kwargs: "defaults.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         mock_export.return_value = str(tmp_path / "defaults.3mf")
 
@@ -258,7 +258,7 @@ def test_s09_passes_face_up_for_five_color(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "face-up.3mf",
+        lambda *_args, **_kwargs: "face-up.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         mock_export.return_value = str(tmp_path / "face-up.3mf")
 
@@ -281,7 +281,7 @@ def test_s09_does_not_x_mirror_face_up_single_sided_exports(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "face-up-local.3mf",
+        lambda *_args, **_kwargs: "face-up-local.3mf",
     ), patch.object(
         s09_export_3mf,
         "export_scene_with_bambu_metadata",
@@ -310,7 +310,7 @@ def test_s09_passes_face_double_for_doublesided(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "face-double.3mf",
+        lambda *_args, **_kwargs: "face-double.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         mock_export.return_value = str(tmp_path / "face-double.3mf")
 
@@ -323,7 +323,7 @@ def test_s09_passes_device_profile_id_to_exporter(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "registry-device.3mf",
+        lambda *_args, **_kwargs: "registry-device.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         mock_export.return_value = str(tmp_path / "registry-device.3mf")
 
@@ -347,7 +347,7 @@ def test_s09_trims_template_filament_slots_for_material_archive(tmp_path) -> Non
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "material-archive.3mf",
+        lambda *_args, **_kwargs: "material-archive.3mf",
     ), patch.object(
         s09_export_3mf,
         "export_scene_with_bambu_metadata",
@@ -386,7 +386,7 @@ def test_s09_empty_scene_error_log_has_actionable_fields(tmp_path, caplog) -> No
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "empty-scene.3mf",
+        lambda *_args, **_kwargs: "empty-scene.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         result = s09_export_3mf.run(ctx)
 
@@ -419,7 +419,7 @@ def test_s09_writer_error_log_has_actionable_fields(tmp_path, caplog) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "writer-failed.3mf",
+        lambda *_args, **_kwargs: "writer-failed.3mf",
     ), patch.object(s09_export_3mf, "export_scene_with_bambu_metadata", autospec=True) as mock_export:
         mock_export.side_effect = RuntimeError("writer unavailable")
         result = s09_export_3mf.run(ctx)
@@ -457,7 +457,7 @@ def test_s09_centers_export_scene_on_printer_bed(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "centered.3mf",
+        lambda *_args, **_kwargs: "centered.3mf",
     ), patch.object(
         s09_export_3mf,
         "export_scene_with_bambu_metadata",
@@ -493,7 +493,7 @@ def test_s09_can_skip_bed_centering_for_piece_local_exports(tmp_path) -> None:
     with patch.object(s09_export_3mf, "MODELS_DIR", str(tmp_path)), patch.object(
         s09_export_3mf,
         "generate_model_filename",
-        lambda *_args: "piece-local.3mf",
+        lambda *_args, **_kwargs: "piece-local.3mf",
     ), patch.object(
         s09_export_3mf,
         "export_scene_with_bambu_metadata",

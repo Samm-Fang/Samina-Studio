@@ -92,7 +92,7 @@ from utils.merged_bambu_3mf_writer import (
     MergedWriteError,
     MaterialSlot as WriterMaterialSlot,
     build_centered_layout_transform,
-    read_layout_source_bounds_and_slots,
+    read_layout_source,
 )
 from utils.fatcat_metadata import MetadataTarget, select_metadata_target
 from config import (
@@ -2133,6 +2133,7 @@ async def _generate_validated_session_model(
     registry: FileRegistry,
     pool: WorkerPoolManager,
     allow_surface_overlay: bool = True,
+    generate_export_preview: bool = True,
 ) -> dict[str, object]:
     """Validate one session snapshot and run its 3MF worker."""
     from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
@@ -2660,7 +2661,7 @@ async def _generate_validated_session_model(
         request=request,
         sid=session_id,
         registry=registry,
-        reuse_preview_glb=reuse_preview_glb,
+        reuse_preview_glb=generate_export_preview and reuse_preview_glb,
     )
 
     override_material_matrix_path, recipe_override_masks_path = _prepare_recipe_override_worker_inputs(
@@ -2723,6 +2724,8 @@ async def _generate_validated_session_model(
         "material_max_layer_count": dynamic_material_settings[2],
         "material_delta_e00_tolerance": dynamic_material_settings[3],
     }
+    if not generate_export_preview:
+        params["generate_export_preview"] = False
     if session_material_source == "material_archive":
         selected_materials = session_data.get("selected_materials") or []
         params["selected_materials"] = selected_materials
@@ -3889,28 +3892,6 @@ def _resolve_plate_canonical_base_slot_names(
     return list(colour_config["slots"])
 
 
-def _read_layout_source_used_slot_indices(
-    source_3mf_path: str | Path,
-    *,
-    metadata_target: MetadataTarget | None = None,
-) -> set[int] | None:
-    """Read actually-used 0-based source slot indices from a generated 3MF."""
-    import zipfile
-    from utils.fatcat_metadata import _read_source_metadata_parts
-
-    try:
-        with zipfile.ZipFile(source_3mf_path, "r") as zf:
-            source_metadata, _parts = _read_source_metadata_parts(
-                zf, target=metadata_target
-            )
-    except Exception:
-        return None
-    raw_used = source_metadata.get("used_slot_indices")
-    if raw_used is None:
-        return None
-    return {int(index) for index in raw_used}
-
-
 def _align_plate_material_slots(
     raw_slots_per_object: list[list[dict[str, object]]],
     *,
@@ -4194,6 +4175,137 @@ def _resolve_plate_object_content_center_offset_xy(
     return (ox_3d, oy_3d)
 
 
+def _write_generated_plate(
+    body: PlateGenerateRequest,
+    first_params: ConvertGenerateRequest,
+    metadata_target: MetadataTarget,
+    generated_items: list[dict[str, object]],
+    merged_3mf_path: Path,
+) -> list[str]:
+    """Parse and merge this request's source projects in one background job."""
+    raw_slots_per_object: list[list[dict[str, object]]] = []
+    used_slot_indices_per_object: list[set[int] | None] = []
+    build_transforms: list[tuple[float, ...]] = []
+    source_assemblies = []
+    tolerance_mm = 1e-4
+
+    for index, entry in enumerate(generated_items):
+        placement = entry["placement"]  # type: ignore[assignment]
+        session_data = entry["generated"]["session_data"]  # type: ignore[index]
+        threemf_path = str(entry["threemf_path"])
+        try:
+            assembly = read_layout_source(
+                threemf_path, metadata_target=metadata_target, item_index=index,
+            )
+            bounds_xyz = assembly.bounds_xyz
+            min_x, max_x, min_y, max_y, min_z, max_z = bounds_xyz
+            scale_x, scale_y = _resolve_plate_object_scales(
+                placement=placement,
+                bounds_xyz=bounds_xyz,
+                session_data=session_data,
+            )
+            content_center_offset_xy = (
+                _resolve_plate_object_content_center_offset_xy(
+                    placement=placement,
+                    bounds_xyz=bounds_xyz,
+                    session_data=session_data,
+                    x_mirrored=entry["generated"].get("x_mirrored"),  # type: ignore[union-attr]
+                )
+            )
+            transform_12 = build_centered_layout_transform(
+                min_x=min_x,
+                max_x=max_x,
+                min_y=min_y,
+                max_y=max_y,
+                min_z=min_z,
+                x_mm=placement.x_mm,
+                y_mm=placement.y_mm,
+                rotation_deg=placement.rotation_deg,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                content_center_offset_xy=content_center_offset_xy,
+            )
+        except MergedWriteError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        corners = np.asarray(
+            [
+                (x, y, z)
+                for x in (min_x, max_x)
+                for y in (min_y, max_y)
+                for z in (min_z, max_z)
+            ],
+            dtype=np.float64,
+        )
+        matrix = np.asarray(transform_12, dtype=np.float64)
+        world_corners = corners @ matrix[:9].reshape(3, 3) + matrix[9:12]
+        w_min_x = float(world_corners[:, 0].min())
+        w_max_x = float(world_corners[:, 0].max())
+        w_min_y = float(world_corners[:, 1].min())
+        w_max_y = float(world_corners[:, 1].max())
+        if (
+            w_min_x < -tolerance_mm
+            or w_min_y < -tolerance_mm
+            or w_max_x > float(body.plate_width_mm) + tolerance_mm
+            or w_max_y > float(body.plate_depth_mm) + tolerance_mm
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Object '{placement.name}' extends outside the build plate "
+                    f"({body.plate_width_mm:g} × {body.plate_depth_mm:g} mm)."
+                ),
+            )
+
+        raw_slots_per_object.append(assembly.slots)
+        used_slot_indices_per_object.append(assembly.used_slot_indices)
+        build_transforms.append(transform_12)
+        source_assemblies.append(assembly)
+
+    canonical_base_names = _resolve_plate_canonical_base_slot_names(
+        generated_items[0]["generated"]["session_data"],  # type: ignore[index,arg-type]
+        first_params,
+    )
+    aligned_slots = _align_plate_material_slots(
+        raw_slots_per_object,
+        canonical_base_names=canonical_base_names,
+        preserve_template_slots=bool(first_params.custom_3mf_template_id),
+        used_slot_indices_per_object=used_slot_indices_per_object,
+    )
+    merged_items = [
+        MergedItem(
+            source_filename=entry["placement"].name,  # type: ignore[union-attr]
+            source_3mf_path=Path(str(entry["threemf_path"])),
+            slots=slots,
+            tx_mm=0.0,
+            ty_mm=0.0,
+        )
+        for entry, slots in zip(generated_items, aligned_slots)
+    ]
+
+    try:
+        MergedBambu3MFWriter().write_layout(
+            merged_items,
+            merged_3mf_path,
+            build_transforms=build_transforms,
+            overview_png_bytes=None,
+            metadata_target=metadata_target,
+            printer_id=first_params.printer_id,
+            nozzle_size=first_params.nozzle_size,
+            device_profile_id=first_params.device_profile_id,
+            build_plate_id=first_params.build_plate_id,
+            enable_wipe_tower_auto_placement=first_params.enable_wipe_tower_auto_placement,
+            source_assemblies=source_assemblies,
+        )
+    except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
+        raise to_http_exception(exc, "plate 3MF layout") from exc
+    except ValueError as exc:
+        raise to_http_exception(CoreValidationError(str(exc)), "plate 3MF layout") from exc
+    except MergedWriteError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return read_wipe_tower_placement_warnings(str(merged_3mf_path))
+
+
 @router.post("/generate-plate")
 async def convert_generate_plate(
     body: PlateGenerateRequest,
@@ -4288,6 +4400,7 @@ async def convert_generate_plate(
                     registry=registry,
                     pool=pool,
                     allow_surface_overlay=False,
+                    generate_export_preview=False,
                 )
 
         if len(body.objects) == 1:
@@ -4333,136 +4446,23 @@ async def convert_generate_plate(
             ]
         )
 
-        raw_slots_per_object: list[list[dict[str, object]]] = []
-        used_slot_indices_per_object: list[set[int] | None] = []
-        build_transforms: list[tuple[float, ...]] = []
-        bounds_per_object: list[tuple[float, float, float, float, float, float]] = []
-        tolerance_mm = 1e-4
-
-        for entry in generated_items:
-            placement = entry["placement"]  # type: ignore[assignment]
-            session_data = entry["generated"]["session_data"]  # type: ignore[index]
-            threemf_path = str(entry["threemf_path"])
-            try:
-                bounds_xyz, raw_slots = read_layout_source_bounds_and_slots(
-                    threemf_path, metadata_target=metadata_target
-                )
-                used_slot_indices = _read_layout_source_used_slot_indices(
-                    threemf_path, metadata_target=metadata_target
-                )
-                min_x, max_x, min_y, max_y, min_z, max_z = bounds_xyz
-                scale_x, scale_y = _resolve_plate_object_scales(
-                    placement=placement,
-                    bounds_xyz=bounds_xyz,
-                    session_data=session_data,
-                )
-                content_center_offset_xy = (
-                    _resolve_plate_object_content_center_offset_xy(
-                        placement=placement,
-                        bounds_xyz=bounds_xyz,
-                        session_data=session_data,
-                        x_mirrored=entry["generated"].get("x_mirrored"),  # type: ignore[union-attr]
-                    )
-                )
-                transform_12 = build_centered_layout_transform(
-                    min_x=min_x,
-                    max_x=max_x,
-                    min_y=min_y,
-                    max_y=max_y,
-                    min_z=min_z,
-                    x_mm=placement.x_mm,
-                    y_mm=placement.y_mm,
-                    rotation_deg=placement.rotation_deg,
-                    scale_x=scale_x,
-                    scale_y=scale_y,
-                    content_center_offset_xy=content_center_offset_xy,
-                )
-            except MergedWriteError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-            corners = np.asarray(
-                [
-                    (x, y, z)
-                    for x in (min_x, max_x)
-                    for y in (min_y, max_y)
-                    for z in (min_z, max_z)
-                ],
-                dtype=np.float64,
-            )
-            matrix = np.asarray(transform_12, dtype=np.float64)
-            world_corners = corners @ matrix[:9].reshape(3, 3) + matrix[9:12]
-            w_min_x = float(world_corners[:, 0].min())
-            w_max_x = float(world_corners[:, 0].max())
-            w_min_y = float(world_corners[:, 1].min())
-            w_max_y = float(world_corners[:, 1].max())
-            if (
-                w_min_x < -tolerance_mm
-                or w_min_y < -tolerance_mm
-                or w_max_x > float(body.plate_width_mm) + tolerance_mm
-                or w_max_y > float(body.plate_depth_mm) + tolerance_mm
-            ):
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"Object '{placement.name}' extends outside the build plate "
-                        f"({body.plate_width_mm:g} × {body.plate_depth_mm:g} mm)."
-                    ),
-                )
-
-            raw_slots_per_object.append(raw_slots)
-            used_slot_indices_per_object.append(used_slot_indices)
-            build_transforms.append(transform_12)
-            bounds_per_object.append(bounds_xyz)
-
-        canonical_base_names = _resolve_plate_canonical_base_slot_names(
-            generated_items[0]["generated"]["session_data"],  # type: ignore[index,arg-type]
-            first_params,
-        )
-        aligned_slots = _align_plate_material_slots(
-            raw_slots_per_object,
-            canonical_base_names=canonical_base_names,
-            preserve_template_slots=bool(first_params.custom_3mf_template_id),
-            used_slot_indices_per_object=used_slot_indices_per_object,
-        )
-        merged_items = [
-            MergedItem(
-                source_filename=entry["placement"].name,  # type: ignore[union-attr]
-                source_3mf_path=Path(str(entry["threemf_path"])),
-                slots=slots,
-                tx_mm=0.0,
-                ty_mm=0.0,
-            )
-            for entry, slots in zip(generated_items, aligned_slots)
-        ]
-
         fd, merged_path_str = tempfile.mkstemp(
             suffix=".3mf", dir=TEMP_DIR, prefix="plate-layout-"
         )
         os.close(fd)
         merged_3mf_path = Path(merged_path_str)
 
+        merge_job = asyncio.create_task(asyncio.to_thread(
+            _write_generated_plate, body, first_params, metadata_target, generated_items, merged_3mf_path,
+        ))
         try:
-            await asyncio.to_thread(
-                MergedBambu3MFWriter().write_layout,
-                merged_items,
-                merged_3mf_path,
-                build_transforms=build_transforms,
-                overview_png_bytes=None,
-                metadata_target=metadata_target,
-                printer_id=first_params.printer_id,
-                nozzle_size=first_params.nozzle_size,
-                device_profile_id=first_params.device_profile_id,
-                build_plate_id=first_params.build_plate_id,
-                enable_wipe_tower_auto_placement=first_params.enable_wipe_tower_auto_placement,
-            )
-        except (WipeTowerLayoutError, NativeMaterialSelectionError, CoreValidationError) as exc:
-            raise to_http_exception(exc, "plate 3MF layout") from exc
-        except ValueError as exc:
-            raise to_http_exception(CoreValidationError(str(exc)), "plate 3MF layout") from exc
-        except MergedWriteError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            placement_warnings = await asyncio.shield(merge_job)
+        except asyncio.CancelledError:
+            # Cleanup owns the source and destination paths until the writer exits.
+            with suppress(Exception):
+                await merge_job
+            raise
 
-        placement_warnings = read_wipe_tower_placement_warnings(str(merged_3mf_path))
         download_id = registry.register_path(
             str(uuid.uuid4()),
             str(merged_3mf_path),

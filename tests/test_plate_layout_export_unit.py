@@ -511,9 +511,24 @@ def plate_route_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_generate_plate_route_exports_two_independent_objects_and_edits(
-    plate_route_harness,
+    plate_route_harness, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """POST /api/convert/generate-plate merges 2 distinct objects with exact world AABBs."""
+    from core.pipeline import s11_glb_preview
+    from utils import merged_bambu_3mf_writer
+
+    parse_source = merged_bambu_3mf_writer._parse_source_assembly
+    parsed_paths = []
+
+    def count_source_parse(index, item, **kwargs):
+        parsed_paths.append(item.source_3mf_path)
+        return parse_source(index, item, **kwargs)
+
+    def unexpected_preview(_ctx):
+        pytest.fail("Plate generation should skip S11")
+
+    monkeypatch.setattr(merged_bambu_3mf_writer, "_parse_source_assembly", count_source_parse)
+    monkeypatch.setattr(s11_glb_preview, "run", unexpected_preview)
     client = plate_route_harness["client"]
     store = plate_route_harness["store"]
     tmp_path: Path = plate_route_harness["tmp_path"]
@@ -579,6 +594,7 @@ def test_generate_plate_route_exports_two_independent_objects_and_edits(
         },
     )
     assert response.status_code == 200, response.text
+    assert len(parsed_paths) == len(set(parsed_paths)) == 2
     payload = response.json()
     assert payload["status"] == "ok"
     assert payload["download_url"].startswith("/api/files/")
@@ -2526,14 +2542,13 @@ def test_generate_plate_prusaslicer_8t_mixed_coating_does_not_exceed_native_capa
     import trimesh
     from api.routers.converter.generate import (
         _align_plate_material_slots,
-        _read_layout_source_used_slot_indices,
     )
     from utils.fatcat_metadata import select_metadata_target
     from utils.merged_bambu_3mf_writer import (
         MergedBambu3MFWriter,
         MergedItem,
         build_centered_layout_transform,
-        read_layout_source_bounds_and_slots,
+        read_layout_source,
     )
     from utils.slicer_3mf_writer import Slicer3MFWriter
 
@@ -2577,10 +2592,10 @@ def test_generate_plate_prusaslicer_8t_mixed_coating_does_not_exceed_native_capa
         nozzle_size="0.4",
         build_plate_id=None,
     )
-    bounds1, raw1 = read_layout_source_bounds_and_slots(src_plain, metadata_target=target)
-    bounds2, raw2 = read_layout_source_bounds_and_slots(src_coat, metadata_target=target)
-    used1 = _read_layout_source_used_slot_indices(src_plain, metadata_target=target)
-    used2 = _read_layout_source_used_slot_indices(src_coat, metadata_target=target)
+    source1 = read_layout_source(src_plain, metadata_target=target)
+    source2 = read_layout_source(src_coat, metadata_target=target)
+    bounds1, raw1, used1 = source1.bounds_xyz, source1.slots, source1.used_slot_indices
+    bounds2, raw2, used2 = source2.bounds_xyz, source2.slots, source2.used_slot_indices
     assert len(raw1) == 8 and len(raw2) == 8
     assert used1 == {0, 1, 2, 3}
     assert used2 == {0, 1, 2, 3, 4}
