@@ -9,7 +9,6 @@ import Dropdown from "../ui/Dropdown";
 import { StatusBanner } from "../ui/panelPrimitives";
 import { StructureMode, ColorMode, type BackingOutput } from "../../api/types";
 import { WIKI_DOCS } from "../../utils/wikiDocs";
-import MaterialLayerUnlockControl from "./MaterialLayerUnlockControl";
 
 export default function AdvancedSettings() {
   const { t } = useI18n();
@@ -25,7 +24,6 @@ export default function AdvancedSettings() {
   const auto_dynamic_range = useConverterStore((s) => s.auto_dynamic_range);
   const high_precision_3d_preview = useConverterStore((s) => s.high_precision_3d_preview);
   const chroma_gate = useConverterStore((s) => s.chroma_gate);
-  const quantize_colors_unlocked = useConverterStore((s) => s.quantize_colors_unlocked);
   const dynamicMaterialLayerCountActive = useConverterStore((s) =>
     isDynamicMaterialActive(s),
   );
@@ -36,7 +34,6 @@ export default function AdvancedSettings() {
   const setAutoDynamicRange = useConverterStore((s) => s.setAutoDynamicRange);
   const setHighPrecision3dPreview = useConverterStore((s) => s.setHighPrecision3dPreview);
   const setChromaGate = useConverterStore((s) => s.setChromaGate);
-  const setQuantizeColorsUnlocked = useConverterStore((s) => s.setQuantizeColorsUnlocked);
 
   return (
     <div className="flex flex-col gap-4">
@@ -113,14 +110,6 @@ export default function AdvancedSettings() {
       {hue_enable && !use_lut_constrained && !dynamicMaterialLayerCountActive && (
         <Slider label={t("adv_chroma_gate")} tooltip={t("adv_chroma_gate_hint")} wikiPath={WIKI_DOCS.darkChromaGate} value={chroma_gate} min={0} max={50} step={1} onChange={setChromaGate} />
       )}
-      <Checkbox
-        label={t("adv_unlock_quantize")}
-        tooltip={t("adv_unlock_quantize_hint")}
-        wikiPath={WIKI_DOCS.unlockQuantizeCeiling}
-        checked={quantize_colors_unlocked}
-        onChange={setQuantizeColorsUnlocked}
-      />
-      <MaterialLayerUnlockControl />
     </div>
   );
 }

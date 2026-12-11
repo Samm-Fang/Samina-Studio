@@ -1,8 +1,13 @@
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { countImageSourceColors } from "../project/sourceColorInventory";
 
-import AdvancedSettings from "../components/sections/AdvancedSettings";
+vi.mock("../project/sourceColorInventory", async (original) => ({
+  ...(await original<typeof import("../project/sourceColorInventory")>()),
+  countImageSourceColors: vi.fn(),
+}));
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
 import BasicSettings from "../components/sections/BasicSettings";
 import PalettePanel from "../components/sections/PalettePanel";
 import PreviewHoverInspector from "../components/ui/PreviewHoverInspector";
@@ -177,55 +182,63 @@ describe("P06 color allocation modes, 4-color separation, and budget shortage UI
     expect(useConverterStore.getState().quantize_colors).toBe(32);
   });
 
-  it("uses a logarithmic quantize track only when the color-count ceiling is unlocked", () => {
+  it("maps both ranges logarithmically, gates unlocking and labels both endpoints", async () => {
+    vi.mocked(countImageSourceColors).mockResolvedValue(517);
     useConverterStore.setState({
+      imageFile: new File(["fixture"], "many.png", { type: "image/png" }),
       quantize_colors: 32,
       quantize_colors_unlocked: false,
     });
-
-    render(
-      <I18nProvider>
-        <BasicSettings />
-        <AdvancedSettings />
-      </I18nProvider>,
-    );
-
+    render(<I18nProvider><BasicSettings /></I18nProvider>);
     const slider = screen.getByRole("slider", { name: "量化颜色数" });
     const input = screen.getByRole("textbox", { name: "量化颜色数 value" });
     const toggle = screen.getByRole("switch", { name: "解锁量化颜色数" });
-    expect(slider).toHaveAttribute("min", "8");
-    expect(slider).toHaveAttribute("max", "256");
-    expect(slider).toHaveAttribute("step", "8");
-    expect(slider).not.toHaveAttribute("aria-valuenow");
-    fireEvent.change(slider, { target: { value: "128" } });
-    expect(useConverterStore.getState().quantize_colors).toBe(128);
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(slider).toHaveAttribute("aria-valuemin", "8");
+    expect(slider).toHaveAttribute("aria-valuemax", "256");
+    fireEvent.change(slider, { target: { value: "500" } });
+    expect(useConverterStore.getState().quantize_colors).toBe(48);
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(input).toHaveValue("所有颜色");
+    expect(slider).toHaveAttribute("aria-valuetext", "所有颜色");
 
     fireEvent.click(toggle);
-    expect(slider).toHaveAttribute("aria-valuemin", "8");
-    expect(slider).toHaveAttribute("aria-valuemax", "8192");
-    expect(slider).toHaveAttribute("aria-valuenow", "128");
+    expect(slider).toHaveAttribute("aria-valuemax", "517");
     fireEvent.change(slider, { target: { value: "500" } });
-    expect(slider).toHaveAttribute("aria-valuenow", "256");
-    expect(input).toHaveValue("256");
-
+    expect(input).toHaveValue("64");
     fireEvent.keyDown(slider, { key: "ArrowRight" });
-    expect(useConverterStore.getState().quantize_colors).toBe(264);
-    fireEvent.keyDown(slider, { key: "Home" });
-    expect(useConverterStore.getState().quantize_colors).toBe(8);
+    expect(useConverterStore.getState().quantize_colors).toBe(72);
     fireEvent.keyDown(slider, { key: "End" });
-    expect(useConverterStore.getState().quantize_colors).toBe(8192);
+    expect(useConverterStore.getState().quantize_colors).toBe(517);
+    expect(input).toHaveValue("所有颜色");
 
     fireEvent.focus(input);
-    fireEvent.change(input, { target: { value: "1237" } });
+    expect(input).toHaveValue("517");
+    fireEvent.change(input, { target: { value: "337" } });
     fireEvent.blur(input);
-    expect(slider).toHaveAttribute("aria-valuenow", "1237");
-    expect(useConverterStore.getState().quantize_colors).toBe(1237);
-
+    expect(input).toHaveValue("337");
+    expect(useConverterStore.getState().quantize_colors).toBe(337);
     fireEvent.click(toggle);
-    expect(slider).toHaveAttribute("max", "256");
-    expect(slider).not.toHaveAttribute("aria-valuenow");
-    expect(input).toHaveValue("256");
+    expect(input).toHaveValue("所有颜色");
     expect(useConverterStore.getState().quantize_colors).toBe(256);
+  });
+
+  it("shows a small image's cap at the endpoint and cannot unlock it", async () => {
+    vi.mocked(countImageSourceColors).mockResolvedValue(37);
+    useConverterStore.setState({
+      imageFile: new File(["fixture"], "few.png", { type: "image/png" }),
+      quantize_colors: 16,
+      quantize_colors_unlocked: false,
+    });
+    render(<I18nProvider><BasicSettings /></I18nProvider>);
+    const slider = screen.getByRole("slider", { name: "量化颜色数" });
+    await waitFor(() => expect(slider).toHaveAttribute("aria-valuemax", "37"));
+    const toggle = screen.getByRole("switch", { name: "解锁量化颜色数" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    fireEvent.change(slider, { target: { value: "1000" } });
+    expect(useConverterStore.getState().quantize_colors).toBe(37);
+    expect(screen.getByRole("textbox", { name: "量化颜色数 value" })).toHaveValue("所有颜色");
   });
 
   it("renders 4 distinct color concepts and actionable budget shortage banner with remediation in PalettePanel", () => {

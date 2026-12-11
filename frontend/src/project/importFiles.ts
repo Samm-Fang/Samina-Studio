@@ -2,7 +2,7 @@ import { fitsPlate } from "./document";
 import type { createProjectStore } from "./store";
 import type { ObjectDocument, SourceAsset } from "./types";
 import { isSvgImageFile } from "../utils/imageRotation";
-import { uploadImagePreview } from "../api/system";
+import { getSourceImagePreview } from "./sourceColorInventory";
 import { RAW_EXTENSIONS_CONVERTER } from "../stores/converter";
 
 const IMAGE_DECODE_TIMEOUT_MS = 30_000;
@@ -100,7 +100,7 @@ export async function readImageDimensions(file: File): Promise<Pick<SourceAsset,
   const extension = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
   if (RAW_EXTENSIONS_CONVERTER.has(extension) || file.type === "image/heic" || file.type === "image/heif") {
     // Only use the preview decoder for dimensions; the project retains original bytes.
-    const { width, height } = await uploadImagePreview(file);
+    const { width, height } = await getSourceImagePreview(file);
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
       throw new Error(`Image has no dimensions: ${file.name}`);
     }

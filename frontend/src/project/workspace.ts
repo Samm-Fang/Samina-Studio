@@ -76,6 +76,7 @@ import { adoptStandaloneImageEditorDraft, hydrateImageEditorDrafts, imageEditorD
 import { applyProjectCommand, createProject, validatePlate } from "./document";
 import { createProjectStore, freezeTree, hasUnsavedChanges } from "./store";
 import { importProjectFiles, ProjectAssets, readImageDimensions } from "./importFiles";
+import { createSourceColorInventory } from "./sourceColorInventory";
 import {
   joinConverterSettings,
   splitConverterSettings,
@@ -695,6 +696,7 @@ export function createProjectWorkspace() {
     }),
     { getAssetSize: (id) => assets.sizeOf(id) },
   );
+  const sourceColorInventory = createSourceColorInventory(project, assets);
   const modelTexture = createModelTextureWorkspace(project, assets);
   const rawPort = createConverterEditorPort(() => ({
     projectId: project.getState().document.id,
@@ -1272,7 +1274,7 @@ export function createProjectWorkspace() {
   }
 
   const workspace = {
-    project, assets, bridge, ui, modelTexture,
+    project, assets, bridge, ui, modelTexture, sourceColorInventory,
     startRecovery() {
       if (recoveryEnabled) return () => {};
       recoveryEnabled = true;
@@ -2572,6 +2574,7 @@ export function createProjectWorkspace() {
       return success ? result : null;
     },
     disposeRuntime() {
+      sourceColorInventory.dispose();
       cancelActivePlatePreviewRun();
       unsubscribePlateBatch();
       unsubscribeArtifactInvalidator();

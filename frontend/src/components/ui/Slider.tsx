@@ -28,6 +28,8 @@ interface SliderProps {
   wikiPath?: WikiDocPath;
   displayDecimals?: number;
   minInputWidthCh?: number;
+  /** Replace the resting numeric field and accessible value at the upper endpoint. */
+  maxValueLabel?: string;
 }
 
 export default function Slider(props: SliderProps) {
@@ -50,17 +52,19 @@ export default function Slider(props: SliderProps) {
   minInputWidthCh,
   } = props;
   const testId = props["data-testid"];
+  const displayValue = props.maxValueLabel ? Math.min(value, max) : value;
+  const endpointLabel = displayValue === max ? props.maxValueLabel : undefined;
   const preciseInputMax = inputMax ?? max;
   // 输入框的本地文本状态，编辑时不立即同步外部 value
-  const [inputText, setInputText] = useState(() => formatValue(value, step, displayDecimals));
+  const [inputText, setInputText] = useState(() => formatValue(displayValue, step, displayDecimals));
   const [isFocused, setIsFocused] = useState(false);
 
   // 外部 value 变化时，如果输入框没有焦点，同步显示
   useEffect(() => {
     if (!isFocused) {
-      setInputText(formatValue(value, step, displayDecimals));
+      setInputText(formatValue(displayValue, step, displayDecimals));
     }
-  }, [value, step, displayDecimals, isFocused]);
+  }, [displayValue, step, displayDecimals, isFocused]);
 
   const clampAndRound = useCallback(
     (num: number) => {
@@ -87,11 +91,11 @@ export default function Slider(props: SliderProps) {
     (text: string) => {
       // Focusing or confirming the displayed value must not round the stored
       // value when the field shows fewer decimal places than the source.
-      if (text === formatValue(value, step, displayDecimals)) return;
+      if (text === formatValue(displayValue, step, displayDecimals) && displayValue === value) return;
       const num = parseFloat(text);
       if (!Number.isFinite(num)) {
         // 无效输入，恢复为当前值
-        setInputText(formatValue(value, step, displayDecimals));
+        setInputText(formatValue(displayValue, step, displayDecimals));
         return;
       }
       // Text input is the precise-entry path: clamp to [min, inputMax] and round
@@ -105,7 +109,7 @@ export default function Slider(props: SliderProps) {
       onChange(normalized);
       setInputText(formatValue(normalized, step, displayDecimals));
     },
-    [value, step, min, preciseInputMax, onChange, normalizeTextValue, displayDecimals],
+    [displayValue, value, step, min, preciseInputMax, onChange, normalizeTextValue, displayDecimals],
   );
 
   const handleBlur = () => {
@@ -118,15 +122,15 @@ export default function Slider(props: SliderProps) {
       commitValue(inputText);
       (e.target as HTMLInputElement).blur();
     } else if (e.key === "Escape") {
-      setInputText(formatValue(value, step, displayDecimals));
+      setInputText(formatValue(displayValue, step, displayDecimals));
       (e.target as HTMLInputElement).blur();
     }
   };
 
   // 计算输入框宽度：根据 max 值的字符数 + unit
   const formattedCurrentValue = useMemo(
-    () => formatValue(value, step, displayDecimals),
-    [value, step, displayDecimals],
+    () => formatValue(displayValue, step, displayDecimals),
+    [displayValue, step, displayDecimals],
   );
 
   const inputChars = Math.max(
@@ -134,6 +138,7 @@ export default function Slider(props: SliderProps) {
     formatValue(min, step, displayDecimals).length,
     formattedCurrentValue.length,
     inputText.length,
+    (endpointLabel?.length ?? 0) * 2,
     minInputWidthCh ?? 6,
   );
   const inputWidth = `${inputChars + 1}ch`;
@@ -196,10 +201,10 @@ export default function Slider(props: SliderProps) {
           <input
             type="text"
             inputMode="decimal"
-            value={inputText}
+            value={isFocused ? inputText : (endpointLabel ?? formattedCurrentValue)}
             disabled={disabled}
             onChange={(e) => setInputText(e.target.value)}
-            onFocus={() => setIsFocused(true)}
+            onFocus={() => { if (props.maxValueLabel) setInputText(formattedCurrentValue); setIsFocused(true); }}
             onBlur={handleBlur}
             onKeyDown={handleKeyDown}
             style={{ width: inputWidth }}
@@ -223,7 +228,7 @@ export default function Slider(props: SliderProps) {
           aria-valuemin={logarithmic ? min : undefined}
           aria-valuemax={logarithmic ? max : undefined}
           aria-valuenow={logarithmic ? rangeValue : undefined}
-          aria-valuetext={logarithmic ? formattedCurrentValue + (unit ? ` ${unit}` : "") : undefined}
+          aria-valuetext={endpointLabel ?? (logarithmic ? formattedCurrentValue + (unit ? ` ${unit}` : "") : undefined)}
           data-testid={testId}
           onKeyDown={handleRangeKeyDown}
           onChange={(e) => handleRangeChange(Number(e.target.value))}

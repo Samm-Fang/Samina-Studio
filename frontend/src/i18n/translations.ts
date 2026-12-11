@@ -6852,8 +6852,20 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Unlock quantize ceiling",
   },
   adv_unlock_quantize_hint: {
-    zh: "解锁后颜色数量上限从 256 提升到 8192。会明显增加内存占用和处理时间，仅在确有需要时使用。",
-    en: "Unlocking raises the color count ceiling from 256 to 8192. This noticeably increases memory use and processing time; enable only when truly needed.",
+    zh: "解锁后按颜色最多的对象限制量化色数，处理上限为 8192。较大的色数会增加内存占用和处理时间。",
+    en: "Unlock to set the quantization ceiling from the most colorful object, up to the processing limit of 8192. Larger palettes take more memory and time.",
+  },
+  adv_quantize_all_colors: {
+    zh: "所有颜色",
+    en: "All colors",
+  },
+  adv_unlock_quantize_unavailable: {
+    zh: "需要成功读取图片，且对象的颜色数超过 256，才能解锁。",
+    en: "Unlock becomes available once an image with more than 256 colors has been analyzed.",
+  },
+  adv_quantize_range_capped: {
+    zh: "当前模式最多处理 {limit} 种量化颜色。",
+    en: "The current mode processes at most {limit} quantization colors.",
   },
   adv_unlock_material_layers: {
     zh: "解锁 30 层叠色",

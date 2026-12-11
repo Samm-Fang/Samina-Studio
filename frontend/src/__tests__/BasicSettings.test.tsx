@@ -8,7 +8,14 @@ import BasicSettings from "../components/sections/BasicSettings";
 import BedSizeSelector from "../components/sections/BedSizeSelector";
 import { useConverterStore } from "../stores/converter";
 import { importProjectImages } from "../project/workspace";
-vi.mock("../project/workspace", () => ({ importProjectImages: vi.fn(async () => true) }));
+vi.mock("../project/workspace", async () => {
+  const { createStore } = await import("zustand/vanilla");
+  const store = createStore(() => ({ maxObjectColors: null }));
+  return {
+    importProjectImages: vi.fn(async () => true),
+    getProjectWorkspace: () => ({ sourceColorInventory: { store } }),
+  };
+});
 import { DEFAULT_SETTINGS, useSettingsStore } from "../stores/settingsStore";
 import * as converterApi from "../api/converter";
 import * as lutApi from "../api/lut";

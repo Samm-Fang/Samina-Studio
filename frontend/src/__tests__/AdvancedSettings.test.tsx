@@ -1,3 +1,4 @@
+import MaterialLayerUnlockControl from "../components/sections/MaterialLayerUnlockControl";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import AdvancedSettings from "../components/sections/AdvancedSettings";
@@ -158,12 +159,12 @@ describe("AdvancedSettings — LUT-Constrained K-Means toggle", () => {
   });
 });
 
-describe("AdvancedSettings — 30-layer unlock warning", () => {
+describe("MaterialLayerUnlockControl — 30-layer unlock warning", () => {
   const unlockSwitch = () => screen.getByRole("switch", { name: "解锁 30 层叠色" });
 
   it("asks before unlocking and unlocks only on confirm", () => {
     useConverterStore.setState({ materialLayersUnlocked: false });
-    render(<AdvancedSettings />);
+    render(<MaterialLayerUnlockControl />);
 
     fireEvent.click(unlockSwitch());
     expect(screen.getByTestId("material-layer-unlock-dialog")).toBeInTheDocument();
@@ -177,7 +178,7 @@ describe("AdvancedSettings — 30-layer unlock warning", () => {
 
   it("stays locked when the warning is cancelled", () => {
     useConverterStore.setState({ materialLayersUnlocked: false });
-    render(<AdvancedSettings />);
+    render(<MaterialLayerUnlockControl />);
 
     fireEvent.click(unlockSwitch());
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
@@ -191,7 +192,7 @@ describe("AdvancedSettings — 30-layer unlock warning", () => {
 
   it("locks again without asking", () => {
     useConverterStore.setState({ materialLayersUnlocked: true });
-    render(<AdvancedSettings />);
+    render(<MaterialLayerUnlockControl />);
 
     fireEvent.click(unlockSwitch());
     expect(screen.queryByTestId("material-layer-unlock-dialog")).not.toBeInTheDocument();

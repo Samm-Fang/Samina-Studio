@@ -22,6 +22,7 @@ import type { InheritableObjectSettings, InheritableParamKey } from "../project/
 import { getProjectWorkspace } from "../project/workspace";
 import { useConverterStore } from "../stores/converter";
 import { MD3_PILL_SPRING } from "../utils/motion";
+import { QUANTIZE_LOCKED_MAX, QUANTIZE_MIN, resolveQuantizeRange } from "../utils/quantizeRange";
 
 export type InspectorScope = "global" | "object";
 
@@ -96,6 +97,7 @@ function ScopedNumberInput({
   unit,
   disabled,
   onCommit,
+  maxValueLabel,
 }: {
   testId: string;
   ariaLabel: string;
@@ -106,10 +108,12 @@ function ScopedNumberInput({
   unit?: string;
   disabled: boolean;
   onCommit: (next: number) => void;
+  maxValueLabel?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const focusedRef = useRef(false);
+  const endpointLabel = !isFocused && draft === null && value === max ? maxValueLabel : undefined;
 
   useEffect(() => {
     if (!focusedRef.current) {
@@ -158,14 +162,15 @@ function ScopedNumberInput({
   return (
     <div className="flex items-center gap-1.5">
       <input
-        type="number"
+        type={endpointLabel ? "text" : "number"}
+        inputMode={maxValueLabel ? "numeric" : undefined}
         data-testid={testId}
         aria-label={ariaLabel}
         min={min}
         max={max}
         step={step}
         disabled={disabled && !isFocused}
-        value={draft ?? String(value)}
+        value={endpointLabel ?? draft ?? String(value)}
         onFocus={handleFocus}
         onChange={(event) => handleChange(event.target.value)}
         onBlur={handleBlur}
@@ -582,6 +587,10 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
     s.document.objects.find((obj) => obj.id === s.selectedObjectId),
   );
   const busy = useStore(workspace.ui, (s) => s.busy);
+  const sourceColors = useStore(workspace.sourceColorInventory.store, (stats) =>
+    mode === "object" ? stats.countsByAsset.get(current?.workingImage.assetId ?? "") ?? null
+      : stats.pending ? null : stats.maxObjectColors,
+  );
 
   const globalDefaults = useMemo(() => resolvePlateGlobalDefaults(plate), [plate]);
   const resolution = useMemo(
@@ -595,7 +604,7 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
 
   const values = resolution ? resolution.values : globalDefaults;
   const sources = resolution?.sources;
-  const quantizeMax = values.quantize_colors_unlocked ? 8192 : 256;
+  const { max: quantizeMax, canUnlock, capped } = resolveQuantizeRange(sourceColors, values.quantize_colors_unlocked);
 
   const updateParam = (patch: Partial<InheritableObjectSettings>) => {
     if (mode === "global") {
@@ -636,11 +645,12 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
         <ScopedNumberInput
           testId="scoped-input-quantize_colors"
           ariaLabel={t("adv_quantize_colors")}
-          value={values.quantize_colors}
-          min={8}
+          value={Math.min(quantizeMax, values.quantize_colors)}
+          min={QUANTIZE_MIN}
           max={quantizeMax}
           step={8}
-          disabled={busy}
+          disabled={busy || quantizeMax === QUANTIZE_MIN}
+          maxValueLabel={t("adv_quantize_all_colors")}
           onCommit={(next) => updateParam({ quantize_colors: Math.round(next) })}
         />
       </ScopedFieldRow>
@@ -653,9 +663,15 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
         busy={busy}
         onRestore={restoreParam}
         testId="scoped-input-quantize_colors_unlocked"
-        checked={values.quantize_colors_unlocked}
-        onChange={(checked) => updateParam({ quantize_colors_unlocked: checked })}
+        disabled={busy || !canUnlock}
+        checked={canUnlock && values.quantize_colors_unlocked}
+        onChange={(checked) => updateParam({
+          quantize_colors_unlocked: checked,
+          ...(!checked && values.quantize_colors > QUANTIZE_LOCKED_MAX ? { quantize_colors: QUANTIZE_LOCKED_MAX } : {}),
+        })}
       />
+
+      {capped && <p className="text-xs">{t("adv_quantize_range_capped").replace("{limit}", String(quantizeMax))}</p>}
 
       <ScopedFieldRow
         paramKey="color_allocation_mode"
