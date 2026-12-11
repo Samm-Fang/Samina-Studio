@@ -1805,7 +1805,7 @@ class TestRunVectorBranchWiring:
         ), patch(
             "utils.bambu_3mf_writer.export_scene_with_bambu_metadata",
             side_effect=_fake_export_scene_with_bambu_metadata,
-        ), patch("core.naming.generate_model_filename", lambda *_args: "vector-out.3mf"), patch(
+        ), patch("core.naming.generate_model_filename", lambda *_args, **_kwargs: "vector-out.3mf"), patch(
             "core.naming.generate_preview_filename",
             lambda *_args: "vector-preview.glb",
         ), patch("utils.Stats.increment", lambda *_args, **_kwargs: None), patch.object(

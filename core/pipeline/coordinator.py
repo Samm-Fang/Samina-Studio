@@ -175,6 +175,8 @@ def run_raster_pipeline(ctx: dict) -> dict:
 
     # ---- S02-S12: Raster steps ----
     for module, label, prog_before, prog_after, optional in _RASTER_STEPS:
+        if label in {"S10", "S11"} and not ctx.get("generate_export_preview", True):
+            continue
         _report_progress(ctx, prog_before, f"{label} 执行中...")
         t0 = time.perf_counter()
         try:

@@ -321,7 +321,7 @@ def test_vector_branch_passes_bambu_modifier_kwargs_to_exporter(tmp_path) -> Non
     with patch("core.vector_engine.VectorProcessor", _FakeVectorProcessor), patch(
         "utils.bambu_3mf_writer.export_scene_with_bambu_metadata",
         side_effect=_fake_export_scene_with_bambu_metadata,
-    ), patch("core.naming.generate_model_filename", lambda *_args: "vector-out.3mf"), patch(
+    ), patch("core.naming.generate_model_filename", lambda *_args, **_kwargs: "vector-out.3mf"), patch(
         "core.naming.generate_preview_filename",
         lambda *_args: "vector-preview.glb",
     ), patch("config.MODELS_DIR", str(tmp_path)), patch(
@@ -421,7 +421,7 @@ def test_vector_relief_does_not_forward_enabled_base_modifier(tmp_path) -> None:
     with patch("core.vector_engine.VectorProcessor", _FakeVectorProcessor), patch(
         "utils.bambu_3mf_writer.export_scene_with_bambu_metadata",
         side_effect=_fake_export_scene_with_bambu_metadata,
-    ), patch("core.naming.generate_model_filename", lambda *_args: "vector-relief.3mf"), patch(
+    ), patch("core.naming.generate_model_filename", lambda *_args, **_kwargs: "vector-relief.3mf"), patch(
         "core.naming.generate_preview_filename",
         lambda *_args: "vector-relief-preview.glb",
     ), patch("config.MODELS_DIR", str(tmp_path)), patch(

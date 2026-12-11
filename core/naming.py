@@ -117,6 +117,8 @@ def generate_model_filename(
     modeling_mode: ModelingMode,
     color_mode: str,
     extension: str = ".3mf",
+    *,
+    unique: bool = False,
 ) -> str:
     """生成标准模型文件名。
 
@@ -130,12 +132,15 @@ def generate_model_filename(
     mode_tag = MODELING_MODE_TAGS.get(modeling_mode, "Unknown")
     color_tag = COLOR_MODE_TAGS.get(color_mode, "Unknown")
     ts = _get_timestamp()
-    return f"{base}_Lumina_{mode_tag}_{color_tag}_{ts}{extension}"
+    suffix = f"_{uuid.uuid4().hex[:12]}" if unique else ""
+    return f"{base}_Lumina_{mode_tag}_{color_tag}_{ts}{suffix}{extension}"
 
 
 def generate_preview_filename(
     base_name: str,
     extension: str = ".glb",
+    *,
+    unique: bool = False,
 ) -> str:
     """生成预览文件名。
 
@@ -145,7 +150,8 @@ def generate_preview_filename(
     """
     base = _sanitize(_strip_temp_prefix(base_name.strip())) if base_name.strip() else "untitled"
     ts = _get_timestamp()
-    return f"{base}_Preview_{ts}{extension}"
+    suffix = f"_{uuid.uuid4().hex[:12]}" if unique else ""
+    return f"{base}_Preview_{ts}{suffix}{extension}"
 
 
 def generate_segmented_glb_filename(
@@ -220,8 +226,9 @@ _VALID_MODE_TAGS = {"HiFi", "Pixel", "Vector", "ColorCard"}
 _VALID_COLOR_TAGS = {"4C", "5C", "6C", "8C", "BW", "Merged"}
 
 # Regex patterns for each file type
-_MODEL_RE = re.compile(rf"^(.+)_Lumina_(HiFi|Pixel|Vector|ColorCard)_(4C|5C|6C|8C|BW|Merged)_({_TS_PATTERN})(\.[\w]+)$")
-_PREVIEW_RE = re.compile(rf"^(.+)_Preview_({_TS_PATTERN})(\.[\w]+)$")
+_ARTIFACT_SUFFIX = r"(?:_[0-9a-f]{12})?"
+_MODEL_RE = re.compile(rf"^(.+)_Lumina_(HiFi|Pixel|Vector|ColorCard)_(4C|5C|6C|8C|BW|Merged)_({_TS_PATTERN}){_ARTIFACT_SUFFIX}(\.[\w]+)$")
+_PREVIEW_RE = re.compile(rf"^(.+)_Preview_({_TS_PATTERN}){_ARTIFACT_SUFFIX}(\.[\w]+)$")
 _CALIBRATION_RE = re.compile(rf"^Lumina_Calibration_(.+?)_(4C|5C|6C|8C|BW|Merged)_({_TS_PATTERN})(\.[\w]+)$")
 _BATCH_RE = re.compile(rf"^Lumina_Batch_({_TS_PATTERN})(\.[\w]+)$")
 

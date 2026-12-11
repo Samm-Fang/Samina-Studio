@@ -9,11 +9,13 @@ Extracted from _process_high_fidelity_mode Step 4.
 """
 
 from api.structured_logging import get_logger
+import threading
 import time
 import numpy as np
 import cv2
 from scipy.spatial import KDTree
 from core.pipeline.processing_ops.color_histogram import RGB_LOOKUP_BLOCK_PIXELS, pack_rgb24
+from core.task_parallelism import resolve_task_parallelism
 
 _log = get_logger(__name__)
 
@@ -21,10 +23,13 @@ _log = get_logger(__name__)
 # At most four exact input snapshots; no digest or caller identity is needed.
 _kmeans_cache: list[tuple[tuple, tuple[np.ndarray, ...], np.ndarray]] = []
 _KMEANS_CACHE_MAX = 4
+_KMEANS_CACHE_LOCK = threading.Lock()
 
 
 def _cached_quantization(parameters: tuple, arrays: tuple[np.ndarray, ...]) -> np.ndarray | None:
-    for stored_parameters, snapshots, result in _kmeans_cache:
+    with _KMEANS_CACHE_LOCK:
+        entries = tuple(_kmeans_cache)
+    for stored_parameters, snapshots, result in entries:
         if stored_parameters == parameters and all(
             current.dtype == saved.dtype and np.array_equal(current, saved)
             for current, saved in zip(arrays, snapshots, strict=True)
@@ -34,9 +39,11 @@ def _cached_quantization(parameters: tuple, arrays: tuple[np.ndarray, ...]) -> n
 
 
 def _store_quantization(parameters: tuple, arrays: tuple[np.ndarray, ...], result: np.ndarray) -> None:
-    if len(_kmeans_cache) >= _KMEANS_CACHE_MAX:
-        del _kmeans_cache[0]
-    _kmeans_cache.append((parameters, tuple(array.copy() for array in arrays), result.copy()))
+    entry = (parameters, tuple(array.copy() for array in arrays), result.copy())
+    with _KMEANS_CACHE_LOCK:
+        if len(_kmeans_cache) >= _KMEANS_CACHE_MAX:
+            del _kmeans_cache[0]
+        _kmeans_cache.append(entry)
 
 
 def _resolve_cluster_count(requested_colors: int, sample_count: int) -> int:
@@ -83,6 +90,7 @@ def _maybe_return_low_unique_input(
 
 
 KMEANS_PIXEL_THRESHOLD = 500_000
+_COLOR_QUERIES_PER_THREAD = 50_000
 
 
 def _stratified_sample_indices(
@@ -105,9 +113,23 @@ def _stratified_sample_indices(
     return boundaries[:-1]
 
 
+def _query_colors(tree: KDTree, colors: np.ndarray, workers: int) -> tuple[np.ndarray, np.ndarray]:
+    return tree.query(colors, workers=min(workers, max(1, len(colors) // _COLOR_QUERIES_PER_THREAD)))
+
+
+def _color_query_workers(color_count: int) -> int:
+    return resolve_task_parallelism(
+        "raster",
+        work_items=max(1, color_count // _COLOR_QUERIES_PER_THREAD),
+        hard_max_workers=8,
+    )
+
+
 def _nearest_center_sq(
     points_lab: np.ndarray,
     centers_lab: np.ndarray,
+    *,
+    workers: int = 1,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return squared nearest-center distances and labels using KDTree.
 
@@ -117,7 +139,7 @@ def _nearest_center_sq(
     """
 
     center_tree = KDTree(centers_lab)
-    distances, labels = center_tree.query(points_lab)
+    distances, labels = _query_colors(center_tree, points_lab, workers)
     return np.square(distances), labels.astype(np.intp, copy=False)
 
 
@@ -130,7 +152,7 @@ def _map_rgb_to_lut_nearest(
 
     h, w = rgb.shape[:2]
     full_pixels_lab = _rgb_to_lab_quantize(rgb.reshape(-1, 3).astype(np.float32))
-    _, nearest_lut_indices = lut_tree.query(full_pixels_lab)
+    _, nearest_lut_indices = _query_colors(lut_tree, full_pixels_lab, _color_query_workers(h * w))
     return lut_rgb[nearest_lut_indices].reshape(h, w, 3)
 
 
@@ -214,7 +236,8 @@ def _lut_constrained_quantize(
     work_pixels_rgb = work_rgb.reshape(-1, 3).astype(np.float32)
     work_pixels_lab = _rgb_to_lab_quantize(work_pixels_rgb)
 
-    _, nearest_lut_indices = canonical_lut_tree.query(work_pixels_lab)
+    query_workers = _color_query_workers(len(work_pixels_lab))
+    _, nearest_lut_indices = _query_colors(canonical_lut_tree, work_pixels_lab, query_workers)
     lut_pixel_counts = np.bincount(nearest_lut_indices, minlength=lut_count).astype(np.float64)
     lut_pixel_counts[lut_pixel_counts == 0] = 1e-9
 
@@ -240,7 +263,7 @@ def _lut_constrained_quantize(
         cur_centers_lab = lut_lab[centers_idx].copy()
 
         for _iter in range(20):
-            _, labels = _nearest_center_sq(work_pixels_lab, cur_centers_lab)
+            _, labels = _nearest_center_sq(work_pixels_lab, cur_centers_lab, workers=query_workers)
 
             new_centers_lab = cur_centers_lab.copy()
             any_changed = False
@@ -300,17 +323,18 @@ def _map_to_rgb_centers(pixels: np.ndarray, centers: np.ndarray) -> np.ndarray:
     tree = KDTree(centers)
     palette = centers.astype(np.uint8)
     result = np.empty((len(pixels), 3), dtype=np.uint8)
+    query_workers = _color_query_workers(min(len(pixels), RGB_LOOKUP_BLOCK_PIXELS))
     for start in range(0, len(pixels), RGB_LOOKUP_BLOCK_PIXELS):
         block = pixels[start : start + RGB_LOOKUP_BLOCK_PIXELS]
         if block.dtype == np.uint8:
             _, first, inverse = np.unique(
                 pack_rgb24(block), return_index=True, return_inverse=True,
             )
-            _, labels = tree.query(block[first])
+            _, labels = _query_colors(tree, block[first], query_workers)
             result[start : start + len(block)] = palette[labels][inverse]
         else:
             # Preserve the historical float32 conversion for non-byte callers.
-            _, labels = tree.query(block.astype(np.float32))
+            _, labels = _query_colors(tree, block.astype(np.float32), query_workers)
             result[start : start + len(block)] = palette[labels]
     return result
 

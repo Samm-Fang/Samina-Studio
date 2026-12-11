@@ -1901,10 +1901,10 @@ def build_labeled_surface_mesh(
         selected,
         structure=ndimage.generate_binary_structure(3, 1),
     )
-    source_edge_contacts, source_point_contacts = _count_source_contacts(
-        selected,
-        component_labels,
-        layer_widths,
+    # Contacts are defined between distinct six-connected components.
+    source_edge_contacts, source_point_contacts = (
+        _count_source_contacts(selected, component_labels, layer_widths)
+        if component_count > 1 else (0, 0)
     )
     effective_policy = policy or LayeredMeshPolicy()
     lattice_audit = _LatticeFloat32Audit()

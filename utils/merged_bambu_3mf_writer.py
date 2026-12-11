@@ -191,6 +191,7 @@ __all__ = [
     "MergedItem",
     "MergedBambu3MFWriter",
     "MergedSlicer3MFWriter",
+    "read_layout_source",
     "read_layout_source_bounds_and_slots",
     "build_centered_layout_transform",
 ]
@@ -262,7 +263,21 @@ class _SourceAssembly:
     root_metadata: dict[str, str]
     source_metadata: dict[str, Any]
     source_build_transform: tuple[float, ...]
+    source_path: Path
     source_model_index: int = 1
+
+    @property
+    def bounds_xyz(self) -> tuple[float, float, float, float, float, float]:
+        return self.min_x, self.max_x, self.min_y, self.max_y, self.min_z, self.max_z
+
+    @property
+    def slots(self) -> list[dict[str, Any]]:
+        return self.source_metadata["slots"]
+
+    @property
+    def used_slot_indices(self) -> set[int] | None:
+        raw_indices = self.source_metadata.get("used_slot_indices")
+        return None if raw_indices is None else {int(index) for index in raw_indices}
 
 
 def _qname_core(tag: str) -> str:
@@ -567,6 +582,7 @@ def _parse_source_assembly(
 
             return _SourceAssembly(
                 meshes=tuple(meshes),
+                source_path=src_path,
                 source_assembly_id=int(target_objectid),
                 source_model_index=1,
                 source_build_transform=tuple(source_build_transform),
@@ -619,29 +635,23 @@ def read_merge_source_info(
     )
 
 
+def read_layout_source(
+    source_3mf_path: str | Path, *, metadata_target: MetadataTarget | None = None,
+    item_index: int = 0,
+) -> _SourceAssembly:
+    """Read one source project for layout validation and writing."""
+    path = Path(source_3mf_path)
+    return _parse_source_assembly(
+        item_index, MergedItem(path.name, path, (), 0.0, 0.0), metadata_target=metadata_target,
+    )
+
+
 def read_layout_source_bounds_and_slots(
     source_3mf_path: str | Path, *, metadata_target: MetadataTarget | None = None,
 ) -> tuple[tuple[float, float, float, float, float, float], list[dict[str, Any]]]:
-    """Read exact local 3D bounds and material slots from a source 3MF.
-
-    讀取源 3MF 在组件变换后的本地三维包围盒 (min_x, max_x, min_y, max_y, min_z, max_z)
-    与材料槽位身份，忽略单件导出时的临时热床居中/擦料塔平移。
-    """
-    path = Path(source_3mf_path)
-    assembly = _parse_source_assembly(
-        0, MergedItem(path.name, path, (), 0.0, 0.0), metadata_target=metadata_target,
-    )
-    return (
-        (
-            assembly.min_x,
-            assembly.max_x,
-            assembly.min_y,
-            assembly.max_y,
-            assembly.min_z,
-            assembly.max_z,
-        ),
-        assembly.source_metadata["slots"],
-    )
+    """Read component-transformed bounds and material slots from a source 3MF."""
+    assembly = read_layout_source(source_3mf_path, metadata_target=metadata_target)
+    return assembly.bounds_xyz, assembly.slots
 
 
 def build_centered_layout_transform(
@@ -1189,6 +1199,7 @@ class MergedSlicer3MFWriter:
         printer_id: str, nozzle_size: str, device_profile_id: str | None,
         build_plate_id: str | None, enable_wipe_tower_auto_placement: bool,
         source_materials: Sequence[Mapping[str, object]] | None = None,
+        source_assemblies: Sequence[_SourceAssembly] | None = None,
     ) -> None:
         """Export confirmed absolute object transforms without tower-driven relocation."""
         if not items or len(items) != len(build_transforms):
@@ -1202,10 +1213,17 @@ class MergedSlicer3MFWriter:
             if values.shape != (12,) or not np.all(np.isfinite(values)):
                 raise MergedWriteError("Layout transform must contain 12 finite values")
             transforms.append(tuple(float(value) for value in values))
+        if source_assemblies is not None and len(source_assemblies) != len(items):
+            raise MergedWriteError("Layout items and parsed sources must have equal length")
         assemblies = []
         for index, item in enumerate(items):
             _validate_slots(item.slots)
-            assembly = _parse_source_assembly(index, item, metadata_target=metadata_target)
+            assembly = (
+                source_assemblies[index] if source_assemblies is not None
+                else _parse_source_assembly(index, item, metadata_target=metadata_target)
+            )
+            if assembly.source_path != Path(item.source_3mf_path):
+                raise MergedWriteError(f"Layout item {index} does not match its parsed source")
             _transformed_assembly_bounds(assembly, transforms[index])
             assemblies.append(assembly)
         self._write_fatcat_opc(

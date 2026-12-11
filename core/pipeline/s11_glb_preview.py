@@ -1973,7 +1973,7 @@ def run(ctx: dict) -> dict:
         # The generated view does not add client-side quick-preview effects.
         # Use the same face-up, material-part scene that was written to 3MF.
         base_name = os.path.splitext(os.path.basename(ctx["image_path"]))[0]
-        out_path = os.path.join(OUTPUT_DIR, generate_preview_filename(base_name))
+        out_path = os.path.join(OUTPUT_DIR, generate_preview_filename(base_name, unique=True))
         ctx["scene"].export(out_path, file_type="glb")
         ctx["glb_path"] = out_path
         ctx.setdefault("_hifi_timings", {})["glb_preview_s"] = time.perf_counter() - _t0
@@ -2006,7 +2006,7 @@ def run(ctx: dict) -> dict:
     height, width = matched_rgb.shape[:2]
     target_width_mm = pixel_scale * width
     base_name = os.path.splitext(os.path.basename(image_path))[0]
-    out_path = os.path.join(OUTPUT_DIR, generate_preview_filename(base_name))
+    out_path = os.path.join(OUTPUT_DIR, generate_preview_filename(base_name, unique=True))
 
     cache = {
         "matched_rgb": matched_rgb,

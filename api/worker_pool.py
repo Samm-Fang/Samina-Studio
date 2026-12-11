@@ -21,8 +21,11 @@ import time
 import uuid
 
 from api.structured_logging import get_logger
+from core.system_capacity import get_effective_cpu_capacity
+from core.task_parallelism import default_outer_worker_count
 from core.task_parallelism_runtime import (
     OuterDemandPublisher,
+    read_outer_demand,
     task_parallelism_runtime_scope,
 )
 
@@ -35,6 +38,9 @@ _DEFAULT_MAX_TASKS_PER_CHILD = 20
 _DARWIN_DEFAULT_MAX_TASKS_PER_CHILD = 1
 _TERMINATE_GRACE_SECONDS = 1.0
 _SHUTDOWN_GRACE_SECONDS = 10.0
+_opencv_worker_capacity: tuple[int, int] | None = None
+
+
 @dataclass
 class _LifecycleWaiter:
     loop: asyncio.AbstractEventLoop
@@ -117,7 +123,7 @@ def _normalize_windows_output_stream(stream: Any) -> Any:
     return stream
 
 
-def _worker_init() -> None:
+def _worker_init(effective_cpu: int, max_workers: int) -> None:
     """Initialize worker logging with UTF-8 streams and the parent's log path.
     初始化 worker 日志，使用 UTF-8 输出流并继承父进程的日志路径。
     """
@@ -127,6 +133,8 @@ def _worker_init() -> None:
 
     from api.logger import setup_file_logging
     from api.structured_logging import configure_structured_logging
+    global _opencv_worker_capacity
+    _opencv_worker_capacity = (effective_cpu, max_workers)
 
     log_path = os.environ.get("LUMINA_LOG_PATH")
     if log_path:
@@ -150,6 +158,14 @@ def _run_in_worker_with_context(
         set_request_id(request_id)
     if session_id is not None:
         set_session_id(session_id)
+    if _opencv_worker_capacity is not None:
+        import cv2
+
+        effective_cpu, max_workers = _opencv_worker_capacity
+        demand = read_outer_demand(demand_snapshot_path, fallback_outer_workers=max_workers)
+        thread_count = max(1, effective_cpu // demand.outer_demand)
+        if cv2.getNumThreads() != thread_count:
+            cv2.setNumThreads(thread_count)
     if demand_snapshot_path is None:
         return fn(*args)
     with task_parallelism_runtime_scope(demand_snapshot_path, worker_lease_path):
@@ -274,7 +290,8 @@ class WorkerPoolManager:
 
         初始化仅负责 CPU worker 池；桌面任务不再经过内存额度审批或计算时限。
         """
-        self._max_workers: int = max_workers or min(os.cpu_count() or 2, 4)
+        self._effective_cpu = get_effective_cpu_capacity().effective_cpu_count
+        self._max_workers: int = max_workers or default_outer_worker_count(self._effective_cpu)
         self._max_tasks_per_child: int | None = _resolve_max_tasks_per_child()
         self._pool: ProcessPoolExecutor | None = None
         self._pool_lock = threading.RLock()
@@ -444,6 +461,7 @@ class WorkerPoolManager:
             executor = ProcessPoolExecutor(
                 max_workers=self._max_workers,
                 initializer=_worker_init,
+                initargs=(self._effective_cpu, self._max_workers),
                 max_tasks_per_child=self._max_tasks_per_child,
             )
             self._generation_counter += 1
