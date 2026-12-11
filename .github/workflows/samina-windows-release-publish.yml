@@ -1,0 +1,132 @@
+name: Publish verified Samina v2.0.1-samina.4
+
+on:
+  push:
+    branches: [release/publish-v2.0.1-samina.4]
+
+permissions: {}
+
+concurrency:
+  group: publish-samina-v2.0.1-samina.4
+  cancel-in-progress: false
+
+jobs:
+  publish-verified-candidate:
+    if: github.repository == 'Samm-Fang/Samina-Studio' && github.ref == 'refs/heads/release/publish-v2.0.1-samina.4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 46
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: e9b32cc3f9bdc6593bd26bb528c6a8703a2b3c9c
+      BUILD_TIP: 4fbb304d030badea6fea033b96788e78d9e0305e
+      BUILD_RUN: '48812778972'
+      TAG: v2.0.1-samina.4
+      ASSET: Samina-Studio-2.0.1-samina.4-win-x64.exe
+      DEADLINE_UTC: '2026-12-11 16:00:00 UTC'
+    steps:
+      - name: Verify the Windows run, install gate, artifact and publish the exact release
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          repo="$GITHUB_REPOSITORY"
+          api="repos/$repo"
+          artifact=${ASSET%.exe}
+          checksum="$artifact.sha256"
+          mkdir -p "${RUNNER_TEMP}/samina-publish"
+          cd "${RUNNER_TEMP}/samina-publish"
+          [[ "$repo" == 'Samm-Fang/Samina-Studio' && "$GITHUB_REF" == 'refs/heads/release/publish-v2.0.1-samina.4' ]]
+          before_deadline() { [[ "$(date -u +%s)" -lt "$(date -u -d "$DEADLINE_UTC" +%s)" ]]; }
+          before_deadline
+          gh api "$api/commits/$GITHUB_SHA" > publish-commit.json
+          jq -e --arg source "$SOURCE" '
+            (.parents | length) == 1 and .parents[0].sha == $source
+            and (.files | length) == 1
+            and .files[0].filename == ".github/workflows/samina-windows-release-publish.yml"
+            and .files[0].status == "added"
+          ' publish-commit.json >/dev/null
+          [[ "$(gh api "$api/branches/main" --jq .commit.sha)" == "$SOURCE" ]]
+          gh api "$api/commits/$BUILD_TIP" --jq '.parents[0].sha' | grep -Fxq "$SOURCE"
+
+          # Refuse to proceed if any configured deployment environment has a gate.
+          # No environment/repository settings are written or bypassed by this workflow.
+          gh api "$api/environments?per_page=100" > environments.json
+          jq -e '(.total_count == (.environments | length)) and all(.environments[]; ((.protection_rules // [])|length) == 0 and .deployment_branch_policy == null)' environments.json >/dev/null
+
+          for ((i=0; i<80; i++)); do
+            before_deadline || { echo 'Deadline reached before candidate verification'; exit 1; }
+            gh api "$api/actions/runs/$BUILD_RUN" > candidate-run.json
+            jq -e --arg tip "$BUILD_TIP" --arg repo "$repo" --arg run "$BUILD_RUN" '
+              (.id|tostring) == $run and .head_sha == $tip and .repository.full_name == $repo
+              and .head_branch == "release/windows-v2.0.1-samina.4-r3" and .event == "push"
+              and .path == ".github/workflows/samina-windows-release-candidate.yml"
+            ' candidate-run.json >/dev/null
+            status="$(jq -r .status candidate-run.json)"
+            [[ "$status" == "completed" ]] && break
+            sleep 30
+          done
+          jq -e '.status == "completed" and .conclusion == "success"' candidate-run.json >/dev/null
+          attempt="$(jq -r .run_attempt candidate-run.json)"
+          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          gh api "$api/actions/runs/$BUILD_RUN/attempts/$attempt/jobs?per_page=100" > candidate-jobs.json
+          jq -e '
+            [.jobs[] | select(.name=="build-verified-installer" and .conclusion=="success" and (.labels | index("windows-2022")))] as $builds
+            | ($builds|length) == 1 and
+              ([$builds[0].steps[] | select(.status=="completed" and .conclusion=="success") | .name] as $ok
+              | ($ok|index("Build unsigned installer and verify the staged runtime")) != null
+                and ($ok|index("Verify a clean per-user NSIS install and installed backend")) != null)
+          ' candidate-jobs.json >/dev/null
+          gh api "$api/actions/runs/$BUILD_RUN/artifacts?per_page=100" > candidate-artifacts.json
+          jq -e --arg artifact "$artifact" '
+            [.artifacts[]|select(.name==$artifact and .expired==false and .size_in_bytes>0)] | length == 1
+          ' candidate-artifacts.json >/dev/null
+          gh run download "$BUILD_RUN" --repo "$repo" --name "$artifact" --dir candidate
+          cd candidate
+          [[ -f "$ASSET" && -f "$checksum" && -f build-provenance.json ]]
+          digest="$(sha256sum "$ASSET" | cut -d' ' -f1)"
+          [[ "$(cat "$checksum")" == "$digest  $ASSET" ]]
+          jq -e --arg source "$SOURCE" --arg workflow "$BUILD_TIP" --arg run "$BUILD_RUN" --arg attempt "$attempt" --arg asset "$ASSET" --arg digest "$digest" --argjson size "$(stat -c %s "$ASSET")" '
+            .source_sha == $source and .build_workflow_sha == $workflow and .workflow_run_id == $run
+            and .workflow_attempt == $attempt and .installer == $asset and .sha256 == $digest and .bytes == $size
+            and .packaged_backend_smoke == "health, vectorizer defaults, graceful shutdown"
+          ' build-provenance.json >/dev/null
+
+          before_deadline
+          [[ "$(gh api "$api/branches/main" --jq .commit.sha)" == "$SOURCE" ]]
+          rc=0
+          git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$TAG" >/dev/null || rc=$?
+          [[ "$rc" -eq 2 ]] || { echo 'Tag exists or could not be checked'; exit 1; }
+          gh api --paginate "$api/releases?per_page=100" --jq '.[].tag_name' > existing-releases.txt
+          if grep -Fxq "$TAG" existing-releases.txt; then echo 'Release already exists (including draft)'; exit 1; fi
+
+          cat > release-notes.md <<'EOF'
+          ## 后端并发与整盘导出
+          - 调整多进程导出的工作者与线程分配。整盘合包复用每个对象的一次源文件解析，避免生成该请求不使用的配方与预览；并发导出的文件名彼此独立。
+          - 新增可选 OpenCL。符合条件的位图量化与网格接触计数可用 LUMINA_OPENCL_COMPUTE=1 启用；双边滤波单独使用 LUMINA_OPENCL_BILATERAL=1。默认仍用 CPU，驱动不可用或执行失败时回退。GPU 量化可能改变调色板，提速随素材、显卡与缓存变化。3MF 编码仍在 CPU 执行。
+
+          - 修复模型贴图导出：保持实体底板，不再把 100% 填充改成通用的稀疏默认值。
+
+          ## 安装包
+          修复 Windows 包遗漏 OpenTelemetry 日志模块，避免新安装环境中的后端启动失败。
+          Windows x64，按用户安装，安装包未签名。SHA-256 见同名 .sha256 附件。
+          EOF
+          gh release create "$TAG" "$ASSET" "$checksum" build-provenance.json --repo "$repo" --draft --target "$SOURCE" --title "Samina Studio $TAG (Windows x64)" --notes-file release-notes.md
+          gh release view "$TAG" --repo "$repo" --json isDraft,targetCommitish,tagName,assets |
+            jq -e --arg tag "$TAG" --arg source "$SOURCE" --arg asset "$ASSET" --arg checksum "$checksum" '
+              .isDraft and .tagName == $tag and .targetCommitish == $source and
+              (([.assets[].name]|sort) == ([$asset, $checksum, "build-provenance.json"]|sort))
+            ' >/dev/null
+          mkdir verified
+          gh release download "$TAG" --repo "$repo" --pattern "$ASSET" --pattern "$checksum" --dir verified
+          cmp "$checksum" "verified/$checksum"
+          [[ "$(sha256sum "verified/$ASSET" | cut -d' ' -f1)" == "$digest" ]]
+          before_deadline
+          [[ "$(gh api "$api/branches/main" --jq .commit.sha)" == "$SOURCE" ]]
+          gh release edit "$TAG" --repo "$repo" --draft=false --latest
+          gh release view "$TAG" --repo "$repo" --json isDraft,url --jq 'if .isDraft then error("Still a draft") else .url end'
+          refs="$(git ls-remote "https://github.com/$repo.git" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          resolved="$(printf '%s\n' "$refs" | awk 'END{print $1}')"
+          [[ "$resolved" == "$SOURCE" ]]
