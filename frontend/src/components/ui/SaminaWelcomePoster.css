@@ -1,7 +1,5 @@
 .samina-welcome {
-  --welcome-paper: #f7eeeb;
-  --welcome-ink: #291a1b;
-  --welcome-accent: #a62c30;
+  --welcome-cover-red: #e24a3e;
   color: var(--md-on-surface);
   background: var(--md-surface);
   border: 1px solid var(--md-outline-variant);
@@ -20,42 +18,39 @@
 }
 .samina-welcome-cover {
   position: relative;
-  isolation: isolate;
   min-height: 20rem;
   color-scheme: light;
-  color: var(--welcome-ink);
-  background: var(--welcome-paper);
-  overflow: hidden;
+  color: #100807;
+  background: var(--welcome-cover-red);
+  overflow: visible;
 }
-.samina-welcome-paper,
-.samina-welcome-garnet {
-  position: absolute;
-  pointer-events: none;
-  user-select: none;
-}
-.samina-welcome-paper { inset: 0; width: 100%; height: 100%; object-fit: fill; }
-/* Crop the original illustration in its own panel; never resize the text column. */
+/* The portrait has no frame; use its original transparency and feather
+   only the tail onto the body. The dialog clips the external perimeter. */
 .samina-welcome-art {
   position: absolute;
-  inset: 0 0 0 52.6%;
-  overflow: hidden;
+  inset: 0 0 -1.55rem;
+  z-index: 1;
+  contain: paint;
+  overflow: visible;
   pointer-events: none;
+  user-select: none;
+  mask-image: linear-gradient(#000 calc(100% - 2.4rem), transparent 100%);
 }
 .samina-welcome-garnet {
-  left: 50%;
-  top: 50%;
-  width: 535%;
+  position: absolute;
+  right: -8%;
+  top: -67%;
+  width: 169%;
   max-width: none;
   height: auto;
-  transform: translate(-74.6%, -54.4%);
 }
 .samina-welcome-cover-copy {
   position: relative;
+  z-index: 2;
   width: 53%;
   padding: 2.15rem 1.2rem 1.9rem 2.65rem;
 }
 .samina-welcome-eyebrow {
-  color: #812128;
   font-size: .72rem;
   font-weight: 700;
   letter-spacing: .14em;
@@ -65,11 +60,12 @@
   margin: 1rem 0 .95rem;
   font: normal 700 clamp(3rem, 8vw, 5.9rem)/.77 "Times New Roman", "Liberation Serif", serif;
   letter-spacing: -.067em;
+  color: #000;
 }
 .samina-welcome-title:focus { outline: none; }
-.samina-welcome-title span { display: block; padding-left: .1em; font-size: .83em; font-style: normal; font-weight: inherit; color: var(--welcome-accent); }
+.samina-welcome-title span { display: block; font: inherit; color: inherit; }
 .samina-welcome-deck { font-size: .88rem; font-weight: 650; line-height: 1.45; }
-.samina-welcome-close { position: absolute; z-index: 2; top: .85rem; right: .85rem; color: #fff8f3; }
+.samina-welcome-close { position: absolute; z-index: 3; top: .85rem; right: .85rem; color: #fff8f3; }
 .samina-welcome-close button { background: rgb(93 21 25 / .82); color: inherit; }
 .samina-welcome-body { padding: 1.35rem 2.65rem 1.25rem; }
 .samina-welcome-intro { margin: 0 0 1.2rem; font-size: .92rem; line-height: 1.6; }
@@ -108,7 +104,8 @@
   .samina-welcome { width: calc(100vw - 1.2rem); max-height: calc(100dvh - 1.2rem); border-radius: .95rem; }
   .samina-welcome-cover { min-height: 13.9rem; }
   .samina-welcome-cover-copy { padding: 1.7rem .3rem 1.3rem 1.2rem; width: 57%; }
-  .samina-welcome-garnet { width: 575%; transform: translate(-74.6%, -52.6%); }
+  .samina-welcome-art { bottom: -1.05rem; mask-image: linear-gradient(#000 calc(100% - 1.65rem), transparent 100%); }
+  .samina-welcome-garnet { width: 205%; min-width: 38rem; right: -23%; top: -39%; }
   .samina-welcome-title { margin: .88rem 0; font-size: clamp(2.68rem, 10.5vw, 3.7rem); }
   .samina-welcome-eyebrow { font-size: .66rem; letter-spacing: .09em; }
   .samina-welcome-deck { font-size: .74rem; width: 92%; }

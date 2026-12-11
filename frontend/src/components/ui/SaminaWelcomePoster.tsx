@@ -3,7 +3,6 @@ import { useI18n } from "../../i18n/context";
 import Button from "./Button";
 import CloseButton from "./CloseButton";
 import garnet from "../../../../electron/assets/splash/art-garnet.png";
-import splitPaper from "../../../../electron/assets/splash/art-bg-split.jpg";
 import "./SaminaWelcomePoster.css";
 
 const features = [
@@ -40,7 +39,6 @@ export default function SaminaWelcomePoster({ onClose }: { onClose: () => void }
       onCancel={(event) => { event.preventDefault(); onClose(); }}
     >
       <div className="samina-welcome-cover">
-        <img className="samina-welcome-paper" src={splitPaper} alt="" />
         <div className="samina-welcome-art" aria-hidden="true">
           <img className="samina-welcome-garnet" src={garnet} alt="" />
         </div>
