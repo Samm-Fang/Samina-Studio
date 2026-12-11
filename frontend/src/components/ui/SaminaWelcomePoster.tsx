@@ -41,7 +41,9 @@ export default function SaminaWelcomePoster({ onClose }: { onClose: () => void }
     >
       <div className="samina-welcome-cover">
         <img className="samina-welcome-paper" src={splitPaper} alt="" />
-        <img className="samina-welcome-garnet" src={garnet} alt="" />
+        <div className="samina-welcome-art" aria-hidden="true">
+          <img className="samina-welcome-garnet" src={garnet} alt="" />
+        </div>
         <div className="samina-welcome-cover-copy">
           <p className="samina-welcome-eyebrow">{t("samina_welcome_origin")}</p>
           <h2 id={heading} ref={headingRef} tabIndex={-1} className="samina-welcome-title">{t("samina_welcome_wordmark_first")}{" "}<span>{t("samina_welcome_wordmark_last")}</span></h2>

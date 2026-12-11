@@ -34,7 +34,21 @@
   user-select: none;
 }
 .samina-welcome-paper { inset: 0; width: 100%; height: 100%; object-fit: fill; }
-.samina-welcome-garnet { right: -1%; top: -7%; width: 84%; height: auto; }
+/* Crop the original illustration in its own panel; never resize the text column. */
+.samina-welcome-art {
+  position: absolute;
+  inset: 0 0 0 52.6%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.samina-welcome-garnet {
+  left: 50%;
+  top: 50%;
+  width: 535%;
+  max-width: none;
+  height: auto;
+  transform: translate(-74.6%, -54.4%);
+}
 .samina-welcome-cover-copy {
   position: relative;
   width: 53%;
@@ -49,11 +63,11 @@
 }
 .samina-welcome-title {
   margin: 1rem 0 .95rem;
-  font: 700 clamp(3rem, 8vw, 5.9rem)/.77 Georgia, "Times New Roman", serif;
+  font: normal 700 clamp(3rem, 8vw, 5.9rem)/.77 "Times New Roman", "Liberation Serif", serif;
   letter-spacing: -.067em;
 }
 .samina-welcome-title:focus { outline: none; }
-.samina-welcome-title span { display: block; padding-left: .1em; font-size: .83em; font-style: italic; color: var(--welcome-accent); }
+.samina-welcome-title span { display: block; padding-left: .1em; font-size: .83em; font-style: normal; font-weight: inherit; color: var(--welcome-accent); }
 .samina-welcome-deck { font-size: .88rem; font-weight: 650; line-height: 1.45; }
 .samina-welcome-close { position: absolute; z-index: 2; top: .85rem; right: .85rem; color: #fff8f3; }
 .samina-welcome-close button { background: rgb(93 21 25 / .82); color: inherit; }
@@ -94,7 +108,7 @@
   .samina-welcome { width: calc(100vw - 1.2rem); max-height: calc(100dvh - 1.2rem); border-radius: .95rem; }
   .samina-welcome-cover { min-height: 13.9rem; }
   .samina-welcome-cover-copy { padding: 1.7rem .3rem 1.3rem 1.2rem; width: 57%; }
-  .samina-welcome-garnet { width: 116%; right: -4%; top: auto; bottom: 0; }
+  .samina-welcome-garnet { width: 575%; transform: translate(-74.6%, -52.6%); }
   .samina-welcome-title { margin: .88rem 0; font-size: clamp(2.68rem, 10.5vw, 3.7rem); }
   .samina-welcome-eyebrow { font-size: .66rem; letter-spacing: .09em; }
   .samina-welcome-deck { font-size: .74rem; width: 92%; }
