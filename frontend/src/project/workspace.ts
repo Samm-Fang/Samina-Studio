@@ -1032,6 +1032,9 @@ export function createProjectWorkspace() {
   });
 
   const unsubscribeProject = project.subscribe((next, previous) => {
+    // Derived task and selection updates leave the immutable document
+    // untouched. Re-serializing every object for every task is quadratic.
+    if (next.document === previous.document && next.projectEpoch === previous.projectEpoch) return;
     const currentExport = ui.getState().plateExport;
     if (currentExport) {
       const isCurrent =
@@ -1048,37 +1051,35 @@ export function createProjectWorkspace() {
         }
       }
     }
-    if (next.document !== previous.document || next.projectEpoch !== previous.projectEpoch) {
-      usePlatePreviewStore.getState().pruneToObjects(
-        next.document.id,
-        next.projectEpoch,
-        new Set(next.document.objects.map((o) => o.id)),
+    usePlatePreviewStore.getState().pruneToObjects(
+      next.document.id,
+      next.projectEpoch,
+      new Set(next.document.objects.map((o) => o.id)),
+    );
+    const plateChanged =
+      next.document.id !== previous.document.id ||
+      next.projectEpoch !== previous.projectEpoch ||
+      serializePlateSignature(next.document) !== serializePlateSignature(previous.document);
+    const ownsDownloads =
+      next.document.objects.length > 0 ||
+      previous.document.objects.length > 0 ||
+      Boolean(currentExport);
+    if (plateChanged && ownsDownloads) {
+      const converterState = useConverterStore.getState();
+      const matchesCurrentArtifact = Boolean(
+        currentExport &&
+          !ui.getState().plateExportStale &&
+          converterState.downloadUrl === currentExport.downloadUrl,
       );
-      const plateChanged =
-        next.document.id !== previous.document.id ||
-        next.projectEpoch !== previous.projectEpoch ||
-        serializePlateSignature(next.document) !== serializePlateSignature(previous.document);
-      const ownsDownloads =
-        next.document.objects.length > 0 ||
-        previous.document.objects.length > 0 ||
-        Boolean(currentExport);
-      if (plateChanged && ownsDownloads) {
-        const converterState = useConverterStore.getState();
-        const matchesCurrentArtifact = Boolean(
-          currentExport &&
-            !ui.getState().plateExportStale &&
-            converterState.downloadUrl === currentExport.downloadUrl,
-        );
-        if (
-          !matchesCurrentArtifact &&
-          (converterState.downloadUrl || converterState.threemfDiskPath)
-        ) {
-          useConverterStore.setState({
-            downloadUrl: null,
-            threemfDiskPath: null,
-            generateWarnings: [],
-          });
-        }
+      if (
+        !matchesCurrentArtifact &&
+        (converterState.downloadUrl || converterState.threemfDiskPath)
+      ) {
+        useConverterStore.setState({
+          downloadUrl: null,
+          threemfDiskPath: null,
+          generateWarnings: [],
+        });
       }
     }
   });
@@ -1116,7 +1117,7 @@ export function createProjectWorkspace() {
     flushImageEditorDraftsIntoDocument();
     await flushCreativeDraftsIntoDocument();
     const { document, past, future } = project.getState();
-    if (document.objects.length === 0 && past.length === 0) return;
+    if (document.objects.length === 0 && !document.modelTexture && past.length === 0) return;
     const archive = await encodeProjectArchive(document, assets, { past, future });
     await recoveryStorage.write({ projectId: document.id, name: document.name, savedAt: new Date().toISOString(), archive });
   }
@@ -1344,6 +1345,7 @@ export function createProjectWorkspace() {
         }, 1200);
       });
       const unsubscribeModel = project.subscribe((next, previous) => {
+        if (next.document === previous.document) return;
         if (
           (JSON.stringify(next.document.modelTexture) === JSON.stringify(previous.document.modelTexture) &&
             JSON.stringify(next.document.plate) === JSON.stringify(previous.document.plate)) ||

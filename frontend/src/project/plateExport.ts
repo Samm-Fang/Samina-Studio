@@ -39,7 +39,7 @@ import {
 import { colorRemapToReplacementRegions } from "../utils/colorUtils";
 import { normalizeResourceUrl } from "../utils/resourceUrl";
 import { tRuntime } from "../i18n/runtime";
-import { fitsPlate } from "./document";
+import { fitsPlate, objectGenerationInput } from "./document";
 import { BUILTIN_PROCESS_PRESET_STANDARD_ID } from "./effectiveExportParams";
 import type {
   EditorInput,
@@ -503,16 +503,7 @@ export function serializePlateSignature(snapshotOrDoc: {
 }): string {
   const placed = snapshotOrDoc.objects
     .filter((object) => object.placement === "plate")
-    .map((object) => ({
-      id: object.id,
-      name: object.name,
-      sourceId: object.sourceId,
-      workingImage: object.workingImage,
-      transform: object.transform,
-      outline: object.outline,
-      converterSettings: object.converterSettings,
-      editorCheckpointAssetId: object.editorCheckpointAssetId,
-    }));
+    .map(objectGenerationInput);
   return JSON.stringify({
     plate: snapshotOrDoc.plate,
     placed,

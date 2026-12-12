@@ -67,6 +67,44 @@ function createSvgFile(name = "item.svg", viewBox = "0 0 100 50") {
 }
 
 describe("project whole-plate multi-object export", () => {
+  it("invalidates a plate download when only an object's parameter overrides change", async () => {
+    vi.spyOn(converterApi, "convertPreview").mockImplementation(async (file) => ({
+      session_id: file.name,
+      status: "ok",
+      message: "ok",
+      preview_url: "/api/files/preview.png",
+      preview_glb_url: null,
+      palette: [],
+      dimensions: { width: 100, height: 50 },
+      warnings: [],
+    }));
+    const generate = vi.spyOn(converterApi, "convertGeneratePlate").mockResolvedValue({
+      status: "ok",
+      message: "ok",
+      download_url: "/api/files/overrides.3mf",
+    });
+    vi.spyOn(sessionApi, "closeSession").mockResolvedValue(undefined);
+    const workspace = createProjectWorkspace();
+    try {
+      expect(await workspace.importFiles([createSvgFile("left.svg"), createSvgFile("right.svg")])).toBe(true);
+      const [left, right] = workspace.project.getState().document.objects;
+      expect(await workspace.activate(right.id)).toBe(true);
+      expect(await workspace.exportPlate()).not.toBeNull();
+      expect(generate.mock.calls[0][0].objects[0].params.quantize_colors).not.toBe(17);
+      const project = workspace.project.getState();
+      project.execute({
+        type: "edit-object", objectId: left.id,
+        changes: { parameterOverrides: { ...left.parameterOverrides, quantize_colors: 17 } },
+      });
+      expect(workspace.ui.getState().plateExportStale).toBe(true);
+      expect(useConverterStore.getState().downloadUrl).toBeNull();
+      expect(await workspace.exportPlate()).not.toBeNull();
+      expect(generate.mock.calls[1][0].objects[0].params.quantize_colors).toBe(17);
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
   it("exports all placed objects with their independent transforms and explicit plate Z plan while closing temporary preview sessions", async () => {
     const previewSpy = vi
       .spyOn(converterApi, "convertPreview")

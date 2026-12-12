@@ -1,5 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import { applyProjectCommand, validateDocument } from "./document";
+import { applyProjectCommand, objectGenerationInput, validateDocument } from "./document";
 import { collectImageEditorDraftAssetIds } from "./imageEditorDrafts";
 import type { DerivedResult, ProjectCommand, ProjectDocument, ProjectHistory, TaskIdentity } from "./types";
 
@@ -199,9 +199,7 @@ interface ProjectState {
 }
 
 function serializeObjectForGeneration(object: ProjectDocument["objects"][number] | undefined): string {
-  if (!object) return "";
-  const { toolDrafts: _ignored, ...rest } = object;
-  return JSON.stringify(rest);
+  return object ? JSON.stringify(objectGenerationInput(object)) : "";
 }
 
 /** A project owns its document/history; selection and asynchronous output are runtime-only. */

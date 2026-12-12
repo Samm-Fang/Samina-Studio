@@ -6,7 +6,7 @@ import * as systemApi from "../api/system";
 import type { PrinterInfo } from "../api/types";
 import { createProjectWorkspace, sanitizeProjectFilenameBase } from "../project/workspace";
 import { hasUnsavedChanges } from "../project/store";
-import { encodeProjectArchive } from "../project/archive";
+import { decodeProjectArchive, encodeProjectArchive } from "../project/archive";
 import { IDBFactory } from "fake-indexeddb";
 import { createRecoveryStorage } from "../project/recovery";
 import { createModelTextureDocument } from "../modelTexture/document";
@@ -59,6 +59,34 @@ function mockDeviceRegistry() {
 }
 
 describe("project workspace with the real converter adapter", () => {
+  it("retains a recovery checkpoint for model-only projects without undo history", async () => {
+    const workspace = createProjectWorkspace();
+    const stop = workspace.startRecovery();
+    try {
+      await vi.waitFor(() => expect(workspace.ui.getState().recoveryReady).toBe(true));
+      const file = new File(["solid example\nendsolid example"], "example.stl");
+      const assetId = await workspace.assets.add(file);
+      const document = {
+        ...workspace.project.getState().document,
+        id: "model-document",
+        modelTexture: {
+          ...createModelTextureDocument(), model: { assetId, filename: file.name, byteLength: file.size },
+        },
+      };
+      const archive = await encodeProjectArchive(document, workspace.assets);
+      expect(await workspace.open(new File([archive], "model.sami"), () => true)).toBe(true);
+      expect(workspace.project.getState().past).toHaveLength(0);
+      const { checkpoints } = await createRecoveryStorage().readWithDiagnostics();
+      expect(checkpoints[0]?.projectId).toBe(document.id);
+      const recovered = await decodeProjectArchive(checkpoints[0].archive);
+      expect(recovered.document.modelTexture).toEqual(document.modelTexture);
+      expect(await recovered.assets.get(assetId).text()).toBe(await file.text());
+    } finally {
+      stop();
+      workspace.disposeRuntime();
+    }
+  });
+
   it("does not discard an unsaved model-only project when replacing the project is cancelled", async () => {
     const workspace = createProjectWorkspace();
     const file = new File(["solid example\nendsolid example"], "example.stl");

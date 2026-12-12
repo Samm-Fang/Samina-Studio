@@ -23,6 +23,13 @@ function jsonValue(value: unknown, depth = 0): boolean {
   return false;
 }
 
+/** One source of truth for object-task freshness and completed plate downloads.
+ * Uncommitted tool drafts have no effect on either generation path. */
+export function objectGenerationInput(object: ObjectDocument): Omit<ObjectDocument, "toolDrafts"> {
+  const { toolDrafts: _ignored, ...input } = object;
+  return input;
+}
+
 export function validatePlate(plate: PlatePlan): void {
   positive(plate.widthMm, "plate width");
   positive(plate.heightMm, "plate height");
