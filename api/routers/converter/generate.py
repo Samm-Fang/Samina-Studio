@@ -48,6 +48,7 @@ from api.schemas.converter import (
     LargeFormatGenerateRequest,
     ModelingMode,
     PlateGenerateRequest,
+    PlateObjectPlacement,
     StructureMode,
 )
 from .preview import (
@@ -199,6 +200,12 @@ def _snapshot_generation_session(session_data: dict) -> dict:
         ) from exc
 
 
+class _GenerationSnapshot(NamedTuple):
+    session_data: dict
+    content_revision: int
+    selection_revision: int
+
+
 def _capture_generation_snapshot(
     store: SessionStore,
     session_id: str,
@@ -206,7 +213,7 @@ def _capture_generation_snapshot(
     requested_revision: int | None = None,
     requested_selection_revision: int | None = None,
     revision_mismatch_detail: str,
-) -> tuple[dict, int, int]:
+) -> _GenerationSnapshot:
     """Capture a complete generation snapshot under the editor locks.
 
     在编辑锁内同时校验作品版本并复制生成输入，避免校验后到复制前
@@ -239,7 +246,7 @@ def _capture_generation_snapshot(
                         "refresh the selection and try again."
                     ),
                 )
-            return (
+            return _GenerationSnapshot(
                 _snapshot_generation_session(live_session_data),
                 committed_revision,
                 selection_revision,
@@ -2134,6 +2141,7 @@ async def _generate_validated_session_model(
     pool: WorkerPoolManager,
     allow_surface_overlay: bool = True,
     generate_export_preview: bool = True,
+    snapshot: _GenerationSnapshot | None = None,
 ) -> dict[str, object]:
     """Validate one session snapshot and run its 3MF worker."""
     from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
@@ -2142,7 +2150,7 @@ async def _generate_validated_session_model(
         session_data,
         committed_content_revision,
         committed_selection_revision,
-    ) = _capture_generation_snapshot(
+    ) = snapshot if snapshot is not None else _capture_generation_snapshot(
         store,
         session_id,
         requested_revision=request.editor_content_revision,
@@ -3629,22 +3637,41 @@ def _validate_plate_locked_z_preflight(
         raise to_http_exception(exc, "plate Z plan") from exc
 
 
+class _PlateInput(NamedTuple):
+    placement: PlateObjectPlacement
+    request: ConvertGenerateRequest
+    snapshot: _GenerationSnapshot
+
+
+def _plate_item_request(
+    body: PlateGenerateRequest,
+    params: ConvertGenerateRequest,
+    effective_z: tuple[int, ...] | None,
+) -> ConvertGenerateRequest:
+    """Use identical settings for preflight and the actual worker."""
+    updates: dict[str, object] = {}
+    if effective_z is not None:
+        updates["plate_z_boundaries_um"] = effective_z
+    if body.process_preset_id is not None and params.process_preset_id is None:
+        updates["process_preset_id"] = body.process_preset_id
+    if body.process_settings_overrides is not None and params.process_settings_overrides is None:
+        updates["process_settings_overrides"] = dict(body.process_settings_overrides)
+    return params.model_copy(update=updates) if updates else params
+
+
 def _validate_plate_sessions_preflight(
     *,
     body: PlateGenerateRequest,
     effective_z: tuple[int, ...] | None,
-    first_params: ConvertGenerateRequest,
+    requests: list[ConvertGenerateRequest],
     store: SessionStore,
-) -> None:
-    """Validate all plate object sessions, shared palette/schedule, and locked Z before any worker starts."""
+) -> list[_PlateInput]:
+    """Validate and freeze the full plate before any workers are started."""
+    first_params = requests[0]
+    sources: list[_PlateInput] = []
     preflight_sessions: list[tuple[str, dict[str, object], ConvertGenerateRequest]] = []
-    for item in body.objects:
-        item_request = (
-            item.params.model_copy(update={"plate_z_boundaries_um": effective_z})
-            if effective_z is not None
-            else item.params
-        )
-        session_data, _committed_rev, _selection_rev = _capture_generation_snapshot(
+    for item, item_request in zip(body.objects, requests, strict=True):
+        snapshot = _capture_generation_snapshot(
             store,
             item.session_id,
             requested_revision=item_request.editor_content_revision,
@@ -3655,6 +3682,8 @@ def _validate_plate_sessions_preflight(
                 "refresh the editor state and try again."
             ),
         )
+        session_data = snapshot.session_data
+        sources.append(_PlateInput(item, item_request, snapshot))
         if _should_use_model_surface_overlay(session_data):
             raise HTTPException(
                 status_code=422,
@@ -3715,6 +3744,7 @@ def _validate_plate_sessions_preflight(
             effective_z,
             first_params=first_params,
         )
+    return sources
 
 
 def _require_plate_union_material_selection(
@@ -4306,6 +4336,77 @@ def _write_generated_plate(
     return read_wipe_tower_placement_warnings(str(merged_3mf_path))
 
 
+def _check_plate_revisions(sources: list[_PlateInput], store: SessionStore) -> None:
+    # A fast object may have changed while its siblings or the merger were
+    # running. A closed source, on the other hand, must not revoke a result.
+    for source in sources:
+        _assert_editor_snapshot_current(
+            store, source.placement.session_id, source.snapshot.content_revision,
+            expected_selection_revision=source.snapshot.selection_revision,
+            allow_missing_session=True,
+        )
+
+
+async def _generate_plate_items(
+    sources: list[_PlateInput],
+    store: SessionStore,
+    registry: FileRegistry,
+    pool: WorkerPoolManager,
+    temp_paths: list[str],
+) -> list[dict[str, object]]:
+    """Bound active jobs and retain ownership of late files on cancellation."""
+    limit = max(1, min(len(sources), int(getattr(pool, "max_workers", 4) or 4)))
+    queue = iter(sources)
+    completed: dict[str, dict[str, object]] = {}
+    stopping = False
+
+    async def run_worker() -> None:
+        nonlocal stopping
+        try:
+            for source in queue:
+                if stopping:
+                    return
+                item = source.placement
+                generated = await _generate_validated_session_model(
+                    session_id=item.session_id,
+                    request=source.request,
+                    snapshot=source.snapshot,
+                    store=store,
+                    registry=registry,
+                    pool=pool,
+                    allow_surface_overlay=False,
+                    generate_export_preview=False,
+                )
+                path = str(generated["threemf_path"])
+                temp_paths.append(path)
+                glb = generated.get("glb_path")
+                if isinstance(glb, str) and not generated.get("glb_reuses_preview_path"):
+                    temp_paths.append(glb)
+                completed[item.object_id] = {
+                    "placement": item, "generated": generated, "threemf_path": path,
+                }
+        finally:
+            # Exhaustion or failure: never enqueue additional objects.
+            stopping = True
+
+    jobs = asyncio.gather(*(run_worker() for _ in range(limit)), return_exceptions=True)
+    try:
+        outcomes = await asyncio.shield(jobs)
+    except asyncio.CancelledError:
+        # Cancelling the asyncio wrapper cannot stop a running process. Keep
+        # collecting ownership of its files until every active job returns.
+        stopping = True
+        while not jobs.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(jobs)
+        raise
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+    # Master palette, object transforms and warnings follow request order.
+    return [completed[source.placement.object_id] for source in sources]
+
+
 @router.post("/generate-plate")
 async def convert_generate_plate(
     body: PlateGenerateRequest,
@@ -4316,16 +4417,8 @@ async def convert_generate_plate(
     """Generate and merge all confirmed plate objects into one layout-locked 3MF."""
     api_t0 = time.perf_counter()
     effective_z = _validate_plate_shared_request_contract(body)
-    first_params = body.objects[0].params
-    plate_updates: dict[str, object] = {}
-    if effective_z is not None:
-        plate_updates["plate_z_boundaries_um"] = effective_z
-    if body.process_preset_id is not None and first_params.process_preset_id is None:
-        plate_updates["process_preset_id"] = body.process_preset_id
-    if body.process_settings_overrides is not None and first_params.process_settings_overrides is None:
-        plate_updates["process_settings_overrides"] = dict(body.process_settings_overrides)
-    if plate_updates:
-        first_params = first_params.model_copy(update=plate_updates)
+    requests = [_plate_item_request(body, item.params, effective_z) for item in body.objects]
+    first_params = requests[0]
 
     from core.effective_export_params import EffectiveExportParamsError, resolve_effective_export_params
 
@@ -4361,80 +4454,18 @@ async def convert_generate_plate(
     _validate_plate_device_bed_bounds(body, first_params)
     metadata_target = _resolve_plate_metadata_target(first_params)
 
-    _validate_plate_sessions_preflight(
-        body=body,
-        effective_z=effective_z,
-        first_params=first_params,
-        store=store,
+    sources = _validate_plate_sessions_preflight(
+        body=body, effective_z=effective_z, requests=requests, store=store,
     )
 
-    generated_items: list[dict[str, object]] = []
-    temp_3mf_paths: list[str] = []
-    temp_glb_paths: list[str] = []
+    temp_paths: list[str] = []
     merged_3mf_path: Path | None = None
     download_id: str | None = None
     registration_complete = False
 
     try:
-        max_parallel = max(1, min(len(body.objects), int(getattr(pool, "max_workers", 4) or 4)))
-        semaphore = asyncio.Semaphore(max_parallel)
-
-        async def _generate_plate_item(item):
-            item_updates: dict[str, object] = {}
-            if effective_z is not None:
-                item_updates["plate_z_boundaries_um"] = effective_z
-            if body.process_preset_id is not None and item.params.process_preset_id is None:
-                item_updates["process_preset_id"] = body.process_preset_id
-            if body.process_settings_overrides is not None and item.params.process_settings_overrides is None:
-                item_updates["process_settings_overrides"] = dict(body.process_settings_overrides)
-            item_request = (
-                item.params.model_copy(update=item_updates)
-                if item_updates
-                else item.params
-            )
-            async with semaphore:
-                return await _generate_validated_session_model(
-                    session_id=item.session_id,
-                    request=item_request,
-                    store=store,
-                    registry=registry,
-                    pool=pool,
-                    allow_surface_overlay=False,
-                    generate_export_preview=False,
-                )
-
-        if len(body.objects) == 1:
-            results: list[object] = [await _generate_plate_item(body.objects[0])]
-        else:
-            results = list(
-                await asyncio.gather(
-                    *(_generate_plate_item(item) for item in body.objects),
-                    return_exceptions=True,
-                )
-            )
-
-        first_exception: BaseException | None = None
-        for item, res in zip(body.objects, results):
-            if isinstance(res, BaseException):
-                if first_exception is None:
-                    first_exception = res
-                continue
-            generated = res  # type: ignore[assignment]
-            threemf_path = str(generated["threemf_path"])
-            temp_3mf_paths.append(threemf_path)
-            glb_path = generated.get("glb_path")
-            if isinstance(glb_path, str) and not bool(generated.get("glb_reuses_preview_path")):
-                temp_glb_paths.append(glb_path)
-            generated_items.append(
-                {
-                    "placement": item,
-                    "generated": generated,
-                    "threemf_path": threemf_path,
-                }
-            )
-        if first_exception is not None:
-            raise first_exception
-
+        generated_items = await _generate_plate_items(sources, store, registry, pool, temp_paths)
+        _check_plate_revisions(sources, store)
         _validate_plate_shared_session_source(
             [
                 (
@@ -4459,10 +4490,14 @@ async def convert_generate_plate(
             placement_warnings = await asyncio.shield(merge_job)
         except asyncio.CancelledError:
             # Cleanup owns the source and destination paths until the writer exits.
-            with suppress(Exception):
-                await merge_job
+            while not merge_job.done():
+                with suppress(asyncio.CancelledError, Exception):
+                    await asyncio.shield(merge_job)
+            if not merge_job.cancelled():
+                merge_job.exception()
             raise
 
+        _check_plate_revisions(sources, store)
         download_id = registry.register_path(
             str(uuid.uuid4()),
             str(merged_3mf_path),
@@ -4471,10 +4506,7 @@ async def convert_generate_plate(
         )
         registration_complete = True
     finally:
-        for path in temp_3mf_paths:
-            _remove_temp_path(path)
-        for path in temp_glb_paths:
-            _remove_temp_path(path)
+        _remove_temp_paths(temp_paths)
         if merged_3mf_path is not None and not registration_complete:
             if download_id is not None:
                 with suppress(Exception):

@@ -2699,3 +2699,134 @@ def test_generate_plate_preflight_checks_all_coating_materials_and_material_arch
         (0, 80, 160, 240, 320, 400, 600, 800),
         first_params=ma_req,
     )
+
+
+def _lifecycle_plate(harness: dict, count: int = 2) -> dict:
+    """A plate with independent sessions; no optional client revisions supplied."""
+    tmp_path = harness["tmp_path"]
+    lut_path = _write_test_rybw_lut(tmp_path / "lifecycle.npz")
+    objects = []
+    for index in range(count):
+        name = f"part-{index}"
+        session = _seed_plate_object_session(
+            harness["store"], tmp_path, name=name, size_px=(8, 4),
+            color_rgb=(255, 0, 0), lut_path=lut_path, target_width_mm=20.0,
+        )
+        objects.append({
+            "object_id": name, "name": name, "session_id": session,
+            "x_mm": 50.0 + index * 50.0, "y_mm": 50.0, "width_mm": 20.0, "height_mm": 10.0,
+            "params": _base_generate_params(20.0),
+        })
+    return {"plate_width_mm": 350.0, "plate_depth_mm": 320.0, "objects": objects}
+
+
+@pytest.mark.parametrize("revision", ["editor_content_revision", "editor_selection_revision"])
+def test_plate_rechecks_all_source_revisions_before_publication(
+    plate_route_harness: dict, monkeypatch: pytest.MonkeyPatch, revision: str,
+) -> None:
+    """An edit during the final merge invalidates the whole plate, including early finishers."""
+    from unittest.mock import Mock
+    from api.routers.converter import generate
+
+    harness = plate_route_harness
+    body = _lifecycle_plate(harness)
+    first = body["objects"][0]["session_id"]
+    write = generate._write_generated_plate
+    register = Mock(wraps=harness["registry"].register_path)
+    merged = []
+
+    def edit_during_merge(*args):
+        warnings = write(*args)
+        merged.append(args[-1])
+        harness["store"].put(first, revision, 1)
+        return warnings
+
+    monkeypatch.setattr(generate, "_write_generated_plate", edit_during_merge)
+    monkeypatch.setattr(harness["registry"], "register_path", register)
+    response = harness["client"].post("/api/convert/generate-plate", json=body)
+    assert response.status_code == 409, response.text
+    assert "changed" in response.json()["detail"]
+    assert len(merged) == 1 and not merged[0].exists()
+    assert not list((harness["tmp_path"] / "models").glob("*.3mf"))
+    register.assert_not_called()
+
+
+def test_plate_preflight_freezes_even_queued_inputs_without_client_revisions(
+    plate_route_harness: dict,
+) -> None:
+    harness = plate_route_harness
+    body = _lifecycle_plate(harness)
+    second = body["objects"][1]["session_id"]
+    pool = harness["pool"]
+    pool.max_workers = 1
+    run = pool.submit_timed.side_effect
+
+    async def edit_queued_source(*args):
+        result = await run(*args)
+        harness["store"].put(second, "editor_content_revision", 1)
+        return result
+
+    pool.submit_timed.side_effect = edit_queued_source
+    response = harness["client"].post("/api/convert/generate-plate", json=body)
+    assert response.status_code == 409, response.text
+    assert pool.submit_timed.await_count == 1
+    assert not list((harness["tmp_path"] / "models").glob("*.3mf"))
+
+
+def test_plate_only_copies_each_session_once(
+    plate_route_harness: dict, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+    from api.routers.converter import generate
+
+    harness = plate_route_harness
+    body = _lifecycle_plate(harness)
+    capture = Mock(wraps=generate._snapshot_generation_session)
+    monkeypatch.setattr(generate, "_snapshot_generation_session", capture)
+    response = harness["client"].post("/api/convert/generate-plate", json=body)
+    assert response.status_code == 200, response.text
+    assert capture.call_count == len(body["objects"])
+    for item in body["objects"]:
+        harness["store"].close(item["session_id"])
+    assert harness["client"].get(response.json()["download_url"]).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_plate_cancel_reclaims_completed_and_in_flight_outputs(plate_route_harness: dict) -> None:
+    """Cancellation must neither leak late worker files nor start the next queued item."""
+    import asyncio
+    from api.routers.converter.generate import convert_generate_plate
+    from api.schemas.converter import PlateGenerateRequest
+
+    harness = plate_route_harness
+    body = PlateGenerateRequest.model_validate(_lifecycle_plate(harness, 3))
+    pool = harness["pool"]
+    pool.max_workers = 1
+    second_started = asyncio.Event()
+    finish = asyncio.Event()
+    outputs: list[Path] = []
+
+    async def worker(_fn, image, *_args):
+        if Path(image).stem == "part-1":
+            second_started.set()
+            await finish.wait()
+        threemf = Path(image).with_suffix(".3mf")
+        glb = Path(image).with_suffix(".glb")
+        for output in (threemf, glb):
+            output.write_bytes(b"intermediate")
+            outputs.append(output)
+        return {"threemf_path": str(threemf), "glb_path": str(glb)}, {}
+
+    pool.submit_timed.side_effect = worker
+    job = asyncio.create_task(convert_generate_plate(body, harness["store"], harness["registry"], pool))
+    try:
+        await asyncio.wait_for(second_started.wait(), timeout=5)
+        job.cancel()
+        await asyncio.sleep(0)
+    finally:
+        finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(job, timeout=5)
+    assert not [output for output in outputs if output.exists()]
+    assert len(outputs) == 4
+    assert pool.submit_timed.await_count == 2
