@@ -1316,6 +1316,8 @@ class Slicer3MFWriter:
                 "initial_layer_infill_speed",
                 "initial_layer_flow_ratio",
                 "top_solid_infill_flow_ratio",
+                "top_shell_thickness",
+                "prime_tower_rib_wall",
                 "internal_solid_infill_pattern",
                 "detect_narrow_internal_solid_infill",
                 *BACKING_RANGE_PROCESS_KEY_SET,
@@ -1526,6 +1528,25 @@ class Slicer3MFWriter:
                     val_str = str(raw_val).strip()
                     if val_str:
                         resolved_val = val_str
+                if native_key == "prime_tower_rib_wall":
+                    if "prime_tower_rib_wall" in final_project:
+                        patched_key = "prime_tower_rib_wall"
+                        patched_val = resolved_val
+                    elif "wipe_tower_wall_type" in final_project:
+                        patched_key = "wipe_tower_wall_type"
+                        patched_val = "rectangle" if resolved_val == "0" else "rib"
+                    else:
+                        continue
+                    prev_val = final_project.get(patched_key)
+                    final_project[patched_key] = patched_val
+                    if str(prev_val) != patched_val:
+                        diff_list = final_project.get("different_settings_to_system")
+                        if isinstance(diff_list, list) and diff_list and isinstance(diff_list[0], str):
+                            tokens = [tok for tok in diff_list[0].split(";") if tok]
+                            if patched_key not in tokens:
+                                tokens.append(patched_key)
+                                diff_list[0] = ";".join(tokens)
+                    continue
                 existing_val = final_project.get(native_key)
                 if isinstance(existing_val, list):
                     final_project[native_key] = [resolved_val] * max(1, len(existing_val))

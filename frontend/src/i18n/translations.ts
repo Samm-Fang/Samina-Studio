@@ -13136,6 +13136,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "顶层壳层数",
     en: "Top Shell Layers",
   },
+  export_param_top_shell_thickness: {
+    zh: "顶部壳体厚度",
+    en: "Top Shell Thickness",
+  },
   export_param_bottom_shell_layers: {
     zh: "底层壳层数",
     en: "Bottom Shell Layers",
@@ -13147,6 +13151,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   export_param_enable_support: {
     zh: "启用支撑",
     en: "Enable Support",
+  },
+  export_param_prime_tower_rib_wall: {
+    zh: "擦料塔斜肋外墙",
+    en: "Prime Tower Rib Wall",
   },
   pre_export_check_objects: {
     zh: "盘面对象",

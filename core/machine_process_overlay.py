@@ -38,6 +38,8 @@ PROTECTED_LUMINA_PROCESS_SETTINGS: dict[str, Any] = {
 POST_COMPOSE_NATIVE_PROCESS_DEFAULTS: dict[str, str] = {
     "internal_solid_infill_pattern": "monotonicline",
     "detect_narrow_internal_solid_infill": "0",
+    "top_shell_thickness": "0",
+    "prime_tower_rib_wall": "0",
     "resolution": "0.0",
     "slice_closing_radius": "0.04",
     "initial_layer_flow_ratio": "1.1",

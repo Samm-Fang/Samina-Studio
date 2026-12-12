@@ -207,6 +207,8 @@ _PRUSA_UNSUPPORTED_PROCESS_KEYS: frozenset[str] = frozenset(
         "initial_layer_infill_speed",
         "initial_layer_flow_ratio",
         "top_solid_infill_flow_ratio",
+        "top_shell_thickness",
+        "prime_tower_rib_wall",
         "internal_solid_infill_pattern",
         "detect_narrow_internal_solid_infill",
         *BACKING_RANGE_PROCESS_KEYS,
@@ -271,8 +273,10 @@ SUPPORTED_PROCESS_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "brim_type",
         "brim_width",
         "enable_support",
+        "prime_tower_rib_wall",
         "skirt_loops",
         "top_shell_layers",
+        "top_shell_thickness",
         "bottom_shell_layers",
         "top_surface_pattern",
         "bottom_surface_pattern",
@@ -294,6 +298,7 @@ _ALLOWED_ENUMS: dict[str, frozenset[str]] = {
     "backing_ironing_enabled": frozenset({"0", "1"}),
     "brim_type": frozenset({"auto_brim", "outer_only", "no_brim", "outer_and_inner"}),
     "enable_support": frozenset({"0", "1"}),
+    "prime_tower_rib_wall": frozenset({"0", "1"}),
     "detect_narrow_internal_solid_infill": frozenset({"0", "1"}),
     "top_surface_pattern": frozenset({"monotonicline", "monotonic", "concentric", "alignedrectilinear"}),
     "bottom_surface_pattern": frozenset({"monotonicline", "monotonic", "concentric", "alignedrectilinear"}),
@@ -330,6 +335,7 @@ _FIELD_UNITS: dict[str, str] = {
     "initial_layer_height": "mm",
     "brim_width": "mm",
     "sparse_infill_density": "%",
+    "top_shell_thickness": "mm",
     "resolution": "mm",
     "slice_closing_radius": "mm",
 }
@@ -369,6 +375,7 @@ _ORDERED_DISPLAY_KEYS: tuple[str, ...] = (
     "internal_solid_infill_pattern",
     "detect_narrow_internal_solid_infill",
     "top_shell_layers",
+    "top_shell_thickness",
     "bottom_shell_layers",
     "resolution",
     "slice_closing_radius",
@@ -376,6 +383,7 @@ _ORDERED_DISPLAY_KEYS: tuple[str, ...] = (
     "brim_width",
     "skirt_loops",
     "enable_support",
+    "prime_tower_rib_wall",
 )
 
 
@@ -604,6 +612,12 @@ def _validate_and_normalize_field(
         val = _parse_non_negative_float(text)
         if val is None or val > 1.0:
             return None, f"'elefant_foot_compensation' must be between 0 and 1.0 mm (got '{text}')."
+        return _format_float(val), None
+
+    if key == "top_shell_thickness":
+        val = _parse_non_negative_float(text)
+        if val is None or val > 10.0:
+            return None, f"'top_shell_thickness' must be between 0 and 10 mm (got '{text}')."
         return _format_float(val), None
 
     if key in ("resolution", "slice_closing_radius"):

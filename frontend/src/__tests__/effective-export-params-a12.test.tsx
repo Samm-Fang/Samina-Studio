@@ -173,6 +173,9 @@ describe("P10 / A12 Separated Export Presets, Effective Export Params & Pre-Expo
         : field.value;
     };
 
+    expect(expectedPrecision.effective_process_settings.top_shell_thickness).toBe("0");
+    expect(expectedPrecision.effective_process_settings.prime_tower_rib_wall).toBe("0");
+
     for (const field of expectedPrecision.fields) {
       const valueCell = screen.getByTestId(`effective-param-value-${field.key}`);
       const sourceCell = screen.getByTestId(`effective-param-source-${field.key}`);

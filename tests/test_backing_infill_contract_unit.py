@@ -189,6 +189,8 @@ def test_exported_3mf_contains_sparse_global_and_solid_surface_metadata(
 
     assert project_settings["sparse_infill_density"] == "100%"
     assert project_settings["top_shell_layers"] == "1"
+    assert project_settings["top_shell_thickness"] == "0"
+    assert project_settings["prime_tower_rib_wall"] == "0"
     top_flow = project_settings["top_solid_infill_flow_ratio"]
     assert (all(str(v) == "0.955" for v in top_flow) if isinstance(top_flow, list) else str(top_flow) == "0.955")
     assert len(layer_ranges) == 1
@@ -226,4 +228,6 @@ def test_exported_thin_backing_stays_globally_solid(tmp_path) -> None:
 
     assert project_settings["sparse_infill_density"] == "100%"
     assert project_settings["top_shell_layers"] == "1"
+    assert project_settings["top_shell_thickness"] == "0"
+    assert project_settings["prime_tower_rib_wall"] == "0"
     assert "Metadata/layer_config_ranges.xml" not in names

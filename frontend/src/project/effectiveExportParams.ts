@@ -248,6 +248,8 @@ const PRUSA_UNSUPPORTED_PROCESS_KEYS = new Set<string>([
   "initial_layer_infill_speed",
   "initial_layer_flow_ratio",
   "top_solid_infill_flow_ratio",
+  "top_shell_thickness",
+  "prime_tower_rib_wall",
   "internal_solid_infill_pattern",
   "detect_narrow_internal_solid_infill",
   ...BACKING_RANGE_PROCESS_KEYS,
@@ -286,12 +288,14 @@ export const SUPPORTED_PROCESS_OVERRIDE_KEYS = new Set<string>([
   "internal_solid_infill_pattern",
   "detect_narrow_internal_solid_infill",
   "top_shell_layers",
+  "top_shell_thickness",
   "bottom_shell_layers",
   "resolution",
   "slice_closing_radius",
   "brim_type",
   "brim_width",
   "enable_support",
+  "prime_tower_rib_wall",
   "skirt_loops",
 ]);
 
@@ -327,12 +331,14 @@ const PROTECTED_DEFAULTS: Record<string, string> = {
   internal_solid_infill_pattern: "monotonicline",
   detect_narrow_internal_solid_infill: "0",
   top_shell_layers: "1",
+  top_shell_thickness: "0",
   bottom_shell_layers: "1",
   resolution: "0.0",
   slice_closing_radius: "0.04",
   brim_type: "auto_brim",
   brim_width: "5",
   enable_support: "0",
+  prime_tower_rib_wall: "0",
   skirt_loops: "0",
 };
 
@@ -369,6 +375,7 @@ const ORDERED_DISPLAY_KEYS = [
   "internal_solid_infill_pattern",
   "detect_narrow_internal_solid_infill",
   "top_shell_layers",
+  "top_shell_thickness",
   "bottom_shell_layers",
   "resolution",
   "slice_closing_radius",
@@ -376,6 +383,7 @@ const ORDERED_DISPLAY_KEYS = [
   "brim_width",
   "skirt_loops",
   "enable_support",
+  "prime_tower_rib_wall",
 ] as const;
 
 const FIELD_UNITS: Record<string, string> = {
@@ -408,6 +416,7 @@ const FIELD_UNITS: Record<string, string> = {
   initial_layer_height: "mm",
   brim_width: "mm",
   sparse_infill_density: "%",
+  top_shell_thickness: "mm",
   resolution: "mm",
   slice_closing_radius: "mm",
 };
@@ -419,6 +428,7 @@ const ALLOWED_ENUMS: Record<string, Set<string>> = {
   backing_ironing_enabled: new Set(["0", "1"]),
   brim_type: new Set(["auto_brim", "outer_only", "no_brim", "outer_and_inner"]),
   enable_support: new Set(["0", "1"]),
+  prime_tower_rib_wall: new Set(["0", "1"]),
   detect_narrow_internal_solid_infill: new Set(["0", "1"]),
   top_surface_pattern: new Set(["monotonicline", "monotonic", "concentric", "alignedrectilinear"]),
   bottom_surface_pattern: new Set(["monotonicline", "monotonic", "concentric", "alignedrectilinear"]),
@@ -565,6 +575,13 @@ function validateAndNormalizeField(
     const val = parseNonNegativeFloat(text);
     return val === null || val > 1.0
       ? { value: null, error: `'elefant_foot_compensation' must be between 0 and 1.0 mm (got '${text}').` }
+      : { value: formatFloat(val), error: null };
+  }
+
+  if (key === "top_shell_thickness") {
+    const val = parseNonNegativeFloat(text);
+    return val === null || val > 10.0
+      ? { value: null, error: `'top_shell_thickness' must be between 0 and 10 mm (got '${text}').` }
       : { value: formatFloat(val), error: null };
   }
 
