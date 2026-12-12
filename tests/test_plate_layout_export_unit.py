@@ -2540,9 +2540,7 @@ def test_generate_plate_prusaslicer_8t_mixed_coating_does_not_exceed_native_capa
 ) -> None:
     """#46 P1 #3: PrusaSlicer 8-toolhead merge omits unused trailing slots so coating stays <= 8."""
     import trimesh
-    from api.routers.converter.generate import (
-        _align_plate_material_slots,
-    )
+    from api.routers.converter.plate_layout import _align_plate_material_slots
     from utils.fatcat_metadata import select_metadata_target
     from utils.merged_bambu_3mf_writer import (
         MergedBambu3MFWriter,
