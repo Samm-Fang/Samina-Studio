@@ -164,6 +164,15 @@ async function saveGeneratedFile({
         ? choice.filePath
         : `${choice.filePath}${filter.defaultAppendSuffix}`;
     }
+    const candidatePath = path.join(path.dirname(targetPath), `.lumina-save-${randomUUID()}.tmp`);
+    const handle = await fileSystem.open(candidatePath, 'wx', 0o600);
+    temporaryPath = candidatePath;
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+    } finally { await handle.close(); }
+    // Staging and syncing a project can take seconds. Compare against
+    // the destination just before replacement, not before the slow write.
     const normalizeComparePath = (p) =>
       process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
     if (
@@ -180,13 +189,6 @@ async function saveGeneratedFile({
       );
       if (conflict) return conflict;
     }
-    const candidatePath = path.join(path.dirname(targetPath), `.lumina-save-${randomUUID()}.tmp`);
-    const handle = await fileSystem.open(candidatePath, 'wx', 0o600);
-    temporaryPath = candidatePath;
-    try {
-      await handle.writeFile(bytes);
-      await handle.sync();
-    } finally { await handle.close(); }
     await fileSystem.rename(temporaryPath, targetPath);
     temporaryPath = undefined;
     if (typeof onDirectoryUsed === 'function') {

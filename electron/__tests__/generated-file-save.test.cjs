@@ -243,3 +243,40 @@ test('saveInPlace writes directly without reopening dialog and auto-appends miss
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('in-place save catches an external edit made during the temporary write and releases the temp file', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'samina-save-race-'));
+  try {
+    const target = path.join(dir, 'project.sami');
+    const original = await saveGeneratedFile(setup({
+      payload: { purpose: 'project', filename: 'project.sami', bytes: Buffer.from('{"v":1}'), returnMetadata: true },
+      showSaveDialog: async () => ({ canceled: false, filePath: target }),
+    }));
+    assert.equal(original.status, 'saved');
+    const outcome = await saveGeneratedFile(setup({
+      payload: {
+        purpose: 'project', filename: 'project.sami', bytes: Buffer.from('{"v":2}'),
+        saveInPlace: true, expectedFilePath: target, expectedSha256: original.sha256,
+      },
+      fileSystem: {
+        ...fs,
+        async open(...args) {
+          const handle = await fs.open(...args);
+          return {
+            writeFile: bytes => handle.writeFile(bytes),
+            async sync() {
+              await handle.sync();
+              await fs.writeFile(target, '{"v":3,"external":true}');
+            },
+            close: () => handle.close(),
+          };
+        },
+      },
+    }));
+    assert.equal(outcome.status, 'conflict');
+    assert.equal(await fs.readFile(target, 'utf8'), '{"v":3,"external":true}');
+    assert.deepEqual(await fs.readdir(dir), ['project.sami']);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

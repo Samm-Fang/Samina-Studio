@@ -790,7 +790,22 @@ export function createProjectWorkspace() {
     lastImportReport: null,
     saveConflict: null,
   }));
-  let lastSavedFileMeta: { filePath: string; mtimeMs: number | null; sha256: string } | null = null;
+  type ProjectFileMeta = { filePath: string; mtimeMs: number | null; sha256: string };
+  let lastSavedFileMeta: ProjectFileMeta | null = null;
+
+  function commitProjectSave(
+    document: ProjectDocument,
+    outcome: Extract<SaveGeneratedFileResult, { status: "saved" }>,
+  ) {
+    // An older desktop bridge may not return metadata. Never send the next
+    // Ctrl+S to the previous file after a successful Save As in that case.
+    lastSavedFileMeta = outcome.filePath && outcome.sha256
+      ? { filePath: outcome.filePath, mtimeMs: outcome.mtimeMs ?? null, sha256: outcome.sha256 }
+      : null;
+    project.getState().markSaved(document);
+    ui.setState({ saved: true, saveConflict: null });
+  }
+
   const recoveryStorage = createRecoveryStorage();
   let recoveryEnabled = false;
   let recoveryReady = false;
@@ -2636,15 +2651,7 @@ export function createProjectWorkspace() {
           return false;
         }
         if (outcome.status === "saved") {
-          if (outcome.filePath && outcome.sha256) {
-            lastSavedFileMeta = {
-              filePath: outcome.filePath,
-              mtimeMs: outcome.mtimeMs ?? null,
-              sha256: outcome.sha256,
-            };
-          }
-          project.getState().markSaved(document);
-          ui.setState({ saved: true, saveConflict: null });
+          commitProjectSave(document, outcome);
         } else if (outcome.status === "canceled") {
           ui.setState({ saved: false });
           return false;
@@ -2692,15 +2699,7 @@ export function createProjectWorkspace() {
           throw error;
         }
         if (outcome.status === "saved") {
-          if (outcome.filePath && outcome.sha256) {
-            lastSavedFileMeta = {
-              filePath: outcome.filePath,
-              mtimeMs: outcome.mtimeMs ?? null,
-              sha256: outcome.sha256,
-            };
-          }
-          project.getState().markSaved(conflict.pendingDocument);
-          ui.setState({ saved: true, saveConflict: null });
+          commitProjectSave(conflict.pendingDocument, outcome);
           return;
         }
         if (outcome.status === "canceled") {
@@ -2736,7 +2735,7 @@ export function createProjectWorkspace() {
     open(
       file: File,
       confirmReplace: () => boolean,
-      sourceFileMeta?: { filePath: string; mtimeMs: number | null; sha256: string } | null,
+      sourceFileMeta?: ProjectFileMeta | null,
     ) {
       return perform(async () => {
         // A corrupt archive must fail before touching the current editor or asking to discard it.
@@ -2746,16 +2745,12 @@ export function createProjectWorkspace() {
         flushImageEditorDraftsIntoDocument();
         if ((project.getState().document.objects.length > 0 || project.getState().document.modelTexture) &&
           hasUnsavedChanges(project.getState()) && !confirmReplace()) return false;
-        lastSavedFileMeta = sourceFileMeta
-          ? {
-              filePath: sourceFileMeta.filePath,
-              mtimeMs: sourceFileMeta.mtimeMs ?? null,
-              sha256: sourceFileMeta.sha256,
-            }
-          : null;
         await loadDocument(candidate.document, candidate.assets, () => {
           assets.replaceFrom(candidate.assets);
           project.getState().replace(candidate.document, candidate.history);
+          // Device restoration may fail after archive decoding. The save
+          // destination must switch only when the document actually does.
+          lastSavedFileMeta = sourceFileMeta ? { ...sourceFileMeta } : null;
           ui.setState({ lastImportReport: null, saveConflict: null });
         });
       });
@@ -2778,10 +2773,10 @@ export function createProjectWorkspace() {
         ) {
           return false;
         }
-        lastSavedFileMeta = null;
         await loadDocument(imported.document, imported.assets, () => {
           assets.replaceFrom(imported.assets);
           project.getState().replace(imported.document, { past: [], future: [] });
+          lastSavedFileMeta = null;
           ui.setState({ lastImportReport: imported.report, saveConflict: null, saved: false });
         });
       });

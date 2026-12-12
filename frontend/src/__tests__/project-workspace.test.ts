@@ -321,6 +321,72 @@ describe("project workspace with the real converter adapter", () => {
     },
   );
 
+  it.each(["unbound", "saved"] as const)(
+    "a failed desktop open never redirects Ctrl+S to the rejected file (original: %s)",
+    async binding => {
+      const registry = mockDeviceRegistry();
+      useSettingsStore.setState(savedDeviceSettings);
+      const workspace = createProjectWorkspace();
+      expect(await workspace.importFiles([svg()])).toBe(true);
+      await workspace.bridge.flush();
+      const archive = await encodeProjectArchive(workspace.project.getState().document, workspace.assets);
+      const original = { filePath: "D:/A.sami", mtimeMs: 123, sha256: "a".repeat(64) };
+      const rejected = { filePath: "D:/B.sami", mtimeMs: 456, sha256: "b".repeat(64) };
+      const nativeSave = vi.fn().mockResolvedValue({ status: "canceled" });
+      vi.stubGlobal("electronAPI", { saveGeneratedFile: nativeSave });
+      try {
+        if (binding === "saved") {
+          nativeSave.mockResolvedValueOnce({ status: "saved", ...original });
+          expect(await workspace.save()).toBe(true);
+        }
+        useSettingsStore.setState(currentDeviceSettings);
+        useConverterStore.getState().setTargetWidthMm(99);
+        await workspace.bridge.flush();
+        const document = workspace.project.getState().document;
+        registry.mockRejectedValueOnce(new Error("registry offline"));
+        expect(await workspace.open(new File([archive], "B.sami"), () => true, rejected)).toBe(false);
+        expect(workspace.ui.getState().error).toMatch(/registry offline/);
+        expect(workspace.project.getState().document).toBe(document);
+        nativeSave.mockClear();
+        expect(await workspace.save()).toBe(false);
+        expect(nativeSave).toHaveBeenCalledOnce();
+        const [payload] = nativeSave.mock.calls[0];
+        if (binding === "saved") {
+          expect(payload).toMatchObject({
+            saveInPlace: true,
+            expectedFilePath: original.filePath,
+            expectedMtimeMs: original.mtimeMs,
+            expectedSha256: original.sha256,
+          });
+        } else {
+          expect(payload).not.toHaveProperty("expectedFilePath");
+          expect(payload).not.toHaveProperty("saveInPlace");
+        }
+      } finally {
+        workspace.disposeRuntime();
+      }
+    },
+  );
+
+  it("forgets the old in-place path if Save As succeeds without new file metadata", async () => {
+    const workspace = createProjectWorkspace();
+    expect(await workspace.importFiles([svg()])).toBe(true);
+    const nativeSave = vi.fn()
+      .mockResolvedValueOnce({ status: "saved", filePath: "D:/A.sami", mtimeMs: 123, sha256: "a".repeat(64) })
+      .mockResolvedValueOnce({ status: "saved" })
+      .mockResolvedValueOnce({ status: "canceled" });
+    vi.stubGlobal("electronAPI", { saveGeneratedFile: nativeSave });
+    try {
+      expect(await workspace.save()).toBe(true);
+      expect(await workspace.saveAs()).toBe(true);
+      expect(await workspace.save()).toBe(false);
+      expect(nativeSave.mock.calls[2][0]).not.toHaveProperty("expectedFilePath");
+      expect(nativeSave.mock.calls[2][0]).not.toHaveProperty("saveInPlace");
+    } finally {
+      workspace.disposeRuntime();
+    }
+  });
+
   it("offers the previous valid recovery when the latest checkpoint is corrupt", async () => {
     const workspace = createProjectWorkspace();
     await workspace.importFiles([svg()]);
