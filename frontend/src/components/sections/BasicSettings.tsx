@@ -3,11 +3,12 @@ import { useRef, useEffect, useMemo, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 import { getProjectWorkspace, importProjectImages } from "../../project/workspace";
-import { ScissorsIcon } from "@heroicons/react/24/outline";
+import { Scissors as ScissorsIcon } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
 import { countImageSourceColors } from "../../project/sourceColorInventory";
 import { QUANTIZE_MIN, resolveQuantizeRange } from "../../utils/quantizeRange";
+import { filterVisiblePreviewWarnings, filterVisibleVectorDiagnostics } from "../../utils/vectorDiagnosticsFilter";
 import {
   useConverterStore,
   ACCEPT_IMAGE_FORMATS,
@@ -357,6 +358,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
     previewPixelHeight,
     previewImageUrl,
     previewWarnings,
+    vectorDiagnostics,
     generatedLargeFormatWarnings,
     largeFormatFailedTiles,
     selectedMaterialDirNames,
@@ -427,6 +429,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
     previewPixelHeight: s.previewPixelHeight,
     previewImageUrl: s.previewImageUrl,
     previewWarnings: s.previewWarnings,
+    vectorDiagnostics: s.vectorDiagnostics,
     generatedLargeFormatWarnings: s.largeFormatWarnings,
     largeFormatFailedTiles: s.largeFormatFailedTiles,
     selectedMaterialDirNames: s.selectedMaterialDirNames,
@@ -1137,7 +1140,11 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
       Array.from(
         new Set(
           [
-            ...(previewWarnings ?? []), ...(generatedLargeFormatWarnings ?? []),
+            ...filterVisiblePreviewWarnings(
+              previewWarnings,
+              filterVisibleVectorDiagnostics(vectorDiagnostics),
+            ),
+            ...(generatedLargeFormatWarnings ?? []),
             ...(largeFormatFailedTiles.length ? [t("large_format_partial_result").replace(
               "{tiles}", largeFormatFailedTiles.join(", "),
             )] : []),
@@ -1146,7 +1153,7 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
           ),
         ),
       ),
-    [previewWarnings, generatedLargeFormatWarnings, largeFormatFailedTiles, t],
+    [previewWarnings, vectorDiagnostics, generatedLargeFormatWarnings, largeFormatFailedTiles, t],
   );
 
   // A control that silently disappears reads as a missing feature. Keep both
@@ -1727,21 +1734,28 @@ export default function BasicSettings({ studioSlots }: { studioSlots?: BasicSett
 
 function ProjectQuantizeColorsControl() {
   const inventory = getProjectWorkspace().sourceColorInventory.store;
-  const sourceColors = useStore(inventory, (state) => state.pending ? null : state.maxObjectColors);
+  const sourceColors = useStore(inventory, (state) => state.maxObjectColors);
   return <QuantizeColorsControl sourceColors={sourceColors} />;
 }
 
 function StandaloneQuantizeColorsControl() {
   const image = useConverterStore((s) => s.imageFile);
+  const setQuantizeSourceColorLimit = useConverterStore((s) => s.setQuantizeSourceColorLimit);
   const [counted, setCounted] = useState<{ image: File; count: number | null } | null>(null);
   useEffect(() => {
-    if (!image) return;
+    if (!image) {
+      setQuantizeSourceColorLimit(null);
+      return;
+    }
     let stale = false;
     void countImageSourceColors(image).then((count) => {
-      if (!stale) setCounted({ image, count });
+      if (!stale) {
+        setCounted({ image, count });
+        setQuantizeSourceColorLimit(count);
+      }
     });
     return () => { stale = true; };
-  }, [image]);
+  }, [image, setQuantizeSourceColorLimit]);
   return <QuantizeColorsControl sourceColors={counted && counted.image === image ? counted.count : null} />;
 }
 
@@ -1754,7 +1768,7 @@ function QuantizeColorsControl({ sourceColors }: { sourceColors: number | null }
   const setQuantizeColors = useConverterStore((s) => s.setQuantizeColors);
   const setUnlocked = useConverterStore((s) => s.setQuantizeColorsUnlocked);
   const autoDetectColors = useConverterStore((s) => s.autoDetectColors);
-  const { max, canUnlock, capped } = resolveQuantizeRange(sourceColors, unlocked);
+  const { max, canUnlock, capped, reachesAllColors } = resolveQuantizeRange(sourceColors, unlocked);
 
   return (
     <div className="flex flex-col gap-2">
@@ -1762,14 +1776,14 @@ function QuantizeColorsControl({ sourceColors }: { sourceColors: number | null }
         label={t("adv_quantize_colors")}
         tooltip={t("adv_quantize_colors_hint")}
         wikiPath={WIKI_DOCS.quantizeColors}
-        value={quantizeColors}
+        value={Math.min(max, quantizeColors)}
         min={QUANTIZE_MIN}
         max={max}
-        step={8}
+        step={1}
         scale="logarithmic"
-        maxValueLabel={t("adv_quantize_all_colors")}
+        maxValueLabel={reachesAllColors ? t("adv_quantize_all_colors") : undefined}
         disabled={max === QUANTIZE_MIN}
-        onChange={setQuantizeColors}
+        onChange={(next) => setQuantizeColors(Math.min(max, Math.round(next)))}
       />
       <Checkbox
         label={t("adv_unlock_quantize")}

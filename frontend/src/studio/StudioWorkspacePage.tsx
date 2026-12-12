@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
+import { createPortal } from "react-dom";
+import { ChevronLeft as ChevronLeftIcon, ChevronRight as ChevronRightIcon } from "lucide-react";
 import { motion } from "framer-motion";
 import { MD3_PILL_SPRING } from "../utils/motion";
 import { useStore } from "zustand";
@@ -410,10 +411,10 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
       </footer>
       <BasicSettings studioSlots={{ input: null, source: sourceContainer, object: objectContainer }} />
       <ConverterDropIntentBanner intent={dropImportIntent} />
-      {upgradeModalOpen && upgradeCandidates.length > 0 && (
+      {upgradeModalOpen && upgradeCandidates.length > 0 && createPortal(
         <div
           data-testid="material-upgrade-impact-modal-overlay"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="samina-dialog-root fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ background: "var(--surface-scrim)" }}
           onClick={() => setUpgradeModalOpen(false)}
         >
@@ -486,7 +487,8 @@ export default function StudioWorkspacePage({ children }: { children: ReactNode 
               />
             </div>
           </section>
-        </div>
+        </div>,
+        window.document.body,
       )}
     </div>
   );

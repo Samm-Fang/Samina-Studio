@@ -85,8 +85,8 @@ interface ScreenPixelColumn {
   bundleOffsetPx: number;
   /** Peak upward stretch length as a fraction of viewport height (dramatic tall strips). */
   maxStretchFrac: number;
-  /** Real artwork edge pixel RGB or build-plate edge RGB. */
-  color: RgbColor;
+  /** Preformatted CSS rgb(...) string to avoid per-frame string allocations. */
+  cssColor: string;
   /** Active timeline window (0..1) — fires from t=0, dissolves swiftly. */
   startFrac: number;
   endFrac: number;
@@ -96,13 +96,17 @@ interface ScreenPixelColumn {
   isObjectEdge: boolean;
 }
 
-/** Cyberpunk 2077 Relic/Kiroshi chromatic shard palette (reserved strictly for edge glitch shards). */
-const CYBER_SHARD_PALETTE: ReadonlyArray<RgbColor> = [
-  [0, 240, 255],   // Electric Cyan
-  [255, 42, 109],  // Cyber Crimson / Magenta
-  [252, 224, 41],  // Night City Neon Yellow
-  [245, 250, 255], // Crisp White Flash
+/** Cyberpunk 2077 Relic/Kiroshi chromatic shard palette (preformatted CSS strings). */
+const CYBER_SHARD_CSS_PALETTE: ReadonlyArray<string> = [
+  "rgb(0,240,255)",   // Electric Cyan
+  "rgb(255,42,109)",  // Cyber Crimson / Magenta
+  "rgb(252,224,41)",  // Night City Neon Yellow
+  "rgb(245,250,255)", // Crisp White Flash
 ];
+const CYBER_CHROMA_CYAN = "rgb(0,240,255)";
+const CYBER_CHROMA_MAGENTA = "rgb(255,42,109)";
+const CYBER_FLASH_WHITE = "rgb(245,250,255)";
+const CYBER_ACCENT_YELLOW = "rgb(252,224,41)";
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -278,11 +282,11 @@ function buildEdgePrimitives(
   const columns: ScreenPixelColumn[] = [];
 
   // ---------- 1. Dramatic screen-space upward pixel-stretch columns ----------
-  // Scales directly with the number of placed objects so multi-object plates look richer!
-  const maxObjectColumns = 240;
+  // Bounded total column count keeps frame time fast even with 15+ objects on plate.
+  const maxObjectColumns = 112;
   const perObjBundles =
     objectSegmentsByObj.length > 0
-      ? Math.max(5, Math.min(11, Math.floor(maxObjectColumns / (objectSegmentsByObj.length * 3.2))))
+      ? Math.max(2, Math.min(8, Math.floor(maxObjectColumns / (objectSegmentsByObj.length * 3))))
       : 0;
 
   for (const objSegs of objectSegmentsByObj) {
@@ -290,8 +294,8 @@ function buildEdgePrimitives(
       // Favor top/left/right/bottom perimeter evenly so every edge of each object stretches upward
       const seg = objSegs[(b + Math.floor(rand() * 2)) % objSegs.length];
       const baseFrac = 0.04 + rand() * 0.92;
-      // Each bundle has 2..5 tightly adjacent 1px/2px real-pixel columns sampling neighboring artwork pixels
-      const bundleSize = 2 + Math.floor(rand() * 4);
+      // Each bundle has 2..4 tightly adjacent 1px/2px real-pixel columns sampling neighboring artwork pixels
+      const bundleSize = 2 + Math.floor(rand() * 3);
       const baseStretch = 0.24 + rand() * 0.42; // Dramatic tall strips: 24%..66% of viewport height
       const bundleStart = rand() * 0.1;
       const bundleDuration = 0.44 + rand() * 0.34;
@@ -302,7 +306,7 @@ function buildEdgePrimitives(
         const pt = sampleSegmentPoint(seg, anchorFrac);
         // Step across distinct interior depth samples so adjacent pixel columns show richer color variation
         const colorStepFrac = (anchorFrac + k * 0.067) % 1;
-        const richColor = sampleSegmentPoint(seg, colorStepFrac).color;
+        const [r, g, bCol] = sampleSegmentPoint(seg, colorStepFrac).color;
         const pixelWidth: 1 | 2 = rand() < 0.72 ? 1 : 2;
         const startFrac = Math.min(0.18, bundleStart + rand() * 0.04);
         const endFrac = Math.min(0.94, startFrac + bundleDuration * (0.76 + rand() * 0.32));
@@ -313,7 +317,7 @@ function buildEdgePrimitives(
           pixelWidth,
           bundleOffsetPx: cursorPx,
           maxStretchFrac: baseStretch * (0.55 + rand() * 0.75),
-          color: richColor,
+          cssColor: `rgb(${r},${g},${bCol})`,
           startFrac,
           endFrac,
           peakAlpha: 0.72 + rand() * 0.24,
@@ -327,7 +331,7 @@ function buildEdgePrimitives(
   }
 
   // Plate perimeter upward pixel columns (plate-edge color only, crisp 1px strips)
-  const plateBundles = hasObjects ? 10 : 16;
+  const plateBundles = hasObjects ? 8 : 14;
   for (let b = 0; b < plateBundles; b += 1) {
     const seg = plateSegments[b % 4];
     const baseFrac = 0.05 + rand() * 0.9;
@@ -339,6 +343,7 @@ function buildEdgePrimitives(
     for (let k = 0; k < bundleSize; k += 1) {
       const sampleFrac = Math.max(0.01, Math.min(0.99, baseFrac + k * 0.008));
       const pt = sampleSegmentPoint(seg, sampleFrac);
+      const [r, g, bCol] = pt.color;
       const startFrac = Math.min(0.2, bundleStart + rand() * 0.04);
       const endFrac = Math.min(0.92, startFrac + 0.38 + rand() * 0.32);
       columns.push({
@@ -347,7 +352,7 @@ function buildEdgePrimitives(
         pixelWidth: 1,
         bundleOffsetPx: cursorPx,
         maxStretchFrac: baseStretch * (0.65 + rand() * 0.65),
-        color: pt.color,
+        cssColor: `rgb(${r},${g},${bCol})`,
         startFrac,
         endFrac,
         peakAlpha: hasObjects ? 0.52 + rand() * 0.22 : 0.62 + rand() * 0.24,
@@ -359,7 +364,7 @@ function buildEdgePrimitives(
   }
 
   // ---------- 2. Cyberpunk 2077 3D fractured chromatic shards (plate & object edges only) ----------
-  const shardCount = hasObjects ? Math.min(44, 22 + objectSegmentsByObj.length * 6) : 20;
+  const shardCount = hasObjects ? Math.min(28, 18 + objectSegmentsByObj.length * 2) : 18;
   for (let i = 0; i < shardCount; i += 1) {
     const useObj = hasObjects && i % 3 !== 0;
     const seg = useObj
@@ -389,7 +394,7 @@ function buildEdgePrimitives(
       seed: Math.floor(rand() * 100000),
       duty: foreground ? 0.54 + rand() * 0.24 : 0.62 + rand() * 0.24,
       chroma: (rand() < 0.5 ? -1 : 1) * (foreground ? 2.0 + rand() * 3.0 : 1.2 + rand() * 1.8),
-      palette: Math.floor(rand() * CYBER_SHARD_PALETTE.length),
+      palette: Math.floor(rand() * CYBER_SHARD_CSS_PALETTE.length),
       foreground,
     });
   }
@@ -445,8 +450,9 @@ export default function CyberGlitch3DOverlay({
     }
     if (!ctx) return;
 
-    // Work directly in integer device pixels with imageSmoothing disabled for razor-sharp, zero-AA pixel strips
-    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    // Backing store at 1x CSS px (with CSS image-rendering: pixelated) keeps pixel
+    // strips razor-crisp while slashing HiDPI clearRect/fill bandwidth by 75%.
+    const dpr = 1;
     const devW = Math.max(1, Math.round(width * dpr));
     const devH = Math.max(1, Math.round(height * dpr));
     canvas.width = devW;
@@ -502,9 +508,12 @@ export default function CyberGlitch3DOverlay({
         const visibleRatio = headReach - topDrop * 1.02;
         if (visibleRatio <= 0.015) continue;
 
-        const anchor = projectPlateSurface(H, col.u, col.v);
-        const fullStretchDevPx = col.maxStretchFrac * devH * (0.72 + 0.28 * anchor.depthScale);
-        const edgeY = Math.round(anchor.y * dpr);
+        const denom = Math.max(0.18, H.g * col.u + H.h * col.v + 1);
+        const anchorX = (H.a * col.u + H.b * col.v + H.c) / denom;
+        const anchorY = (H.d * col.u + H.e * col.v + H.f) / denom;
+        const depthScale = Math.min(2.1, Math.max(0.45, 1 / denom));
+        const fullStretchDevPx = col.maxStretchFrac * devH * (0.72 + 0.28 * depthScale);
+        const edgeY = Math.round(anchorY * dpr);
         const peakTopY = edgeY - fullStretchDevPx;
 
         // Top-to-bottom progression:
@@ -515,7 +524,7 @@ export default function CyberGlitch3DOverlay({
         if (stripH < 2) continue;
 
         // Crisp integer device-pixel X coordinate (1px or 2px hard column, zero AA)
-        const px = Math.round(anchor.x * dpr) + col.bundleOffsetPx;
+        const px = Math.round(anchorX * dpr) + col.bundleOffsetPx;
         const pw = col.pixelWidth;
 
         // Sharp fade only in final 26% so strips stay razor-crisp while sweeping top-to-bottom
@@ -523,12 +532,12 @@ export default function CyberGlitch3DOverlay({
         const alpha = col.peakAlpha * fadeOut;
         if (alpha <= 0.02) continue;
 
-        const [r, g, b] = col.color;
+        ctx.fillStyle = col.cssColor;
 
         // Main solid hard-edged pixel strip anchored toward the falling lower head (74% of active strip)
         const mainH = Math.max(1, Math.round(stripH * 0.74));
         const mainTopY = botY - mainH;
-        ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+        ctx.globalAlpha = alpha;
         ctx.fillRect(px, mainTopY, pw, mainH);
 
         // Trailing upper breakup above the descending top edge (hard pixel dashes, zero blur)
@@ -538,7 +547,7 @@ export default function CyberGlitch3DOverlay({
           const gapA = Math.max(1, Math.round(2 + hash01(col.seed, strobeStep) * 4));
           const segATop = mainTopY - gapA - segA;
           if (segATop >= topY - 2) {
-            ctx.fillStyle = `rgba(${r},${g},${b},${(alpha * 0.66).toFixed(3)})`;
+            ctx.globalAlpha = alpha * 0.66;
             ctx.fillRect(px, segATop, pw, segA);
           }
 
@@ -546,7 +555,7 @@ export default function CyberGlitch3DOverlay({
           const gapB = Math.max(2, Math.round(3 + hash01(col.seed + 19, strobeStep) * 6));
           const segBTop = segATop - gapB - segB;
           if (segBTop >= peakTopY - 4) {
-            ctx.fillStyle = `rgba(${r},${g},${b},${(alpha * 0.36).toFixed(3)})`;
+            ctx.globalAlpha = alpha * 0.36;
             ctx.fillRect(px, segBTop, pw, segB);
           }
         }
@@ -555,7 +564,7 @@ export default function CyberGlitch3DOverlay({
 
       // ---------- 2. Cyberpunk 2077 3D High-Speed Flashback Shards (Plate & Object Edges Only) ----------
       ctx.save();
-      ctx.globalCompositeOperation = "screen";
+      ctx.globalCompositeOperation = "lighter";
       for (const sh of shards) {
         if (t < sh.startFrac || t > sh.endFrac) continue;
         const local = (t - sh.startFrac) / Math.max(0.001, sh.endFrac - sh.startFrac);
@@ -590,18 +599,21 @@ export default function CyberGlitch3DOverlay({
         const c3 = projectPlatePoint3D(H, u0 + duThick, v0 + dvThick, sh.z, plateSpan, warpEase, centerX);
 
         const chromaPx = sh.chroma * c0.depthScale * (0.75 + angularVel * 0.85);
-        const [r, g, b] = CYBER_SHARD_PALETTE[sh.palette];
 
-        ctx.fillStyle = `rgba(0,240,255,${(alpha * 0.62).toFixed(3)})`;
+        ctx.fillStyle = CYBER_CHROMA_CYAN;
+        ctx.globalAlpha = alpha * 0.54;
         fillPixelSnappedQuad(ctx, c0, c1, c2, c3, dpr, chromaPx, -chromaPx * 0.16);
 
-        ctx.fillStyle = `rgba(255,42,109,${(alpha * 0.58).toFixed(3)})`;
+        ctx.fillStyle = CYBER_CHROMA_MAGENTA;
+        ctx.globalAlpha = alpha * 0.5;
         fillPixelSnappedQuad(ctx, c0, c1, c2, c3, dpr, -chromaPx * 0.82, chromaPx * 0.14);
 
         if (gate < 0.11) {
-          ctx.fillStyle = `rgba(245,250,255,${Math.min(0.92, alpha * 1.08).toFixed(3)})`;
+          ctx.fillStyle = CYBER_FLASH_WHITE;
+          ctx.globalAlpha = Math.min(0.92, alpha * 1.08);
         } else {
-          ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+          ctx.fillStyle = CYBER_SHARD_CSS_PALETTE[sh.palette];
+          ctx.globalAlpha = alpha;
         }
         fillPixelSnappedQuad(ctx, c0, c1, c2, c3, dpr);
 
@@ -612,7 +624,8 @@ export default function CyberGlitch3DOverlay({
           const s1 = projectPlatePoint3D(H, nu + duLen * 0.45, nv + dvLen * 0.45, sh.z + 0.01, plateSpan, warpEase, centerX);
           const s2 = projectPlatePoint3D(H, nu + duLen * 0.45 + duThick * 0.75, nv + dvLen * 0.45 + dvThick * 0.75, sh.z + 0.01, plateSpan, warpEase, centerX);
           const s3 = projectPlatePoint3D(H, nu + duThick * 0.75, nv + dvThick * 0.75, sh.z + 0.01, plateSpan, warpEase, centerX);
-          ctx.fillStyle = `rgba(252,224,41,${(alpha * 0.68).toFixed(3)})`;
+          ctx.fillStyle = CYBER_ACCENT_YELLOW;
+          ctx.globalAlpha = alpha * 0.62;
           fillPixelSnappedQuad(ctx, s0, s1, s2, s3, dpr);
         }
       }

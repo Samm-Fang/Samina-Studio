@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { ChevronLeft } from "lucide-react";
 import { useI18n } from "../../i18n/context";
 import { MD3_PANEL_TRANSITION } from "../../utils/motion";
 
@@ -75,9 +76,7 @@ export default function LibraryFilterSidebar({
             onClick={onClose}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--md-on-surface-variant)] transition-colors hover:bg-[var(--md-surface-container)] hover:text-[var(--md-on-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           >
-            <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m15 18-6-6 6-6" />
-            </svg>
+            <ChevronLeft aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
           </button>
         </div>
       </div>

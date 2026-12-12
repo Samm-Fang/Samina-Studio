@@ -68,6 +68,44 @@ describe("Slider", () => {
     expect(input).toHaveValue("120");
     expect(input).toHaveStyle({ width: "7ch" });
   });
+
+  it("steps values via stepper buttons and arrow keys without rendering an empty unit slot", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <Slider label="Quantize" value={20} min={8} max={30} step={1} onChange={onChange} />,
+    );
+    expect(container.querySelector(".min-w-6")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Increase Quantize" }));
+    expect(onChange).toHaveBeenLastCalledWith(21);
+    fireEvent.click(screen.getByRole("button", { name: "Decrease Quantize" }));
+    expect(onChange).toHaveBeenLastCalledWith(19);
+
+    const input = screen.getByRole("textbox", { name: /quantize value/i });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(onChange).toHaveBeenLastCalledWith(21);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(onChange).toHaveBeenLastCalledWith(19);
+  });
+});
+
+describe("sr-only choice controls stay positioned inside their own labels", () => {
+  it("anchors Checkbox switch and RadioGroup sr-only inputs with position:relative", () => {
+    render(
+      <div>
+        <Checkbox label="Unlock" checked={false} onChange={() => {}} />
+        <RadioGroup
+          label="Mode"
+          value="a"
+          options={[{ label: "Option A", value: "a" }, { label: "Option B", value: "b" }]}
+          onChange={() => {}}
+        />
+      </div>,
+    );
+    const switchInput = screen.getByRole("switch", { name: "Unlock" });
+    expect(switchInput.closest("label")).toHaveClass("relative");
+    const radioInput = screen.getByRole("radio", { name: "Option A" });
+    expect(radioInput.closest("label")).toHaveClass("relative");
+  });
 });
 
 describe("Button", () => {

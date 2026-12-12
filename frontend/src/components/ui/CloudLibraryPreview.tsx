@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
+import { Cloud } from "lucide-react";
 import { useI18n } from "../../i18n/context";
 import CloseButton from "./CloseButton";
 
@@ -218,9 +219,7 @@ export default function CloudLibraryPreview({
               {emptyDetail ?? (
                 <>
                   <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-surface-container)] text-[var(--md-on-surface-variant)]">
-                    <svg aria-hidden="true" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
-                    </svg>
+                    <Cloud aria-hidden="true" className="h-6 w-6" strokeWidth={1.6} />
                   </div>
                   <h3 className="mt-4 text-sm font-semibold text-[var(--md-on-surface)]">
                     {t("cloud_library_empty_inspector_title")}

@@ -1,6 +1,7 @@
 import ButtonContent from "../ui/ButtonContent";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ChevronDown, Download } from "lucide-react";
 import { useSlicerStore } from "../../stores/slicerStore";
 import { useConverterStore } from "../../stores/converter";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -453,9 +454,11 @@ export default function SlicerSelector({
               aria-expanded={isDropdownOpen}
               aria-haspopup="listbox"
             >
-              <svg className={`h-4 w-4 transition-transform duration-150 ${isDropdownOpen ? "rotate-180" : ""}`} viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-              </svg>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-150 ${isDropdownOpen ? "rotate-180" : ""}`}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
             </button>
           </div>
 
@@ -501,10 +504,7 @@ export default function SlicerSelector({
                 disabled={isDisabled}
                 className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-sm text-slate-700 transition-colors duration-120 hover:bg-[var(--md-surface-container)] disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200"
               >
-                <svg className="h-4 w-4 text-slate-500 dark:text-slate-400" viewBox="0 0 20 20" fill="currentColor">
-                  <path d="M10.75 2.75a.75.75 0 00-1.5 0v8.614L6.295 8.235a.75.75 0 10-1.09 1.03l4.25 4.5a.75.75 0 001.09 0l4.25-4.5a.75.75 0 00-1.09-1.03l-2.955 3.129V2.75z" />
-                  <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z" />
-                </svg>
+                <Download className="h-4 w-4 text-slate-500 dark:text-slate-400" strokeWidth={1.9} aria-hidden="true" />
                 {getMenuDownloadLabel(Boolean(downloadUrl), t, largeFormat)}
               </button>
             </div>,

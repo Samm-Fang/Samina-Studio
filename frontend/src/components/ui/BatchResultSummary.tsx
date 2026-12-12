@@ -1,3 +1,4 @@
+import { Download } from "lucide-react";
 import type { BatchResponse } from "../../api/types";
 import { useI18n } from "../../i18n/context";
 import { cx, StatusBanner, wellPadClass } from "./panelPrimitives";
@@ -69,20 +70,7 @@ export default function BatchResultSummary({ result }: BatchResultSummaryProps) 
           className="inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
           aria-label={t("batch.download.mergedThreemf")}
         >
-          <svg
-            className="h-4 w-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
+          <Download className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           {t("batch.download.mergedThreemf")}
         </a>
       )}

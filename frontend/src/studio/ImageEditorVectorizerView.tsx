@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent } from "react";
 import { useStore } from "zustand";
 import {
-  ArrowDownTrayIcon,
-  ArrowPathIcon,
-  ArrowsRightLeftIcon,
-  CheckIcon,
-  DocumentDuplicateIcon,
-  ExclamationTriangleIcon,
-  MagnifyingGlassMinusIcon,
-  MagnifyingGlassPlusIcon,
-  XMarkIcon,
-} from "@heroicons/react/24/outline";
+  AlertTriangle as ExclamationTriangleIcon,
+  ArrowLeftRight as ArrowsRightLeftIcon,
+  Check as CheckIcon,
+  Copy as DocumentDuplicateIcon,
+  Download as ArrowDownTrayIcon,
+  RefreshCw as ArrowPathIcon,
+  X as XMarkIcon,
+  ZoomIn as MagnifyingGlassPlusIcon,
+  ZoomOut as MagnifyingGlassMinusIcon,
+} from "lucide-react";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";
 import { isSvgImageFile } from "../utils/imageRotation";
@@ -514,7 +514,7 @@ export default function ImageEditorVectorizerView({
   return (
     <div
       data-testid="image-editor-vectorizer-view"
-      className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(296px,25vw,350px)] grid-rows-[minmax(0,1fr)] overflow-hidden"
+      className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(296px,25vw,350px)] grid-rows-[minmax(0,1fr)] overflow-clip"
     >
       {/* Center Canvas: Full-Height Responsive Checkerboard Stage with Direct Interactive Split Curtain */}
       <section className="flex min-h-0 min-w-0 flex-col bg-[var(--studio-canvas)]">

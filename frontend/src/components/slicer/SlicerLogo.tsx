@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { Layers } from "lucide-react";
 
 import {
   getSlicerLogoSource,
   resolveSlicerBrandingId,
 } from "../../utils/slicerBranding";
 import { cx } from "../ui/panelPrimitives";
+import Md3CircularProgress from "../ui/Md3CircularProgress";
 
 export interface SlicerLogoProps {
   slicerId: string;
@@ -37,26 +39,11 @@ export default function SlicerLogo({
       )}
     >
       {loading ? (
-        <svg
+        <Md3CircularProgress
           data-testid="slicer-logo-spinner"
-          className="h-4 w-4 animate-spin text-slate-600"
-          viewBox="0 0 24 24"
-          fill="none"
-        >
-          <circle
-            className="opacity-25"
-            cx="12"
-            cy="12"
-            r="10"
-            stroke="currentColor"
-            strokeWidth="4"
-          />
-          <path
-            className="opacity-75"
-            fill="currentColor"
-            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-          />
-        </svg>
+          size={16}
+          className="animate-spin text-slate-600 dark:text-slate-300"
+        />
       ) : showImage && logoSource ? (
         <img
           data-testid="slicer-logo-image"
@@ -67,23 +54,15 @@ export default function SlicerLogo({
           onError={() => setFailedSource(logoSource)}
         />
       ) : (
-        <svg
+        <Layers
           data-testid="slicer-logo-fallback"
+          aria-hidden="true"
           className={cx(
             "h-5 w-5",
             variant === "onBrand" ? "text-slate-700" : "text-slate-500 dark:text-slate-300",
           )}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z" />
-          <path d="m4 12 8 4.5 8-4.5" />
-          <path d="m4 16.5 8 4.5 8-4.5" />
-        </svg>
+          strokeWidth={1.8}
+        />
       )}
     </span>
   );

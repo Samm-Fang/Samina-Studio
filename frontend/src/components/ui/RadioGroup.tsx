@@ -55,7 +55,7 @@ export default function RadioGroup({
             <label
               key={opt.value}
               className={cx(
-                "flex min-w-0 items-center gap-3 py-2 text-sm",
+                "relative flex min-w-0 items-center gap-3 py-2 text-sm",
                 workstationChoiceRowClass,
                 !isDisabled && workstationChoiceRowActiveClass,
                 isDisabled && workstationChoiceRowDisabledClass,

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowPathIcon, PhotoIcon, PlusIcon, SwatchIcon } from "@heroicons/react/24/outline";
+import {
+  Image as PhotoIcon,
+  Palette as SwatchIcon,
+  Plus as PlusIcon,
+  RefreshCw as ArrowPathIcon,
+} from "lucide-react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { listGradientCardMaterials } from "../api/extractor";

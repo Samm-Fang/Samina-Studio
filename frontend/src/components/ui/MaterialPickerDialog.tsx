@@ -2,16 +2,15 @@ import CloseButton from "./CloseButton";
 import CalibrationThumbnail from "./CalibrationThumbnail";
 import DisclosureChevron from "./DisclosureChevron";
 import {
-  BookmarkSquareIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  MagnifyingGlassIcon,
-  StarIcon as StarOutlineIcon,
-  SwatchIcon,
-  TrashIcon,
-  XMarkIcon,
-} from "@heroicons/react/24/outline";
-import { StarIcon } from "@heroicons/react/24/solid";
+  Bookmark as BookmarkSquareIcon,
+  Check as CheckIcon,
+  ChevronDown as ChevronDownIcon,
+  Palette as SwatchIcon,
+  Search as MagnifyingGlassIcon,
+  Star,
+  Trash2 as TrashIcon,
+  X as XMarkIcon,
+} from "lucide-react";
 import {
   useEffect,
   useId,
@@ -573,7 +572,6 @@ export default function MaterialPickerDialog({
       ),
       { material: materialName, author },
     );
-    const FavoriteIcon = isFavorite ? StarIcon : StarOutlineIcon;
     return (
       <button
         type="button"
@@ -588,7 +586,12 @@ export default function MaterialPickerDialog({
             : "text-slate-400 hover:bg-slate-100 hover:text-amber-500 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-amber-300",
         )}
       >
-        <FavoriteIcon className="h-5 w-5" aria-hidden="true" />
+        <Star
+          className="h-5 w-5"
+          strokeWidth={1.8}
+          fill={isFavorite ? "currentColor" : "none"}
+          aria-hidden="true"
+        />
       </button>
     );
   };

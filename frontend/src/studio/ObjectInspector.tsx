@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
-import { ChevronRightIcon } from "@heroicons/react/24/outline";
+import { ChevronRight as ChevronRightIcon } from "lucide-react";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import { useI18n } from "../i18n/context";
@@ -167,9 +167,7 @@ export default function ObjectInspector({
         >
           <summary>
             <span className="flex min-w-0 items-center gap-1.5">
-              <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-              </svg>
+              <ChevronRightIcon className="studio-feature-chevron" strokeWidth={2} aria-hidden="true" />
               <span className="min-w-0 truncate">{t(feature.titleKey)}</span>
             </span>
             <span className="studio-feature-badges">
@@ -452,9 +450,7 @@ export default function ObjectInspector({
               >
                 <summary>
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-                    </svg>
+                    <ChevronRightIcon className="studio-feature-chevron" strokeWidth={2} aria-hidden="true" />
                     <span className="min-w-0 truncate">{t("export_presets_section_title")}</span>
                   </span>
                 </summary>
@@ -468,9 +464,7 @@ export default function ObjectInspector({
               >
                 <summary>
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-                    </svg>
+                    <ChevronRightIcon className="studio-feature-chevron" strokeWidth={2} aria-hidden="true" />
                     <span className="min-w-0 truncate">{t("effective_params_section_title")}</span>
                   </span>
                 </summary>
@@ -485,9 +479,7 @@ export default function ObjectInspector({
               >
                 <summary>
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                      <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-                    </svg>
+                    <ChevronRightIcon className="studio-feature-chevron" strokeWidth={2} aria-hidden="true" />
                     <span className="min-w-0 truncate">{t("pre_export_checklist_section_title")}</span>
                   </span>
                 </summary>

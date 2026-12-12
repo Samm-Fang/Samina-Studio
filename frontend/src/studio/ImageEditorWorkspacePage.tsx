@@ -3,23 +3,23 @@ import type { ChangeEvent, PointerEvent as ReactPointerEvent } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
 import {
-  ArrowPathIcon,
-  ArrowUturnLeftIcon,
-  ArrowUturnRightIcon,
-  ArrowsRightLeftIcon,
-  ArrowsUpDownIcon,
-  CheckIcon,
-  CursorArrowRaysIcon,
-  ExclamationTriangleIcon,
-  EyeIcon,
-  LockClosedIcon,
-  LockOpenIcon,
-  MagnifyingGlassMinusIcon,
-  MagnifyingGlassPlusIcon,
-  PhotoIcon,
-  PlusIcon,
-  TrashIcon,
-} from "@heroicons/react/24/outline";
+  AlertTriangle as ExclamationTriangleIcon,
+  ArrowLeftRight as ArrowsRightLeftIcon,
+  ArrowUpDown as ArrowsUpDownIcon,
+  Check as CheckIcon,
+  Eye as EyeIcon,
+  Image as PhotoIcon,
+  Lock as LockClosedIcon,
+  LockOpen as LockOpenIcon,
+  MousePointerClick as CursorArrowRaysIcon,
+  Plus as PlusIcon,
+  Redo2 as ArrowUturnRightIcon,
+  RefreshCw as ArrowPathIcon,
+  Trash2 as TrashIcon,
+  Undo2 as ArrowUturnLeftIcon,
+  ZoomIn as MagnifyingGlassPlusIcon,
+  ZoomOut as MagnifyingGlassMinusIcon,
+} from "lucide-react";
 import ImageEditorBrushCanvas, { type BrushCanvasTool } from "./ImageEditorBrushCanvas";
 import ImageEditorColor2DView from "./ImageEditorColor2DView";
 import ImageEditorCurvePanel from "./ImageEditorCurvePanel";
@@ -1827,7 +1827,7 @@ export default function ImageEditorWorkspacePage({
       </header>
 
       {/* Main Workspace Area: Persistent Left Project Image Preview Sidebar + Active View */}
-      <div className="grid min-h-0 flex-1 grid-cols-[clamp(208px,18vw,256px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-[clamp(208px,18vw,256px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-clip">
         <ImageEditorObjectSidebar
           projectId={projectId}
           objects={objects}
@@ -1838,7 +1838,7 @@ export default function ImageEditorWorkspacePage({
           onImportClick={triggerImportDialog}
         />
 
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-clip">
           {activeView === "color2d" ? (
             <ImageEditorColor2DView
               hasActiveObject={Boolean(activeObject || workingFile)}
@@ -1860,9 +1860,9 @@ export default function ImageEditorWorkspacePage({
             />
           ) : (
             /* View 1: Pixel & Geometry Editor */
-            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(290px,26vw,354px)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(290px,26vw,354px)] grid-rows-[minmax(0,1fr)] overflow-clip">
               {/* Center Checkerboard Canvas */}
-              <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--studio-canvas)]">
+              <section className="flex min-h-0 min-w-0 flex-col overflow-clip bg-[var(--studio-canvas)]">
           {/* Canvas Sub-Toolbar */}
           <div className="flex flex-none items-center justify-between gap-2 border-b border-[var(--studio-line)] px-3 py-1.5 text-xs">
             <div className="flex items-center gap-1.5">

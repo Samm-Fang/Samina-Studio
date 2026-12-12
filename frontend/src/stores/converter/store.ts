@@ -43,6 +43,12 @@ import {
   fetchSessionLutInfo as apiFetchSessionLutInfo,
 } from "../../api/lut";
 import { fetchMaterialColorSuggestions } from "../../api/materialCache";
+import {
+  QUANTIZE_ENGINE_MAX,
+  QUANTIZE_LOCKED_MAX,
+  QUANTIZE_MIN,
+  resolveQuantizeRange,
+} from "../../utils/quantizeRange";
 import { uploadImagePreview } from "../../api/system";
 import { closeSession } from "../../api/session";
 import type {
@@ -2003,6 +2009,7 @@ export const DEFAULT_STATE: ConverterState = {
   materialLayerBenefitPixelCount: 0,
   quantize_colors: 48,
   quantize_colors_unlocked: false,
+  quantize_source_color_limit: null,
   color_allocation_mode: "detail_hue_priority",
   color_budget: null,
   colorAllocationDiagnostics: null,
@@ -3479,21 +3486,57 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
     // --- 高级设置 ---
     setQuantizeColors: (colors: number) => {
       const state = _get();
-      const upperBound = state.quantize_colors_unlocked ? 8192 : 256;
+      const upperBound = state.quantize_source_color_limit !== null
+        ? resolveQuantizeRange(state.quantize_source_color_limit, state.quantize_colors_unlocked).max
+        : (state.quantize_colors_unlocked ? QUANTIZE_ENGINE_MAX : QUANTIZE_LOCKED_MAX);
       set({
-        quantize_colors: clampValue(colors, 8, upperBound),
+        quantize_colors: clampValue(Math.round(colors), QUANTIZE_MIN, upperBound),
         threemfDiskPath: null,
         downloadUrl: null,
       });
     },
     setQuantizeColorsUnlocked: (unlocked: boolean) => {
       const state = _get();
-      const upperBound = unlocked ? 8192 : 256;
+      const range = state.quantize_source_color_limit !== null
+        ? resolveQuantizeRange(state.quantize_source_color_limit, unlocked)
+        : null;
+      const nextUnlocked = range ? (unlocked && range.canUnlock) : unlocked;
+      const upperBound = range ? range.max : (nextUnlocked ? QUANTIZE_ENGINE_MAX : QUANTIZE_LOCKED_MAX);
       set({
-        quantize_colors_unlocked: unlocked,
-        quantize_colors: clampValue(state.quantize_colors, 8, upperBound),
+        quantize_colors_unlocked: nextUnlocked,
+        quantize_colors: clampValue(state.quantize_colors, QUANTIZE_MIN, upperBound),
         threemfDiskPath: null,
         downloadUrl: null,
+      });
+    },
+    setQuantizeSourceColorLimit: (sourceColors: number | null) => {
+      const state = _get();
+      const normalized =
+        sourceColors !== null && Number.isFinite(sourceColors) && sourceColors >= 0
+          ? Math.round(sourceColors)
+          : null;
+      if (normalized === null) {
+        if (state.quantize_source_color_limit === null) return;
+        set({ quantize_source_color_limit: null });
+        return;
+      }
+      const range = resolveQuantizeRange(normalized, state.quantize_colors_unlocked);
+      const nextUnlocked = state.quantize_colors_unlocked && range.canUnlock;
+      const nextColors = clampValue(state.quantize_colors, QUANTIZE_MIN, range.max);
+      if (
+        state.quantize_source_color_limit === normalized &&
+        state.quantize_colors_unlocked === nextUnlocked &&
+        state.quantize_colors === nextColors
+      ) {
+        return;
+      }
+      set({
+        quantize_source_color_limit: normalized,
+        quantize_colors_unlocked: nextUnlocked,
+        quantize_colors: nextColors,
+        ...(nextColors !== state.quantize_colors || nextUnlocked !== state.quantize_colors_unlocked
+          ? { threemfDiskPath: null, downloadUrl: null }
+          : {}),
       });
     },
     setColorAllocationMode: (mode: ColorAllocationMode) => {
@@ -7851,11 +7894,18 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           state.imageFile,
           state.target_width_mm,
         );
+        const currentState = _get();
+        const upperBound = currentState.quantize_source_color_limit !== null
+          ? resolveQuantizeRange(
+              currentState.quantize_source_color_limit,
+              currentState.quantize_colors_unlocked,
+            ).max
+          : (currentState.quantize_colors_unlocked ? QUANTIZE_ENGINE_MAX : QUANTIZE_LOCKED_MAX);
         set({
           quantize_colors: clampValue(
-            result.recommended,
-            8,
-            _get().quantize_colors_unlocked ? 8192 : 256,
+            Math.round(result.recommended),
+            QUANTIZE_MIN,
+            upperBound,
           ),
           autoDetectColorsLoading: false,
           threemfDiskPath: null,

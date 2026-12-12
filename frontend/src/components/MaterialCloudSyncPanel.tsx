@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { motion } from "framer-motion";
+import { Filter, Search } from "lucide-react";
 import { MD3_PILL_SPRING } from "../utils/motion";
 
 import { useI18n } from "../i18n/context";
@@ -215,9 +216,7 @@ export default function MaterialCloudSyncPanel() {
                   : "border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] text-[var(--md-on-surface)] hover:bg-[var(--md-surface-container)]"
               }`}
             >
-              <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 5h18l-7 8v5l-4 2v-7L3 5z" />
-              </svg>
+              <Filter aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.8} />
               <span>{t("library_filter_toggle")}</span>
               {activeSidebarFilterCount > 0 && (
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--md-primary)] px-1 text-[10px] font-semibold tabular-nums text-[var(--md-on-primary)]">
@@ -226,10 +225,7 @@ export default function MaterialCloudSyncPanel() {
               )}
             </button>
             <div className="relative min-w-48 flex-1 xl:max-w-sm">
-              <svg aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--md-on-surface-variant)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <circle cx="10.5" cy="10.5" r="6.5" />
-                <path d="m16 16 4 4" />
-              </svg>
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--md-on-surface-variant)]" strokeWidth={1.8} />
               <input
                 type="search"
                 aria-label={t("mat_sync_search_placeholder")}

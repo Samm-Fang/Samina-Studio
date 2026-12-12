@@ -1,5 +1,6 @@
 import CloseButton from "./ui/CloseButton";
 import { motion, AnimatePresence } from "framer-motion"
+import { X } from "lucide-react"
 import { useEffect, useMemo, useCallback, useState } from "react"
 import type { FormEvent } from "react"
 import type { BaseColorEntry, FiveColorMatchResponse, FiveColorQueryResponse } from "../api/types"
@@ -363,10 +364,7 @@ export default function FiveColorQueryPanel() {
                         className="shrink-0 rounded-full p-1 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 dark:text-slate-500 dark:hover:text-red-400"
                         aria-label={t("five_color_remove_recipe")}
                       >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <line x1="18" y1="6" x2="6" y2="18" />
-                          <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
+                        <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                       </button>
                     </motion.div>
                   ))}

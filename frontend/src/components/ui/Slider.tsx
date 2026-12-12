@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { cx } from "./panelPrimitives";
 import HelpDot from "./HelpDot";
 import type { WikiDocPath } from "../../utils/wikiDocs";
@@ -53,7 +54,7 @@ export default function Slider(props: SliderProps) {
   } = props;
   const testId = props["data-testid"];
   const displayValue = props.maxValueLabel ? Math.min(value, max) : value;
-  const endpointLabel = displayValue === max ? props.maxValueLabel : undefined;
+  const endpointLabel = displayValue >= max ? props.maxValueLabel : undefined;
   const preciseInputMax = inputMax ?? max;
   // 输入框的本地文本状态，编辑时不立即同步外部 value
   const [inputText, setInputText] = useState(() => formatValue(displayValue, step, displayDecimals));
@@ -112,6 +113,23 @@ export default function Slider(props: SliderProps) {
     [displayValue, value, step, min, preciseInputMax, onChange, normalizeTextValue, displayDecimals],
   );
 
+  const stepValue = useCallback(
+    (delta: 1 | -1) => {
+      if (disabled) return;
+      const decimals = getDisplayDecimals(step, displayDecimals);
+      const next = Math.min(
+        preciseInputMax,
+        Math.max(min, parseFloat((displayValue + delta * step).toFixed(decimals))),
+      );
+      const normalized = normalizeTextValue?.(next) ?? next;
+      if (normalized !== value) {
+        onChange(normalized);
+      }
+      setInputText(formatValue(normalized, step, displayDecimals));
+    },
+    [disabled, displayValue, step, displayDecimals, preciseInputMax, min, normalizeTextValue, value, onChange],
+  );
+
   const handleBlur = () => {
     setIsFocused(false);
     commitValue(inputText);
@@ -124,6 +142,12 @@ export default function Slider(props: SliderProps) {
     } else if (e.key === "Escape") {
       setInputText(formatValue(displayValue, step, displayDecimals));
       (e.target as HTMLInputElement).blur();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      stepValue(1);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      stepValue(-1);
     }
   };
 
@@ -194,7 +218,7 @@ export default function Slider(props: SliderProps) {
         )}
         <div
           className={cx(
-            "slider-value-field flex shrink-0 items-center gap-1 rounded-[8px] border border-transparent bg-[var(--surface-well)] pr-1.5 transition-[border-color,box-shadow] duration-150 hover:border-[color:var(--md-outline)] focus-within:border-[var(--md-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]",
+            "slider-value-field flex shrink-0 items-center gap-1 rounded-[8px] border border-transparent bg-[var(--surface-well)] pr-1 transition-[border-color,box-shadow] duration-150 hover:border-[color:var(--md-outline)] focus-within:border-[var(--md-primary)] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]",
             disabled && "cursor-not-allowed opacity-45",
           )}
         >
@@ -211,9 +235,35 @@ export default function Slider(props: SliderProps) {
             className="min-w-0 bg-transparent px-1.5 py-1 text-center text-sm tabular-nums text-slate-700 outline-none disabled:cursor-not-allowed dark:text-slate-100"
             aria-label={`${label} value`}
           />
-          <span className="min-w-6 shrink-0 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-            {unit}
-          </span>
+          {unit && (
+            <span className="shrink-0 pr-0.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+              {unit}
+            </span>
+          )}
+          <div className="flex shrink-0 flex-col border-l border-[color:var(--surface-divider)] pl-0.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={disabled || displayValue >= preciseInputMax}
+              aria-label={`Increase ${label}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => stepValue(1)}
+              className="flex h-3.5 w-4 items-center justify-center rounded-t-[4px] text-slate-500 transition-colors hover:bg-[var(--md-surface-container-high)] hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:text-slate-100"
+            >
+              <ChevronUp className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={disabled || displayValue <= min}
+              aria-label={`Decrease ${label}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => stepValue(-1)}
+              className="flex h-3.5 w-4 items-center justify-center rounded-b-[4px] text-slate-500 transition-colors hover:bg-[var(--md-surface-container-high)] hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:text-slate-100"
+            >
+              <ChevronDown className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
       <div className="flex items-center py-1.5">

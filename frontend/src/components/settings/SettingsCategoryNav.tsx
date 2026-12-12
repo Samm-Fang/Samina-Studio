@@ -6,13 +6,13 @@ import {
   primaryNavTabClass,
 } from "../widget/navTabStyles";
 import {
-  AdjustmentsHorizontalIcon,
-  CircleStackIcon,
-  Cog6ToothIcon,
-  MagnifyingGlassIcon,
-  PrinterIcon,
-  XMarkIcon,
-} from "@heroicons/react/24/outline";
+  Database as CircleStackIcon,
+  Printer as PrinterIcon,
+  Search as MagnifyingGlassIcon,
+  Settings as Cog6ToothIcon,
+  SlidersHorizontal as AdjustmentsHorizontalIcon,
+  X as XMarkIcon,
+} from "lucide-react";
 
 const categoryIcons = {
   device: PrinterIcon,

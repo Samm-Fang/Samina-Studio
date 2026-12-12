@@ -456,7 +456,7 @@ beforeEach(() => {
       useConverterStore.setState({ isLoading: true });
       render(<Scene3D />);
       const overlay = screen.getByTestId("loading-overlay");
-      const spinner = overlay.querySelector(".rgb-loader-ring");
+      const spinner = overlay.querySelector(".md3-circular-progress-svg");
       expect(spinner).toBeInTheDocument();
     });
   });
@@ -1224,7 +1224,7 @@ beforeEach(() => {
       const overlay = screen.getByTestId("model-surface-loading-overlay");
       expect(overlay).toHaveAttribute("role", "status");
       expect(overlay).toHaveAttribute("aria-label", "model_surface_loading_analysis");
-      expect(overlay.querySelector(".rgb-loader-ring")).not.toBeNull();
+      expect(overlay.querySelector(".md3-circular-progress-svg")).not.toBeNull();
       expect(capturedModelSurfaceSelectorProps?.selecting).toBe(true);
     });
 

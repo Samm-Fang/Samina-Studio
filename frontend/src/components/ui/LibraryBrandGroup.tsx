@@ -1,5 +1,6 @@
 import DisclosureChevron from "./DisclosureChevron";
 import type { ReactNode } from "react";
+import { Pin } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useI18n } from "../../i18n/context";
@@ -48,9 +49,7 @@ export function LibraryBrandHeader({ label, count, countLabel, testIdPrefix = "m
         aria-pressed={pinned}
         onPointerDown={(event) => event.stopPropagation()} onClick={onPin}
         className={`shrink-0 rounded-lg p-2 text-slate-600 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:bg-slate-700 ${pinned ? "bg-slate-200 dark:bg-slate-700" : ""}`}>
-        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M9 3h6l-1 6 4 4v2H6v-2l4-4-1-6Z" /><path d="M12 15v6" />
-        </svg>
+        <Pin aria-hidden="true" className="h-4 w-4" strokeWidth={1.6} fill={pinned ? "currentColor" : "none"} />
       </button>
       </HeaderTooltip>
     </div>

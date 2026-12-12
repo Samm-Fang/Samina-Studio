@@ -7,6 +7,59 @@ export function isSourceColorSvg(file: File): boolean {
   return file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
 }
 
+/**
+ * Prepare SVG markup for crisp canvas color counting:
+ * 1. Set `shape-rendering="crispEdges"` on the root `<svg>` so browser vector
+ *    anti-aliasing does not fabricate hundreds of fake edge colors.
+ * 2. Ensure explicit pixel `width` and `height` attributes when only `viewBox`
+ *    is declared, preventing `naturalWidth === 0` decode failures in Chromium.
+ */
+export function prepareCrispSvgForColorCount(svgText: string): {
+  text: string;
+  width: number | null;
+  height: number | null;
+} {
+  const openTagMatch = /<svg\b([^>]*)>/i.exec(svgText);
+  if (!openTagMatch) {
+    return { text: svgText, width: null, height: null };
+  }
+  const attrs = openTagMatch[1] ?? "";
+  const viewBoxMatch = /\bviewBox\s*=\s*["']\s*([^"']+)\s*["']/i.exec(attrs);
+  let vbWidth: number | null = null;
+  let vbHeight: number | null = null;
+  if (viewBoxMatch) {
+    const parts = viewBoxMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+      vbWidth = parts[2];
+      vbHeight = parts[3];
+    }
+  }
+  const parseNumericAttr = (name: string): number | null => {
+    const match = new RegExp(`\\b${name}\\s*=\\s*["']\\s*([0-9.+-eE]+)\\s*(?:px)?\\s*["']`, "i").exec(attrs);
+    if (!match) return null;
+    const n = Number(match[1]);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const explicitW = parseNumericAttr("width");
+  const explicitH = parseNumericAttr("height");
+  const resolvedW = explicitW ?? vbWidth;
+  const resolvedH = explicitH ?? vbHeight;
+
+  let nextAttrs = attrs.replace(/\bshape-rendering\s*=\s*["'][^"']*["']/gi, "");
+  nextAttrs += ' shape-rendering="crispEdges"';
+  if (!/\bwidth\s*=/i.test(attrs) && resolvedW !== null) {
+    nextAttrs += ` width="${resolvedW}"`;
+  }
+  if (!/\bheight\s*=/i.test(attrs) && resolvedH !== null) {
+    nextAttrs += ` height="${resolvedH}"`;
+  }
+  const patched =
+    svgText.slice(0, openTagMatch.index) +
+    `<svg${nextAttrs}>` +
+    svgText.slice(openTagMatch.index + openTagMatch[0].length);
+  return { text: patched, width: resolvedW, height: resolvedH };
+}
+
 export function sourceColorDimensions(width: number, height: number, svg: boolean): [number, number] {
   const ratio = svg ? Math.min(1, SVG_RENDER_EDGE / Math.max(width, height)) : 1;
   return [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))];

@@ -1,5 +1,6 @@
 import CloseButton from "../ui/CloseButton";
 import { memo, useCallback, useState, type ChangeEvent } from "react";
+import { Eye } from "lucide-react";
 import { useConverterStore } from "../../stores/converter";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useI18n } from "../../i18n/context";
@@ -1076,20 +1077,7 @@ function HighlightEyeButton({
       title={ariaLabel}
       className="action-control flex h-5 w-5 items-center justify-center rounded-full transition-colors"
     >
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="h-3 w-3"
-        aria-hidden="true"
-      >
-        <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
+      <Eye className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
     </button>
   );
 }

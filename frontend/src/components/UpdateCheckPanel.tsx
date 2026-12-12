@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowDownTrayIcon,
-  ArrowPathIcon,
-  ArrowTopRightOnSquareIcon,
-  CheckCircleIcon,
-  SparklesIcon,
-} from "@heroicons/react/24/outline";
+  CheckCircle2 as CheckCircleIcon,
+  Download as ArrowDownTrayIcon,
+  ExternalLink as ArrowTopRightOnSquareIcon,
+  RefreshCw as ArrowPathIcon,
+  Sparkles as SparklesIcon,
+} from "lucide-react";
 import { useI18n } from "../i18n/context";
 import { openExternalReleaseUrl } from "../integrations/electron";
 import {

@@ -2,17 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
-  ArrowDownTrayIcon,
-  ArrowUpTrayIcon,
-  ArrowUturnLeftIcon,
-  ArrowUturnRightIcon,
-  CheckIcon,
-  FolderOpenIcon,
-  PencilSquareIcon,
-  PlusIcon,
-  Squares2X2Icon,
-  XMarkIcon,
-} from "@heroicons/react/24/outline";
+  Check as CheckIcon,
+  Download as ArrowDownTrayIcon,
+  FolderOpen as FolderOpenIcon,
+  LayoutGrid as Squares2X2Icon,
+  PencilLine as PencilSquareIcon,
+  Plus as PlusIcon,
+  Redo2 as ArrowUturnRightIcon,
+  Undo2 as ArrowUturnLeftIcon,
+  Upload as ArrowUpTrayIcon,
+  X as XMarkIcon,
+} from "lucide-react";
 import Button from "../components/ui/Button";
 import CloseButton from "../components/ui/CloseButton";
 import { useI18n } from "../i18n/context";

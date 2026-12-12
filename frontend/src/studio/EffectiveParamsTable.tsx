@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { AlertTriangle, ChevronRight, Lock, XCircle } from "lucide-react";
 import { useStore } from "zustand";
 import type { EffectiveParamEntry, EffectiveParamSource } from "../api/types";
 import { useI18n } from "../i18n/context";
@@ -33,50 +34,15 @@ const SOURCE_LABEL_KEYS: Record<EffectiveParamSource, string> = {
 };
 
 function IssueAlertIcon({ severity }: { severity: "error" | "warning" }) {
-  return (
-    <svg
-      className="h-3.5 w-3.5 shrink-0"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {severity === "error" ? (
-        <>
-          <circle cx="12" cy="12" r="10" />
-          <line x1="15" y1="9" x2="9" y2="15" />
-          <line x1="9" y1="9" x2="15" y2="15" />
-        </>
-      ) : (
-        <>
-          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-          <line x1="12" y1="9" x2="12" y2="13" />
-          <line x1="12" y1="17" x2="12.01" y2="17" />
-        </>
-      )}
-    </svg>
+  return severity === "error" ? (
+    <XCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+  ) : (
+    <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
   );
 }
 
 function LockIcon() {
-  return (
-    <svg
-      className="h-3 w-3 shrink-0"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-    </svg>
-  );
+  return <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />;
 }
 
 export default function EffectiveParamsTable() {
@@ -326,9 +292,7 @@ export default function EffectiveParamsTable() {
         >
           <summary>
             <span className="flex min-w-0 items-center gap-1.5">
-              <svg className="studio-feature-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-              </svg>
+              <ChevronRight className="studio-feature-chevron" strokeWidth={2} aria-hidden="true" />
               <span>{t("effective_params_group_fixed")}</span>
             </span>
             <span className="font-mono text-[10px] tabular-nums">{fixedBaselineFields.length}</span>

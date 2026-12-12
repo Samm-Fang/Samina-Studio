@@ -9,10 +9,10 @@ describe("LoadingSpinner", () => {
     expect(spinner).toBeInTheDocument();
   });
 
-  it("contains an animated element", () => {
+  it("contains an animated MD3 circular progress element", () => {
     render(<LoadingSpinner />);
     const spinner = screen.getByTestId("loading-spinner");
-    const animated = spinner.querySelector(".animate-glow-spin");
+    const animated = spinner.querySelector(".md3-circular-progress-svg");
     expect(animated).not.toBeNull();
   });
 });

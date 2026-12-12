@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback } from "react";
 import { useI18n } from "../../i18n/context";
 import { isShareCardFile } from "../../recipe/importFlow";
-import { ArrowPathIcon, PlusIcon } from "@heroicons/react/24/outline";
+import { Plus as PlusIcon, RefreshCw as ArrowPathIcon } from "lucide-react";
 import Button from "./Button";
 import { useApplicationMenuCommand } from "../../integrations/applicationMenu";
 

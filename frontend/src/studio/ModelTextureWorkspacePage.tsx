@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useStore } from "zustand";
-import { CubeTransparentIcon, PhotoIcon } from "@heroicons/react/24/outline";
+import { Box as CubeTransparentIcon, Image as PhotoIcon } from "lucide-react";
 import { fetchLutCatalog } from "../api/lut";
 import type { ModelSurfaceCameraPose, ModelSurfaceTransformGesture, SurfaceFootprintPayload } from "../components/ModelSurfaceSelector3D";
 import ModelTextureCanvas from "../components/modelSurface/ModelTextureCanvas";

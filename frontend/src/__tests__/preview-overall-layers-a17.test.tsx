@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ColorMode, ModelingMode, StructureMode } from "../api/types"
 import ActionBar from "../components/sections/ActionBar"
+import { filterVisiblePreviewWarnings, filterVisibleVectorDiagnostics } from "../utils/vectorDiagnosticsFilter"
 import CanvasPreviewSurface from "../components/ui/CanvasPreviewSurface"
 import { I18nProvider } from "../i18n/context"
 import { buildOwnedLayerImagesKey } from "../project/physicalStackPlan"
@@ -326,6 +327,24 @@ describe("P09/A17 Unified Overall Predicted Color, Layer Preview & Diagnostics L
         },
         vectorDiagnostics: [
           {
+            region_index: 1,
+            kind: "narrow_feature",
+            min_width_mm: 0.18,
+            threshold_mm: 0.42,
+            bbox_mm: [10, 10, 20, 20],
+            centroid_mm: [15, 15],
+            message: "Vector narrow_feature in region #1 (0.180 mm < 0.42 mm line width for 0.4 mm nozzle) at (15.00, 15.00) mm; original geometry preserved.",
+          },
+          {
+            region_index: 2,
+            kind: "narrow_bridge",
+            min_width_mm: 0.21,
+            threshold_mm: 0.42,
+            bbox_mm: [22, 10, 30, 20],
+            centroid_mm: [26, 15],
+            message: "Vector narrow_bridge in region #2 (0.210 mm < 0.42 mm line width for 0.4 mm nozzle) at (26.00, 15.00) mm; original geometry preserved.",
+          },
+          {
             region_index: 3,
             kind: "narrow_stroke",
             min_width_mm: 0.25,
@@ -375,6 +394,44 @@ describe("P09/A17 Unified Overall Predicted Color, Layer Preview & Diagnostics L
     })
     expect(screen.getByTestId("preview-overall-status-banner")).toHaveAttribute("data-status", "stale")
     expect(screen.getByTestId("viewer-stale-banner")).toBeInTheDocument()
+  })
+
+  it("suppresses narrow_feature and narrow_bridge warnings while keeping actionable warnings", () => {
+    const rawDiags = [
+      { kind: "narrow_feature" as const },
+      { kind: "narrow_bridge" as const },
+      { kind: "narrow_stroke" as const },
+      { kind: "narrow_hole" as const },
+      { kind: "unprintable_fragment" as const },
+      { kind: "projection_collapsed" as const },
+    ]
+    const visible = filterVisibleVectorDiagnostics(rawDiags)
+    expect(visible.map((d) => d.kind)).toEqual([
+      "narrow_stroke",
+      "narrow_hole",
+      "unprintable_fragment",
+      "projection_collapsed",
+    ])
+
+    const noisyOnlyWarnings = [
+      "Vector narrow_feature in region #1 (0.120 mm < 0.42 mm line width for 0.4 mm nozzle) at (10.00, 10.00) mm; original geometry preserved.",
+      "Vector narrow_bridge in region #2 (0.190 mm < 0.42 mm line width for 0.4 mm nozzle) at (15.00, 10.00) mm; original geometry preserved.",
+      "... and 14 additional vector detail(s) narrower than 0.42 mm; original geometry preserved.",
+      "Large-format tile seam adjusted by 0.2 mm.",
+    ]
+    expect(filterVisiblePreviewWarnings(noisyOnlyWarnings, [])).toEqual([
+      "Large-format tile seam adjusted by 0.2 mm.",
+    ])
+
+    const mixedWarnings = [
+      ...noisyOnlyWarnings,
+      "Vector narrow_stroke in region #3 (0.250 mm < 0.42 mm line width for 0.4 mm nozzle) at (20.00, 20.00) mm; original geometry preserved.",
+    ]
+    expect(filterVisiblePreviewWarnings(mixedWarnings, visible)).toEqual([
+      "... and 14 additional vector detail(s) narrower than 0.42 mm; original geometry preserved.",
+      "Large-format tile seam adjusted by 0.2 mm.",
+      "Vector narrow_stroke in region #3 (0.250 mm < 0.42 mm line width for 0.4 mm nozzle) at (20.00, 20.00) mm; original geometry preserved.",
+    ])
   })
 
   it("renders standalone ActionBar with open-overall-preview-btn", () => {

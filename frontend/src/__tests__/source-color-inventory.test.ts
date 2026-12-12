@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { createProject } from "../project/document";
 import { createSourceColorInventory } from "../project/sourceColorInventory";
-import { sourceColorDimensions, VisibleSourceColorCounter } from "../project/sourceColorPixels";
+import {
+  prepareCrispSvgForColorCount,
+  sourceColorDimensions,
+  VisibleSourceColorCounter,
+} from "../project/sourceColorPixels";
+import { resolveQuantizeRange } from "../utils/quantizeRange";
 import { createProjectStore } from "../project/store";
 import type { ObjectDocument, PlatePlan, SourceAsset } from "../project/types";
 
@@ -70,6 +75,25 @@ describe("visible source colors", () => {
     expect(sourceColorDimensions(4000, 2000, false)).toEqual([4000, 2000]);
     expect(sourceColorDimensions(4000, 2000, true)).toEqual([384, 192]);
   });
+  it("prepares SVG markup with crispEdges and viewBox fallback dimensions", () => {
+    const prepared = prepareCrispSvgForColorCount(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#f00"/></svg>',
+    );
+    expect(prepared.width).toBe(120);
+    expect(prepared.height).toBe(80);
+    expect(prepared.text).toContain('shape-rendering="crispEdges"');
+    expect(prepared.text).toContain('width="120"');
+    expect(prepared.text).toContain('height="80"');
+  });
+
+  it("marks reachesAllColors true only when source color count is known and uncapped", () => {
+    expect(resolveQuantizeRange(null, false)).toMatchObject({ max: 256, canUnlock: false, capped: false, reachesAllColors: false });
+    expect(resolveQuantizeRange(5, false)).toMatchObject({ max: 8, canUnlock: false, capped: false, reachesAllColors: true });
+    expect(resolveQuantizeRange(120, false)).toMatchObject({ max: 120, canUnlock: false, capped: false, reachesAllColors: true });
+    expect(resolveQuantizeRange(517, false)).toMatchObject({ max: 256, canUnlock: true, capped: true, reachesAllColors: false });
+    expect(resolveQuantizeRange(517, true)).toMatchObject({ max: 517, canUnlock: true, capped: false, reachesAllColors: true });
+    expect(resolveQuantizeRange(20000, true)).toMatchObject({ max: 8192, canUnlock: true, capped: true, reachesAllColors: false });
+  });
 });
 
 describe("project source color inventory", () => {
@@ -127,6 +151,52 @@ describe("project source color inventory", () => {
     project.getState().undo();
     expect(inventory.store.getState().maxObjectColors).toBe(999);
     expect(inventory.store.getState().totalObjectColors).toBeNull();
+    inventory.dispose();
+  });
+
+  it("recalculates on SVG replacement, pixel edit, pending-to-plate move, and on-demand pending inspection", async () => {
+    const { project, assets, a, b, c } = setup();
+    const counts = new Map([[a.file, 520], [b.file, 64], [c.file, 14]]);
+    const count = vi.fn(async (file: File) => counts.get(file) ?? null);
+    const inventory = createSourceColorInventory(project, assets, count);
+
+    project.getState().execute({
+      type: "import",
+      sources: [a.source, c.source],
+      objects: [a.object, { ...c.object, placement: "pending" }],
+    });
+    await vi.waitFor(() => expect(inventory.store.getState().maxObjectColors).toBe(520));
+    expect(inventory.store.getState().countsByAsset.has(c.assetId)).toBe(false);
+
+    // Inspecting a pending object counts it on demand without changing plate max.
+    inventory.ensureAsset(c.assetId);
+    await vi.waitFor(() => expect(inventory.store.getState().countsByAsset.get(c.assetId)).toBe(14));
+    expect(inventory.store.getState().maxObjectColors).toBe(520);
+
+    // Replacing bitmap object A with SVG asset C lowers plate max to 14.
+    project.getState().execute({
+      type: "edit-object",
+      objectId: a.object.id,
+      changes: { workingImage: { assetId: c.assetId, revision: 1 } },
+    });
+    await vi.waitFor(() => expect(inventory.store.getState().maxObjectColors).toBe(14));
+
+    // Pixel edit producing asset B raises plate max to 64.
+    project.getState().execute({
+      type: "edit-object",
+      objectId: a.object.id,
+      changes: { workingImage: { assetId: b.assetId, revision: 2 } },
+    });
+    await vi.waitFor(() => expect(inventory.store.getState().maxObjectColors).toBe(64));
+
+    // Moving pending object C onto the plate updates total without re-decoding cached C.
+    project.getState().execute({
+      type: "edit-object",
+      objectId: c.object.id,
+      changes: { placement: "plate" },
+    });
+    await vi.waitFor(() => expect(inventory.store.getState().totalObjectColors).toBe(78));
+    expect(inventory.store.getState().maxObjectColors).toBe(64);
     inventory.dispose();
   });
 });

@@ -244,6 +244,8 @@ export interface ConverterState {
   // 高级设置
   quantize_colors: number;
   quantize_colors_unlocked: boolean;
+  /** Runtime source-color upper bound derived from active image(s); not persisted. */
+  quantize_source_color_limit: number | null;
   color_allocation_mode: ColorAllocationMode;
   color_budget: number | null;
   colorAllocationDiagnostics: ColorAllocationDiagnostics | null;
@@ -562,6 +564,7 @@ export interface ConverterActions {
   setModelMargin: (value: number | null) => void;
   setQuantizeColors: (colors: number) => void;
   setQuantizeColorsUnlocked: (unlocked: boolean) => void;
+  setQuantizeSourceColorLimit: (sourceColors: number | null) => void;
   setColorAllocationMode: (mode: ColorAllocationMode) => void;
   setColorBudget: (budget: number | null) => void;
   setMaterialLayersUnlocked: (unlocked: boolean) => void;

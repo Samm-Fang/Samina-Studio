@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ChevronDown } from "lucide-react";
 import { cx, workstationFieldLabelClass, workstationInputClass } from "./panelPrimitives";
 import HelpDot from "./HelpDot";
 import type { WikiDocPath } from "../../utils/wikiDocs";
@@ -260,9 +261,7 @@ export default function Dropdown({
             open && "rotate-180"
           )}
         >
-          <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-            <path d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.1 1.02l-4.25 4.52a.75.75 0 01-1.1 0L5.21 8.25a.75.75 0 01.02-1.04z" />
-          </svg>
+          <ChevronDown className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
         </span>
       </button>
 

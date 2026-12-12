@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { motion } from "framer-motion";
+import { Filter, LayoutGrid, Search } from "lucide-react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -312,9 +313,7 @@ export default function LutLibraryPanel() {
                 : "border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] text-[var(--md-on-surface)] hover:bg-[var(--md-surface-container)]"
             }`}
           >
-            <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 5h18l-7 8v5l-4 2v-7L3 5z" />
-            </svg>
+            <Filter aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.8} />
             <span>{t("library_filter_toggle")}</span>
             {activeFilterCount > 0 && (
               <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--md-primary)] px-1 text-[10px] font-semibold tabular-nums text-[var(--md-on-primary)]">
@@ -324,10 +323,7 @@ export default function LutLibraryPanel() {
           </button>
 
           <div className="relative min-w-48 flex-1 xl:max-w-sm">
-            <svg aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--md-on-surface-variant)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="m16 16 4 4" />
-            </svg>
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--md-on-surface-variant)]" strokeWidth={1.8} />
             <input
               type="search"
               data-testid="lut-library-search-input"
@@ -586,12 +582,7 @@ export default function LutLibraryPanel() {
               className="flex h-full flex-col items-center justify-center px-6 py-12 text-center"
             >
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-surface-container)] text-[var(--md-on-surface-variant)]">
-                <svg aria-hidden="true" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
-                </svg>
+                <LayoutGrid aria-hidden="true" className="h-6 w-6" strokeWidth={1.6} />
               </div>
               <h3 className="mt-4 text-sm font-semibold text-[var(--md-on-surface)]">
                 {t("lut_library_empty_inspector_title")}

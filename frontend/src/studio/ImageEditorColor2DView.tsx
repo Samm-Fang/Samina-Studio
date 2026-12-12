@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { SparklesIcon } from "@heroicons/react/24/outline";
+import { Sparkles as SparklesIcon } from "lucide-react";
 import { useI18n } from "../i18n/context";
 import { useConverterStore } from "../stores/converter";
 import ColorPreview2D from "../components/sections/ColorPreview2D";
@@ -115,7 +115,7 @@ export default function ImageEditorColor2DView({
   return (
     <div
       data-testid="image-editor-color2d-view"
-      className="color-adjustment-workspace grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(500px,46vw,660px)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--studio-canvas)]"
+      className="color-adjustment-workspace grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(500px,46vw,660px)] grid-rows-[minmax(0,1fr)] overflow-clip bg-[var(--studio-canvas)]"
     >
       {/* Center: 2D preview image (click to select color/region) */}
       <div className="min-h-0 min-w-0">
@@ -128,7 +128,7 @@ export default function ImageEditorColor2DView({
       {/* Widened Dual-Column Right Sidebar: Quick Replace (left) + Palette/LUT (right) */}
       <aside
         data-testid="color2d-dual-right-sidebar"
-        className="grid min-h-0 min-w-0 grid-cols-[minmax(236px,0.95fr)_minmax(254px,1.05fr)] grid-rows-[minmax(0,1fr)] overflow-hidden border-l border-[var(--studio-line)] bg-[var(--studio-panel)]"
+        className="grid min-h-0 min-w-0 grid-cols-[minmax(236px,0.95fr)_minmax(254px,1.05fr)] grid-rows-[minmax(0,1fr)] overflow-clip border-l border-[var(--studio-line)] bg-[var(--studio-panel)]"
       >
         {/* Right-Left Column: Quick Recolor & Achievable Cache Recommendations */}
         <div className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain border-r border-[var(--studio-line)] p-2">
@@ -136,7 +136,7 @@ export default function ImageEditorColor2DView({
         </div>
 
         {/* Right-Right Column: Independent Palette & LUT Grid Switcher */}
-        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--studio-panel)]">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-clip bg-[var(--studio-panel)]">
           <div
             className="studio-inspector-tabs mt-2"
             role="group"

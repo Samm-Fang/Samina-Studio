@@ -91,6 +91,40 @@
   z-index: 20;
 }
 
+/* Header decorative decal: painted as a contained background on the empty
+ * flex-1 spacer between the primary tabs and right-side tools so no oversized
+ * child <img> box can ever extend over navigation buttons or below the header
+ * (which also broke Electron -webkit-app-region hit-testing on Windows). */
+.header-brand-decal {
+  pointer-events: none;
+  user-select: none;
+  contain: layout paint style;
+  background-image: url("/samina-header-decal-light.png");
+  background-repeat: no-repeat;
+  background-position: right center;
+  background-size: auto 145%;
+  opacity: 0.85;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    rgba(0, 0, 0, 0.95) 18%,
+    #000 94%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    rgba(0, 0, 0, 0.95) 18%,
+    #000 94%,
+    transparent 100%
+  );
+}
+
+.dark .header-brand-decal {
+  background-image: url("/samina-header-decal.png");
+  opacity: 0.9;
+}
+
 .brand-serif-title {
   font-family: "Times New Roman", "华文中宋", "STZhongsong", Georgia, serif;
   font-weight: 800;
@@ -98,6 +132,7 @@
 }
 
 :root {
+  color-scheme: light;
   /* MD3 High-Density Restrained Tonal System · Whisper-Warm Gray + Dusty Rose (#c96f78) + Crimson (#c73320) */
   --md-surface: #f8f7f7;
   --md-surface-container-lowest: #ffffff;
@@ -223,6 +258,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   /* MD3 Dark Tonal System · Whisper-Warm Obsidian + Smoked Rose Container + Restrained Crimson */
   --md-surface: #151414;
   --md-surface-container-lowest: #0f0e0e;
@@ -862,6 +898,51 @@ body.lumina-canvas-orbiting [data-widget-id] {
   }
   to {
     stroke-dashoffset: -4;
+  }
+}
+
+@keyframes md3-circular-rotate {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes md3-circular-dash {
+  0% {
+    stroke-dasharray: 2 114;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 84 114;
+    stroke-dashoffset: -28;
+  }
+  100% {
+    stroke-dasharray: 84 114;
+    stroke-dashoffset: -113;
+  }
+}
+
+.md3-circular-progress-svg {
+  animation: md3-circular-rotate 1.4s linear infinite;
+}
+
+.md3-circular-progress-arc {
+  stroke-dasharray: 84 114;
+  stroke-dashoffset: 0;
+  animation: md3-circular-dash 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md3-circular-progress-svg {
+    animation: md3-circular-rotate 3s linear infinite;
+  }
+  .md3-circular-progress-arc {
+    animation: none;
+    stroke-dasharray: 72 114;
+    stroke-dashoffset: 0;
   }
 }
 

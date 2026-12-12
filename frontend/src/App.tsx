@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, Suspense, Component, lazy } from "react";
 import type { ReactNode } from "react";
+import { ChevronDown, RefreshCw, Settings, SlidersHorizontal } from "lucide-react";
 import apiClient from "./api/client";
 import { useApplicationMenuCommand, useApplicationMenuLanguage } from "./integrations/applicationMenu";
 import type { HealthResponse } from "./api/types";
@@ -174,16 +175,13 @@ function WidgetToggles() {
         onClick={() => setIsOpen(!isOpen)}
         aria-label={t("app_panel_controls")}
       >
-        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
-        </svg>
+        <SlidersHorizontal className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
         <span className="hidden sm:inline">{t("app_panel_controls")}</span>
-        <svg
-          className={`w-4 h-4 transition-transform duration-150 ease-out ${isOpen ? 'rotate-180' : ''}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-        </svg>
+        <ChevronDown
+          className={`h-4 w-4 transition-transform duration-150 ease-out ${isOpen ? 'rotate-180' : ''}`}
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
       </button>
 
       {hasWidgets && (
@@ -231,9 +229,7 @@ function WidgetToggles() {
                   setIsOpen(false);
                 }}
               >
-                <svg className="w-4 h-4 ml-0.5 text-slate-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
+                <RefreshCw className="ml-0.5 h-4 w-4 text-slate-400" strokeWidth={1.8} aria-hidden="true" />
                 {t("app_reset_layout")}
               </button>
             </motion.div>
@@ -459,7 +455,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
   }, []);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[var(--md-surface)] text-[var(--md-on-surface)]">
+    <div className="flex h-screen flex-col overflow-clip bg-[var(--md-surface)] text-[var(--md-on-surface)]">
       <header
         ref={headerRef}
         inert={infoOpen}
@@ -531,25 +527,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
                   : `${HEADER_ICON_BUTTON_CLASS} active:scale-95 transition-[background-color,color,border-color,transform] duration-150`
               }
             >
-              <svg
-                aria-hidden="true"
-                className="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="1.8"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                />
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                />
-              </svg>
+              <Settings aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
             </button>
           </HeaderTooltip>
           <HeaderMenu
@@ -563,7 +541,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
         </div>
 
         {/* Primary tabs: same row as brand and tools when they fit */}
-        <div className={`relative ${primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}`}>
+        <div className={`relative overflow-x-clip ${primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}`}>
           <AlignedNavStrip
             alignment={headerNavAlignment}
             centerShift={primaryTabsCellShift(headerNavFit)}
@@ -580,34 +558,17 @@ function AppContent({ connected }: { connected: boolean | null }) {
             <div
               aria-hidden="true"
               data-testid="header-brand-decal"
-              className="pointer-events-none relative z-0 -my-2 ml-4 hidden min-w-0 flex-1 select-none self-stretch overflow-hidden md:block"
-              style={{
-                maskImage:
-                  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.95) 18%, #000 94%, transparent 100%)",
-                WebkitMaskImage:
-                  "linear-gradient(to right, transparent 0%, rgba(0,0,0,0.95) 18%, #000 94%, transparent 100%)",
-              }}
-            >
-              <img
-                src="/samina-header-decal-light.png"
-                alt=""
-                draggable={false}
-                className="pointer-events-none absolute right-0 top-1/2 block h-[145%] w-auto max-w-none -translate-y-1/2 opacity-85 dark:hidden"
-              />
-              <img
-                src="/samina-header-decal.png"
-                alt=""
-                draggable={false}
-                className="pointer-events-none absolute right-0 top-1/2 hidden h-[145%] w-auto max-w-none -translate-y-1/2 opacity-90 dark:block"
-              />
-            </div>
+              className={`header-brand-decal pointer-events-none relative z-0 ml-4 hidden min-w-0 flex-1 select-none self-stretch overflow-hidden md:block ${
+                workspace.isCompact ? "-my-1.5" : "-my-2"
+              }`}
+            />
           )}
         </div>
       </header>
 
       <main inert={infoOpen} aria-hidden={infoOpen || undefined}
         style={{ visibility: infoOpen ? "hidden" : undefined }}
-        className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
+        className="relative flex min-h-0 flex-1 flex-col overflow-clip bg-slate-50 dark:bg-slate-950">
         {hasSubTabs(activeTab) && (
           <div
             data-testid="sub-tab-row"

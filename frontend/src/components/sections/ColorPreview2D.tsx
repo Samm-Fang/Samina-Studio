@@ -24,6 +24,7 @@ import { buildLayerImagesSourceKey, useConverterStore } from '../../stores/conve
 import { getLayerImagesMetadata } from '../../stores/converter/previewArtifacts';
 import { useEyedropperStore } from '../../stores/eyedropperStore';
 import { useI18n } from '../../i18n/context';
+import Md3CircularProgress from '../ui/Md3CircularProgress';
 import CanvasPreviewSurface, { type CanvasPreviewSurfaceViewport } from '../ui/CanvasPreviewSurface';
 import { cx } from '../ui/panelPrimitives';
 import type { CanvasPreviewHoverSample } from '../ui/canvasPreviewUtils';
@@ -2065,7 +2066,7 @@ export default function ColorPreview2D({
       <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
         {isLoading ? (
           <>
-            <div className="h-6 w-6 animate-spin rounded-full border-2 border-slate-300 border-t-slate-600 dark:border-slate-600 dark:border-t-slate-300" />
+            <Md3CircularProgress size={28} showTrack className="text-[var(--md-primary)]" />
             <span>{t('color_2d_generating_preview')}</span>
           </>
         ) : (

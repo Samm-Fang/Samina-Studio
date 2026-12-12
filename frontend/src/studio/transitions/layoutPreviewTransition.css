@@ -8,11 +8,17 @@
   z-index: 6;
   pointer-events: none;
   opacity: 1;
+  will-change: opacity;
 }
 
 .lv-transition-layout[data-transition-dir="to-preview"][data-transition-phase="active"] {
   opacity: 0;
   transition: opacity 160ms var(--motion-ease-exit, cubic-bezier(0.4, 0, 1, 1)) 110ms;
+}
+
+.lv-transition-layout[data-transition-dir="to-preview"] .studio-layout-svg {
+  contain: layout style;
+  backface-visibility: hidden;
 }
 
 .lv-transition-layout[data-transition-dir="to-preview"][data-transition-phase="active"]

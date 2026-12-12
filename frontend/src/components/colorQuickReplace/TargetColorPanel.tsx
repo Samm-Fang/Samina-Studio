@@ -4,6 +4,7 @@
  */
 
 import { useMemo } from "react";
+import { Pipette } from "lucide-react";
 import type { PaletteEntry, SimilarRecipeItem } from "../../api/types";
 import { useI18n } from "../../i18n/context";
 import Button from "../ui/Button";
@@ -110,9 +111,7 @@ export default function TargetColorPanel({
           )}
           data-active={eyedropperActive ? "true" : undefined}
         >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15 4l5 5m-2.5-2.5L20 4M13.5 5.5l5 5L9 20H4v-5l9.5-9.5z" />
-          </svg>
+          <Pipette className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
         </button>
       </div>
       {eyedropperActive && (

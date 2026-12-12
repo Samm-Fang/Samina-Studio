@@ -697,6 +697,10 @@ export function createProjectWorkspace() {
     { getAssetSize: (id) => assets.sizeOf(id) },
   );
   const sourceColorInventory = createSourceColorInventory(project, assets);
+  const unsubscribeSourceColorInventory = sourceColorInventory.store.subscribe((stats) => {
+    if (stats.pending) return;
+    useConverterStore.getState().setQuantizeSourceColorLimit(stats.maxObjectColors);
+  });
   const modelTexture = createModelTextureWorkspace(project, assets);
   const rawPort = createConverterEditorPort(() => ({
     projectId: project.getState().document.id,
@@ -2574,6 +2578,7 @@ export function createProjectWorkspace() {
       return success ? result : null;
     },
     disposeRuntime() {
+      unsubscribeSourceColorInventory();
       sourceColorInventory.dispose();
       cancelActivePlatePreviewRun();
       unsubscribePlateBatch();

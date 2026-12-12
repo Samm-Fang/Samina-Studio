@@ -216,7 +216,7 @@ function ScopedSwitchControl({
   return (
     <label
       className={cx(
-        "inline-flex shrink-0 items-center",
+        "relative inline-flex shrink-0 items-center",
         disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
       )}
     >
@@ -588,9 +588,16 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
   );
   const busy = useStore(workspace.ui, (s) => s.busy);
   const sourceColors = useStore(workspace.sourceColorInventory.store, (stats) =>
-    mode === "object" ? stats.countsByAsset.get(current?.workingImage.assetId ?? "") ?? null
-      : stats.pending ? null : stats.maxObjectColors,
+    mode === "object"
+      ? stats.countsByAsset.get(current?.workingImage.assetId ?? "") ?? null
+      : stats.maxObjectColors,
   );
+  const currentWorkingAssetId = mode === "object" ? current?.workingImage.assetId : undefined;
+  useEffect(() => {
+    if (currentWorkingAssetId) {
+      workspace.sourceColorInventory.ensureAsset(currentWorkingAssetId);
+    }
+  }, [currentWorkingAssetId, workspace]);
 
   const globalDefaults = useMemo(() => resolvePlateGlobalDefaults(plate), [plate]);
   const resolution = useMemo(
@@ -604,7 +611,10 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
 
   const values = resolution ? resolution.values : globalDefaults;
   const sources = resolution?.sources;
-  const { max: quantizeMax, canUnlock, capped } = resolveQuantizeRange(sourceColors, values.quantize_colors_unlocked);
+  const { max: quantizeMax, canUnlock, capped, reachesAllColors } = resolveQuantizeRange(
+    sourceColors,
+    values.quantize_colors_unlocked,
+  );
 
   const updateParam = (patch: Partial<InheritableObjectSettings>) => {
     if (mode === "global") {
@@ -648,10 +658,12 @@ export function ScopedInheritableColorSection({ mode }: { mode: InspectorScope }
           value={Math.min(quantizeMax, values.quantize_colors)}
           min={QUANTIZE_MIN}
           max={quantizeMax}
-          step={8}
+          step={1}
           disabled={busy || quantizeMax === QUANTIZE_MIN}
-          maxValueLabel={t("adv_quantize_all_colors")}
-          onCommit={(next) => updateParam({ quantize_colors: Math.round(next) })}
+          maxValueLabel={reachesAllColors ? t("adv_quantize_all_colors") : undefined}
+          onCommit={(next) =>
+            updateParam({ quantize_colors: Math.max(QUANTIZE_MIN, Math.min(quantizeMax, Math.round(next))) })
+          }
         />
       </ScopedFieldRow>
 

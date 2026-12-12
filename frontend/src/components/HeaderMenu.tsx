@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { Info, Menu, RefreshCw } from "lucide-react";
 import { useI18n } from "../i18n/context";
 import { useOutsideInteraction } from "../hooks/useOutsideInteraction";
 import { BugReportButton } from "./BugReportButton";
@@ -135,17 +136,7 @@ export function HeaderMenu({
           onClick={() => setOpen((value) => !value)}
           className={`${HEADER_ICON_BUTTON_CLASS} relative`}
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          >
-            <path d="M4 7h16M4 12h16M4 17h16" />
-          </svg>
+          <Menu aria-hidden="true" className="h-4 w-4" strokeWidth={1.8} />
           {alert && (
             <>
               <span
@@ -168,9 +159,7 @@ export function HeaderMenu({
             <TutorialLauncherButton />
             {onOpenAbout && (
               <HeaderMenuItem label={t("desktop_menu_about")} onSelect={() => onOpenAbout(() => triggerRef.current?.focus({ preventScroll: true }))}
-                icon={<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" /><path strokeLinecap="round" d="M12 11v6m0-10v.01" />
-                </svg>} />
+                icon={<Info className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />} />
             )}
             {onCheckUpdates && (
               <HeaderMenuItem
@@ -179,9 +168,7 @@ export function HeaderMenu({
                 onSelect={onCheckUpdates}
                 icon={
                   <span className="relative inline-flex">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 12a8 8 0 0113.66-5.66L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.66 5.66L4 15.5M4 20v-4.5h4.5" />
-                    </svg>
+                    <RefreshCw className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
                     {hasUpdateAvailable && (
                       <span
                         aria-hidden="true"

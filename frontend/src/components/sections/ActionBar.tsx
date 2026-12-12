@@ -1,5 +1,6 @@
 import { useMemo, useState, useRef, useEffect } from "react"
 import { createPortal } from "react-dom"
+import { Download, Eye } from "lucide-react"
 import { useStore } from "zustand"
 import { buildLayerImagesSourceKey, CONVERTER_ERROR_KEYS, resolveConverterSourceSelection, useConverterStore } from "../../stores/converter"
 import Button from "../ui/Button"
@@ -35,6 +36,7 @@ import {
   resolveEffectivePhysicalFace,
 } from "../../project/physicalStackPlan"
 import { getLayerImagesMetadata } from "../../stores/converter/previewArtifacts"
+import { filterVisibleVectorDiagnostics } from "../../utils/vectorDiagnosticsFilter"
 import {
   buildCreativeDraftKey,
   useCreativeDraftStore,
@@ -65,22 +67,11 @@ function shouldUseApiErrorLanguage(error: unknown): boolean {
 
 /** Compact stroke icons for the ghost action row. 幽灵操作行的线性图标。 */
 function DownloadIcon() {
-  return (
-    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-      <polyline points="7 10 12 15 17 10" />
-      <line x1="12" y1="15" x2="12" y2="3" />
-    </svg>
-  )
+  return <Download className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
 }
 
 function EyeIcon() {
-  return (
-    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  )
+  return <Eye className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
 }
 
 function resolveRecipeExportError(error: unknown, t: (key: string) => string): string {
@@ -576,7 +567,7 @@ export default function ActionBar({
       })
     }
 
-    vectorDiagnostics.forEach((diag, idx) => {
+    filterVisibleVectorDiagnostics(vectorDiagnostics).forEach((diag, idx) => {
       let normalizedBox: { x0: number; y0: number; x1: number; y1: number } | null = null
       if (
         Array.isArray(diag.bbox_mm) &&

@@ -63,12 +63,12 @@ export default function Checkbox({
       if (!disabled && event.target === event.currentTarget) onChange(!checked);
     };
     return (
-      <div className={cx(rowClass, cursorClass)} onClick={toggleFromRowGap}>
+      <div className={cx("relative", rowClass, cursorClass)} onClick={toggleFromRowGap}>
         <label htmlFor={inputId} className={cx(labelTextClass, cursorClass)}>
           {label}
         </label>
         {helpDot && <span className="flex h-4 w-4 shrink-0 items-center">{helpDot}</span>}
-        <label className={cx("flex flex-1 justify-end self-stretch items-center", cursorClass)}>
+        <label className={cx("relative flex flex-1 justify-end self-stretch items-center", cursorClass)}>
           <input
             id={inputId}
             type="checkbox"

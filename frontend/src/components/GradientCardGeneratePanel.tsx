@@ -1,5 +1,6 @@
 import { useState, type MouseEvent } from "react";
 import { motion } from "framer-motion";
+import { Download, ExternalLink } from "lucide-react";
 import { useCalibrationStore } from "../stores/calibrationStore";
 import { useI18n } from "../i18n/context";
 import Dropdown from "./ui/Dropdown";
@@ -152,7 +153,7 @@ export default function GradientCardGeneratePanel() {
                   rel="noopener noreferrer"
                   className="inline-flex max-w-full self-start items-center gap-2 text-sm font-medium text-[var(--md-primary)] rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 transition-colors hover:text-[var(--md-primary-hover)]"
                 >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
+                  <ExternalLink className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
                   {t("mat_gradient_generate_online_model_link")}
                 </a>
                 <a
@@ -162,7 +163,7 @@ export default function GradientCardGeneratePanel() {
                   rel="noopener noreferrer"
                   className="inline-flex max-w-full self-start items-center gap-2 text-sm font-medium text-[var(--md-primary)] rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 transition-colors hover:text-[var(--md-primary-hover)]"
                 >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
+                  <ExternalLink className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
                   {t("mat_gradient_generate_parametric_box_link")}
                 </a>
               </div>
@@ -202,7 +203,7 @@ export default function GradientCardGeneratePanel() {
                     download
                     className="action-control action-control-primary inline-flex min-h-9 items-center justify-center rounded-lg px-4 py-2 text-sm font-medium"
                   >
-                    <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                    <Download className="mr-2 h-4 w-4" strokeWidth={2} aria-hidden="true" />
                     {t("mat_gradient_download_btn")}
                   </a>
                 </div>

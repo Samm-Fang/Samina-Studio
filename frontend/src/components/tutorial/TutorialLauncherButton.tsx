@@ -1,3 +1,4 @@
+import { BookOpen } from "lucide-react";
 import { useI18n } from "../../i18n/context";
 import { useTutorialStore } from "../../stores/tutorialStore";
 import { HeaderMenuItem } from "../ui/HeaderMenuItem";
@@ -15,20 +16,7 @@ export function TutorialLauncherButton() {
       testId="tutorial-launcher-button"
       label={t("tutorial_launcher_label")}
       onSelect={() => startTour("manual")}
-      icon={
-        <svg
-          viewBox="0 0 24 24"
-          className="h-4 w-4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M12 6.5c-1.8-1.3-4.3-2-7-2v13c2.7 0 5.2.7 7 2 1.8-1.3 4.3-2 7-2v-13c-2.7 0-5.2.7-7 2Z" />
-          <path d="M12 6.5v13" />
-        </svg>
-      }
+      icon={<BookOpen className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />}
     />
   );
 }

@@ -1,13 +1,13 @@
 import { memo, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import {
-  ArrowPathIcon,
-  ChevronLeftIcon,
-  DocumentDuplicateIcon,
-  MinusIcon,
-  ScissorsIcon,
-  TrashIcon,
-} from "@heroicons/react/24/outline";
+  ChevronLeft as ChevronLeftIcon,
+  Copy as DocumentDuplicateIcon,
+  Minus as MinusIcon,
+  RefreshCw as ArrowPathIcon,
+  Scissors as ScissorsIcon,
+  Trash2 as TrashIcon,
+} from "lucide-react";
 import Button from "../components/ui/Button";
 import { useI18n } from "../i18n/context";
 import { getProjectWorkspace } from "../project/workspace";

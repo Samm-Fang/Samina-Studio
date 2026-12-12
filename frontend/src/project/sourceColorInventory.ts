@@ -3,7 +3,11 @@ import { createStore } from "zustand/vanilla";
 import { buildApiResourceUrl } from "../api/client";
 import { uploadImagePreview } from "../api/system";
 import type { ProjectAssets } from "./importFiles";
-import { isSourceColorSvg, scanSourceColorTiles } from "./sourceColorPixels";
+import {
+  isSourceColorSvg,
+  prepareCrispSvgForColorCount,
+  scanSourceColorTiles,
+} from "./sourceColorPixels";
 import type { createProjectStore } from "./store";
 
 const PREVIEW_FORMAT = /\.(heic|heif|dng|cr2|cr3|nef|arw|orf|rw2|raf|pef|srw|raw)$/i;
@@ -61,7 +65,12 @@ function workerCount(file: File): Promise<number | null> {
   });
 }
 
-async function canvasCount(url: string, svg: boolean): Promise<number | null> {
+async function canvasCount(
+  url: string,
+  svg: boolean,
+  fallbackWidth?: number | null,
+  fallbackHeight?: number | null,
+): Promise<number | null> {
   if (typeof Image === "undefined" || typeof document === "undefined") return null;
   const image = new Image();
   image.crossOrigin = "anonymous";
@@ -74,12 +83,14 @@ async function canvasCount(url: string, svg: boolean): Promise<number | null> {
         timeout = setTimeout(() => reject(new Error("Image color probe timed out")), DECODE_TIMEOUT_MS);
       }),
     ]);
-    if (!image.naturalWidth || !image.naturalHeight) return null;
+    const width = image.naturalWidth || (fallbackWidth ?? 0);
+    const height = image.naturalHeight || (fallbackHeight ?? 0);
+    if (!width || !height) return null;
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) return null;
     return await scanSourceColorTiles(
-      context, image, image.naturalWidth, image.naturalHeight, svg,
+      context, image, width, height, svg,
       () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
     );
   } catch {
@@ -91,6 +102,19 @@ async function canvasCount(url: string, svg: boolean): Promise<number | null> {
 }
 
 async function decodeSourceCount(file: File): Promise<number | null> {
+  if (isSourceColorSvg(file)) {
+    let url: string | null = null;
+    try {
+      const prepared = prepareCrispSvgForColorCount(await file.text());
+      const blob = new Blob([prepared.text], { type: "image/svg+xml;charset=utf-8" });
+      url = URL.createObjectURL(blob);
+      return await canvasCount(url, true, prepared.width, prepared.height);
+    } catch {
+      return null;
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+    }
+  }
   const count = await workerCount(file);
   if (count !== null) return count;
   if (PREVIEW_FORMAT.test(file.name) || /^image\/hei[cf]$/i.test(file.type)) {
@@ -99,17 +123,25 @@ async function decodeSourceCount(file: File): Promise<number | null> {
   }
   const url = URL.createObjectURL(file);
   try {
-    return await canvasCount(url, isSourceColorSvg(file));
+    return await canvasCount(url, false);
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-/** Exact visible decoded raster RGB count; SVG colors come from a bounded render. */
+/** Exact visible decoded raster RGB count; SVG colors come from a crisp bounded render. */
 export function countImageSourceColors(file: File): Promise<number | null> {
   const cached = fileCounts.get(file);
   if (cached) return cached;
-  const task = countQueue.then(() => decodeSourceCount(file)).catch(() => null);
+  const task = countQueue
+    .then(() => decodeSourceCount(file))
+    .catch(() => null)
+    .then((result) => {
+      if (result === null && fileCounts.get(file) === task) {
+        fileCounts.delete(file);
+      }
+      return result;
+    });
   countQueue = task.then(() => undefined);
   fileCounts.set(file, task);
   return task;
@@ -138,9 +170,24 @@ export function createSourceColorInventory(
     estimated: false,
   }));
   const results = new Map<string, { count: number | null; estimated: boolean }>();
-  let wanted: string[] = [];
+  let plateAssetIds: string[] = [];
+  let requestedExtraIds = new Set<string>();
+  let lastDocumentSignature = "";
   let running = false;
   let disposed = false;
+
+  const activeAssetIds = (): string[] => {
+    if (requestedExtraIds.size === 0) return plateAssetIds;
+    const seen = new Set(plateAssetIds);
+    const merged = [...plateAssetIds];
+    for (const id of requestedExtraIds) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    }
+    return merged;
+  };
 
   const publish = () => {
     const countsByAsset = new Map<string, number>();
@@ -149,7 +196,7 @@ export function createSourceColorInventory(
     let missing = 0;
     let pending = false;
     let estimated = false;
-    for (const id of wanted) {
+    for (const id of plateAssetIds) {
       const result = results.get(id);
       if (result?.count == null) {
         pending ||= result === undefined;
@@ -161,10 +208,18 @@ export function createSourceColorInventory(
         estimated ||= result.estimated;
       }
     }
+    for (const id of requestedExtraIds) {
+      const result = results.get(id);
+      if (result?.count != null) {
+        countsByAsset.set(id, result.count);
+      }
+    }
     store.setState({
       maxObjectColors: max,
-      totalObjectColors: missing || !wanted.length ? null : total,
-      countsByAsset, pending, estimated,
+      totalObjectColors: missing || !plateAssetIds.length ? null : total,
+      countsByAsset,
+      pending,
+      estimated,
     });
   };
 
@@ -173,6 +228,7 @@ export function createSourceColorInventory(
     running = true;
     try {
       for (;;) {
+        const wanted = activeAssetIds();
         const id = wanted.find((assetId) => !results.has(assetId));
         if (id === undefined || disposed) break;
         let result: number | null = null;
@@ -186,38 +242,85 @@ export function createSourceColorInventory(
         if (disposed) break;
         results.set(id, { count: result, estimated });
         if (results.size > MAX_CACHED_ASSETS) {
-          const active = new Set(wanted);
+          const active = new Set(activeAssetIds());
           for (const candidate of results.keys()) {
             if (!active.has(candidate)) results.delete(candidate);
             if (results.size <= MAX_CACHED_ASSETS) break;
           }
         }
-        if (wanted.includes(id)) publish();
+        if (activeAssetIds().includes(id)) publish();
       }
     } finally {
       running = false;
     }
   };
 
-  const refresh = () => {
-    const next = project.getState().document.objects
-      .filter((object) => object.placement === "plate")
-      .map((object) => object.workingImage.assetId);
-    if (next.length === wanted.length && next.every((id, index) => id === wanted[index])) return;
-    wanted = next;
+  const refresh = (force = false) => {
+    const doc = project.getState().document;
+    const nextPlate: string[] = [];
+    const allAssetIds = new Set<string>();
+    const signatureParts: string[] = [doc.id];
+    for (const object of doc.objects) {
+      allAssetIds.add(object.workingImage.assetId);
+      signatureParts.push(
+        `${object.id}:${object.placement}:${object.workingImage.assetId}:${object.workingImage.revision}`,
+      );
+      if (object.placement === "plate") {
+        nextPlate.push(object.workingImage.assetId);
+      }
+    }
+    const nextSignature = signatureParts.join("|");
+    // Drop on-demand extras that are no longer referenced by any object.
+    for (const extraId of requestedExtraIds) {
+      if (!allAssetIds.has(extraId)) requestedExtraIds.delete(extraId);
+    }
+    if (!force && nextSignature === lastDocumentSignature) return;
+    lastDocumentSignature = nextSignature;
+    plateAssetIds = nextPlate;
+    // Allow previously failed decodes to retry when document content changes.
+    for (const id of activeAssetIds()) {
+      const prior = results.get(id);
+      if (prior && prior.count === null) {
+        results.delete(id);
+      }
+    }
     publish();
     void drain();
   };
+
   const unsubscribe = project.subscribe((next, prev) => {
     if (next.document !== prev.document) refresh();
   });
   refresh();
+
   return {
     store,
+    ensureAsset(assetId: string | null | undefined) {
+      if (!assetId || disposed) return;
+      if (!requestedExtraIds.has(assetId)) {
+        requestedExtraIds.add(assetId);
+      }
+      const prior = results.get(assetId);
+      if (prior && prior.count === null) {
+        results.delete(assetId);
+      }
+      publish();
+      void drain();
+    },
+    invalidate(assetId?: string) {
+      if (disposed) return;
+      if (assetId) {
+        results.delete(assetId);
+      } else {
+        results.clear();
+      }
+      refresh(true);
+    },
     dispose() {
       disposed = true;
       unsubscribe();
-      wanted = [];
+      plateAssetIds = [];
+      requestedExtraIds = new Set();
       results.clear();
     },
   };

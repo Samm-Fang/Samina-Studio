@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { useStore } from "zustand";
 import { StructureMode } from "../api/types";
 import HelpDot from "../components/ui/HelpDot";
@@ -796,20 +797,7 @@ export default function ExportPresetsPanel() {
                   >
                     <summary>
                       <span className="flex items-center gap-1.5">
-                        <svg
-                          className="studio-feature-chevron"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          aria-hidden="true"
-                        >
-                          <path
-                            d="M6 3.75L10.25 8L6 12.25"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
+                        <ChevronRight className="studio-feature-chevron" strokeWidth={2} aria-hidden="true" />
                         <span>{t("preset_backing_ironing_tuning_summary")}</span>
                       </span>
                       <span className="font-mono text-[10px] tabular-nums text-[var(--md-on-surface-variant)]">

@@ -25,6 +25,7 @@ import PlatePreviewModels from "./PlatePreviewModels";
 import BedPlatform from "./BedPlatform";
 import SceneErrorBoundary from "./SceneErrorBoundary";
 import Button from "./ui/Button";
+import Md3CircularProgress from "./ui/Md3CircularProgress";
 import { getProjectWorkspace } from "../project/workspace";
 import { usePlatePreviewStore } from "../project/platePreview";
 import { useWidgetStore } from "../stores/widgetStore";
@@ -50,6 +51,10 @@ import { createPreviewSpace } from "../utils/previewSpace";
 import { resolveCameraClippingPlanes } from "../utils/cameraDepthPrecision";
 import { useI18n } from "../i18n/context";
 import { useThemeConfig } from "../hooks/useThemeConfig";
+import {
+  LAYOUT_TO_PREVIEW_CLEAR_MS,
+  LAYOUT_TO_PREVIEW_TOTAL_MS,
+} from "../studio/transitions/constants";
 import { useWittyMessage } from "../hooks/useWittyMessage";
 import { useSpacePanModifier } from "../hooks/useSpacePanModifier";
 import {
@@ -511,20 +516,33 @@ function ThemeUpdater() {
   return null;
 }
 
-function ResumeFrameBridge({ active }: { active: boolean }) {
-  const { gl, scene, camera, invalidate } = useThree();
+function ResumeFrameBridge({ visible }: { visible: boolean }) {
+  const { gl, scene, camera, controls, size, invalidate } = useThree();
+  const sizeWidth = size?.width ?? 0;
+  const sizeHeight = size?.height ?? 0;
   const themeColors = useThemeConfig();
   useEffect(() => {
-    if (!active) return;
-    if (typeof gl?.setClearColor === "function") {
-      gl.setClearColor(themeColors.canvasClearColor);
-    }
-    invalidate();
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
+    if (!visible) return;
+    const syncCameraAndClear = () => {
       if (typeof gl?.setClearColor === "function") {
         gl.setClearColor(themeColors.canvasClearColor);
       }
+      const perspCam = camera as THREE.PerspectiveCamera;
+      if (perspCam?.isPerspectiveCamera && sizeWidth > 0 && sizeHeight > 0) {
+        const expectedAspect = sizeWidth / sizeHeight;
+        if (Math.abs(perspCam.aspect - expectedAspect) > 1e-4) {
+          perspCam.aspect = expectedAspect;
+          perspCam.updateProjectionMatrix();
+        }
+      }
+      const updatableControls = controls as unknown as { update?: () => void } | null;
+      if (typeof updatableControls?.update === "function") {
+        updatableControls.update();
+      }
+    };
+
+    const renderNow = () => {
+      syncCameraAndClear();
       if (typeof gl?.render === "function" && scene && camera) {
         try {
           gl.render(scene, camera);
@@ -532,16 +550,34 @@ function ResumeFrameBridge({ active }: { active: boolean }) {
           /* Fallback to R3F demand loop invalidate below. */
         }
       }
-      invalidate();
-      raf2 = window.requestAnimationFrame(() => {
-        invalidate();
-      });
+      invalidate?.();
+    };
+
+    // Non-blocking invalidate at t=0 so we never stall frame 0 of the 185ms warp;
+    // follow up with guaranteed repaints right after warp fade-out & overlay unmount.
+    syncCameraAndClear();
+    invalidate?.();
+    const raf1 = window.requestAnimationFrame(() => {
+      invalidate?.();
     });
+    const clearTimer = window.setTimeout(renderNow, LAYOUT_TO_PREVIEW_CLEAR_MS + 16);
+    const settleTimer = window.setTimeout(renderNow, LAYOUT_TO_PREVIEW_TOTAL_MS + 32);
     return () => {
       window.cancelAnimationFrame(raf1);
-      if (raf2) window.cancelAnimationFrame(raf2);
+      window.clearTimeout(clearTimer);
+      window.clearTimeout(settleTimer);
     };
-  }, [active, camera, gl, invalidate, scene, themeColors.canvasClearColor]);
+  }, [
+    visible,
+    camera,
+    controls,
+    gl,
+    invalidate,
+    scene,
+    sizeWidth,
+    sizeHeight,
+    themeColors.canvasClearColor,
+  ]);
   return null;
 }
 
@@ -910,9 +946,13 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     });
   }, []);
 
+  const isStudioHiddenRef = useRef(false);
   useLayoutEffect(() => () => {
-    // Capture before React removes the DOM; R3F can then dispose normally.
-    captureTransitionRef.current?.();
+    // Capture before React removes the DOM; skip when hidden in 2D Layout so we
+    // never freeze a stale/blank off-screen WebGL framebuffer as a snapshot.
+    if (!isStudioHiddenRef.current) {
+      captureTransitionRef.current?.();
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -1057,15 +1097,19 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   );
   const isStudioHidden =
     activeConverterSubTab !== "advanced" && studioViewportView !== "preview";
-  // Allow the Canvas to paint its initial frame once, then suspend demand rendering while in Layout view
-  // so switching to 3D Preview is instant and never fades into an uninitialized black framebuffer.
-  const [hasRenderedInitialFrame, setHasRenderedInitialFrame] = useState(false);
-  const handleFrameReadyWithPrewarm = useCallback(() => {
-    setHasRenderedInitialFrame(true);
-    handleFrameReady();
-  }, [handleFrameReady]);
-  const effectiveSuspended =
-    suspended || (isStudioHidden && hasRenderedInitialFrame);
+  isStudioHiddenRef.current = isStudioHidden;
+  const isPreviewVisible = !suspended && !isStudioHidden;
+  // Keep demand rendering active across Layout <-> 3D Preview switches (R3F's
+  // demand loop uses 0% CPU/GPU when idle, whereas toggling frameloop="never"
+  // drops resize/texture invalidations and races with Canvas.configure on resume).
+  useEffect(() => {
+    if (!visibleSnapshot || !isPreviewVisible) return;
+    const guardTimer = window.setTimeout(() => {
+      setTransitionSnapshot(null);
+      clearSceneTransitionSnapshot();
+    }, 600);
+    return () => window.clearTimeout(guardTimer);
+  }, [visibleSnapshot, isPreviewVisible]);
 
   // Witty Loading Messages (Req 1.4 & Enhancements)
   const isLoading = useConverterStore((s) => s.isLoading);
@@ -1669,7 +1713,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
       ><Canvas
         ref={requireCanvasContext}
         style={visibleSnapshot ? { visibility: "hidden" } : undefined}
-        frameloop={effectiveSuspended ? "never" : "demand"}
+        frameloop={suspended ? "never" : "demand"}
         dpr={DEFAULT_CANVAS_DPR}
         camera={DEFAULT_CANVAS_CAMERA}
         gl={DEFAULT_CANVAS_GL}
@@ -1678,7 +1722,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             selectFridgeMagnet(null);
           }
         }}
-        onCreated={({ gl, invalidate }) => {
+        onCreated={({ gl, scene, camera, invalidate }) => {
           gl.setClearColor(themeColors.canvasClearColor);
           if (typeof gl.clear === "function") {
             gl.clear();
@@ -1708,6 +1752,11 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           canvas.addEventListener("webglcontextrestored", () => {
             gl.setClearColor(themeColors.canvasClearColor);
             gl.setSize(canvas.clientWidth, canvas.clientHeight);
+            try {
+              gl.render(scene, camera);
+            } catch {
+              /* Fallback to R3F demand loop invalidate below. */
+            }
             invalidate?.();
             postClientLog("viewer: webgl context restored", {
               scope: "viewer",
@@ -1727,7 +1776,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           snapshot={visibleSnapshot}
           ready={environmentReady && bedReady && (modelReadyKey === "empty" || readyModelKey === modelReadyKey)}
           captureRef={captureTransitionRef}
-          onFrameReady={handleFrameReadyWithPrewarm}
+          onFrameReady={handleFrameReady}
         />
         <RendererDiagnosticsBridge
           enabled={diagnosticsSamplingEnabled}
@@ -1747,7 +1796,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         />
         <CameraDepthPrecisionGuard />
         <ThemeUpdater />
-        <ResumeFrameBridge active={!effectiveSuspended} />
+        <ResumeFrameBridge visible={isPreviewVisible} />
         <CanvasInteractionBridge />
         <SceneErrorBoundary
           key={environmentAttempt}
@@ -1806,7 +1855,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             objects={placedPlateObjects}
             plate={projectPlate}
             selectedObjectId={selectedProjectObjectId}
-            previewActive={!effectiveSuspended}
+            previewActive={isPreviewVisible}
             onPreviewCanvasBoundsChange={handlePreviewCanvasBoundsChange}
             onReadyChange={handleModelReadyChange}
             isSpacePanActive={isSpacePanActive}
@@ -1951,11 +2000,12 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
               className="flex flex-col items-center justify-center gap-4 select-none pointer-events-none"
               data-testid="loading-overlay"
             >
-              <div className="relative flex items-center justify-center p-4">
-                <div className="relative flex h-20 w-20 items-center justify-center">
-                  <div className="absolute inset-0 rgb-loader-ring" />
-                  <div className="h-3 w-3 rounded-full bg-slate-100/90 dark:bg-slate-50/90" />
-                </div>
+              <div className="relative flex items-center justify-center p-3">
+                <Md3CircularProgress
+                  size={48}
+                  showTrack
+                  className="text-[var(--md-primary)]"
+                />
               </div>
               {enableWittyLoading && (
                 <div className="rounded-full border border-white/10 bg-slate-900/92 px-4 py-2">
@@ -1980,7 +2030,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           }}
         >
           {(platePreviewRunning || isLoading) && (
-            <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-[var(--md-primary)] border-t-transparent" />
+            <Md3CircularProgress size={14} className="text-[var(--md-primary)]" />
           )}
           <span className="truncate">
             {platePreviewRunning && platePreviewProgress
@@ -2043,10 +2093,11 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           className="absolute inset-0 z-50 flex cursor-wait select-none items-center justify-center bg-slate-100/58 backdrop-blur-[1px] dark:bg-slate-950/58"
         >
           <div className="flex flex-col items-center gap-3">
-            <div className="relative flex h-16 w-16 items-center justify-center">
-              <div className="absolute inset-0 rgb-loader-ring" />
-              <div className="h-2.5 w-2.5 rounded-full bg-slate-700/90 dark:bg-slate-100/90" />
-            </div>
+            <Md3CircularProgress
+              size={44}
+              showTrack
+              className="text-[var(--md-primary)]"
+            />
             <span className="rounded-lg border border-slate-200/80 bg-slate-100/90 px-3 py-2 text-xs font-semibold text-slate-700 shadow-[var(--shadow-control)] dark:border-slate-700/80 dark:bg-slate-950/90 dark:text-slate-100">
               {t(
                 modelSurfaceLoading

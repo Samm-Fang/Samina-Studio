@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { ArrowPathIcon } from "@heroicons/react/24/outline";
+import { RefreshCw as ArrowPathIcon } from "lucide-react";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { useStore } from "zustand";
 import { getMachineBedModelUrl } from "../api/system";

@@ -28,6 +28,7 @@ import { computeScaleFactor } from "../utils/scaleUtils";
 import { createPreviewSpace } from "../utils/previewSpace";
 import { resolveLargeFormatTotalHeightMm } from "../utils/largeFormatTileLayout";
 import { computeBedPreviewCameraPose } from "./bedPlatformGeometry";
+import { LAYOUT_TO_PREVIEW_WARP_MS } from "../studio/transitions/constants";
 import InteractiveModelViewer, {
   resolvePreviewColorLayerHeightMm,
 } from "./InteractiveModelViewer";
@@ -910,12 +911,96 @@ export default memo(function PlatePreviewModels({
   const liveEnableCoating = useConverterStore((s) => s.enable_coating);
   const liveCoatingHeightMm = useConverterStore((s) => s.coating_height_mm);
   const [failedGlbUrls, setFailedGlbUrls] = useState<ReadonlySet<string>>(() => new Set());
+  // Keep GLBs persistently mounted across 3D Preview <-> 2D Layout switches so
+  // returning to 3D never tears down and rebuilds every object's meshes/outlines.
+  // For newly entering objects, defer mounting until after the 185ms perspective
+  // warp and stagger in small batches so multi-object transitions stay at 60fps.
+  const [admittedGlbIds, setAdmittedGlbIds] = useState<ReadonlySet<string>>(() => new Set());
   const hasFramedPlateRef = useRef<string | null>(null);
+
+  // Prune removed objects from admittedGlbIds when objects are deleted or replaced.
+  useEffect(() => {
+    const liveIds = new Set(objects.map((obj) => obj.id));
+    setAdmittedGlbIds((prev) => {
+      let changed = false;
+      for (const id of prev) {
+        if (!liveIds.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (liveIds.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [objects]);
+
+  // Stagger-admit unmounted objects after the 2D->3D perspective warp completes.
+  useEffect(() => {
+    if (!previewActive || objects.length === 0) return;
+    const pendingIds = objects
+      .map((obj) => obj.id)
+      .filter((id) => !admittedGlbIds.has(id));
+    if (pendingIds.length === 0) return;
+    // Prioritize selected object first so the user's active model upgrades first.
+    if (selectedObjectId) {
+      const idx = pendingIds.indexOf(selectedObjectId);
+      if (idx > 0) {
+        pendingIds.splice(idx, 1);
+        pendingIds.unshift(selectedObjectId);
+      }
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+    let cursor = 0;
+    const BATCH_SIZE = 2;
+
+    const admitNextBatch = () => {
+      if (cancelled) return;
+      const batch = pendingIds.slice(cursor, cursor + BATCH_SIZE);
+      cursor += batch.length;
+      if (batch.length > 0) {
+        setAdmittedGlbIds((prev) => {
+          let changed = false;
+          for (const id of batch) {
+            if (!prev.has(id)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+          const next = new Set(prev);
+          for (const id of batch) next.add(id);
+          return next;
+        });
+      }
+      if (cursor < pendingIds.length) {
+        rafId = window.requestAnimationFrame(admitNextBatch);
+      }
+    };
+
+    const delayMs = admittedGlbIds.size === 0 ? LAYOUT_TO_PREVIEW_WARP_MS + 35 : 0;
+    const timerId = window.setTimeout(() => {
+      if (!cancelled) {
+        rafId = window.requestAnimationFrame(admitNextBatch);
+      }
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [previewActive, objects, selectedObjectId, admittedGlbIds]);
 
   // Frame camera to the full build plate once when entering multi-object plate mode
   // or when the bed dimensions change; never fight user orbit/zoom or object switching.
   useEffect(() => {
-    if (!previewActive || objects.length === 0) return;
+    if (!previewActive || objects.length === 0 || !controls) return;
     const plateKey = `${plate.widthMm}x${plate.heightMm}`;
     if (hasFramedPlateRef.current === plateKey) return;
     hasFramedPlateRef.current = plateKey;
@@ -923,21 +1008,20 @@ export default memo(function PlatePreviewModels({
     const perspCam = camera as THREE.PerspectiveCamera;
     const pose = computeBedPreviewCameraPose(plate.widthMm, plate.heightMm, perspCam.fov);
     camera.position.set(...pose.position);
+    camera.up.set(0, 1, 0);
     camera.lookAt(...pose.target);
     camera.updateProjectionMatrix();
 
-    if (controls) {
-      const oc = controls as unknown as {
-        target: THREE.Vector3;
-        maxDistance: number;
-        minDistance: number;
-        update: () => void;
-      };
-      oc.target.set(...pose.target);
-      oc.maxDistance = Math.max(2000, pose.fitDistance * 5);
-      oc.minDistance = Math.min(10, pose.fitDistance * 0.08);
-      oc.update();
-    }
+    const oc = controls as unknown as {
+      target: THREE.Vector3;
+      maxDistance: number;
+      minDistance: number;
+      update: () => void;
+    };
+    oc.target.set(...pose.target);
+    oc.maxDistance = Math.max(2000, pose.fitDistance * 5);
+    oc.minDistance = Math.min(10, pose.fitDistance * 0.08);
+    oc.update();
     invalidate();
   }, [previewActive, objects.length, plate.widthMm, plate.heightMm, camera, controls, invalidate]);
 
@@ -993,7 +1077,7 @@ export default memo(function PlatePreviewModels({
           plate={plate}
           entry={previewEntries[object.id]}
           isSelected={object.id === selectedObjectId}
-          previewActive={previewActive}
+          previewActive={admittedGlbIds.has(object.id)}
           plateCoatingEnabled={plateCoatingEnabled}
           plateCoatingHeightMm={plateCoatingHeightMm}
           failedGlbUrls={failedGlbUrls}

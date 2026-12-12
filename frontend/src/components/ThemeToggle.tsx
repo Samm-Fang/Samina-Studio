@@ -1,3 +1,4 @@
+import { Moon, Sun } from "lucide-react";
 import { useSettingsStore, type ThemePreference } from "../stores/settingsStore";
 import { useI18n } from "../i18n/context";
 import { HeaderMenuItem } from "./ui/HeaderMenuItem";
@@ -47,34 +48,19 @@ export function ThemeToggle({ variant = "menu" }: ThemeToggleProps = {}) {
           className={`${HEADER_ICON_BUTTON_CLASS} active:scale-95 transition-[background-color,color,border-color,transform] duration-150`}
         >
           {isDark ? (
-            <svg
+            <Sun
               data-testid="theme-icon-sun"
               aria-hidden="true"
-              viewBox="0 0 24 24"
               className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-            </svg>
+              strokeWidth={1.8}
+            />
           ) : (
-            <svg
+            <Moon
               data-testid="theme-icon-moon"
               aria-hidden="true"
-              viewBox="0 0 24 24"
               className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-            </svg>
+              strokeWidth={1.8}
+            />
           )}
         </button>
       </HeaderTooltip>
@@ -90,18 +76,12 @@ export function ThemeToggle({ variant = "menu" }: ThemeToggleProps = {}) {
         onSelect={() => setTheme(isDark ? "light" : "dark")}
         trailing={<SwitchIndicator on={isDark} />}
         icon={
-          <svg
+          <Moon
             data-testid="theme-icon-moon"
-            viewBox="0 0 24 24"
+            aria-hidden="true"
             className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-          </svg>
+            strokeWidth={1.8}
+          />
         }
       />
       <div

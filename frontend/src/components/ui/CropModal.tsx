@@ -5,7 +5,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import ReactCropper from "react-cropper";
 import type { ReactCropperElement } from "react-cropper";
-import { ArrowUturnLeftIcon, ArrowUturnRightIcon } from "@heroicons/react/24/outline";
+import { Redo2 as ArrowUturnRightIcon, Undo2 as ArrowUturnLeftIcon } from "lucide-react";
 import { useI18n } from "../../i18n/context";
 import type { ImageRotationDegrees } from "../../utils/imageRotation";
 import Button from "./Button";
