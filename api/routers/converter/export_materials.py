@@ -16,6 +16,7 @@ from api.preview_cache_artifacts import get_preview_cache_metadata
 from api.recipe_override_resolution import resolve_recipe_overrides
 from core.errors import CoreValidationError, NativeMaterialSelectionError
 from core.export_material_selection import (
+    PlateMaterialChecks,
     require_export_material_selection,
     resolve_export_material_selection,
 )
@@ -52,6 +53,8 @@ def _material_source_context(
 def require_material_selection(
     request: ConvertGenerateRequest | Mapping[str, Any],
     session_data: dict | None = None,
+    *,
+    plate_checks: PlateMaterialChecks | None = None,
 ) -> dict[str, Any]:
     """Enforce the same native choices for API clients before generation.
 
@@ -67,7 +70,9 @@ def require_material_selection(
             else ConvertGenerateRequest.model_validate(params)
         )
         source_context = _material_source_context(session_data, selection_request)
-        return require_export_material_selection(params, source_context=source_context)
+        return require_export_material_selection(
+            params, source_context=source_context, plate_checks=plate_checks,
+        )
     except NativeMaterialSelectionError as exc:
         raise to_http_exception(exc, "Native material selection") from exc
     except (ValueError, FileNotFoundError) as exc:

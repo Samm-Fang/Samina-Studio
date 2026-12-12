@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from dataclasses import dataclass, field
+import json
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -160,8 +163,22 @@ def _source_materials(
     return records
 
 
+@dataclass
+class PlateMaterialChecks:
+    """Successful checks for one plate, whose shared device is already validated.
+
+    Rebuild the ordered native request for each object, including coating,
+    virtual materials and profile choices. Never cache by LUT name or colour
+    alone, nor share this object between exports.
+    """
+
+    target: MetadataTarget
+    ready: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+
+
 def resolve_export_material_selection(
     params: Mapping[str, Any], *, source_context: Mapping[str, Any] | None = None,
+    plate_checks: PlateMaterialChecks | None = None,
 ) -> dict[str, Any]:
     """Preflight native material choices without changing any process settings.
 
@@ -175,7 +192,7 @@ def resolve_export_material_selection(
                 "nozzle_uid": "", "build_plate_uid": "",
                 "device_profile_id": str(params.get("device_profile_id") or ""),
                 "machine_profile_id": ""}
-    target = select_metadata_target(
+    target = plate_checks.target if plate_checks is not None else select_metadata_target(
         slicer=str(params.get("slicer") or "BambuStudio"),
         printer_id=str(params.get("printer_id") or "bambu-h2d"),
         nozzle_size=params.get("nozzle_size") or "0.4",
@@ -184,18 +201,31 @@ def resolve_export_material_selection(
     )
     request = build_builtin_project_settings_request({}, _source_materials(params, source_context),
                                                       target=target)
-    return present_material_selection(resolve_project_materials(request),
-                                      device_profile_id=params.get("device_profile_id"), target=target)
+    profile_id = params.get("device_profile_id")
+    key = None
+    if plate_checks is not None:
+        key = json.dumps((profile_id, request), sort_keys=True, separators=(",", ":"))
+        if key in plate_checks.ready:
+            return deepcopy(plate_checks.ready[key])
+    selection = present_material_selection(
+        resolve_project_materials(request), device_profile_id=profile_id, target=target,
+    )
+    if key is not None and plate_checks is not None and selection["ready"]:
+        plate_checks.ready[key] = deepcopy(selection)
+    return selection
 
 
 def require_export_material_selection(
     params: Mapping[str, Any], *, source_context: Mapping[str, Any] | None = None,
+    plate_checks: PlateMaterialChecks | None = None,
 ) -> dict[str, Any]:
     """Reject unresolved choices before geometry generation.
 
     在计算几何之前拒绝尚未解决的耗材预设或板型选择。
     """
-    selection = resolve_export_material_selection(params, source_context=source_context)
+    selection = resolve_export_material_selection(
+        params, source_context=source_context, plate_checks=plate_checks,
+    )
     if not selection["ready"]:
         raise NativeMaterialSelectionError(selection)
     return selection

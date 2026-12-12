@@ -82,6 +82,7 @@ from api.workers.converter_workers import (
 from core.batch_layout import LayoutResult, XYBBox, layout_shelf_by_row
 from core.errors import CachedPreviewAnalysisError, CoreValidationError, NativeMaterialSelectionError, WipeTowerLayoutError
 from .export_materials import require_material_selection
+from core.export_material_selection import PlateMaterialChecks
 from core.model_surface.types import ModelSurfaceError
 from core.naming import generate_preserved_upload_3mf_filename
 from core.plate_z_plan import resolve_flat_print_face
@@ -2142,6 +2143,7 @@ async def _generate_validated_session_model(
     allow_surface_overlay: bool = True,
     generate_export_preview: bool = True,
     snapshot: _GenerationSnapshot | None = None,
+    plate_checks: PlateMaterialChecks | None = None,
 ) -> dict[str, object]:
     """Validate one session snapshot and run its 3MF worker."""
     from core.material_dynamic_solver import DynamicMaterialCandidateError, DynamicMaterialSolverError
@@ -2180,7 +2182,7 @@ async def _generate_validated_session_model(
         supports_custom_template=True,
     )
     _validate_native_vector_relief_compatibility(request)
-    require_material_selection(request, session_data)
+    require_material_selection(request, session_data, plate_checks=plate_checks)
 
     # Retrieve paths stored during preview
     image_path: str | None = session_data.get("image_path")
@@ -3664,6 +3666,7 @@ def _validate_plate_sessions_preflight(
     body: PlateGenerateRequest,
     effective_z: tuple[int, ...] | None,
     requests: list[ConvertGenerateRequest],
+    plate_checks: PlateMaterialChecks,
     store: SessionStore,
 ) -> list[_PlateInput]:
     """Validate and freeze the full plate before any workers are started."""
@@ -3737,7 +3740,7 @@ def _validate_plate_sessions_preflight(
         preflight_sessions.append((item.name, session_data, item_request))
 
     _validate_plate_shared_session_source(preflight_sessions)
-    _require_plate_union_material_selection(preflight_sessions, first_params)
+    _require_plate_union_material_selection(preflight_sessions, first_params, plate_checks=plate_checks)
     if effective_z is not None:
         _validate_plate_locked_z_preflight(
             preflight_sessions,
@@ -3750,6 +3753,8 @@ def _validate_plate_sessions_preflight(
 def _require_plate_union_material_selection(
     sessions: list[tuple[str, dict[str, object], ConvertGenerateRequest]],
     first_params: ConvertGenerateRequest,
+    *,
+    plate_checks: PlateMaterialChecks | None = None,
 ) -> None:
     """Validate native filament/plate choices across the union of all plate objects."""
     if not sessions:
@@ -3788,7 +3793,7 @@ def _require_plate_union_material_selection(
                 "recipe_overrides": None,
             }
         )
-        require_material_selection(union_request, base_session)
+        require_material_selection(union_request, base_session, plate_checks=plate_checks)
         return
 
     for coating_material in coating_materials:
@@ -3799,7 +3804,7 @@ def _require_plate_union_material_selection(
                 "recipe_overrides": None,
             }
         )
-        require_material_selection(union_request, base_session)
+        require_material_selection(union_request, base_session, plate_checks=plate_checks)
 
 
 def _validate_plate_shared_session_source(
@@ -4349,6 +4354,7 @@ def _check_plate_revisions(sources: list[_PlateInput], store: SessionStore) -> N
 
 async def _generate_plate_items(
     sources: list[_PlateInput],
+    plate_checks: PlateMaterialChecks,
     store: SessionStore,
     registry: FileRegistry,
     pool: WorkerPoolManager,
@@ -4371,6 +4377,7 @@ async def _generate_plate_items(
                     session_id=item.session_id,
                     request=source.request,
                     snapshot=source.snapshot,
+                    plate_checks=plate_checks,
                     store=store,
                     registry=registry,
                     pool=pool,
@@ -4454,8 +4461,9 @@ async def convert_generate_plate(
     _validate_plate_device_bed_bounds(body, first_params)
     metadata_target = _resolve_plate_metadata_target(first_params)
 
+    plate_checks = PlateMaterialChecks(metadata_target)
     sources = _validate_plate_sessions_preflight(
-        body=body, effective_z=effective_z, requests=requests, store=store,
+        body=body, effective_z=effective_z, requests=requests, store=store, plate_checks=plate_checks,
     )
 
     temp_paths: list[str] = []
@@ -4464,7 +4472,7 @@ async def convert_generate_plate(
     registration_complete = False
 
     try:
-        generated_items = await _generate_plate_items(sources, store, registry, pool, temp_paths)
+        generated_items = await _generate_plate_items(sources, plate_checks, store, registry, pool, temp_paths)
         _check_plate_revisions(sources, store)
         _validate_plate_shared_session_source(
             [

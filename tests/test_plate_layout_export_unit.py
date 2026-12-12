@@ -2662,7 +2662,7 @@ def test_generate_plate_preflight_checks_all_coating_materials_and_material_arch
     )
     seen_coatings: list[object] = []
 
-    def _capture_require(req, _session):
+    def _capture_require(req, _session, *, plate_checks=None):
         seen_coatings.append(req.coating_material)
 
     with patch(
@@ -2830,3 +2830,45 @@ async def test_plate_cancel_reclaims_completed_and_in_flight_outputs(plate_route
     assert not [output for output in outputs if output.exists()]
     assert len(outputs) == 4
     assert pool.submit_timed.await_count == 2
+
+
+def test_plate_reuses_only_identical_native_material_checks_within_one_request(
+    plate_route_harness: dict, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+    from core import export_material_selection as materials
+
+    native = Mock(wraps=materials.resolve_project_materials)
+    monkeypatch.setattr(materials, "resolve_project_materials", native)
+    harness = plate_route_harness
+    body = _lifecycle_plate(harness)
+    for request_count in (1, 2):
+        response = harness["client"].post("/api/convert/generate-plate", json=body)
+        assert response.status_code == 200, response.text
+        # The union and both objects use exactly the same native records.
+        # A subsequent request must do its own checks.
+        assert native.call_count == request_count
+
+
+def test_plate_different_material_records_are_still_checked(
+    plate_route_harness: dict, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+    from core import export_material_selection as materials
+
+    harness = plate_route_harness
+    body = _lifecycle_plate(harness)
+    native = Mock(wraps=materials.resolve_project_materials)
+    monkeypatch.setattr(materials, "resolve_project_materials", native)
+    from utils.lut_manager import LUTManager
+
+    # Same LUT name and slot labels but a different source palette on one
+    # object. A name-only key would incorrectly reuse the first result.
+    session = harness["store"].get(body["objects"][1]["session_id"])
+    _, _, metadata = LUTManager.load_lut_with_metadata(session["lut_path"])
+    metadata.palette[0].hex_color = "#888888"
+    session["preview_cache"]["lut_metadata"] = metadata
+    response = harness["client"].post("/api/convert/generate-plate", json=body)
+    assert response.status_code == 200, response.text
+    assert native.call_count == 2
+    assert native.call_args_list[0].args[0] != native.call_args_list[1].args[0]
