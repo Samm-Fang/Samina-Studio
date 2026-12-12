@@ -4528,6 +4528,9 @@ class TestStandardCachedAnalysisRouting:
                 "bounds_height_mm": 40.0,
             },
         )
+        # The helper serializes all standalone defaults, including 96%.
+        # Match the model-texture client so this tests edit-grid identity.
+        payload["params"]["backing_infill_density_percent"] = 100
         payload["params"]["target_width_mm"] = 80.0
         try:
             response = client.post("/api/convert/generate", json=payload)

@@ -181,9 +181,11 @@ def test_should_use_model_surface_overlay_requires_session_flag():
     assert _should_use_model_surface_overlay({}) is False
 
 
+@pytest.mark.parametrize("density", [20, 96])
 def test_generate_rejects_sparse_backing_for_model_surface(
     tmp_path: Path,
     generate_state,
+    density: int,
 ) -> None:
     store, _registry, pool = generate_state
     session_id = _seed_model_surface_generate_session(tmp_path, store)
@@ -191,7 +193,7 @@ def test_generate_rejects_sparse_backing_for_model_surface(
 
     response = _post_model_surface_generate(
         session_id,
-        backing_infill_density_percent=20,
+        backing_infill_density_percent=density,
     )
 
     assert response.status_code == 422
@@ -199,9 +201,11 @@ def test_generate_rejects_sparse_backing_for_model_surface(
     pool.submit_timed.assert_not_awaited()
 
 
+@pytest.mark.parametrize("backing", [{}, {"backing_infill_density_percent": 100}], ids=["omitted", "solid"])
 def test_generate_routes_model_surface_session_to_overlay_worker(
     tmp_path,
     generate_state,
+    backing,
 ):
     store, registry, pool = generate_state
     original_image_path = tmp_path / "uploaded-art.png"
@@ -287,7 +291,7 @@ def test_generate_routes_model_surface_session_to_overlay_worker(
                 "add_loop": True,
                 "enable_fridge_magnet": True,
                 "model_enable": True,
-                "backing_infill_density_percent": 100,
+                **backing,
             },
         },
     )

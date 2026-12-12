@@ -2163,11 +2163,16 @@ async def _generate_validated_session_model(
             "refresh the editor state and try again."
         ),
     )
-    if not allow_surface_overlay and _should_use_model_surface_overlay(session_data):
-        raise HTTPException(
-            status_code=422,
-            detail="Whole-plate layout export does not support model-surface overlay sessions.",
-        )
+    if _should_use_model_surface_overlay(session_data):
+        if not allow_surface_overlay:
+            raise HTTPException(
+                status_code=422,
+                detail="Whole-plate layout export does not support model-surface overlay sessions.",
+            )
+        # Overlay is a property of the preview session, not of a standalone
+        # request. As with relief, apply the solid default only when omitted.
+        if "backing_infill_density_percent" not in request.model_fields_set:
+            request = request.model_copy(update={"backing_infill_density_percent": 100})
     cache, cache_ref = _require_preview_cache_for_generate(session_data)
     request = _resolve_session_color_allocation_and_version_settings(
         session_data, request
