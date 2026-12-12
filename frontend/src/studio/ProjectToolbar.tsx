@@ -277,7 +277,7 @@ export default function ProjectToolbar({
         <input
           ref={openInput}
           type="file"
-          accept=".samina.json"
+          accept=".sami,.samina,.json"
           hidden
           aria-label={t("project_open")}
           onChange={(event) => {

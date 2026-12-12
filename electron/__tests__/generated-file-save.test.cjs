@@ -54,12 +54,12 @@ test('invalid names, types, and oversized payloads are rejected before dialog', 
   assert.equal((await saveGeneratedFile(setup({ payload: { purpose: 'project', filename: 'huge.samina.json', bytes: oversizedProjectBytes }, showSaveDialog: () => assert.fail('must not open') }))).code, 'too-large');
   assert.equal((await saveGeneratedFile(setup({ payload: { purpose: 'screenshot', filename: 'huge.png', bytes: oversizedPngBytes }, showSaveDialog: () => assert.fail('must not open') }))).code, 'too-large');
 });
-test('accepts both .samina.json and .lumina.json and aligns project limit to 512 MiB', async () => {
+test('accepts .sami, .samina, .samina.json, .lumina.json, and .json and aligns project limit to 512 MiB', async () => {
   assert.equal(MAX_GENERATED_FILE_BYTES, 128 * 1024 * 1024);
   assert.equal(MAX_PROJECT_FILE_BYTES, 512 * 1024 * 1024);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'samina-save-test-'));
   try {
-    for (const filename of ['project.samina.json', 'legacy.lumina.json']) {
+    for (const filename of ['project.sami', 'alt.samina', 'project.samina.json', 'legacy.lumina.json', 'plain.json']) {
       const target = path.join(dir, filename);
       const result = await saveGeneratedFile(setup({
         payload: { purpose: 'project', filename, bytes: new TextEncoder().encode('{"format":"samina-project-archive"}') },
@@ -73,7 +73,7 @@ test('accepts both .samina.json and .lumina.json and aligns project limit to 512
     largeProjectBytes[0] = 0x7b;
     largeProjectBytes[largeProjectBytes.length - 1] = 0x7d;
     const largeOutcome = await saveGeneratedFile(setup({
-      payload: { purpose: 'project', filename: 'large.samina.json', bytes: largeProjectBytes },
+      payload: { purpose: 'project', filename: 'large.sami', bytes: largeProjectBytes },
       showSaveDialog: async () => ({ canceled: true }),
     }));
     assert.deepEqual(largeOutcome, { status: 'canceled' });
@@ -81,13 +81,27 @@ test('accepts both .samina.json and .lumina.json and aligns project limit to 512
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
-test('project dialog uses the native JSON extension', async () => {
-  let actualExtensions;
-  await saveGeneratedFile(setup({ showSaveDialog: async (_owner, options) => {
-    actualExtensions = options.filters[0].extensions;
-    return { canceled: true };
-  } }));
-  assert.deepEqual(actualExtensions, ['json']);
+test('project dialog defaults to .sami and keeps .json for Lumina compatibility exports', async () => {
+  let saminaFilters;
+  await saveGeneratedFile(setup({
+    payload: { purpose: 'project', filename: 'art.sami', bytes: new TextEncoder().encode('{}') },
+    showSaveDialog: async (_owner, options) => {
+      saminaFilters = options.filters;
+      return { canceled: true };
+    },
+  }));
+  assert.deepEqual(saminaFilters[0].extensions, ['sami']);
+  assert.deepEqual(saminaFilters[1].extensions, ['samina', 'json']);
+
+  let luminaFilters;
+  await saveGeneratedFile(setup({
+    payload: { purpose: 'project', filename: 'art.lumina.json', bytes: new TextEncoder().encode('{}') },
+    showSaveDialog: async (_owner, options) => {
+      luminaFilters = options.filters;
+      return { canceled: true };
+    },
+  }));
+  assert.deepEqual(luminaFilters[0].extensions, ['json']);
 });
 test('failed exclusive create never deletes a file it does not own', async () => {
   let deletes = 0;
@@ -168,15 +182,15 @@ test('detects external file modification conflict via mtime/sha256 unless forceO
   }
 });
 
-test('saveInPlace writes directly without reopening dialog and auto-appends missing suffix in Save As', async () => {
+test('saveInPlace writes directly without reopening dialog and auto-appends missing .sami suffix in Save As', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'samina-inplace-test-'));
   const rememberedDirs = [];
   try {
-    // Missing suffix in Save As auto-appends .samina.json
+    // Missing suffix in Save As auto-appends .sami
     const initial = await saveGeneratedFile(setup({
       payload: {
         purpose: 'project',
-        filename: 'artwork.samina.json',
+        filename: 'artwork.sami',
         bytes: new TextEncoder().encode('{"v":1}'),
         returnMetadata: true,
       },
@@ -184,7 +198,7 @@ test('saveInPlace writes directly without reopening dialog and auto-appends miss
       onDirectoryUsed: (d) => rememberedDirs.push(d),
     }));
     assert.equal(initial.status, 'saved');
-    assert.equal(initial.filePath, path.join(dir, 'artwork.samina.json'));
+    assert.equal(initial.filePath, path.join(dir, 'artwork.sami'));
     assert.equal(await fs.readFile(initial.filePath, 'utf8'), '{"v":1}');
     assert.equal(rememberedDirs.at(-1), dir);
 
@@ -192,7 +206,7 @@ test('saveInPlace writes directly without reopening dialog and auto-appends miss
     const inPlace = await saveGeneratedFile(setup({
       payload: {
         purpose: 'project',
-        filename: 'artwork.samina.json',
+        filename: 'artwork.sami',
         bytes: new TextEncoder().encode('{"v":2}'),
         expectedFilePath: initial.filePath,
         expectedMtimeMs: initial.mtimeMs,
@@ -206,6 +220,25 @@ test('saveInPlace writes directly without reopening dialog and auto-appends miss
     assert.equal(inPlace.status, 'saved');
     assert.equal(inPlace.filePath, initial.filePath);
     assert.equal(await fs.readFile(initial.filePath, 'utf8'), '{"v":2}');
+
+    // Legacy .samina.json paths also support saveInPlace seamlessly
+    const legacyTarget = path.join(dir, 'legacy.samina.json');
+    await fs.writeFile(legacyTarget, '{"v":1}', 'utf8');
+    const legacyInPlace = await saveGeneratedFile(setup({
+      payload: {
+        purpose: 'project',
+        filename: 'legacy.sami',
+        bytes: new TextEncoder().encode('{"v":3}'),
+        expectedFilePath: legacyTarget,
+        forceOverwrite: true,
+        saveInPlace: true,
+        returnMetadata: true,
+      },
+      showSaveDialog: async () => { throw new Error('legacy saveInPlace must not open save dialog'); },
+    }));
+    assert.equal(legacyInPlace.status, 'saved');
+    assert.equal(legacyInPlace.filePath, legacyTarget);
+    assert.equal(await fs.readFile(legacyTarget, 'utf8'), '{"v":3}');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

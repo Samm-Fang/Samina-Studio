@@ -5,7 +5,7 @@ const { resolveDefaultSavePath } = require('./generated-file-directory.cjs');
 const MAX_GENERATED_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_PROJECT_FILE_BYTES = 512 * 1024 * 1024;
 const allowedExtensions = {
-  project: ['.samina.json', '.lumina.json'],
+  project: ['.sami', '.samina', '.samina.json', '.lumina.json', '.json'],
   'share-card': ['.png'],
   screenshot: ['.png'],
   'compat-zip': ['.zip'],
@@ -51,17 +51,48 @@ async function detectExternalModification(fileSystem, filePath, expectedMtimeMs,
   return null;
 }
 
-function resolveDialogFilter(purpose) {
+function resolveDialogFilter(purpose, filename = '') {
   if (purpose === 'project') {
-    return { name: 'Samina / Lumina JSON', extensions: ['json'], requiredSuffix: '.json', defaultAppendSuffix: '.samina.json' };
+    if (typeof filename === 'string' && filename.toLowerCase().endsWith('.lumina.json')) {
+      return {
+        filters: [{ name: 'Lumina JSON', extensions: ['json'] }],
+        acceptedSuffixes: ['.json'],
+        defaultAppendSuffix: '.lumina.json',
+      };
+    }
+    return {
+      filters: [
+        { name: 'Samina Studio Project', extensions: ['sami'] },
+        { name: 'Samina / JSON Project', extensions: ['samina', 'json'] },
+      ],
+      acceptedSuffixes: ['.sami', '.samina', '.json'],
+      defaultAppendSuffix: '.sami',
+    };
   }
   if (purpose === 'compat-report') {
-    return { name: 'JSON', extensions: ['json'], requiredSuffix: '.json', defaultAppendSuffix: '.json' };
+    return {
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      acceptedSuffixes: ['.json'],
+      defaultAppendSuffix: '.json',
+    };
   }
   if (purpose === 'compat-zip') {
-    return { name: 'ZIP', extensions: ['zip'], requiredSuffix: '.zip', defaultAppendSuffix: '.zip' };
+    return {
+      filters: [{ name: 'ZIP', extensions: ['zip'] }],
+      acceptedSuffixes: ['.zip'],
+      defaultAppendSuffix: '.zip',
+    };
   }
-  return { name: 'PNG', extensions: ['png'], requiredSuffix: '.png', defaultAppendSuffix: '.png' };
+  return {
+    filters: [{ name: 'PNG', extensions: ['png'] }],
+    acceptedSuffixes: ['.png'],
+    defaultAppendSuffix: '.png',
+  };
+}
+
+function hasAcceptedSuffix(filePath, suffixes) {
+  const lower = filePath.toLowerCase();
+  return suffixes.some((suffix) => lower.endsWith(suffix));
 }
 
 async function saveGeneratedFile({
@@ -111,11 +142,11 @@ async function saveGeneratedFile({
   } catch (_) { return { status: 'error', code: 'invalid' }; }
   let temporaryPath;
   try {
-    const filter = resolveDialogFilter(purpose);
+    const filter = resolveDialogFilter(purpose, filename);
     const hasValidExpectedPath =
       typeof expectedFilePath === 'string' &&
       path.isAbsolute(expectedFilePath) &&
-      expectedFilePath.toLowerCase().endsWith(filter.requiredSuffix);
+      hasAcceptedSuffix(expectedFilePath, filter.acceptedSuffixes);
     let targetPath = null;
     if (saveInPlace && hasValidExpectedPath) {
       targetPath = expectedFilePath;
@@ -126,10 +157,10 @@ async function saveGeneratedFile({
           : resolveDefaultSavePath(defaultDirectory, filename);
       const choice = await showSaveDialog(window, {
         defaultPath,
-        filters: [{ name: filter.name, extensions: filter.extensions }],
+        filters: filter.filters,
       });
       if (choice.canceled || !choice.filePath) return { status: 'canceled' };
-      targetPath = choice.filePath.toLowerCase().endsWith(filter.requiredSuffix)
+      targetPath = hasAcceptedSuffix(choice.filePath, filter.acceptedSuffixes)
         ? choice.filePath
         : `${choice.filePath}${filter.defaultAppendSuffix}`;
     }

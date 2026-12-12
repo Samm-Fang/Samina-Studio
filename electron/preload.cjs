@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener("application-menu-command", forward);
   },
   saveGeneratedFile: (payload) => ipcRenderer.invoke("save-generated-file", payload),
+  consumePendingProjectFile: () => ipcRenderer.invoke("consume-pending-project-file"),
+  onOpenProjectFile: (listener) => {
+    const forward = (_event, payload) => listener(payload);
+    ipcRenderer.on("open-project-file", forward);
+    return () => ipcRenderer.removeListener("open-project-file", forward);
+  },
   writeProjectRecovery: (payload) => ipcRenderer.invoke("write-project-recovery", payload),
   readProjectRecovery: () => ipcRenderer.invoke("read-project-recovery"),
   clearProjectRecovery: () => ipcRenderer.invoke("clear-project-recovery"),

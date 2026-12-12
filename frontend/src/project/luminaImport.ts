@@ -67,8 +67,11 @@ export async function importLuminaFileToSaminaProject(
   } = {},
 ): Promise<LuminaImportResult> {
   // Pre-check JSON files for explicit version/format diagnostics before parseRecipeFile migrates them.
+  const lowerName = file.name.toLowerCase();
   const isJsonLike =
-    file.name.toLowerCase().endsWith(".json") ||
+    lowerName.endsWith(".json") ||
+    lowerName.endsWith(".sami") ||
+    lowerName.endsWith(".samina") ||
     file.type === "application/json";
   if (isJsonLike) {
     let rawObj: unknown;
@@ -82,7 +85,7 @@ export async function importLuminaFileToSaminaProject(
     }
     const rawRec = rawObj as Record<string, unknown>;
     if (rawRec.format === "samina-project-archive") {
-      throw new Error("This is a Samina native project archive (.samina.json); open it via Open Project.");
+      throw new Error("This is a Samina native project archive (.sami / .samina.json); open it via Open Project.");
     }
     if (rawRec.format !== RECIPE_FORMAT) {
       throw new Error(`Unsupported Lumina file format: '${String(rawRec.format ?? "unknown")}'.`);

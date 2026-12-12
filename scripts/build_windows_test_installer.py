@@ -25,6 +25,7 @@ def quote(value: str | Path) -> str:
 def installer_script(payload: Path, installer: Path, *, product: str = PRODUCT, version_text: str = "2.0.1") -> str:
     app_exe = f"{product}.exe"
     reg_key = re.sub(r"[^A-Za-z0-9]", "", product) or "SaminaStudio"
+    prog_id = f"{reg_key}.SamiProject"
     icon_path = payload / "resources" / "backend" / "icon.ico"
     files = sorted(path for path in payload.rglob("*") if path.is_file())
     folders = sorted({parent for path in files for parent in path.relative_to(payload).parents},
@@ -69,6 +70,18 @@ def installer_script(payload: Path, installer: Path, *, product: str = PRODUCT, 
         f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "InstallLocation" "$INSTDIR"',
         f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "DisplayIcon" "$INSTDIR\\resources\\backend\\icon.ico"',
         f'  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}" "UninstallString" \'"$INSTDIR\\Uninstall.exe"\'',
+        # Register per-user default .sami project file association and document icon
+        f'  WriteRegStr HKCU "Software\\Classes\\.sami" "" "{prog_id}"',
+        '  WriteRegStr HKCU "Software\\Classes\\.sami" "Content Type" "application/json"',
+        '  WriteRegStr HKCU "Software\\Classes\\.sami" "PerceivedType" "document"',
+        f'  WriteRegStr HKCU "Software\\Classes\\.sami\\OpenWithProgids" "{prog_id}" ""',
+        f'  WriteRegStr HKCU "Software\\Classes\\{prog_id}" "" "{product} Project"',
+        f'  WriteRegStr HKCU "Software\\Classes\\{prog_id}" "FriendlyTypeName" "{product} Project"',
+        f'  WriteRegStr HKCU "Software\\Classes\\{prog_id}\\DefaultIcon" "" \'"$INSTDIR\\resources\\backend\\sami-file.ico",0\'',
+        f'  WriteRegStr HKCU "Software\\Classes\\{prog_id}\\shell\\open\\command" "" \'"$INSTDIR\\{app_exe}" "%1"\'',
+        f'  WriteRegStr HKCU "Software\\Classes\\Applications\\{app_exe}\\SupportedTypes" ".sami" ""',
+        f'  WriteRegStr HKCU "Software\\Classes\\Applications\\{app_exe}\\shell\\open\\command" "" \'"$INSTDIR\\{app_exe}" "%1"\'',
+        "  System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'",
         "SectionEnd",
         "",
         'Section "创建桌面快捷方式" SecDesktopShortcut',
@@ -89,6 +102,13 @@ def installer_script(payload: Path, installer: Path, *, product: str = PRODUCT, 
         f'  Delete "$DESKTOP\\{product}.lnk"',
         f'  Delete "$SMPROGRAMS\\{product}.lnk"',
         f'  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{reg_key}"',
+        f'  DeleteRegKey HKCU "Software\\Classes\\{prog_id}"',
+        f'  DeleteRegKey HKCU "Software\\Classes\\Applications\\{app_exe}"',
+        f'  DeleteRegValue HKCU "Software\\Classes\\.sami\\OpenWithProgids" "{prog_id}"',
+        '  ReadRegStr $0 HKCU "Software\\Classes\\.sami" ""',
+        f'  StrCmp $0 "{prog_id}" 0 +2',
+        '  DeleteRegValue HKCU "Software\\Classes\\.sami" ""',
+        "  System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'",
     ]
     for path in files:
         target = str(path.relative_to(payload)).replace("$", "$$")
@@ -159,6 +179,7 @@ def main() -> None:
         "--smoke-isolated", "--output-dir", str(backend),
     ], cwd=ROOT, check=True)
     shutil.copy2(ROOT / "icon.ico", backend)
+    shutil.copy2(ROOT / "electron/assets/sami-file.ico", backend / "sami-file.ico")
     installer_filename = args.installer_name or f"Samina-Studio-{package['version']}-P05-P06-Test-win-x64.exe"
     location = output / installer_filename
     script = output / "install.nsi"

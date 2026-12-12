@@ -199,7 +199,7 @@ export function sanitizeProjectFilenameBase(rawName: string): string {
     .replace(/\s+/g, " ")
     .trim();
   base = base.replace(/^\.+/, "").replace(/[. ]+$/, "").trim();
-  base = base.replace(/\.(samina|lumina)\.json$/i, "").replace(/[. ]+$/, "").trim();
+  base = base.replace(/\.(?:samina\.json|lumina\.json|sami|samina|json)$/i, "").replace(/[. ]+$/, "").trim();
   if (base.length > MAX_PROJECT_FILENAME_BASE_LENGTH) {
     base = base.slice(0, MAX_PROJECT_FILENAME_BASE_LENGTH).replace(/[. ]+$/, "").trim();
   }
@@ -1378,7 +1378,7 @@ export function createProjectWorkspace() {
     async restoreRecovery(confirmReplace: () => boolean) {
       const checkpoint = ui.getState().recovery;
       if (!checkpoint) return;
-      const success = await workspace.open(new File([checkpoint.archive], "recovery.samina.json"), confirmReplace);
+      const success = await workspace.open(new File([checkpoint.archive], "recovery.sami"), confirmReplace);
       if (success && project.getState().document.id === checkpoint.projectId) {
         ui.setState({ recovery: null, recoveryCorrupt: false });
         project.setState({ savedDocument: null });
@@ -2598,7 +2598,7 @@ export function createProjectWorkspace() {
         const { document, past, future } = project.getState();
         const blob = await encodeProjectArchive(document, assets, { past, future });
         const safeName = sanitizeProjectFilenameBase(document.name);
-        const filename = `${safeName}.samina.json`;
+        const filename = `${safeName}.sami`;
         let outcome: SaveGeneratedFileResult;
         try {
           outcome = await saveGeneratedFileWithMeta(blob, filename, "project", {
@@ -2666,7 +2666,9 @@ export function createProjectWorkspace() {
         }
         const filename =
           action === "save-as"
-            ? conflict.pendingFilename.replace(/\.samina\.json$/i, "-copy.samina.json")
+            ? /\.(?:samina\.json|sami|samina|json)$/i.test(conflict.pendingFilename)
+              ? conflict.pendingFilename.replace(/\.(?:samina\.json|sami|samina|json)$/i, "-copy.sami")
+              : `${conflict.pendingFilename}-copy.sami`
             : conflict.pendingFilename;
         let outcome: SaveGeneratedFileResult;
         try {
@@ -2731,7 +2733,11 @@ export function createProjectWorkspace() {
       });
       return ok ? tilingResult : null;
     },
-    open(file: File, confirmReplace: () => boolean) {
+    open(
+      file: File,
+      confirmReplace: () => boolean,
+      sourceFileMeta?: { filePath: string; mtimeMs: number | null; sha256: string } | null,
+    ) {
       return perform(async () => {
         // A corrupt archive must fail before touching the current editor or asking to discard it.
         const candidate = await decodeProjectArchive(file);
@@ -2740,7 +2746,13 @@ export function createProjectWorkspace() {
         flushImageEditorDraftsIntoDocument();
         if ((project.getState().document.objects.length > 0 || project.getState().document.modelTexture) &&
           hasUnsavedChanges(project.getState()) && !confirmReplace()) return false;
-        lastSavedFileMeta = null;
+        lastSavedFileMeta = sourceFileMeta
+          ? {
+              filePath: sourceFileMeta.filePath,
+              mtimeMs: sourceFileMeta.mtimeMs ?? null,
+              sha256: sourceFileMeta.sha256,
+            }
+          : null;
         await loadDocument(candidate.document, candidate.assets, () => {
           assets.replaceFrom(candidate.assets);
           project.getState().replace(candidate.document, candidate.history);

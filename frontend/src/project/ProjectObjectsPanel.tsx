@@ -39,7 +39,7 @@ export default function ProjectObjectsPanel() {
         ))}
       </div>
       <div className="flex flex-wrap gap-1">
-        <input ref={openInput} type="file" accept=".samina.json" className="hidden" aria-label={t("project_open")}
+        <input ref={openInput} type="file" accept=".sami,.samina,.json" className="hidden" aria-label={t("project_open")}
           onChange={event => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = "";

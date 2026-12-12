@@ -6,12 +6,14 @@ import {
 } from '../utils/saveGeneratedFile';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-it('uses native bytes and preserves canceled versus saved for both .samina.json and .lumina.json', async () => {
+it('uses native bytes and preserves canceled versus saved for .sami, .samina.json, and .lumina.json', async () => {
   const save = vi.fn().mockResolvedValue({ status: 'canceled' });
   Object.assign(window, { electronAPI: { saveGeneratedFile: save } });
   const blob = new Blob(['{}'], { type: 'application/json' });
+  expect(await saveGeneratedFile(blob, 'art.sami', 'project')).toBe('canceled');
+  expect(save.mock.calls[0][0]).toMatchObject({ filename: 'art.sami', purpose: 'project' });
   expect(await saveGeneratedFile(blob, 'art.samina.json', 'project')).toBe('canceled');
-  expect(save.mock.calls[0][0]).toMatchObject({ filename: 'art.samina.json', purpose: 'project' });
+  expect(save.mock.calls[1][0]).toMatchObject({ filename: 'art.samina.json', purpose: 'project' });
   save.mockResolvedValue({ status: 'saved' });
   expect(await saveGeneratedFile(blob, 'art.lumina.json', 'project')).toBe('saved');
 });

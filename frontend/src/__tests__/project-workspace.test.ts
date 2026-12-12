@@ -463,6 +463,10 @@ describe("project workspace with the real converter adapter", () => {
   it("sanitizes unsafe Windows/Electron project names, translates save errors, keeps dirty on failure/cancel/download, and preserves saved status if recovery write fails", async () => {
     expect(sanitizeProjectFilenameBase("My:Art/Project*2026?")).toBe("My Art Project 2026");
     expect(sanitizeProjectFilenameBase("...hidden.. ")).toBe("hidden");
+    expect(sanitizeProjectFilenameBase("poster.sami")).toBe("poster");
+    expect(sanitizeProjectFilenameBase("poster.samina")).toBe("poster");
+    expect(sanitizeProjectFilenameBase("poster.samina.json")).toBe("poster");
+    expect(sanitizeProjectFilenameBase("poster.json")).toBe("poster");
     expect(sanitizeProjectFilenameBase("CON")).toBe("untitled");
     expect(sanitizeProjectFilenameBase("lpt1.backup")).toBe("untitled");
     expect(sanitizeProjectFilenameBase(":::")).toBe("untitled");
@@ -482,7 +486,7 @@ describe("project workspace with the real converter adapter", () => {
     expect(await workspace.save()).toBe(false);
     expect(nativeSave).toHaveBeenCalledWith(
       expect.objectContaining({
-        filename: "CON bad name.samina.json",
+        filename: "CON bad name.sami",
         purpose: "project",
       }),
     );
@@ -491,14 +495,14 @@ describe("project workspace with the real converter adapter", () => {
     expect(workspace.ui.getState().saved).toBe(false);
     expect(hasUnsavedChanges(workspace.project.getState())).toBe(true);
 
-    // 2. Reserved exact name "CON" sanitizes to "untitled.samina.json" and too-large translates cleanly
+    // 2. Reserved exact name "CON" sanitizes to "untitled.sami" and too-large translates cleanly
     workspace.project.setState((prev) => ({
       document: { ...prev.document, name: "CON" },
     }));
     nativeSave.mockResolvedValueOnce({ status: "error", code: "too-large" });
     expect(await workspace.save()).toBe(false);
     expect(nativeSave).toHaveBeenLastCalledWith(
-      expect.objectContaining({ filename: "untitled.samina.json", purpose: "project" }),
+      expect.objectContaining({ filename: "untitled.sami", purpose: "project" }),
     );
     expect(workspace.ui.getState().error).not.toBe("file_save_too_large");
     expect(workspace.ui.getState().error).toBeTruthy();
@@ -538,5 +542,53 @@ describe("project workspace with the real converter adapter", () => {
     } finally {
       stopRecovery();
     }
+  });
+
+  it("opens .sami, .samina, and .json archives and retains desktop file metadata for saveInPlace", async () => {
+    const source = createProjectWorkspace();
+    expect(await source.importFiles([svg()])).toBe(true);
+    const savedBlob = await encodeProjectArchive(
+      source.project.getState().document,
+      source.assets,
+    );
+
+    const reopened = createProjectWorkspace();
+    for (const name of ["opened.sami", "opened.samina", "opened.json"]) {
+      const ok = await reopened.open(
+        new File([savedBlob], name, { type: "application/json" }),
+        () => true,
+        name === "opened.sami"
+          ? { filePath: "D:/Projects/opened.sami", mtimeMs: 1700000000000, sha256: "a".repeat(64) }
+          : null,
+      );
+      expect(ok).toBe(true);
+      expect(reopened.project.getState().document.objects).toHaveLength(1);
+    }
+
+    // Re-open with desktop metadata and verify subsequent Ctrl+S saves in place
+    expect(
+      await reopened.open(
+        new File([savedBlob], "opened.sami", { type: "application/json" }),
+        () => true,
+        { filePath: "D:/Projects/opened.sami", mtimeMs: 1700000000000, sha256: "b".repeat(64) },
+      ),
+    ).toBe(true);
+    const nativeSave = vi.fn().mockResolvedValue({
+      status: "saved",
+      filePath: "D:/Projects/opened.sami",
+      mtimeMs: 1700000000100,
+      sha256: "c".repeat(64),
+    });
+    Object.assign(window, { electronAPI: { saveGeneratedFile: nativeSave } });
+    expect(await reopened.save()).toBe(true);
+    expect(nativeSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filename: expect.stringMatching(/\.sami$/),
+        purpose: "project",
+        saveInPlace: true,
+        expectedFilePath: "D:/Projects/opened.sami",
+        expectedSha256: "b".repeat(64),
+      }),
+    );
   });
 });

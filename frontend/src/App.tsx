@@ -50,10 +50,14 @@ import { useUpdateStore } from "./stores/updateStore";
 import { collectConverterKeepFileIds, useConverterStore } from "./stores/converter";
 import { useShallow } from "zustand/react/shallow";
 import {
+  consumePendingProjectFile,
   electronAPI,
+  onOpenProjectFile,
+  type OpenedProjectFilePayload,
   useElectronGeneratedFileDirectorySync,
   useElectronLanguageSync,
 } from "./integrations/electron";
+import { getProjectWorkspace } from "./project/workspace";
 import {
   HEADER_ICON_BUTTON_CLASS,
   HEADER_MENU_PANEL_CLASS,
@@ -439,6 +443,35 @@ function AppContent({ connected }: { connected: boolean | null }) {
 
   useApplicationMenuCommand('settings', () => handleTabChange('settings'));
   useApplicationMenuCommand('report', () => openBugReport(''), !reproMode.enabled);
+
+  useEffect(() => {
+    let active = true;
+    const openFromDesktop = (payload: OpenedProjectFilePayload | null) => {
+      if (!active || !payload?.bytes) return;
+      const bytes = new Uint8Array(
+        payload.bytes instanceof Uint8Array
+          ? payload.bytes
+          : new Uint8Array(payload.bytes),
+      );
+      const file = new File([bytes], payload.filename, { type: "application/json" });
+      setActiveTab("converter");
+      void getProjectWorkspace().open(
+        file,
+        () => window.confirm(t("project_discard_on_open")),
+        {
+          filePath: payload.filePath,
+          mtimeMs: payload.mtimeMs,
+          sha256: payload.sha256,
+        },
+      );
+    };
+    const unsubscribe = onOpenProjectFile(openFromDesktop);
+    void consumePendingProjectFile().then(openFromDesktop);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [setActiveTab, t]);
 
   useEffect(() => {
     trackLuminaEvent("lumina_tab_view", {

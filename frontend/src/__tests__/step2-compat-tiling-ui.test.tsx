@@ -240,6 +240,10 @@ describe("Round 4 Step 2 & Step 3B UI", () => {
         </I18nProvider>,
       );
 
+      // Open Project file picker accepts .sami, .samina, and .json
+      const openFileInput = document.querySelector('input[type="file"][accept=".sami,.samina,.json"]');
+      expect(openFileInput).not.toBeNull();
+
       // Tiling disabled when 0 objects
       expect(screen.getByTestId("toolbar-large-format-tiling-btn")).toBeDisabled();
       expect(screen.queryByTestId("history-truncated-badge")).not.toBeInTheDocument();

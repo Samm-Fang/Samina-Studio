@@ -1,12 +1,22 @@
 import { useEffect } from "react";
 import { useSettingsStore } from "../stores/settingsStore";
 
+export interface OpenedProjectFilePayload {
+  filePath: string;
+  filename: string;
+  bytes: ArrayBuffer | Uint8Array;
+  mtimeMs: number | null;
+  sha256: string;
+}
+
 interface ElectronAPI {
   platform?: string;
   alignTrafficLights?: (centerY: number, controlsHeight: number) => Promise<null>;
   setTitlebarTheme?: (theme: "light" | "dark", scrimmed?: boolean) => void;
   setApplicationMenuState?: (state: { commands?: Record<string, boolean>; labels?: Record<string, string> }) => void;
   onApplicationMenuCommand?: (listener: (command: string) => void) => () => void;
+  consumePendingProjectFile?: () => Promise<OpenedProjectFilePayload | null>;
+  onOpenProjectFile?: (listener: (payload: OpenedProjectFilePayload) => void) => () => void;
   setLanguage: (lang: string) => void;
   getAppVersion: () => Promise<string>;
   claimWelcomePoster?: () => Promise<boolean>;
@@ -182,6 +192,27 @@ export function useElectronGeneratedFileDirectorySync(): void {
       }
     });
   }, []);
+}
+
+/**
+ * Consume any project file (.sami / .samina / .json) passed via OS launch arguments.
+ */
+export async function consumePendingProjectFile(): Promise<OpenedProjectFilePayload | null> {
+  if (!electronAPI?.consumePendingProjectFile) return null;
+  try {
+    return (await electronAPI.consumePendingProjectFile()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Subscribe to project files opened from the OS while Samina Studio is already running.
+ */
+export function onOpenProjectFile(
+  listener: (payload: OpenedProjectFilePayload) => void,
+): () => void {
+  return electronAPI?.onOpenProjectFile?.(listener) ?? (() => {});
 }
 
 /**

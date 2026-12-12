@@ -24,6 +24,11 @@ if (launcherStartup.enabled) {
   app.on('will-quit', () => launcherStartup.failed());
 }
 const { saveGeneratedFile } = require("./generated-file-save.cjs");
+const {
+  extractProjectFilePathFromArgv,
+  createProjectFileOpenQueue,
+} = require("./project-file-open.cjs");
+const { registerWindowsSamiFileAssociation } = require("./file-association.cjs");
 const { claimWelcomePoster } = require("./welcome-poster.cjs");
 const { createApplicationMenu } = require("./application-menu.cjs");
 const {
@@ -427,14 +432,41 @@ if (app.isPackaged) {
   app.setPath("userData", userData);
   app.setAppLogsPath(path.join(userData, "logs"));
 }
+const projectFileOpenQueue = createProjectFileOpenQueue({
+  logErr: (msg) => logErr(msg),
+});
+
+const initialProjectFilePath = extractProjectFilePathFromArgv(process.argv, {
+  isPackaged: app.isPackaged,
+});
+if (initialProjectFilePath) {
+  projectFileOpenQueue.enqueue(initialProjectFilePath);
+}
+
+app.on("open-file", (event, filePath) => {
+  event.preventDefault();
+  if (projectFileOpenQueue.enqueue(filePath)) {
+    void projectFileOpenQueue.deliverToWindow(win, trustedMainFrameUrl);
+  }
+});
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, commandLine) => {
+    const openedPath = extractProjectFilePathFromArgv(commandLine, {
+      isPackaged: app.isPackaged,
+    });
+    if (openedPath) {
+      projectFileOpenQueue.enqueue(openedPath);
+    }
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
+      if (openedPath) {
+        void projectFileOpenQueue.deliverToWindow(win, trustedMainFrameUrl);
+      }
     }
   });
 }
@@ -951,6 +983,9 @@ ipcMain.handle("save-generated-file", (event, payload) => saveGeneratedFile({
   onDirectoryUsed: (dir) => generatedFileDirectory.set(dir),
 }));
 
+ipcMain.handle("consume-pending-project-file", (event) =>
+  projectFileOpenQueue.consumeFromIpc(event, win, trustedMainFrameUrl));
+
 const {
   writeProjectRecoveryCheckpoint,
   readProjectRecoveryCheckpoints,
@@ -1218,6 +1253,25 @@ app.whenReady().then(async () => {
   // ── Create main window ──
   splashController?.checkpoint(7);
   createWindow();
+
+  // Best-effort Windows per-user .sami file association for packaged builds (installer & portable).
+  if (IS_WIN && app.isPackaged) {
+    const samiIconCandidates = [
+      path.join(ROOT_DIR, "sami-file.ico"),
+      path.join(__dirname, "assets", "sami-file.ico"),
+    ];
+    const samiIconPath = samiIconCandidates.find((candidate) => fs.existsSync(candidate)) || samiIconCandidates[0];
+    const resolvedProduct = path.basename(process.execPath, ".exe") || app.getName();
+    void registerWindowsSamiFileAssociation({
+      exePath: process.execPath,
+      iconPath: samiIconPath,
+      productName: resolvedProduct,
+      platform: process.platform,
+      packaged: app.isPackaged,
+    }).catch((err) => {
+      logErr(`Windows .sami file association registration failed: ${err?.message || err}`);
+    });
+  }
 }).catch(error => {
   logErr(`Desktop startup failed: ${error.code || error.message}`);
   closeSplash();
