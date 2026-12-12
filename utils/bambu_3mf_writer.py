@@ -789,9 +789,19 @@ def load_export_project_settings(
     if not isinstance(project_json, str):
         raise RuntimeError("Fat Cat did not return built-in project settings JSON")
     try:
-        return json.loads(project_json)
+        loaded = json.loads(project_json)
     except json.JSONDecodeError as exc:
         raise RuntimeError("Fat Cat returned invalid built-in project settings JSON") from exc
+    if isinstance(loaded, dict):
+        from core.machine_process_overlay import resolve_system_print_preset_name
+
+        resolved_preset = resolve_system_print_preset_name(
+            loaded.get("print_settings_id") or loaded.get("default_print_profile"),
+            slicer_id=target.slicer_id,
+        )
+        if resolved_preset:
+            loaded["print_settings_id"] = resolved_preset
+    return loaded
 
 
 @dataclass(frozen=True)
@@ -1516,11 +1526,29 @@ class Slicer3MFWriter:
                 "Fat Cat C++ project composer returned invalid project JSON"
             ) from exc
 
+        # Built-in exports reference the slicer's built-in system preset
+        # (0.08mm High Quality on BBL 0.2/0.4mm nozzles, or native default)
+        # with inline overrides in different_settings_to_system rather than
+        # embedding a standalone "Lumina" project process preset.
+        if base_project is None and isinstance(final_project, dict):
+            from core.machine_process_overlay import resolve_system_print_preset_name
+
+            resolved_preset = resolve_system_print_preset_name(
+                final_project.get("print_settings_id") or final_project.get("default_print_profile"),
+                slicer_id=self.slicer,
+            )
+            if resolved_preset:
+                final_project["print_settings_id"] = resolved_preset
+
         # Apply validated native BambuStudio/OrcaSlicer PrintConfig scalar fields
         # that FatCat's narrow override whitelist does not expose yet.
         if self.slicer != "PrusaSlicer" and isinstance(final_project, dict):
-            from core.machine_process_overlay import POST_COMPOSE_NATIVE_PROCESS_DEFAULTS
+            from core.machine_process_overlay import (
+                POST_COMPOSE_NATIVE_PROCESS_DEFAULTS,
+                register_process_setting_diffs,
+            )
 
+            patched_diff_keys: list[str] = []
             for native_key, default_val in POST_COMPOSE_NATIVE_PROCESS_DEFAULTS.items():
                 raw_val = self.settings.get(native_key)
                 resolved_val = default_val
@@ -1540,18 +1568,16 @@ class Slicer3MFWriter:
                     prev_val = final_project.get(patched_key)
                     final_project[patched_key] = patched_val
                     if str(prev_val) != patched_val:
-                        diff_list = final_project.get("different_settings_to_system")
-                        if isinstance(diff_list, list) and diff_list and isinstance(diff_list[0], str):
-                            tokens = [tok for tok in diff_list[0].split(";") if tok]
-                            if patched_key not in tokens:
-                                tokens.append(patched_key)
-                                diff_list[0] = ";".join(tokens)
+                        patched_diff_keys.append(patched_key)
                     continue
                 existing_val = final_project.get(native_key)
                 if isinstance(existing_val, list):
                     final_project[native_key] = [resolved_val] * max(1, len(existing_val))
                 else:
                     final_project[native_key] = resolved_val
+                patched_diff_keys.append(native_key)
+            if patched_diff_keys:
+                register_process_setting_diffs(final_project, patched_diff_keys)
 
         # Layout consumes the exact project produced by the one C++ compose
         # call.  The placement result is then patched through Fat Cat's

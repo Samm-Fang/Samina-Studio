@@ -1,12 +1,71 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping
+import re
+from typing import Any, Mapping, Sequence
 
 from config import format_native_nozzle_size
 
 
+# Legacy constant retained for backwards-compatible imports; built-in exports
+# no longer emit a standalone inline "Lumina" process preset.
 LUMINA_PROJECT_PRESET_NAME = "Lumina"
+
+_BBL_STANDARD_PROFILE_RE = re.compile(
+    r"^0\.(?:10|20)mm\s+\S+\s+(@BBL\s+.+)$"
+)
+_BBL_EXTRA_FINE_ONLY_PREFIXES = ("@BBL H2D", "@BBL H2DP")
+
+
+def resolve_system_print_preset_name(
+    default_print_profile: object,
+    *,
+    slicer_id: str = "",
+) -> str | None:
+    """Resolve the built-in system print preset name used as the override base.
+
+    Built-in exports do not create an inline custom process preset ("Lumina").
+    For Bambu Studio / OrcaSlicer BBL 0.2mm & 0.4mm profiles, prefer the
+    built-in ``0.08mm High Quality`` system preset (or ``0.08mm Extra Fine`` on
+    H2D/H2DP where Bambu Studio ships Extra Fine instead of High Quality).
+    Other nozzles and slicers keep their native system default preset name.
+    """
+    if not isinstance(default_print_profile, str):
+        return None
+    name = default_print_profile.strip()
+    if not name:
+        return None
+    if slicer_id in ("BambuStudio", "OrcaSlicer"):
+        match = _BBL_STANDARD_PROFILE_RE.match(name)
+        if match:
+            suffix = match.group(1)
+            if any(
+                suffix == prefix or suffix.startswith(f"{prefix} ")
+                for prefix in _BBL_EXTRA_FINE_ONLY_PREFIXES
+            ):
+                return f"0.08mm Extra Fine {suffix}"
+            return f"0.08mm High Quality {suffix}"
+    return name
+
+
+def register_process_setting_diffs(
+    project_settings: dict[str, Any],
+    keys: Sequence[str],
+) -> None:
+    """Ensure patched process setting keys are recorded in ``different_settings_to_system[0]``."""
+    diff_list = project_settings.get("different_settings_to_system")
+    if not isinstance(diff_list, list) or not diff_list or not isinstance(diff_list[0], str):
+        return
+    tokens = [tok for tok in diff_list[0].split(";") if tok]
+    seen = set(tokens)
+    changed = False
+    for key in keys:
+        if key and key not in seen:
+            tokens.append(key)
+            seen.add(key)
+            changed = True
+    if changed:
+        diff_list[0] = ";".join(tokens)
 
 
 PROTECTED_LUMINA_PROCESS_SETTINGS: dict[str, Any] = {

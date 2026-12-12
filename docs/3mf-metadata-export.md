@@ -108,11 +108,12 @@ FatCat's declared aliases replace matching product defaults, while conflicting
 explicit aliases still produce an error. Saved user-template settings remain opaque
 source data rather than being reinterpreted as new process overrides.
 
-Built-in exports and merges pass the product name `Lumina` through FatCat's
-`project_preset_name` request field. FatCat writes an independent project preset
-name while retaining the original native source and all composed process values.
-The displayed project name therefore does not claim the source's original layer
-height. Imported single-project templates retain their own preset name.
+Built-in exports and merges keep the slicer's built-in system process preset
+identity (preferring `0.08mm High Quality` for Bambu Studio / OrcaSlicer BBL
+0.2/0.4 mm profiles, or `0.08mm Extra Fine` on H2D/H2DP, and the native default
+preset on other nozzles/slicers) and record all overrides inline via
+`different_settings_to_system`, instead of embedding a standalone `Lumina`
+project preset. Imported single-project templates retain their own preset name.
 
 当前源码固定值包含上述八种软件的元数据版本。具体打印速度来自原生工艺配置，
 Lumina 不再发送历史 `print_speed` 总速度占位值；具体速度修改遵循目标软件的
@@ -121,9 +122,7 @@ FatCat 合同，Bambu 家族不支持的总速度请求会报错。明确请求�
 下明确提供矛盾值时仍会报错。用户模板中的设置继续作为原始来源数据保留，
 不会被重新解释成新的工艺修改请求。
 
-内置导出和合并通过 project_preset_name 向 FatCat 传入项目名称 Lumina。
-FatCat 统一写入独立项目预设名称，保留原生来源与已合成的工艺参数，避免显示
-原生 0.20mm 名称时让用户误以为实际层高也是 0.20mm。单件用户模板保留自身预设名称。
+内置导出和合并不再写入独立的 `Lumina` 项目内工艺配置，而是直接指向切片器内置系统预设（Bambu Studio / OrcaSlicer 的 BBL 0.2/0.4 mm 优先对应 `0.08mm High Quality`，H2D/H2DP 对应 `0.08mm Extra Fine`，其余喷嘴与切片器沿用各自原生默认系统预设），并将所有修改值通过 `different_settings_to_system` 以内联覆盖方式写入。单件用户模板继续保留自身预设名称。
 
 ## Current Selection and Composition
 

@@ -537,3 +537,113 @@ def test_backing_process_defaults_and_3mf_layer_config_ranges_readback(tmp_path:
         backing_infill_density_percent=80,
     )
     assert _read_layer_config_ranges_from_3mf(out_double) is None
+
+
+def test_builtin_exports_use_system_008_high_quality_preset_with_inline_diffs(tmp_path: Path):
+    """Built-in exports must reference built-in system presets with inline diffs instead of an inline 'Lumina' preset."""
+    from core.machine_process_overlay import resolve_system_print_preset_name
+    from utils.slicer_3mf_writer import MergedSlicer3MFWriter
+
+    assert (
+        resolve_system_print_preset_name("0.20mm Standard @BBL X1C", slicer_id="BambuStudio")
+        == "0.08mm High Quality @BBL X1C"
+    )
+    assert (
+        resolve_system_print_preset_name("0.10mm Standard @BBL X1C 0.2 nozzle", slicer_id="BambuStudio")
+        == "0.08mm High Quality @BBL X1C 0.2 nozzle"
+    )
+    assert (
+        resolve_system_print_preset_name("0.20mm Standard @BBL A1", slicer_id="OrcaSlicer")
+        == "0.08mm High Quality @BBL A1"
+    )
+    assert (
+        resolve_system_print_preset_name("0.20mm Standard @BBL H2D", slicer_id="BambuStudio")
+        == "0.08mm Extra Fine @BBL H2D"
+    )
+    assert (
+        resolve_system_print_preset_name("0.10mm Standard @BBL H2DP 0.2 nozzle", slicer_id="BambuStudio")
+        == "0.08mm Extra Fine @BBL H2DP 0.2 nozzle"
+    )
+    assert (
+        resolve_system_print_preset_name("0.30mm Strength @BBL A1 0.6 nozzle", slicer_id="BambuStudio")
+        == "0.30mm Strength @BBL A1 0.6 nozzle"
+    )
+    assert (
+        resolve_system_print_preset_name(
+            "0.20mm Standard @Anycubic Kobra 3 0.4 nozzle",
+            slicer_id="AnycubicSlicerNext",
+        )
+        == "0.20mm Standard @Anycubic Kobra 3 0.4 nozzle"
+    )
+
+    p1s_a = tmp_path / "p1s_a.3mf"
+    p1s_b = tmp_path / "p1s_b.3mf"
+    for target_path in (p1s_a, p1s_b):
+        export_scene_with_slicer_metadata(
+            scene=_make_tiny_scene(),
+            output_path=str(target_path),
+            slot_names=["White"],
+            preview_colors={"White": (255, 255, 255)},
+            settings={},
+            color_mode="4-Color (RYBW)",
+            printer_id="bambu-p1s",
+            slicer="BambuStudio",
+            nozzle_size="0.4",
+            enable_base_layer_height_modifier=False,
+        )
+
+    cfg = _read_project_settings_from_3mf(p1s_a)
+    assert cfg["print_settings_id"] == "0.08mm High Quality @BBL X1C"
+    assert cfg["print_settings_id"] != "Lumina"
+    diffs = set((cfg.get("different_settings_to_system") or [""])[0].split(";"))
+    for key in (
+        "layer_height",
+        "top_shell_layers",
+        "top_shell_thickness",
+        "prime_tower_rib_wall",
+        "initial_layer_flow_ratio",
+        "top_solid_infill_flow_ratio",
+        "min_bead_width",
+        "min_feature_size",
+        "resolution",
+        "slice_closing_radius",
+        "internal_solid_infill_pattern",
+        "detect_narrow_internal_solid_infill",
+    ):
+        assert key in diffs, f"Missing {key} in different_settings_to_system[0]"
+
+    # Merged plate export preserves the system preset rather than renaming to "Lumina".
+    from utils.fatcat_metadata import select_metadata_target
+    from utils.merged_bambu_3mf_writer import (
+        MaterialSlot,
+        MergedItem,
+        read_layout_source_bounds_and_slots,
+    )
+
+    target = select_metadata_target(
+        slicer="BambuStudio",
+        printer_id="bambu-p1s",
+        nozzle_size="0.4",
+        device_profile_id=None,
+        build_plate_id=None,
+    )
+    _, raw_slots_a = read_layout_source_bounds_and_slots(p1s_a, metadata_target=target)
+    _, raw_slots_b = read_layout_source_bounds_and_slots(p1s_b, metadata_target=target)
+    slots_a = tuple(MaterialSlot(**slot) for slot in raw_slots_a)
+    slots_b = tuple(MaterialSlot(**slot) for slot in raw_slots_b)
+    merged_path = tmp_path / "p1s_merged.3mf"
+    MergedSlicer3MFWriter().write(
+        items=[
+            MergedItem("p1s_a.3mf", p1s_a, slots_a, 40.0, 40.0),
+            MergedItem("p1s_b.3mf", p1s_b, slots_b, 80.0, 40.0),
+        ],
+        output_path=merged_path,
+        plate_width_mm=256.0,
+        plate_depth_mm=256.0,
+        metadata_target=target,
+        printer_id="bambu-p1s",
+        nozzle_size="0.4",
+    )
+    merged_cfg = _read_project_settings_from_3mf(merged_path)
+    assert merged_cfg["print_settings_id"] == "0.08mm High Quality @BBL X1C"
+    assert merged_cfg["print_settings_id"] != "Lumina"

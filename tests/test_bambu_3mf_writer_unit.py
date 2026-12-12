@@ -1082,7 +1082,7 @@ def test_flashstudio_selected_build_plate_updates_plate_sidecar(
     assert sidecar["bed_type"] == "hot_plate"
     assert project["curr_bed_type"] == "High Temp Plate"
     assert project["printer_settings_id"] == "Flashforge Creator 5 Pro 0.4 nozzle"
-    assert project["print_settings_id"] == "Lumina"
+    assert project["print_settings_id"] == "0.20mm Standard @Flashforge AD5M Pro 0.4 Nozzle"
     assert '<metadata name="Application">BambuStudio-02.06.00.51</metadata>' in model_text
     assert "Metadata/filament_sequence.json" not in entries
     assert "Metadata/cut_information.xml" not in entries
@@ -1468,7 +1468,7 @@ def test_load_export_project_settings_uses_exact_native_quarter_nozzle_source(
     )
 
     assert template["printer_settings_id"] == "Anycubic Kobra X 0.25 nozzle"
-    assert template["print_settings_id"] == "Lumina"
+    assert template["print_settings_id"] == "0.10mm Standard @Anycubic Kobra X 0.25 nozzle"
     assert template["default_print_profile"] == "0.10mm Standard @Anycubic Kobra X 0.25 nozzle"
     assert template["default_filament_profile"] == [
         "Anycubic PLA @Anycubic Kobra X 0.25 nozzle",
@@ -1783,7 +1783,9 @@ def test_flash_studio_creator_5_pro_uses_exact_native_profile_with_lumina_proces
     assert project["default_print_profile"] == (
         "0.20mm Standard @Flashforge AD5M Pro 0.4 Nozzle"
     )
-    assert project["print_settings_id"] == "Lumina"
+    assert project["print_settings_id"] == (
+        "0.20mm Standard @Flashforge AD5M Pro 0.4 Nozzle"
+    )
     assert project["auxiliary_fan"] == "1"
     assert project["bed_mesh_max"] == "99999,99999"
     assert project["bed_mesh_min"] == "-99999,-99999"
@@ -2787,8 +2789,15 @@ class TestAnycubicWriterMetadata:
         assert project_settings["filament_settings_id"] == ["Snapmaker PLA Basic @U1"] * 4
         assert project_settings["default_print_profile"] == "0.08 Extra Fine @Snapmaker U1 (0.4 nozzle)"
         assert project_settings["default_filament_profile"] == ["Snapmaker PLA Basic @U1"] * 4
-        assert project_settings["print_settings_id"] == "Lumina"
-        assert project_settings["inherits_group"] == [""] * 6
+        assert project_settings["print_settings_id"] == "0.08 Extra Fine @Snapmaker U1 (0.4 nozzle)"
+        assert project_settings["inherits_group"] == [
+            "0.08 Extra Fine @Snapmaker U1 (0.4 nozzle)",
+            "",
+            "",
+            "",
+            "",
+            "",
+        ]
         assert project_settings["version"] == "2.2.4"
         assert project_settings["textured_plate_temp"] == ["65"] * 4
         assert project_settings["nozzle_temperature"] == ["220"] * 4
@@ -2837,8 +2846,11 @@ class TestAnycubicWriterMetadata:
         assert build_item.attrib["printable"] == "1"
         assert build_item.attrib["auto_drop"] == "1"
         assert project_settings["filament_settings_id"] == ["Snapmaker PLA Basic @U1"] * 8
-        assert project_settings["print_settings_id"] == "Lumina"
-        assert project_settings["inherits_group"] == [""] * 10
+        assert project_settings["print_settings_id"] == "0.08 Extra Fine @Snapmaker U1 (0.4 nozzle)"
+        assert project_settings["inherits_group"] == [
+            "0.08 Extra Fine @Snapmaker U1 (0.4 nozzle)",
+            *([""] * 9),
+        ]
         assert project_settings["default_filament_profile"] == ["Snapmaker PLA Basic @U1"] * 8
         assert project_settings["version"] == "2.2.4"
         assert project_settings["textured_plate_temp"] == ["65"] * 8

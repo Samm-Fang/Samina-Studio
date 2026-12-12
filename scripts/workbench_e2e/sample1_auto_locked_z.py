@@ -50,7 +50,7 @@ def _build_expected_spec(
         "objects": [obj_spec],
         "project_settings": {
             "printer_model": "Bambu Lab H2D",
-            "print_settings_id": "Lumina",
+            "print_settings_id": "0.08mm Extra Fine @BBL H2D",
             "min_filament_slots": 4,
         },
         "layer_config_ranges_count": 1,
